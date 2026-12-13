@@ -149,3 +149,11 @@ pub fun free(s: str) {
     if (s == nil) { ret; }
     val r: err[A.Error] = A.deallocate[u8](a, s, str_len(s) + 1);
 }
+
+# append a count and its noun, as "3 errors"
+pub fun counted(out: *Bytes, n: usize, one: str) {
+    puti(out, n::i64);
+    putc(out, ' ');
+    puts(out, one);
+    if (n != 1) { putc(out, 's'); }
+}

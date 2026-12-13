@@ -19,6 +19,7 @@ use loom.widgets.rows;
 use tw: loom.widgets.tree;
 use mide.app;
 use mide.app.App;
+use mide.code;
 use mide.commands;
 use mide.editor;
 use mide.files;
@@ -128,6 +129,7 @@ fun find(a: *App, r: geom.Rect) {
         app.focus(a, app.EDITOR);
         ret;
     }
+    if (a.zone == app.FIND && ui.active(u) && ui.take_chord(u, io.KEY_ENTER, io.MOD_ALT)) { commands.run(a, commands.find("find.replace_all")); }
     val d: *Doc = app.shown(a);
     ui.fill(u, r, th.overlay(?u.theme));
     layout.push(u, geom.pad(r, geom.Edges{top: 0, right: 1, bottom: 0, left: 1}), ui.Axis.row{}, 1);
@@ -211,6 +213,8 @@ fun document(a: *App, r: geom.Rect) {
     val out: editor.Out = editor.view(u, ui.id(u, "editor"), r, d, ?o, ?look, ?marks);
     mem.drop[editor.Mark](?found);
     if (out.rs.focused) { a.zone = app.EDITOR; }
+    a.cx = out.cx;
+    a.cy = out.cy;
 }
 
 # the foot of the screen: the note or the file, and where the cursor is
@@ -224,11 +228,11 @@ fun status(a: *App, r: geom.Rect) {
     val errors:   usize = problems.count(?a.problems, problems.ERROR);
     val warnings: usize = problems.count(?a.problems, problems.WARNING);
     if (errors > 0) {
-        tasks.counted(?right, errors, "error");
+        mem.counted(?right, errors, "error");
         mem.puts(?right, "   ");
     }
     if (warnings > 0) {
-        tasks.counted(?right, warnings, "warning");
+        mem.counted(?right, warnings, "warning");
         mem.puts(?right, "   ");
     }
     if (d != nil) {
@@ -369,6 +373,115 @@ fun panel(a: *App, r: geom.Rect) {
     or                                 { terminal_view(a, body, ?a.runner, "runner", "nothing has run yet"); }
 }
 
+val OFFERED: i32 = 8;  # rows the completion popup shows at most
+
+# the first row of the completion popup that is shown, so the highlighted one is in view
+fun offered_from(a: *App) usize {
+    if (a.comp.row >= OFFERED::usize) { ret a.comp.row + 1 - OFFERED::usize; }
+    ret 0;
+}
+
+# a press on the completion popup takes the row under it, before the document sees it
+fun popup_pointer(a: *App) {
+    if (!a.comp.open) { ret; }
+    val box:  geom.Rect = a.comp.box;
+    val from: usize     = offered_from(a);
+    var row:  i32       = 0;
+    for (row < box.h) {
+        if (ui.pressed(a.u, geom.rect(box.x, box.y + row, box.w, 1), io.BUTTON_LEFT) != nil) {
+            code.pick(a, from + row::usize);
+            ret;
+        }
+        row = row + 1;
+    }
+}
+
+# the completion popup, under the word being completed
+fun completion(a: *App) {
+    val u: *ui.Ui = a.u;
+    val d: *Doc   = app.shown(a);
+    if (!a.comp.open || d == nil || a.cx < 0 || a.zone != app.EDITOR) {
+        a.comp.box = geom.rect(0, 0, 0, 0);
+        ret;
+    }
+    val from: usize = offered_from(a);
+    var w:    i32   = 16;
+    var i:    usize = 0;
+    for (i < a.comp.shown.len) {
+        val it: *app.Item = ?a.comp.items.data[a.comp.shown.data[i]];
+        w = geom.max(w, ui.text_width(it.label) + ui.text_width(it.detail) + 4);
+        i = i + 1;
+    }
+    w = geom.min(w, geom.min(60, u.screen.w));
+    val h: i32 = geom.min(a.comp.shown.len::i32, OFFERED);
+    var x: i32 = a.cx - (doc.primary(d).head.col - a.comp.at.col)::i32 - 1;
+    x = geom.clamp(x, 0, geom.max(u.screen.w - w, 0));
+    var y: i32 = a.cy + 1;
+    if (y + h > u.screen.h - 1) { y = a.cy - h; }
+    a.comp.box = geom.rect(x, y, w, h);
+
+    val base: cell.Style = cell.style(u.theme.text, u.theme.raised, 0);
+    var row:  i32        = 0;
+    for (row < h) {
+        val it:   *app.Item  = ?a.comp.items.data[a.comp.shown.data[from + row::usize]];
+        val line: geom.Rect  = geom.rect(x, y + row, w, 1);
+        var st:   cell.Style = base;
+        if (from + row::usize == a.comp.row) { st = th.selected(?u.theme, true); }
+        ui.fill(u, line, st);
+        ui.print_in(u, geom.rect(x + 1, y + row, w - 2, 1), it.label, st);
+        val dw: i32 = ui.text_width(it.detail);
+        if (dw > 0 && ui.text_width(it.label) + dw + 3 <= w) {
+            var faint: cell.Style = st;
+            if (from + row::usize != a.comp.row) { faint.fg = u.theme.muted; }
+            ui.print_in(u, geom.rect(x + w - dw - 1, y + row, dw, 1), it.detail, faint);
+        }
+        row = row + 1;
+    }
+}
+
+# the hover popup: what the server says about the place the cursor is at
+fun hover(a: *App) {
+    val u: *ui.Ui = a.u;
+    if (!a.hover_on || a.cx < 0) { ret; }
+    val wide: i32 = geom.min(72, u.screen.w - 2);
+    if (wide < 8) { ret; }
+
+    # the text's lines, each cut to the popup's width
+    var w:     i32   = 0;
+    var lines: i32   = 0;
+    var from:  usize = 0;
+    var i:     usize = 0;
+    for (i <= a.hover.len) {
+        if (i == a.hover.len || a.hover.data[i] == '\n' || (i - from)::i32 >= wide) {
+            w     = geom.max(w, (i - from)::i32);
+            lines = lines + 1;
+            from  = i;
+            if (i < a.hover.len && a.hover.data[i] == '\n') { from = i + 1; }
+        }
+        i = i + 1;
+    }
+    lines = geom.min(lines, 12);
+    w     = w + 2;
+    val x: i32 = geom.clamp(a.cx, 0, geom.max(u.screen.w - w, 0));
+    var y: i32 = a.cy - lines;
+    if (y < 0) { y = a.cy + 1; }
+
+    val st: cell.Style = cell.style(u.theme.text, u.theme.raised, 0);
+    ui.fill(u, geom.rect(x, y, w, lines), st);
+    var row: i32 = 0;
+    from = 0;
+    i    = 0;
+    for (i <= a.hover.len && row < lines) {
+        if (i == a.hover.len || a.hover.data[i] == '\n' || (i - from)::i32 >= wide) {
+            ui.print_fit(u, geom.rect(x + 1, y + row, w - 2, 1), ?a.hover.data[from], i - from, st);
+            row  = row + 1;
+            from = i;
+            if (i < a.hover.len && a.hover.data[i] == '\n') { from = i + 1; }
+        }
+        i = i + 1;
+    }
+}
+
 # the id of the widget a zone's keyboard goes to
 fun target(a: *App, z: app.Zone) u64 {
     if (z == app.TREE)  { ret ui.id(a.u, "tree"); }
@@ -387,7 +500,9 @@ fun target(a: *App, z: app.Zone) u64 {
 pub fun frame(a: *App) {
     val u: *ui.Ui = a.u;
     tasks.tick(a);
+    code.tick(a);
     commands.dispatch(a);
+    popup_pointer(a);
     if (a.refocus) {
         ui.focus(u, target(a, a.want));
         a.zone    = a.want;
@@ -413,8 +528,11 @@ pub fun frame(a: *App) {
         panel(a, geom.cut_bottom(?body, h));
     }
     if (a.find.open && app.shown(a) != nil) { find(a, geom.cut_bottom(?body, 1)); }
+    a.cx = -1;
     document(a, body);
     status(a, foot);
+    completion(a);
+    hover(a);
 
     commands.answer(a, prompt.view(u, ?a.prompt));
     val said: confirm.Answer = confirm.confirm(u, "ask", "mide", mem.z(?a.question), ?a.ask);

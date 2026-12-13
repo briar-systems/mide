@@ -83,9 +83,13 @@ pub rec Marks {
 # ---
 # rs:     its response
 # gutter: the line whose gutter was pressed, NONE for none
+# cx:     the screen column of the primary cursor, -1 when it is out of view
+# cy:     its row
 pub rec Out {
     rs:     ui.Response;
     gutter: usize;
+    cx:     i32;
+    cy:     i32;
 }
 
 # the classes of the line being drawn, kept between frames
@@ -123,6 +127,13 @@ fun reveal(d: *Doc, o: *edit.Opts, look: *Look, text: geom.Rect) {
     val rows: usize = geom.max(text.h, 1)::usize;
     var pad:  usize = look.margin;
     if (pad * 2 + 1 > rows) { pad = (rows - 1) / 2; }
+
+    # a jump to a line out of view puts it a third of the way down
+    if (d.jumped && (head.line < d.top || head.line >= d.top + rows)) {
+        d.top = 0;
+        if (head.line > rows / 3) { d.top = head.line - rows / 3; }
+    }
+    d.jumped = false;
 
     if (head.line < d.top + pad) {
         if (head.line > pad) { d.top = head.line - pad; }
@@ -304,14 +315,16 @@ fun restyle(u: *ui.Ui, d: *Doc, o: *edit.Opts, text: geom.Rect, l: usize, from: 
 pub fun view(u: *ui.Ui, id: u64, area: geom.Rect, d: *Doc, o: *edit.Opts, look: *Look, marks: *Marks) Out {
     var out: Out;
     out.gutter = NONE;
+    out.cx     = -1;
+    out.cy     = -1;
     out.rs     = ui.interact(u, id, area);
     if (classes.a == nil) { classes = mem.list[u8](); }
 
     val gw:   i32       = gutter_width(d, look);
     val text: geom.Rect = geom.Rect{x: area.x + gw, y: area.y, w: geom.max(area.w - gw, 1), h: area.h};
     point(u, id, d, o, area, text, ?out);
-    if (out.rs.focused)                         { ui.typing(u); }
-    if (!tb.same(d.shown, doc.primary(d).head)) { reveal(d, o, look, text); }
+    if (out.rs.focused)                                     { ui.typing(u); }
+    if (d.jumped || !tb.same(d.shown, doc.primary(d).head)) { reveal(d, o, look, text); }
 
     ui.push_clip(u, area);
     val lang: *syntax.Lang = syntax.of(d.path);
@@ -363,9 +376,13 @@ pub fun view(u: *ui.Ui, id: u64, area: geom.Rect, d: *Doc, o: *edit.Opts, look: 
     }
     ui.pop_clip(u);
 
-    if (out.rs.focused && head.line >= d.top && head.line < d.top + area.h::usize) {
+    if (head.line >= d.top && head.line < d.top + area.h::usize) {
         val x: i32 = edit.x_of(tb.line(?d.buf, head.line), head.col, o.tab::i32) - d.left;
-        if (x >= 0 && x < text.w) { ui.set_cursor(u, text.x + x, area.y + (head.line - d.top)::i32); }
+        if (x >= 0 && x < text.w) {
+            out.cx = text.x + x;
+            out.cy = area.y + (head.line - d.top)::i32;
+            if (out.rs.focused) { ui.set_cursor(u, out.cx, out.cy); }
+        }
     }
     ret out;
 }

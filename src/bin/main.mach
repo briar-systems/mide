@@ -9,6 +9,7 @@ use loom.core.ui;
 use mide.app;
 use mide.commands;
 use mide.files;
+use mide.lsp;
 use mide.mem;
 use mide.paths;
 use mide.proc;
@@ -140,7 +141,10 @@ fun main(argc: i64, argv: **u8) i64 {
     if (sel wake.err) { ret 3; }
     session.watch(?s, wake.ok);
     proc.queue = events.queue(?src);
-    fin { tasks.close(?a); }
+    fin {
+        lsp.stop(?a.lsp);
+        tasks.close(?a);
+    }
 
     var wait: i64 = 0;
     for (!a.quit) {
@@ -152,7 +156,10 @@ fun main(argc: i64, argv: **u8) i64 {
             val e: res[opt[events.Event], io_error.Error] = events.next(?src);
             if (sel e.err)     { brk; }
             if (sel e.ok.none) { brk; }
+            # anything but a resize is the system ending the editor: the terminal went away, or it was told to stop
+            if (e.ok.some.kind != events.RESIZE) { a.quit = true; }
         }
+        if (a.quit) { brk; }
 
         ui.begin(?u, got.ok);
         shell.frame(?a);

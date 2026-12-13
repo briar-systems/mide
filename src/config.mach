@@ -55,6 +55,7 @@ pub rec Bind {
 # format_on_save: format a mach file with the compiler as it is saved
 # trim_on_save:   drop trailing blanks from every line as a file is saved
 # final_newline:  end a file with a newline as it is saved
+# auto_complete:  offer completions as a word is typed, not only when asked
 # scroll_margin:  lines kept between the cursor and the view's edge
 # mouse:          take the mouse
 # tree_width:     columns of the file tree
@@ -81,6 +82,7 @@ pub rec Config {
     format_on_save: bool;
     trim_on_save:   bool;
     final_newline:  bool;
+    auto_complete:  bool;
     scroll_margin:  i64;
     mouse:          bool;
     tree_width:     i64;
@@ -138,6 +140,7 @@ fun rows(c: *Config, out: *[ROWS_MAX]Row) usize {
     row(out, ?n, "editor.format_on_save", BOOL, (?c.format_on_save)::ptr);
     row(out, ?n, "editor.trim_on_save", BOOL, (?c.trim_on_save)::ptr);
     row(out, ?n, "editor.final_newline", BOOL, (?c.final_newline)::ptr);
+    row(out, ?n, "editor.auto_complete", BOOL, (?c.auto_complete)::ptr);
     row(out, ?n, "editor.scroll_margin", INT, (?c.scroll_margin)::ptr);
     row(out, ?n, "ui.mouse", BOOL, (?c.mouse)::ptr);
     row(out, ?n, "ui.tree_width", INT, (?c.tree_width)::ptr);
@@ -192,6 +195,7 @@ pub fun defaults(c: *Config) {
     c.format_on_save = false;
     c.trim_on_save   = false;
     c.final_newline  = true;
+    c.auto_complete  = true;
     c.scroll_margin  = 3;
     c.mouse          = true;
     c.tree_width     = 28;

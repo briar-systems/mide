@@ -62,6 +62,14 @@ pub fun at(v: *Value, i: usize) *Value {
     ret got.some;
 }
 
+# append an object's key by index, as it was written
+pub fun key_text(v: *Value, i: usize, out: *Bytes) {
+    if (v == nil) { ret; }
+    val k: opt[str] = value.value_key(v, i);
+    if (sel k.none) { ret; }
+    mem.put(out, k.some, value.value_key_len(v, i));
+}
+
 # how many children a value has
 pub fun count(v: *Value) usize {
     if (v == nil) { ret 0; }

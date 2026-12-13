@@ -91,6 +91,7 @@ pub val DELETE: Kind = 2;
 # top:     the first line the view shows
 # left:    the first display column the view shows
 # shown:   where the primary cursor was when the view last scrolled to it
+# jumped:  the cursor was sent somewhere far, so the view scrolls to it even if it did not move
 pub rec Doc {
     buf:     Buffer;
     path:    str;
@@ -108,6 +109,7 @@ pub rec Doc {
     top:     usize;
     left:    i32;
     shown:   Pos;
+    jumped:  bool;
 }
 
 # an empty document with one cursor at its start
@@ -128,6 +130,7 @@ pub fun init(d: *Doc) {
     d.top     = 0;
     d.left    = 0;
     d.shown   = Pos{line: 0, col: 0};
+    d.jumped  = false;
     mem.push[Sel](?d.sels, Sel{want: -1});
 }
 

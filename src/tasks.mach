@@ -140,14 +140,6 @@ pub fun stop(a: *App) {
     }
 }
 
-# append a count and its noun
-pub fun counted(out: *Bytes, n: usize, one: str) {
-    mem.puti(out, n::i64);
-    mem.putc(out, ' ');
-    mem.puts(out, one);
-    if (n != 1) { mem.putc(out, 's'); }
-}
-
 # act on the build's end
 fun built(a: *App) {
     var note: Bytes = mem.list[u8]();
@@ -155,14 +147,14 @@ fun built(a: *App) {
         mem.puts(?note, "built");
         if (a.build.warnings > 0) {
             mem.puts(?note, ", ");
-            counted(?note, a.build.warnings, "warning");
+            mem.counted(?note, a.build.warnings, "warning");
         }
         app.say(a, app.INFO, mem.z(?note), nil);
         if (a.then == app.THEN_RUN) { run(a); }
     }
     or {
         mem.puts(?note, "build failed: ");
-        counted(?note, a.build.errors, "error");
+        mem.counted(?note, a.build.errors, "error");
         app.say(a, app.ERROR, mem.z(?note), nil);
         a.panel_on = true;
         a.panel    = app.PANEL_PROBLEMS;

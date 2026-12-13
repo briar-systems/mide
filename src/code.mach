@@ -1,0 +1,610 @@
+# what the language server makes possible, between its protocol and the editor
+#
+# tick keeps the server running and told of the documents, and acts on what it sends: its
+# diagnostics become problems, and each answer does what its question was for. the rest
+# are the questions themselves, asked for the place the cursor is at.
+
+use loom.core.io;
+use mide.app;
+use mide.app.App;
+use mide.js;
+use mide.lsp;
+use mide.mem;
+use mide.mem.Bytes;
+use mide.problems;
+use mide.prompt;
+use tb: mide.text.buffer;
+use mide.text.buffer.Pos;
+use mide.text.doc;
+use mide.text.doc.Doc;
+use std.collections.vector.Vector;
+use fs: std.filesystem;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+
+val SAVE_AFTER: i64 = 1;  # a format's tag: write the file once it is formatted
+
+fun word_byte(c: u8) bool {
+    ret c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c >= 0x80;
+}
+
+# where the word the cursor is in or just after starts
+fun word_start(d: *Doc, at: Pos) usize {
+    val ln:  *Bytes = tb.line(?d.buf, at.line);
+    var col: usize  = at.col;
+    for (col > 0 && word_byte(ln.data[col - 1])) { col = col - 1; }
+    ret col;
+}
+
+# close the completion popup
+pub fun dismiss(a: *App) {
+    a.comp.open = false;
+    a.comp.wait = 0;
+}
+
+fun items_clear(a: *App) {
+    var i: usize = 0;
+    for (i < a.comp.items.len) {
+        mem.free(a.comp.items.data[i].label);
+        mem.free(a.comp.items.data[i].detail);
+        mem.free(a.comp.items.data[i].text);
+        i = i + 1;
+    }
+    a.comp.items.len = 0;
+    a.comp.shown.len = 0;
+}
+
+# narrow the popup to the items the word so far matches
+fun narrow(a: *App) {
+    val d: *Doc = app.shown(a);
+    if (d == nil) {
+        dismiss(a);
+        ret;
+    }
+    val head: Pos    = doc.primary(d).head;
+    val ln:   *Bytes = tb.line(?d.buf, head.line);
+    if (head.line != a.comp.at.line || head.col < a.comp.at.col) {
+        dismiss(a);
+        ret;
+    }
+    val word: *u8   = ?ln.data[a.comp.at.col];
+    val n:    usize = head.col - a.comp.at.col;
+
+    var scores: Vector[i32] = mem.list[i32]();
+    a.comp.shown.len = 0;
+    var i: usize = 0;
+    for (i < a.comp.items.len) {
+        val sc: i32 = prompt.score(a.comp.items.data[i].label, word, n);
+        if (sc >= 0) {
+            var at: usize = scores.len;
+            for (at > 0 && scores.data[at - 1] < sc) { at = at - 1; }
+            mem.insert[i32](?scores, at, sc);
+            mem.insert[usize](?a.comp.shown, at, i);
+        }
+        i = i + 1;
+    }
+    mem.drop[i32](?scores);
+    if (a.comp.row >= a.comp.shown.len) { a.comp.row = 0; }
+    if (a.comp.shown.len == 0)          { a.comp.open = false; }
+}
+
+# ask for completions at the cursor
+# ---
+# a:     the app
+# asked: the user asked, rather than the typing
+pub fun complete(a: *App, asked: bool) {
+    val d: *Doc = app.shown(a);
+    if (d == nil || d.sels.len != 1) {
+        dismiss(a);
+        ret;
+    }
+    val head: Pos = doc.primary(d).head;
+    a.comp.at   = Pos{line: head.line, col: word_start(d, head)};
+    a.comp.wait = lsp.ask(?a.lsp, lsp.COMPLETION, d, head, nil, 0);
+    if (a.comp.wait == 0) {
+        dismiss(a);
+        if (asked) { app.say(a, app.INFO, "no language server for this file", nil); }
+        ret;
+    }
+    if (asked)       { a.comp.chosen = true; }
+    if (a.comp.open) { narrow(a); }
+}
+
+# put the highlighted completion in place of the word
+fun accept(a: *App) {
+    val d: *Doc = app.shown(a);
+    if (d != nil && a.comp.row < a.comp.shown.len) {
+        val it: *app.Item = ?a.comp.items.data[a.comp.shown.data[a.comp.row]];
+        var n:  usize     = 0;
+        for (it.text[n] != 0) { n = n + 1; }
+        doc.group(d, doc.OTHER);
+        val stop: Pos = doc.edit(d, a.comp.at, doc.primary(d).head, it.text, n);
+        doc.settle(d);
+        doc.place(d, stop);
+    }
+    dismiss(a);
+}
+
+# take the highlighted row of the popup, as a press on it does
+pub fun pick(a: *App, row: usize) {
+    a.comp.row = row;
+    accept(a);
+}
+
+# give a key to the completion popup
+# ---
+# a:   the app
+# k:   the key
+# ret: whether the popup used it
+pub fun key(a: *App, k: io.Key) bool {
+    if (!a.comp.open || k.mods != 0) { ret false; }
+    val n: usize = a.comp.shown.len;
+    if (k.code == io.KEY_DOWN) { a.comp.row = (a.comp.row + 1) % n; }
+    or (k.code == io.KEY_UP)   { a.comp.row = (a.comp.row + n - 1) % n; }
+    or (k.code == io.KEY_PAGE_DOWN) {
+        a.comp.row = a.comp.row + 8;
+        if (a.comp.row >= n) { a.comp.row = n - 1; }
+    }
+    or (k.code == io.KEY_PAGE_UP) {
+        if (a.comp.row > 8) { a.comp.row = a.comp.row - 8; }
+        or                  { a.comp.row = 0; }
+    }
+    or (k.code == io.KEY_TAB)    { accept(a); }
+    or (k.code == io.KEY_ESCAPE) { dismiss(a); }
+    or (k.code == io.KEY_ENTER) {
+        # enter takes the row only once the user has shown they want the popup
+        if (!a.comp.chosen) {
+            dismiss(a);
+            ret false;
+        }
+        accept(a);
+    }
+    or                                                                                                          { ret false; }
+    if (k.code == io.KEY_DOWN || k.code == io.KEY_UP || k.code == io.KEY_PAGE_DOWN || k.code == io.KEY_PAGE_UP) { a.comp.chosen = true; }
+    ret true;
+}
+
+# follow an edit to the shown document: keep completing while a word is being typed
+pub fun edited(a: *App) {
+    a.hover_on = false;
+    val d: *Doc = app.shown(a);
+    if (d == nil || d.sels.len != 1 || a.lsp.state != lsp.READY || !lsp.serves(d.path)) {
+        dismiss(a);
+        ret;
+    }
+    val head:  Pos    = doc.primary(d).head;
+    val ln:    *Bytes = tb.line(?d.buf, head.line);
+    val start: usize  = word_start(d, head);
+    var prev:  u8     = 0;
+    if (head.col > 0) { prev = ln.data[head.col - 1]; }
+    val named: bool = head.col > start && !(ln.data[start] >= '0' && ln.data[start] <= '9');
+
+    if (d.kind == doc.TYPE && (named || prev == '.') && (a.comp.open || a.cfg.auto_complete)) {
+        if (!a.comp.open) { a.comp.chosen = false; }
+        complete(a, false);
+    }
+    or (d.kind == doc.DELETE && a.comp.open && named) { complete(a, false); }
+    or                                                { dismiss(a); }
+}
+
+# follow a move of the cursor that changed nothing
+pub fun moved(a: *App) {
+    dismiss(a);
+    a.hover_on = false;
+}
+
+# ask one of the questions about the place the cursor is at
+# ---
+# a:    the app
+# what: the question
+# text: the new name of a rename, else nil
+pub fun ask(a: *App, what: lsp.What, text: str) {
+    val d: *Doc = app.shown(a);
+    if (d == nil)                                                    { ret; }
+    if (lsp.ask(?a.lsp, what, d, doc.primary(d).head, text, 0) == 0) { app.say(a, app.INFO, "no language server for this file", nil); }
+}
+
+# format the shown document
+# ---
+# a:    the app
+# save: write it to its file once it is formatted
+# ret:  whether the server was asked
+pub fun format(a: *App, save: bool) bool {
+    val d: *Doc = app.shown(a);
+    if (d == nil) { ret false; }
+    var tag: i64 = 0;
+    if (save)                                                               { tag = SAVE_AFTER; }
+    if (lsp.ask(?a.lsp, lsp.FORMAT, d, doc.primary(d).head, nil, tag) == 0) { ret false; }
+    mem.free(a.shaping);
+    a.shaping = mem.dup(d.path);
+    ret true;
+}
+
+# the word under the cursor, appended
+pub fun word(a: *App, out: *Bytes) {
+    val d: *Doc = app.shown(a);
+    if (d == nil) { ret; }
+    val head: Pos    = doc.primary(d).head;
+    val ln:   *Bytes = tb.line(?d.buf, head.line);
+    var end:  usize  = head.col;
+    for (end < ln.len && word_byte(ln.data[end])) { end = end + 1; }
+    val start: usize = word_start(d, head);
+    mem.put(out, ?ln.data[start], end - start);
+}
+
+fun places_clear(v: *Vector[lsp.Location]) {
+    var i: usize = 0;
+    for (i < v.len) {
+        mem.free(v.data[i].path);
+        i = i + 1;
+    }
+    v.len = 0;
+}
+
+# go to a place, remembering where the cursor was
+# ---
+# a:    the app
+# path: the file
+# at:   the place in it
+pub fun go(a: *App, path: str, at: Pos) {
+    val was: *Doc = app.shown(a);
+    if (was != nil && was.path != nil) {
+        if (a.trail.len >= 100) {
+            mem.free(a.trail.data[0].path);
+            mem.cut[lsp.Location](?a.trail, 0, 1);
+        }
+        mem.push[lsp.Location](?a.trail, lsp.Location{path: mem.dup(was.path), from: doc.primary(was).head, to: doc.primary(was).head});
+    }
+    val d: *Doc = app.open(a, path);
+    if (d != nil) { app.jump(a, d, at); }
+}
+
+# go back to where the cursor was before the last jump
+pub fun back(a: *App) {
+    if (a.trail.len == 0) {
+        app.say(a, app.INFO, "nowhere to go back to", nil);
+        ret;
+    }
+    val l: lsp.Location = a.trail.data[a.trail.len - 1];
+    a.trail.len = a.trail.len - 1;
+    val d: *Doc = app.open(a, l.path);
+    if (d != nil) { app.jump(a, d, l.from); }
+    mem.free(l.path);
+}
+
+# go to one of the places the prompt listed
+pub fun visit(a: *App, at: usize) {
+    if (at >= a.places.len) { ret; }
+    val path: str = mem.dup(a.places.data[at].path);
+    go(a, path, a.places.data[at].from);
+    mem.free(path);
+}
+
+# a file's text: what its tab holds, else what is on the disk
+fun contents(a: *App, path: str, out: *Bytes) {
+    out.len = 0;
+    val at: usize = app.tab_of(a, path);
+    if (at < a.docs.len) {
+        tb.save(?a.docs.data[at].buf, out);
+        ret;
+    }
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
+    if (sel got.ok) {
+        mem.put(out, got.ok.data, got.ok.len);
+        mem.drop[u8](?got.ok);
+    }
+}
+
+# one line of a text, without the space it starts with
+fun line_of(text: *Bytes, line: usize, out: *Bytes) {
+    var i: usize = 0;
+    var n: usize = 0;
+    for (i < text.len && n < line) {
+        if (text.data[i] == '\n') { n = n + 1; }
+        i = i + 1;
+    }
+    for (i < text.len && (text.data[i] == ' ' || text.data[i] == '\t')) { i = i + 1; }
+    var end: usize = i;
+    for (end < text.len && text.data[end] != '\n' && text.data[end] != '\r') { end = end + 1; }
+    if (end > i) { mem.put(out, ?text.data[i], end - i); }
+}
+
+# a position moved past n bytes of text that starts at it
+fun advance(p: Pos, text: *u8, n: usize) Pos {
+    var r: Pos   = p;
+    var i: usize = 0;
+    for (i < n) {
+        if (text[i] == '\n') {
+            r.line = r.line + 1;
+            r.col  = 0;
+        }
+        or { r.col = r.col + 1; }
+        i = i + 1;
+    }
+    ret r;
+}
+
+# make a list of edits to a file, as one undo step
+#
+# each edit is cut down to what it really changes, so a server that answers with the
+# whole file rewritten moves only the cursors that are in what changed.
+# ---
+# a:     the app
+# path:  the file, opened in a tab when it is not
+# edits: the edits, in any order, none overlapping
+# ret:   how many were made
+pub fun apply(a: *App, path: str, edits: *Vector[lsp.Edit]) usize {
+    val tab: usize = a.tab;
+    val had: usize = a.docs.len;
+    val d:   *Doc  = app.open(a, path);
+    if (had > 0)  { a.tab = tab; }
+    if (d == nil) { ret 0; }
+
+    doc.group(d, doc.OTHER);
+    var made: usize = 0;
+    var done: usize = 0;
+    for (done < edits.len) {
+        # the last edit in the text goes first, so the ones before it stay where they are
+        var at: usize = edits.len;
+        var i:  usize = 0;
+        for (i < edits.len) {
+            val e: *lsp.Edit = ?edits.data[i];
+            if (e.text != nil && (at == edits.len || tb.before(edits.data[at].from, e.from))) { at = i; }
+            i = i + 1;
+        }
+        if (at == edits.len) { brk; }
+        val e:    *lsp.Edit = ?edits.data[at];
+        var from: Pos       = tb.clamp(?d.buf, e.from);
+        var to:   Pos       = tb.clamp(?d.buf, e.to);
+        var old:  Bytes     = mem.list[u8]();
+        tb.copy(?d.buf, from, to, ?old);
+        var n: usize = 0;
+        for (e.text[n] != 0) { n = n + 1; }
+
+        var head: usize = 0;
+        for (head < n && head < old.len && e.text[head] == old.data[head]) { head = head + 1; }
+        var tail: usize = 0;
+        for (tail < n - head && tail < old.len - head && e.text[n - 1 - tail] == old.data[old.len - 1 - tail]) { tail = tail + 1; }
+        if (head < n || head < old.len) {
+            to   = advance(from, old.data, old.len - tail);
+            from = advance(from, old.data, head);
+            doc.edit(d, from, to, ?e.text[head], n - head - tail);
+            made = made + 1;
+        }
+        mem.drop[u8](?old);
+        mem.free(e.text);
+        e.text = nil;
+        done   = done + 1;
+    }
+    doc.settle(d);
+    doc.tidy(d);
+    ret made;
+}
+
+# make the edits of a workspace edit: its files and what changes in each
+fun apply_all(a: *App, edit: *js.Value) usize {
+    var made:    usize     = 0;
+    val changes: *js.Value = js.get(edit, "changes");
+    var i:       usize     = 0;
+    for (i < js.count(changes)) {
+        # an object's members are read by index: the key is the file, the value its edits
+        var list: Vector[lsp.Edit] = mem.list[lsp.Edit]();
+        lsp.edits(js.at(changes, i), ?list);
+        val path: str = lsp.member_path(changes, i);
+        made = made + apply(a, path, ?list);
+        mem.free(path);
+        mem.drop[lsp.Edit](?list);
+        i = i + 1;
+    }
+    ret made;
+}
+
+fun level_of(severity: i64) u8 {
+    if (severity == 1) { ret problems.ERROR; }
+    if (severity == 2) { ret problems.WARNING; }
+    ret problems.NOTE;
+}
+
+# replace a file's problems with what the server now finds
+fun diagnostics(a: *App, params: *js.Value) {
+    val path: str = lsp.path_of(js.get(params, "uri"));
+    problems.clear(?a.problems, problems.SERVER, path);
+    # the build's word on this file is older than the server's
+    problems.clear(?a.problems, problems.BUILD, path);
+    val list: *js.Value = js.get(params, "diagnostics");
+    var i:    usize     = 0;
+    for (i < js.count(list)) {
+        val one:  *js.Value = js.at(list, i);
+        val r:    *js.Value = js.get(one, "range");
+        var text: Bytes     = mem.list[u8]();
+        js.text(js.get(one, "message"), ?text);
+        var k: usize = 0;
+        for (k < text.len) {
+            if (text.data[k] == '\n') { text.data[k] = ' '; }
+            k = k + 1;
+        }
+        val code: str = js.dup(js.get(one, "code"));
+        problems.add(?a.problems, problems.SERVER, level_of(js.int(js.get(one, "severity"))), path, lsp.pos_of(js.get(r, "start")), lsp.pos_of(js.get(r, "end")), mem.z(?text), code);
+        mem.free(code);
+        mem.drop[u8](?text);
+        i = i + 1;
+    }
+    if (a.problem >= a.problems.len) { a.problem = 0; }
+    mem.free(path);
+}
+
+fun completions(a: *App, body: *js.Value) {
+    items_clear(a);
+    var list: *js.Value = js.get(body, "items");
+    if (list == nil) { list = body; }
+    var i: usize = 0;
+    for (i < js.count(list)) {
+        val one: *js.Value = js.at(list, i);
+        var it:  app.Item;
+        it.label  = js.dup(js.get(one, "label"));
+        it.detail = js.dup(js.get(one, "detail"));
+        if (js.is_text(js.get(one, "insertText")))                  { it.text = js.dup(js.get(one, "insertText")); }
+        or (js.is_text(js.get(js.get(one, "textEdit"), "newText"))) { it.text = js.dup(js.get(js.get(one, "textEdit"), "newText")); }
+        or                                                          { it.text = mem.dup(it.label); }
+        mem.push[app.Item](?a.comp.items, it);
+        i = i + 1;
+    }
+    a.comp.open = a.comp.items.len > 0;
+    a.comp.row  = 0;
+    a.comp.wait = 0;
+    if (a.comp.open) { narrow(a); }
+}
+
+# append a file's symbols, each inside the one before it that holds it
+fun symbols(a: *App, path: str, list: *js.Value, depth: usize) {
+    var i: usize = 0;
+    for (i < js.count(list)) {
+        val one:   *js.Value = js.at(list, i);
+        var label: Bytes     = mem.list[u8]();
+        var k:     usize     = 0;
+        for (k < depth) {
+            mem.puts(?label, "  ");
+            k = k + 1;
+        }
+        js.text(js.get(one, "name"), ?label);
+        val detail: str = js.dup(js.get(one, "detail"));
+        val at:     Pos = lsp.pos_of(js.get(js.get(one, "selectionRange"), "start"));
+        prompt.add(?a.prompt, mem.z(?label), detail, a.places.len);
+        mem.push[lsp.Location](?a.places, lsp.Location{path: mem.dup(path), from: at, to: at});
+        mem.free(detail);
+        mem.drop[u8](?label);
+        symbols(a, path, js.get(one, "children"), depth + 1);
+        i = i + 1;
+    }
+}
+
+# act on an answer
+fun reply(a: *App, ev: *lsp.Event) {
+    val body: *js.Value = ev.body;
+    val d:    *Doc      = app.shown(a);
+    if (ev.what == lsp.COMPLETION) {
+        if (ev.id == a.comp.wait) { completions(a, body); }
+    }
+    or (ev.what == lsp.HOVER) {
+        a.hover.len = 0;
+        val c: *js.Value = js.get(body, "contents");
+        if (js.is_text(c)) { js.text(c, ?a.hover); }
+        or                 { js.text(js.get(c, "value"), ?a.hover); }
+        a.hover_on = a.hover.len > 0;
+        if (!a.hover_on) { app.say(a, app.INFO, "nothing to say about this", nil); }
+    }
+    or (ev.what == lsp.DEFINITION || ev.what == lsp.REFERENCES) {
+        places_clear(?a.places);
+        lsp.locations(body, ?a.places);
+        if (a.places.len == 0)                              { app.say(a, app.INFO, "nothing found", nil); }
+        or (a.places.len == 1 || ev.what == lsp.DEFINITION) { visit(a, 0); }
+        or {
+            prompt.ask(?a.prompt, app.Q_PLACE, "References", nil, false);
+            var file: Bytes = mem.list[u8]();
+            var i:    usize = 0;
+            for (i < a.places.len) {
+                val l: *lsp.Location = ?a.places.data[i];
+                # places come grouped by file, so each file is read once
+                if (i == 0 || !str_equals(l.path, a.places.data[i - 1].path)) { contents(a, l.path, ?file); }
+                var label: Bytes = mem.list[u8]();
+                mem.puts(?label, app.name(a, l.path));
+                mem.putc(?label, ':');
+                mem.puti(?label, (l.from.line + 1)::i64);
+                var text: Bytes = mem.list[u8]();
+                line_of(?file, l.from.line, ?text);
+                prompt.add(?a.prompt, mem.z(?label), mem.z(?text), i);
+                mem.drop[u8](?label);
+                mem.drop[u8](?text);
+                i = i + 1;
+            }
+            mem.drop[u8](?file);
+        }
+    }
+    or (ev.what == lsp.SYMBOLS) {
+        if (d == nil || d.path == nil) { ret; }
+        places_clear(?a.places);
+        prompt.ask(?a.prompt, app.Q_PLACE, "Symbols", nil, false);
+        symbols(a, d.path, body, 0);
+        if (a.places.len == 0) {
+            a.prompt.open = false;
+            app.say(a, app.INFO, "no symbols in this file", nil);
+        }
+    }
+    or (ev.what == lsp.RENAME) {
+        val made: usize = apply_all(a, body);
+        if (made == 0) {
+            app.say(a, app.WARNING, "the language server would not rename this", nil);
+            ret;
+        }
+        var note: Bytes = mem.list[u8]();
+        mem.puts(?note, "renamed in ");
+        mem.counted(?note, made, "place");
+        app.say(a, app.INFO, mem.z(?note), nil);
+        mem.drop[u8](?note);
+    }
+    or (ev.what == lsp.FIXES) {
+        val first: *js.Value = js.at(body, 0);
+        if (first == nil) {
+            app.say(a, app.INFO, "no fix offered here", nil);
+            ret;
+        }
+        apply_all(a, js.get(first, "edit"));
+        val title: str = js.dup(js.get(first, "title"));
+        app.say(a, app.INFO, "fixed: ", title);
+        mem.free(title);
+    }
+    or (ev.what == lsp.FORMAT && a.shaping != nil) {
+        var list: Vector[lsp.Edit] = mem.list[lsp.Edit]();
+        lsp.edits(body, ?list);
+        apply(a, a.shaping, ?list);
+        mem.drop[lsp.Edit](?list);
+        val at: usize = app.tab_of(a, a.shaping);
+        if (ev.tag == SAVE_AFTER && at < a.docs.len) { app.save(a, a.docs.data[at]); }
+        mem.free(a.shaping);
+        a.shaping = nil;
+    }
+}
+
+# keep the server running and current, and act on what it sent
+# ---
+# a: the app
+pub fun tick(a: *App) {
+    val s: *lsp.Server = ?a.lsp;
+    if (s.state == lsp.OFF && a.cfg.lsp && a.project != nil) {
+        # the server starts with the first file it would read
+        var wanted: bool  = false;
+        var i:      usize = 0;
+        for (i < a.docs.len) {
+            if (lsp.serves(a.docs.data[i].path)) { wanted = true; }
+            i = i + 1;
+        }
+        if (wanted && !lsp.start(s, a.cfg.mach, a.project)) { app.say(a, app.WARNING, "cannot start the language server: ", a.cfg.mach); }
+    }
+
+    var ev: lsp.Event;
+    for (lsp.next(s, ?ev)) {
+        if (ev.kind == lsp.DIAGNOSTICS) { diagnostics(a, ev.body); }
+        or (ev.kind == lsp.REPLY)       { reply(a, ?ev); }
+        or (ev.kind == lsp.DIED) {
+            problems.clear(?a.problems, problems.SERVER, nil);
+            var i: usize = 0;
+            for (i < a.docs.len) {
+                a.docs.data[i].synced = false;
+                i                     = i + 1;
+            }
+            dismiss(a);
+            app.say(a, app.WARNING, "the language server stopped", nil);
+        }
+    }
+
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        lsp.sync(s, a.docs.data[i]);
+        i = i + 1;
+    }
+}

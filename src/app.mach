@@ -4,6 +4,7 @@
 # act on it, the shell draws it, and neither is known here, so this module is the one
 # both may import.
 
+use loom.core.geom;
 use loom.core.session;
 use loom.core.ui;
 use loom.widgets.field;
@@ -11,6 +12,7 @@ use mide.build;
 use mide.config;
 use mide.files;
 use mide.keymap;
+use mide.lsp;
 use mide.mem;
 use mide.mem.Bytes;
 use mide.paths;
@@ -60,6 +62,47 @@ pub val INFO:    u8 = 0;
 pub val ERROR:   u8 = 1;
 pub val WARNING: u8 = 2;
 pub val NOTE:    u8 = 3;
+
+# the questions the prompt is opened on
+pub val Q_COMMAND: usize = 0;
+pub val Q_FILE:    usize = 1;
+pub val Q_LINE:    usize = 2;
+pub val Q_SAVE_AS: usize = 3;
+pub val Q_OPEN:    usize = 4;
+pub val Q_RENAME:  usize = 5;
+pub val Q_PLACE:   usize = 6;
+
+# one thing the completion popup offers
+# ---
+# label:  what is shown and matched, owned
+# detail: shown beside it, owned
+# text:   what is inserted, owned
+pub rec Item {
+    label:  str;
+    detail: str;
+    text:   str;
+}
+
+# the completion popup
+# ---
+# open:   it is shown
+# chosen: the user asked for it or moved in it, so enter takes the row
+# items:  what the server offered
+# shown:  the items the word so far matches, the best first
+# row:    the highlighted one of shown
+# at:     where the word being completed starts
+# wait:   the request whose answer fills it
+# box:    where it was last drawn, for the pointer
+pub rec Completion {
+    open:   bool;
+    chosen: bool;
+    items:  Vector[Item];
+    shown:  Vector[usize];
+    row:    usize;
+    at:     Pos;
+    wait:   i64;
+    box:    geom.Rect;
+}
 
 # what a yes to the open question does
 pub val ASK_CLOSE: u8 = 0;
@@ -117,6 +160,15 @@ pub rec Find {
 # then:     what follows the build under way, a THEN_ value
 # shell:    the terminal a shell runs in
 # runner:   the terminal the project's program and its tests run in
+# lsp:      the language server
+# comp:     the completion popup
+# hover:    what the hover popup says, shown while hover_on
+# hover_on: the hover popup is shown
+# places:   the places the prompt lists: references, or a file's symbols
+# trail:    where the cursor was before each jump, for going back
+# shaping:  the file a format was asked for, owned, or nil
+# cx:       the column of the screen the cursor was drawn at, -1 when it was not
+# cy:       its row
 pub rec App {
     u:        *ui.Ui;
     s:        *session.Session;
@@ -151,6 +203,15 @@ pub rec App {
     then:     u8;
     shell:    terminal.Terminal;
     runner:   terminal.Terminal;
+    lsp:      lsp.Server;
+    comp:     Completion;
+    hover:    Bytes;
+    hover_on: bool;
+    places:   Vector[lsp.Location];
+    trail:    Vector[lsp.Location];
+    shaping:  str;
+    cx:       i32;
+    cy:       i32;
 }
 
 # set up an app with no document and no folder
@@ -184,6 +245,17 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     build.init(?a.build);
     terminal.init(?a.shell);
     terminal.init(?a.runner);
+    lsp.init(?a.lsp);
+    a.comp.open      = false;
+    a.comp.items     = mem.list[Item]();
+    a.comp.shown     = mem.list[usize]();
+    a.hover          = mem.list[u8]();
+    a.hover_on       = false;
+    a.places         = mem.list[lsp.Location]();
+    a.trail          = mem.list[lsp.Location]();
+    a.shaping        = nil;
+    a.cx             = -1;
+    a.cy             = -1;
     a.find.open      = false;
     a.find.replacing = false;
     a.find.needle    = field.text(?a.find.needle_data[0], FIND_CAP, nil);
@@ -302,10 +374,7 @@ pub fun jump(a: *App, d: *Doc, p: Pos) {
     val at: Pos = tb.clamp(?d.buf, p);
     doc.place(d, at);
     doc.settle(d);
-    if (at.line < d.top || at.line >= d.top + 10) {
-        d.top = 0;
-        if (at.line > 8) { d.top = at.line - 8; }
-    }
+    d.jumped = true;
 }
 
 # drop the blanks that end each line, as one undo step
@@ -367,6 +436,7 @@ pub fun save(a: *App, d: *Doc) bool {
         ret false;
     }
     d.saved = d.rev;
+    lsp.saved(?a.lsp, d);
     say(a, INFO, "saved ", name(a, d.path));
     ret true;
 }
@@ -375,6 +445,7 @@ pub fun save(a: *App, d: *Doc) bool {
 pub fun close(a: *App, at: usize) {
     if (at >= a.docs.len) { ret; }
     val d: *Doc = a.docs.data[at];
+    lsp.closed(?a.lsp, d);
     doc.free(d);
     val gone: err[A.Error] = A.deallocate[Doc](mem.a, d, 1);
     mem.cut[*Doc](?a.docs, at, 1);
