@@ -140,11 +140,16 @@ pub fun parse(s: str, out: *io.Key) bool {
     ret false;
 }
 
+# append a chord's modifiers as parse reads them, each with its plus
+pub fun held(mods: u8, out: *Bytes) {
+    if ((mods & io.MOD_CTRL) != 0)  { mem.puts(out, "ctrl+"); }
+    if ((mods & io.MOD_ALT) != 0)   { mem.puts(out, "alt+"); }
+    if ((mods & io.MOD_SHIFT) != 0) { mem.puts(out, "shift+"); }
+}
+
 # append a chord as parse reads it
 pub fun show(k: io.Key, out: *Bytes) {
-    if ((k.mods & io.MOD_CTRL) != 0)  { mem.puts(out, "ctrl+"); }
-    if ((k.mods & io.MOD_ALT) != 0)   { mem.puts(out, "alt+"); }
-    if ((k.mods & io.MOD_SHIFT) != 0) { mem.puts(out, "shift+"); }
+    held(k.mods, out);
     var j: usize = 0;
     for (j < NAMED_N) {
         if (NAMED[j].code == k.code) {

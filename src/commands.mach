@@ -219,7 +219,7 @@ pub rec Hint {
     label:   str;
 }
 
-pub val HINTS_N: usize         = 45;
+pub val HINTS_N: usize         = 46;
 pub val HINTS:   [HINTS_N]Hint = [HINTS_N]Hint{
     Hint{at: AT_ASK, key: "Y", label: "Yes"},
     Hint{at: AT_ASK, key: "N", label: "No"},
@@ -237,13 +237,14 @@ pub val HINTS:   [HINTS_N]Hint = [HINTS_N]Hint{
     Hint{at: AT_FIND, command: "find.replace", label: "Replace"},
     Hint{at: AT_FIND, command: "find.replace_all", label: "Replace All"},
     Hint{at: AT_FIND, key: "Esc", label: "Close"},
-    Hint{at: AT_EDITOR, command: "file.save", label: "Save"},
-    Hint{at: AT_EDITOR, command: "file.find", label: "Open"},
-    Hint{at: AT_EDITOR, command: "find.open", label: "Find"},
-    Hint{at: AT_EDITOR, command: "app.palette", label: "Commands"},
     Hint{at: AT_EDITOR, command: "pane.left", label: "Panes"},
     Hint{at: AT_EDITOR, command: "pane.split_right", label: "Split"},
     Hint{at: AT_EDITOR, command: "pane.add", label: "Add View"},
+    Hint{at: AT_EDITOR, command: "pane.fold", label: "Fold"},
+    Hint{at: AT_EDITOR, command: "app.palette", label: "Commands"},
+    Hint{at: AT_EDITOR, command: "file.find", label: "Open"},
+    Hint{at: AT_EDITOR, command: "find.open", label: "Find"},
+    Hint{at: AT_EDITOR, command: "file.save", label: "Save"},
     Hint{at: AT_EDITOR, command: "build.build", label: "Build"},
     Hint{at: AT_EDITOR, command: "debug.start", label: "Debug"},
     Hint{at: AT_EDITOR, command: "app.quit", label: "Quit"},
@@ -283,9 +284,7 @@ pub fun hint_key(a: *App, h: *Hint, out: *Bytes) bool {
         var k: io.Key;
         if (!keymap.key_of(?a.keys, find(h.command), ?k)) { ret false; }
         if (k.code == io.KEY_LEFT) {
-            k.code = 0;
-            keymap.show(k, out);
-            out.len = out.len - 1;
+            keymap.held(k.mods, out);
             mem.puts(out, "arrows");
         }
         or { keymap.show(k, out); }

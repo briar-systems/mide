@@ -505,24 +505,31 @@ pub fun used(a: *App, leaf: usize) {
     if (t != nil && t.kind == DOC) { a.editor = leaf; }
 }
 
-# the pane a document opens in: the focused one when it shows a document or nothing, else
-# where one was last used, else any that holds one, else an empty one, else a new one
+# the pane a document opens in
+#
+# a pane standing empty is filled first when the keyboard is in a view that is not a document,
+# the file tree above all. else it is the pane last used that shows a document or nothing, else
+# any that holds one, else an empty one, else a new one.
 pub fun home(a: *App) usize {
+    var spare: usize = panes.NONE;
+    var held:  usize = panes.NONE;
+    var i:     usize = 0;
+    for (i < a.lay.nodes.len) {
+        if (panes.leaf(?a.lay, i)) {
+            if (held == panes.NONE && holds(a, i, DOC)) { held = i; }
+            if (panes.at(?a.lay, i).tabs.len == 0)      { spare = i; }
+        }
+        i = i + 1;
+    }
+    val now: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
+    if (now != nil && now.kind != DOC && spare != panes.NONE) { ret spare; }
     if (panes.leaf(?a.lay, a.into)) {
         val t: *panes.Tab = panes.shown(?a.lay, a.into);
         if (t == nil || t.kind == DOC) { ret a.into; }
     }
     if (panes.leaf(?a.lay, a.editor)) { ret a.editor; }
-    var spare: usize = panes.NONE;
-    var i:     usize = 0;
-    for (i < a.lay.nodes.len) {
-        if (panes.leaf(?a.lay, i)) {
-            if (holds(a, i, DOC))                  { ret i; }
-            if (panes.at(?a.lay, i).tabs.len == 0) { spare = i; }
-        }
-        i = i + 1;
-    }
-    if (spare != panes.NONE) { ret spare; }
+    if (held != panes.NONE)           { ret held; }
+    if (spare != panes.NONE)          { ret spare; }
     ret panes.split(?a.lay, a.lay.root, panes.ROW, false, panes.SHARE, 300);
 }
 
