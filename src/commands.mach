@@ -18,7 +18,10 @@ use mide.files;
 use mide.keymap;
 use mide.mem;
 use mide.mem.Bytes;
+use mide.paths;
+use mide.problems;
 use mide.prompt;
+use mide.tasks;
 use tb: mide.text.buffer;
 use mide.text.buffer.Pos;
 use mide.text.doc;
@@ -66,7 +69,7 @@ val ASK_OPEN:    usize = 4;
 
 val EXTEND: i64 = 256;  # added to a motion to move the selection's end alone
 
-pub val COUNT: usize          = 77;
+pub val COUNT: usize          = 88;
 pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.open", title: "File: Open Path", keys: "ctrl+o", scope: APP, run: file_open},
@@ -89,6 +92,17 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "find.prev", title: "Find Previous", keys: "shift+f3", scope: APP, run: find_step, arg: 1},
     Command{name: "find.replace_all", title: "Replace All", keys: "alt+enter", scope: APP, run: replace_all},
     Command{name: "goto.line", title: "Go to Line", keys: "ctrl+g", scope: APP, run: goto_line},
+    Command{name: "build.build", title: "Build", keys: "f7", scope: ALWAYS, run: build, arg: 0},
+    Command{name: "build.run", title: "Build and Run", keys: "ctrl+f5", scope: ALWAYS, run: build, arg: 1},
+    Command{name: "build.test", title: "Run Tests", keys: "f6", scope: ALWAYS, run: build, arg: 2},
+    Command{name: "build.stop", title: "Stop the Build or the Program", keys: "shift+f5", scope: ALWAYS, run: build, arg: 3},
+    Command{name: "problems.next", title: "Problems: Go to Next", keys: "f8", scope: APP, run: problem_step, arg: 1},
+    Command{name: "problems.prev", title: "Problems: Go to Previous", keys: "shift+f8", scope: APP, run: problem_step, arg: -1},
+    Command{name: "view.problems", title: "View: Problems", keys: "ctrl+shift+m", scope: ALWAYS, run: panel, arg: 0},
+    Command{name: "view.terminal", title: "View: Terminal", keys: "ctrl+t", scope: ALWAYS, run: panel, arg: 1},
+    Command{name: "view.output", title: "View: Program Output", keys: "", scope: ALWAYS, run: panel, arg: 2},
+    Command{name: "view.panel", title: "View: Toggle Bottom Panel", keys: "ctrl+\\", scope: ALWAYS, run: panel, arg: 3},
+    Command{name: "view.focus_editor", title: "View: Focus the Editor", keys: "", scope: ALWAYS, run: editor_focus},
     Command{name: "edit.undo", title: "Edit: Undo", keys: "ctrl+z", scope: EDITOR, run: undo, arg: 0},
     Command{name: "edit.redo", title: "Edit: Redo", keys: "ctrl+y ctrl+shift+z", scope: EDITOR, run: undo, arg: 1},
     Command{name: "edit.cut", title: "Edit: Cut", keys: "ctrl+x", scope: EDITOR, run: clip, arg: 1},
@@ -230,7 +244,7 @@ fun project_settings(a: *App) str {
     var base: str = a.project;
     if (base == nil) { base = a.root; }
     if (base == nil) { ret nil; }
-    ret app.absolute(base, ".mide.toml");
+    ret paths.absolute(base, ".mide.toml");
 }
 
 # run one command, when it applies here
@@ -271,8 +285,8 @@ pub fun dispatch(a: *App) {
         val at: usize = keymap.find(?a.keys, @k);
         if (at != keymap.NONE) {
             val c: *Command = ?TABLE[at];
-            if (c.scope == EDITOR && !editing)         { cnt; }
-            if (c.scope == APP && a.zone == app.PANEL) { cnt; }
+            if (c.scope == EDITOR && !editing)        { cnt; }
+            if (c.scope == APP && a.zone == app.TERM) { cnt; }
             flush(a, ?text);
             ui.take_at(u, i - 1);
             a.note.len = 0;
@@ -541,6 +555,53 @@ fun replace_all(a: *App, arg: i64) {
     mem.drop[u8](?note);
 }
 
+fun build(a: *App, arg: i64) {
+    if (arg == 0) { tasks.compile(a, app.THEN_NOTHING); }
+    or (arg == 1) { tasks.compile(a, app.THEN_RUN); }
+    or (arg == 2) { tasks.test(a); }
+    or            { tasks.stop(a); }
+}
+
+fun problem_step(a: *App, arg: i64) {
+    val n: usize = a.problems.len;
+    if (n == 0) {
+        app.say(a, app.INFO, "no problems", nil);
+        ret;
+    }
+    # the first step lands on the selected problem when the cursor is not on it yet
+    var at: usize = a.problem;
+    val d:  *Doc  = app.shown(a);
+    var on: bool  = false;
+    if (at < n && d != nil && d.path != nil) {
+        val now: *problems.Problem = ?a.problems.data[at];
+        on = str_equals(now.path, d.path) && now.from.line == doc.primary(d).head.line;
+    }
+    if (on || at >= n) { at = ((at + n)::i64 + arg)::usize % n; }
+    tasks.visit(a, at);
+    val p: *problems.Problem = ?a.problems.data[at];
+    app.say(a, p.level, p.text, nil);
+}
+
+fun panel(a: *App, arg: i64) {
+    if (arg == 3) {
+        a.panel_on = !a.panel_on;
+        if (!a.panel_on && (a.zone == app.PANEL || a.zone == app.TERM)) { app.focus(a, app.EDITOR); }
+        ret;
+    }
+    # the key that shows a view gives the keyboard back when the view already has it
+    val there: bool = a.panel_on && a.panel == arg::u8 && (a.zone == app.PANEL || a.zone == app.TERM);
+    if (there) {
+        app.focus(a, app.EDITOR);
+        ret;
+    }
+    if (arg == 1 && !tasks.shell(a)) { ret; }
+    tasks.show(a, arg::u8);
+}
+
+fun editor_focus(a: *App, arg: i64) {
+    app.focus(a, app.EDITOR);
+}
+
 fun goto_line(a: *App, arg: i64) {
     if (app.shown(a) == nil) { ret; }
     prompt.ask(?a.prompt, ASK_LINE, "Go to Line", nil, true);
@@ -646,7 +707,7 @@ pub fun answer(a: *App, ans: prompt.Answer) {
         or (kind == ASK_FILE) {
             val rel: str = prompt.label(?a.prompt, tag);
             if (rel != nil) {
-                val path: str = app.absolute(a.root, rel);
+                val path: str = paths.absolute(a.root, rel);
                 app.open(a, path);
                 mem.free(path);
             }
@@ -660,13 +721,13 @@ pub fun answer(a: *App, ans: prompt.Answer) {
             or                      { app.say(a, app.WARNING, "not a line: ", text); }
         }
         or (kind == ASK_SAVE_AS && d != nil) {
-            val path: str = app.absolute(a.root, text);
+            val path: str = paths.absolute(a.root, text);
             mem.free(d.path);
             d.path = path;
             if (app.save(a, d)) { saved(a, d); }
         }
         or (kind == ASK_OPEN) {
-            val path: str = app.absolute(a.root, text);
+            val path: str = paths.absolute(a.root, text);
             app.open(a, path);
             mem.free(path);
         }

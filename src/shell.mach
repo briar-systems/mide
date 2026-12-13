@@ -15,6 +15,7 @@ use th: loom.core.theme;
 use loom.core.ui;
 use loom.widgets.confirm;
 use loom.widgets.field;
+use loom.widgets.rows;
 use tw: loom.widgets.tree;
 use mide.app;
 use mide.app.App;
@@ -24,32 +25,27 @@ use mide.files;
 use mide.keymap;
 use mide.mem;
 use mide.mem.Bytes;
+use mide.paths;
+use mide.problems;
 use mide.prompt;
+use mide.tasks;
+use mide.terminal;
 use tb: mide.text.buffer;
 use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.text.edit;
 use mide.text.syntax;
+use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
-
-# the last segment of a path
-fun leaf(p: str) str {
-    var at: str   = p;
-    var i:  usize = 0;
-    for (p[i] != 0) {
-        if (p[i] == '/' && p[i + 1] != 0) { at = ?p[i + 1]; }
-        i = i + 1;
-    }
-    ret at;
-}
+use std.types.string.str_equals;
 
 # the cells a tab takes: its name between blanks, and a mark when it holds changes
 fun tab_width(a: *App, d: *Doc) i32 {
-    var w: i32 = ui.text_width(leaf(app.name(a, d.path))) + 2;
+    var w: i32 = ui.text_width(paths.leaf(app.name(a, d.path))) + 2;
     if (doc.dirty(d)) { w = w + 2; }
     ret w;
 }
@@ -83,7 +79,7 @@ fun tabs(a: *App, r: geom.Rect) {
         var st:  cell.Style = bar;
         if (i == a.tab) { st = th.selected(?u.theme, a.zone == app.EDITOR); }
         ui.fill(u, box, st);
-        var e: i32 = ui.print_in(u, geom.rect(box.x + 1, box.y, box.w - 1, 1), leaf(app.name(a, d.path)), st);
+        var e: i32 = ui.print_in(u, geom.rect(box.x + 1, box.y, box.w - 1, 1), paths.leaf(app.name(a, d.path)), st);
         if (doc.dirty(d)) { ui.print_in(u, geom.rect(e + 1, box.y, box.x + box.w - e - 1, 1), "\xe2\x97\x8f", st); }
 
         if (ui.pressed(u, box, io.BUTTON_LEFT) != nil) {
@@ -105,7 +101,7 @@ fun tree(a: *App, r: geom.Rect) {
     val u:    *ui.Ui    = a.u;
     var area: geom.Rect = r;
     val head: geom.Rect = geom.cut_top(?area, 1);
-    ui.print_in(u, geom.rect(head.x + 1, head.y, head.w - 1, 1), leaf(a.root), th.title(?u.theme, a.zone == app.TREE));
+    ui.print_in(u, geom.rect(head.x + 1, head.y, head.w - 1, 1), paths.leaf(a.root), th.title(?u.theme, a.zone == app.TREE));
 
     var src: tw.Source = files.source(?a.tree);
     layout.push(u, area, ui.Axis.column{}, 0);
@@ -198,8 +194,22 @@ fun document(a: *App, r: geom.Rect) {
     look.numbers    = a.cfg.numbers;
     look.margin     = geom.max(a.cfg.scroll_margin::i32, 0)::usize;
 
-    var o:   edit.Opts  = app.opts(a, d);
-    val out: editor.Out = editor.view(u, ui.id(u, "editor"), r, d, ?o, ?look, nil);
+    var o: edit.Opts = app.opts(a, d);
+    # this file's problems, as the marks the view draws
+    var found: Vector[editor.Mark] = mem.list[editor.Mark]();
+    var i:     usize               = 0;
+    for (d.path != nil && i < a.problems.len) {
+        val p: *problems.Problem = ?a.problems.data[i];
+        if (str_equals(p.path, d.path)) { mem.push[editor.Mark](?found, editor.Mark{from: p.from, to: p.to, level: p.level}); }
+        i = i + 1;
+    }
+    var marks: editor.Marks;
+    marks.marks   = found.data;
+    marks.nmarks  = found.len;
+    marks.stopped = editor.NONE;
+
+    val out: editor.Out = editor.view(u, ui.id(u, "editor"), r, d, ?o, ?look, ?marks);
+    mem.drop[editor.Mark](?found);
     if (out.rs.focused) { a.zone = app.EDITOR; }
 }
 
@@ -210,7 +220,17 @@ fun status(a: *App, r: geom.Rect) {
     ui.fill(u, r, bar);
     val d: *Doc = app.shown(a);
 
-    var right: Bytes = mem.list[u8]();
+    var right:    Bytes = mem.list[u8]();
+    val errors:   usize = problems.count(?a.problems, problems.ERROR);
+    val warnings: usize = problems.count(?a.problems, problems.WARNING);
+    if (errors > 0) {
+        tasks.counted(?right, errors, "error");
+        mem.puts(?right, "   ");
+    }
+    if (warnings > 0) {
+        tasks.counted(?right, warnings, "warning");
+        mem.puts(?right, "   ");
+    }
     if (d != nil) {
         val s: *doc.Sel = doc.primary(d);
         if (d.sels.len > 1) {
@@ -239,16 +259,125 @@ fun status(a: *App, r: geom.Rect) {
         if (a.level == app.WARNING) { st = cell.style(u.theme.warning, u.theme.bar, cell.BOLD); }
         ui.print_in(u, left, mem.z(?a.note), st);
     }
+    or (d != nil && problems.on_line(?a.problems, d.path, doc.primary(d).head.line) != nil) {
+        # the cursor's line has a problem: say what it is
+        val p:  *problems.Problem = problems.on_line(?a.problems, d.path, doc.primary(d).head.line);
+        var st: cell.Style        = cell.style(u.theme.warning, u.theme.bar, 0);
+        if (p.level == problems.ERROR) { st = cell.style(u.theme.on_primary, u.theme.danger, 0); }
+        ui.print_in(u, left, p.text, st);
+    }
     or (d != nil) {
         val e: i32 = ui.print_in(u, left, app.name(a, d.path), bar);
         if (doc.dirty(d)) { ui.print_in(u, geom.rect(e + 1, r.y, 2, 1), "\xe2\x97\x8f", bar); }
     }
 }
 
+# the list of problems, enter or a double press going to one
+fun problem_list(a: *App, r: geom.Rect) {
+    val u: *ui.Ui = a.u;
+    if (a.problems.len == 0) {
+        ui.print_in(u, geom.rect(r.x + 1, r.y, r.w - 1, 1), "no problems", th.muted(?u.theme));
+        ui.interact(u, ui.id(u, "problems"), r);
+        ret;
+    }
+    var go: usize = a.problems.len;
+    layout.push(u, r, ui.Axis.column{}, 0);
+    var list: rows.Rows = rows.begin(u, "problems", a.problems.len, layout.fill());
+    if (list.focused) { a.zone = app.PANEL; }
+    for (rows.next(u, ?list)) {
+        val p:  *problems.Problem = ?a.problems.data[list.index];
+        val rs: ui.Response       = rows.select(u, ?list, ?a.problem);
+        if (rs.activated) { go = list.index; }
+        val st:   cell.Style = rows.style(u, ?list, a.problem);
+        var mark: cell.Style = st;
+        var sign: str        = "note ";
+        mark.fg = u.theme.primary;
+        if (p.level == problems.ERROR) {
+            sign    = "error";
+            mark.fg = u.theme.danger;
+        }
+        if (p.level == problems.WARNING) {
+            sign    = "warn ";
+            mark.fg = u.theme.warning;
+        }
+        if (list.index == a.problem && list.focused) { mark = st; }
+        var where: Bytes = mem.list[u8]();
+        mem.puts(?where, app.name(a, p.path));
+        mem.putc(?where, ':');
+        mem.puti(?where, (p.from.line + 1)::i64);
+        mem.putc(?where, ':');
+        mem.puti(?where, (p.from.col + 1)::i64);
+        val end: i32 = list.rect.x + list.rect.w;
+        var x:   i32 = ui.print_in(u, geom.rect(list.rect.x + 1, list.rect.y, 6, 1), sign, mark);
+        x = ui.print_in(u, geom.rect(x + 1, list.rect.y, geom.max(end - x - 1, 0), 1), mem.z(?where), st);
+        ui.print_in(u, geom.rect(x + 2, list.rect.y, geom.max(end - x - 2, 0), 1), p.text, st);
+        mem.drop[u8](?where);
+    }
+    rows.end(u, ?list);
+    layout.pop(u);
+    if (go < a.problems.len) { tasks.visit(a, go); }
+}
+
+# one of the panel's terminals, or a hint when it has nothing to show
+fun terminal_view(a: *App, r: geom.Rect, t: *terminal.Terminal, key: str, hint: str) {
+    val u: *ui.Ui = a.u;
+    if (!t.open) {
+        ui.print_in(u, geom.rect(r.x + 1, r.y, r.w - 1, 1), hint, th.muted(?u.theme));
+        ui.interact(u, ui.id(u, key), r);
+        ret;
+    }
+    val rs: ui.Response = terminal.view(u, ui.id(u, key), r, t);
+    if (rs.focused) { a.zone = app.TERM; }
+}
+
+# the commands that show the panel's views, in the order of their names
+val VIEWS: [3]str = [3]str{"view.problems", "view.terminal", "view.output"};
+
+# the bottom panel: its views' names, and the one shown
+fun panel(a: *App, r: geom.Rect) {
+    val u:    *ui.Ui     = a.u;
+    var body: geom.Rect  = r;
+    val head: geom.Rect  = geom.cut_top(?body, 1);
+    val bar:  cell.Style = th.bar(?u.theme);
+    ui.fill(u, head, bar);
+
+    var counted: Bytes = mem.list[u8]();
+    mem.puts(?counted, "Problems");
+    if (a.problems.len > 0) {
+        mem.putc(?counted, ' ');
+        mem.puti(?counted, a.problems.len::i64);
+    }
+    val names: [3]str = [3]str{mem.z(?counted), "Terminal", "Output"};
+    val held:  bool   = a.zone == app.PANEL || a.zone == app.TERM;
+    var x:     i32    = head.x;
+    var i:     u8     = 0;
+    for (i < 3) {
+        val w:   i32        = ui.text_width(names[i]) + 2;
+        val box: geom.Rect  = geom.intersect(head, geom.rect(x, head.y, w, 1));
+        var st:  cell.Style = bar;
+        if (i == a.panel) { st = th.selected(?u.theme, held); }
+        ui.fill(u, box, st);
+        ui.print_in(u, geom.rect(box.x + 1, box.y, box.w - 1, 1), names[i], st);
+        if (ui.pressed(u, box, io.BUTTON_LEFT) != nil && !(i == a.panel && held)) { commands.run(a, commands.find(VIEWS[i])); }
+        x = x + w;
+        i = i + 1;
+    }
+    mem.drop[u8](?counted);
+
+    if (a.panel == app.PANEL_PROBLEMS) { problem_list(a, body); }
+    or (a.panel == app.PANEL_TERMINAL) { terminal_view(a, body, ?a.shell, "shell", "no terminal is open"); }
+    or                                 { terminal_view(a, body, ?a.runner, "runner", "nothing has run yet"); }
+}
+
 # the id of the widget a zone's keyboard goes to
 fun target(a: *App, z: app.Zone) u64 {
-    if (z == app.TREE) { ret ui.id(a.u, "tree"); }
-    if (z == app.FIND) { ret ui.id(a.u, "find"); }
+    if (z == app.TREE)  { ret ui.id(a.u, "tree"); }
+    if (z == app.FIND)  { ret ui.id(a.u, "find"); }
+    if (z == app.PANEL) { ret ui.id(a.u, "problems"); }
+    if (z == app.TERM) {
+        if (a.panel == app.PANEL_RUN) { ret ui.id(a.u, "runner"); }
+        ret ui.id(a.u, "shell");
+    }
     ret ui.id(a.u, "editor");
 }
 
@@ -257,6 +386,7 @@ fun target(a: *App, z: app.Zone) u64 {
 # a: the app
 pub fun frame(a: *App) {
     val u: *ui.Ui = a.u;
+    tasks.tick(a);
     commands.dispatch(a);
     if (a.refocus) {
         ui.focus(u, target(a, a.want));
@@ -277,7 +407,11 @@ pub fun frame(a: *App) {
             y = y + 1;
         }
     }
-    if (a.root != nil || a.docs.len > 1)    { tabs(a, geom.cut_top(?body, 1)); }
+    if (a.root != nil || a.docs.len > 1) { tabs(a, geom.cut_top(?body, 1)); }
+    if (a.panel_on && body.h > 6) {
+        val h: i32 = geom.clamp(a.cfg.panel_height::i32, 3, body.h - 3);
+        panel(a, geom.cut_bottom(?body, h));
+    }
     if (a.find.open && app.shown(a) != nil) { find(a, geom.cut_bottom(?body, 1)); }
     document(a, body);
     status(a, foot);

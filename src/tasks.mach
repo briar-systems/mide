@@ -1,0 +1,212 @@
+# what the editor runs: the compiler, the project's program, its tests and a shell
+#
+# each of these is started here and watched by tick, which runs once a frame and moves
+# what the children wrote to where it is shown: the compiler's records into the problems,
+# a terminal's bytes onto its screen. what follows a child's end is decided here too.
+
+use mide.app;
+use mide.app.App;
+use mide.build;
+use mide.config;
+use mide.mem;
+use mide.mem.Bytes;
+use mide.problems;
+use mide.terminal;
+use mide.text.buffer.Pos;
+use mide.text.doc;
+use mide.text.doc.Doc;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+# the folder tools run in: the project, else the folder opened, else this one
+pub fun base(a: *App) str {
+    if (a.project != nil) { ret a.project; }
+    if (a.root != nil)    { ret a.root; }
+    ret a.cwd;
+}
+
+# show a view of the bottom panel and give it the keyboard
+pub fun show(a: *App, view: u8) {
+    a.panel_on = true;
+    a.panel    = view;
+    if (view == app.PANEL_PROBLEMS) { app.focus(a, app.PANEL); }
+    or                              { app.focus(a, app.TERM); }
+}
+
+# write every changed document that has a file, as a build reads the disk
+fun save_all(a: *App) {
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        val d: *Doc = a.docs.data[i];
+        if (d.path != nil && doc.dirty(d)) { app.save(a, d); }
+        i = i + 1;
+    }
+}
+
+# start the compiler on the project
+# ---
+# a:    the app
+# then: what follows when it succeeds, a THEN_ value
+pub fun compile(a: *App, then: u8) {
+    if (a.project == nil) {
+        app.say(a, app.WARNING, "no mach project here: no mach.toml at or above this folder", nil);
+        ret;
+    }
+    if (a.build.running) {
+        app.say(a, app.INFO, "a build is already running", nil);
+        ret;
+    }
+    save_all(a);
+    problems.clear(?a.problems, problems.BUILD, nil);
+    a.problem = 0;
+    a.then    = then;
+    if (!build.start(?a.build, ?a.cfg, a.project)) {
+        app.say(a, app.ERROR, "cannot run the compiler: ", a.cfg.mach);
+        ret;
+    }
+    app.say(a, app.INFO, "building...", nil);
+}
+
+# the rows and columns a terminal starts at, until its view sizes it
+fun rows(a: *App) i32 {
+    ret a.cfg.panel_height::i32 - 1;
+}
+
+# run a command line in the run terminal
+fun launch(a: *App, argv: *Vector[str]) {
+    if (!terminal.start(?a.runner, argv.data, argv.len, base(a), rows(a), a.u.screen.w)) {
+        app.say(a, app.ERROR, "cannot start ", argv.data[0]);
+        ret;
+    }
+    show(a, app.PANEL_RUN);
+}
+
+# run what the last build wrote
+pub fun run(a: *App) {
+    if (a.build.out == nil) {
+        app.say(a, app.WARNING, "the build wrote nothing to run", nil);
+        ret;
+    }
+    var argv: Vector[str] = mem.list[str]();
+    mem.push[str](?argv, a.build.out);
+    mem.put_all[str](?argv, a.cfg.args.data, a.cfg.args.len);
+    launch(a, ?argv);
+    mem.drop[str](?argv);
+}
+
+# run the project's tests
+pub fun test(a: *App) {
+    if (a.project == nil) {
+        app.say(a, app.WARNING, "no mach project here: no mach.toml at or above this folder", nil);
+        ret;
+    }
+    save_all(a);
+    var argv: Vector[str] = mem.list[str]();
+    build.command(?a.cfg, "test", false, ?argv);
+    launch(a, ?argv);
+    mem.drop[str](?argv);
+}
+
+# make sure a shell runs in the shell terminal
+# ---
+# a:   the app
+# ret: whether one does
+pub fun shell(a: *App) bool {
+    if (a.shell.live) { ret true; }
+    var name: Bytes = mem.list[u8]();
+    mem.puts(?name, a.cfg.shell);
+    if (name.len == 0) { config.env_text("SHELL", ?name); }
+    if (name.len == 0) { mem.puts(?name, "/bin/sh"); }
+    var argv: [1]str = [1]str{mem.z(?name)};
+    val ok:   bool   = terminal.start(?a.shell, ?argv[0], 1, base(a), rows(a), a.u.screen.w);
+    if (!ok) { app.say(a, app.ERROR, "cannot start a terminal running ", argv[0]); }
+    mem.drop[u8](?name);
+    ret ok;
+}
+
+# end whatever runs: the build, then the program
+pub fun stop(a: *App) {
+    if (a.build.running) {
+        build.stop(?a.build);
+        app.say(a, app.INFO, "build stopped", nil);
+    }
+    or (a.runner.live) {
+        terminal.stop(?a.runner);
+        terminal.note(?a.runner, "[stopped]", -1, "");
+    }
+}
+
+# append a count and its noun
+pub fun counted(out: *Bytes, n: usize, one: str) {
+    mem.puti(out, n::i64);
+    mem.putc(out, ' ');
+    mem.puts(out, one);
+    if (n != 1) { mem.putc(out, 's'); }
+}
+
+# act on the build's end
+fun built(a: *App) {
+    var note: Bytes = mem.list[u8]();
+    if (a.build.ok) {
+        mem.puts(?note, "built");
+        if (a.build.warnings > 0) {
+            mem.puts(?note, ", ");
+            counted(?note, a.build.warnings, "warning");
+        }
+        app.say(a, app.INFO, mem.z(?note), nil);
+        if (a.then == app.THEN_RUN) { run(a); }
+    }
+    or {
+        mem.puts(?note, "build failed: ");
+        counted(?note, a.build.errors, "error");
+        app.say(a, app.ERROR, mem.z(?note), nil);
+        a.panel_on = true;
+        a.panel    = app.PANEL_PROBLEMS;
+    }
+    mem.drop[u8](?note);
+    a.then = app.THEN_NOTHING;
+}
+
+# move along everything that runs, once a frame
+# ---
+# a: the app
+pub fun tick(a: *App) {
+    if (build.poll(?a.build, ?a.problems, a.project)) { built(a); }
+
+    terminal.poll(?a.shell);
+    if (a.shell.open && !a.shell.live) {
+        # a shell that ended takes its terminal with it
+        terminal.close(?a.shell);
+        if (a.panel == app.PANEL_TERMINAL) {
+            a.panel_on = false;
+            app.focus(a, app.EDITOR);
+        }
+    }
+
+    val ran: bool = a.runner.live;
+    terminal.poll(?a.runner);
+    if (ran && !a.runner.live) { terminal.note(?a.runner, "[exited with code ", a.runner.code::i64, "]"); }
+}
+
+# end every child, as the editor closes
+pub fun close(a: *App) {
+    build.stop(?a.build);
+    terminal.close(?a.shell);
+    terminal.close(?a.runner);
+}
+
+# the place a problem is at, shown: its file opened and the cursor on it
+pub fun visit(a: *App, at: usize) {
+    if (at >= a.problems.len) { ret; }
+    a.problem = at;
+    val p:    *problems.Problem = ?a.problems.data[at];
+    val path: str               = mem.dup(p.path);
+    val from: Pos               = p.from;
+    val d:    *Doc              = app.open(a, path);
+    if (d != nil) { app.jump(a, d, from); }
+    mem.free(path);
+}

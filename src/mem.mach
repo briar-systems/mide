@@ -104,6 +104,13 @@ pub fun puti(b: *Bytes, v: i64) {
     }
 }
 
+# make room for n more bytes and give where they go, the length left for the caller to move
+pub fun room(b: *Bytes, n: usize) *u8 {
+    val r: res[usize, A.Error] = vector.reserve[u8](b, n + 1);
+    if (sel r.err) { refused(); }
+    ret ?b.data[b.len];
+}
+
 # insert n bytes at an offset at most the length
 pub fun splice(b: *Bytes, at: usize, p: *u8, n: usize) {
     if (n == 0) { ret; }

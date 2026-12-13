@@ -10,16 +10,22 @@ use mide.app;
 use mide.commands;
 use mide.files;
 use mide.mem;
+use mide.paths;
+use mide.proc;
 use mide.shell;
+use mide.tasks;
 use A: std.allocator;
 use std.allocator.page;
 use fs:       std.filesystem;
 use io_error: std.io.error;
 use std.print;
+use std.process.events;
 use std.runtime;
+use std.system.os;
 use std.types.bool.bool;
 use std.types.bool.true;
 use std.types.error.err;
+use std.types.option.opt;
 use std.types.result.res;
 use std.types.string.str;
 use std.types.string.str_equals;
@@ -46,7 +52,7 @@ fun restore() {
 fun project_of(dir: str) str {
     var at: str = mem.dup(dir);
     for {
-        val manifest: str                       = app.absolute(at, "mach.toml");
+        val manifest: str                       = paths.absolute(at, "mach.toml");
         val there:    res[bool, io_error.Error] = fs.is_file(manifest);
         mem.free(manifest);
         if (sel there.ok && there.ok) { ret at; }
@@ -54,7 +60,7 @@ fun project_of(dir: str) str {
             mem.free(at);
             ret nil;
         }
-        val up: str = app.absolute(at, "..");
+        val up: str = paths.absolute(at, "..");
         mem.free(at);
         at = up;
     }
@@ -96,7 +102,7 @@ fun main(argc: i64, argv: **u8) i64 {
     var a: app.App;
     app.init(?a, ?u, ?s);
 
-    val path:   str                       = app.absolute(nil, target);
+    val path:   str                       = paths.absolute(nil, target);
     val folder: res[bool, io_error.Error] = fs.is_dir(path);
     if (sel folder.ok && folder.ok) {
         a.root    = path;
@@ -106,7 +112,7 @@ fun main(argc: i64, argv: **u8) i64 {
         app.focus(?a, app.TREE);
     }
     or {
-        val up: str = app.absolute(path, "..");
+        val up: str = paths.absolute(path, "..");
         a.project = project_of(up);
         mem.free(up);
     }
@@ -124,10 +130,29 @@ fun main(argc: i64, argv: **u8) i64 {
     mem.dying = restore;
     fin { session.leave(?s); }
 
+    # children wake the loop through the queue the terminal's wait also watches
+    os.ignore_sigpipe();
+    var src:      events.Source;
+    val made_src: err[io_error.Error] = events.make(?src);
+    if (sel made_src.err) { ret 3; }
+    val resizes: err[io_error.Error]              = events.watch_resize(?src);
+    val wake:    res[os.Waitable, io_error.Error] = events.waitable(?src);
+    if (sel wake.err) { ret 3; }
+    session.watch(?s, wake.ok);
+    proc.queue = events.queue(?src);
+    fin { tasks.close(?a); }
+
     var wait: i64 = 0;
     for (!a.quit) {
         val got: res[io.Input, session.Error] = session.poll(?s, wait);
         if (sel got.err) { ret 3; }
+        # what woke the loop is taken off the queue, or it would wake it again at once
+        val drained: res[bool, io_error.Error] = events.wait(?src, 0);
+        for {
+            val e: res[opt[events.Event], io_error.Error] = events.next(?src);
+            if (sel e.err)     { brk; }
+            if (sel e.ok.none) { brk; }
+        }
 
         ui.begin(?u, got.ok);
         shell.frame(?a);

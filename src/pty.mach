@@ -1,0 +1,17 @@
+# a pseudo terminal: a child that believes it is on a terminal of its own
+#
+# std has no pty, so this is the one module that goes below it, with an implementation a
+# system and a refusal where there is none yet. the reading end of what open returns is an
+# ordinary handle, read like a pipe.
+
+$if ($mach.build.sys == $mach.sys.linux) {
+    use impl: mide.pty.linux;
+}
+$or {
+    use impl: mide.pty.none;
+}
+
+fwd impl.Pty;
+fwd impl.open;
+fwd impl.resize;
+fwd impl.supported;

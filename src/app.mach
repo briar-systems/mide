@@ -7,12 +7,16 @@
 use loom.core.session;
 use loom.core.ui;
 use loom.widgets.field;
+use mide.build;
 use mide.config;
 use mide.files;
 use mide.keymap;
 use mide.mem;
 use mide.mem.Bytes;
+use mide.paths;
+use mide.problems;
 use mide.prompt;
+use mide.terminal;
 use tb: mide.text.buffer;
 use mide.text.buffer.Pos;
 use mide.text.doc;
@@ -21,32 +25,35 @@ use mide.text.doc.Sel;
 use mide.text.edit;
 use mide.text.syntax;
 use A: std.allocator;
-#[testing]
-use std.allocator.page;
 use std.collections.vector.Vector;
 use fs:       std.filesystem;
 use io_error: std.io.error;
 use std.memory;
-use std.process.env;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
 use std.types.error.err;
 use std.types.result.res;
 use std.types.size.usize;
-use std.types.string.OwnedString;
-use std.types.string.owned_dnit;
 use std.types.string.str;
 use std.types.string.str_equals;
-use std.types.string.str_len;
-use std.types.string.str_starts_with;
 
 # what holds the keyboard
 pub def Zone: u8;
 pub val EDITOR: Zone = 0;
 pub val TREE:   Zone = 1;
 pub val FIND:   Zone = 2;
-pub val PANEL:  Zone = 3;
+pub val PANEL:  Zone = 3;  # a list in the bottom panel
+pub val TERM:   Zone = 4;  # a terminal in the bottom panel, which takes nearly every key
+
+# what the bottom panel shows
+pub val PANEL_PROBLEMS: u8 = 0;
+pub val PANEL_TERMINAL: u8 = 1;
+pub val PANEL_RUN:      u8 = 2;
+
+# what follows a build that succeeds
+pub val THEN_NOTHING: u8 = 0;
+pub val THEN_RUN:     u8 = 1;
 
 # how much a note or a problem matters, as the editor's marks count it
 pub val INFO:    u8 = 0;
@@ -102,6 +109,14 @@ pub rec Find {
 # question: its text
 # quit:     the loop should end
 # page:     lines the editor shows, which a page motion moves by
+# panel_on: the bottom panel is shown
+# panel:    what it shows, a PANEL_ value
+# problems: what the compiler and the language server found
+# problem:  the problem selected in the panel
+# build:    the compiler, when it runs
+# then:     what follows the build under way, a THEN_ value
+# shell:    the terminal a shell runs in
+# runner:   the terminal the project's program and its tests run in
 pub rec App {
     u:        *ui.Ui;
     s:        *session.Session;
@@ -128,50 +143,14 @@ pub rec App {
     question: Bytes;
     quit:     bool;
     page:     usize;
-}
-
-# append a path's segments to an absolute path, . and .. resolved as text
-fun walk_into(out: *Bytes, p: str) {
-    var i: usize = 0;
-    for (p[i] != 0) {
-        for (p[i] == '/') { i = i + 1; }
-        var e: usize = i;
-        for (p[e] != 0 && p[e] != '/') { e = e + 1; }
-        val n: usize = e - i;
-        if (n == 2 && p[i] == '.' && p[i + 1] == '.') {
-            for (out.len > 0 && out.data[out.len - 1] != '/') { out.len = out.len - 1; }
-            if (out.len > 1) { out.len = out.len - 1; }
-        }
-        or (n > 0 && !(n == 1 && p[i] == '.')) {
-            if (out.len == 0 || out.data[out.len - 1] != '/') { mem.putc(out, '/'); }
-            mem.put(out, ?p[i], n);
-        }
-        i = e;
-    }
-    if (out.len == 0) { mem.putc(out, '/'); }
-}
-
-# a path as an absolute one with no . or .. in it, owned by the caller
-# ---
-# base: what a relative path is under, or nil for the working directory
-# p:    the path
-# ret:  the absolute path
-pub fun absolute(base: str, p: str) str {
-    var out: Bytes = mem.list[u8]();
-    if (p[0] != '/') {
-        if (base != nil) { walk_into(?out, base); }
-        or {
-            var cwd: res[OwnedString, env.EnvError] = env.current_dir(mem.a);
-            if (sel cwd.ok) {
-                walk_into(?out, cwd.ok.data);
-                val gone: err[A.Error] = owned_dnit(?cwd.ok);
-            }
-        }
-    }
-    walk_into(?out, p);
-    val r: str = mem.dup(mem.z(?out));
-    mem.drop[u8](?out);
-    ret r;
+    panel_on: bool;
+    panel:    u8;
+    problems: problems.List;
+    problem:  usize;
+    build:    build.Build;
+    then:     u8;
+    shell:    terminal.Terminal;
+    runner:   terminal.Terminal;
 }
 
 # set up an app with no document and no folder
@@ -181,7 +160,7 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.keys     = mem.list[keymap.Bind]();
     a.root     = nil;
     a.project  = nil;
-    a.cwd      = absolute(nil, ".");
+    a.cwd      = paths.absolute(nil, ".");
     a.page     = 20;
     a.docs     = mem.list[*Doc]();
     a.tab      = 0;
@@ -197,6 +176,14 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.question = mem.list[u8]();
     a.quit     = false;
     prompt.init(?a.prompt);
+    a.panel_on = false;
+    a.panel    = PANEL_PROBLEMS;
+    a.problems = mem.list[problems.Problem]();
+    a.problem  = 0;
+    a.then     = THEN_NOTHING;
+    build.init(?a.build);
+    terminal.init(?a.shell);
+    terminal.init(?a.runner);
     a.find.open      = false;
     a.find.replacing = false;
     a.find.needle    = field.text(?a.find.needle_data[0], FIND_CAP, nil);
@@ -246,14 +233,9 @@ pub fun focus(a: *App, z: Zone) {
 # p:   the path, or nil
 # ret: the name, borrowed from p
 pub fun name(a: *App, p: str) str {
-    if (p == nil) { ret "untitled"; }
-    var base: str = a.root;
-    if (base == nil) { base = a.cwd; }
-    if (str_starts_with(p, base)) {
-        val n: usize = str_len(base);
-        if (p[n] == '/') { ret ?p[n + 1]; }
-    }
-    ret p;
+    if (p == nil)      { ret "untitled"; }
+    if (a.root != nil) { ret paths.under(a.root, p); }
+    ret paths.under(a.cwd, p);
 }
 
 # a new empty tab, shown
@@ -447,15 +429,4 @@ pub fun share_clip(a: *App) {
     mem.putc(?out, 0x07);
     val sent: err[session.Error] = session.write(a.s, out.data, out.len);
     mem.drop[u8](?out);
-}
-
-test absolute__resolves_dots_against_a_base {
-    var al:   A.Allocator;
-    val made: err[A.Error] = page.make(?al);
-    if (sel made.err) { ret 1; }
-    mem.a = ?al;
-    if (!str_equals(absolute("/a/b", "c/./d"), "/a/b/c/d"))   { ret 2; }
-    if (!str_equals(absolute("/a/b", "../x//y/"), "/a/x/y"))  { ret 3; }
-    if (!str_equals(absolute("/a/b", "/etc/../tmp"), "/tmp")) { ret 4; }
-    if (!str_equals(absolute("/", "../.."), "/"))             { ret 5; }
 }

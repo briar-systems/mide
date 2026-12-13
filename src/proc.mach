@@ -1,0 +1,320 @@
+# child processes whose output arrives without blocking the interface
+#
+# a Pipe is the reading end of a stream and a thread that reads it. the thread fills a
+# fixed buffer and wakes the main loop, which moves the bytes out when it next runs, so the
+# interface never waits on a child and a child never waits on the interface for long. the
+# thread allocates nothing, so the one allocator stays with the main thread.
+#
+# a Child is a process with its output, and its error stream when that is kept apart,
+# behind pipes and its input open to write to. a write to a child blocks until it is
+# taken, which is safe because the child's output is always being read.
+
+use mide.mem;
+use mide.mem.Bytes;
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+use std.memory;
+use std.process.exec;
+use std.sync.mutex;
+use std.sync.thread;
+use std.system.os;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.option.opt;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+
+val ROOM:  usize = 65536;  # bytes a pipe holds until the main loop takes them
+val CHUNK: usize = 16384;  # bytes read at a time
+
+# the queue a reader wakes when it has something, set once by main
+pub var queue: *os.IoQueue = nil;
+
+# one stream being read
+# ---
+# fd:   the reading end
+# lock: guards data, len and over
+# data: bytes read and not yet taken
+# len:  how many
+# over: the stream ended and the thread is gone
+pub rec Pipe {
+    fd:   usize;
+    lock: mutex.Mutex;
+    data: [ROOM]u8;
+    len:  usize;
+    over: bool;
+}
+
+# a running process
+# ---
+# run:   its handle
+# stdin: the writing end of its input
+# out:   its output
+# errs:  its error stream, or nil when that goes to out
+# live:  it has not been seen to exit
+# code:  its exit code once it has
+pub rec Child {
+    run:   exec.Child;
+    stdin: usize;
+    out:   *Pipe;
+    errs:  *Pipe;
+    live:  bool;
+    code:  i32;
+}
+
+fun pump(arg: *u8) {
+    val p:     *Pipe = arg::*Pipe;
+    var chunk: [CHUNK]u8;
+    for {
+        val n: i64 = os.read(p.fd, ?chunk[0], CHUNK);
+        if (n <= 0) { brk; }
+        var at: usize = 0;
+        for (at < n::usize) {
+            mutex.lock(?p.lock);
+            var take: usize = ROOM - p.len;
+            if (take > n::usize - at) { take = n::usize - at; }
+            if (take > 0)             { memory.copy[u8](?p.data[p.len], ?chunk[at], take); }
+            p.len = p.len + take;
+            mutex.unlock(?p.lock);
+            at = at + take;
+            os.io_queue_wake(queue);
+            # a full pipe waits for the main loop to empty it
+            if (at < n::usize) { os.sleep(1000000); }
+        }
+    }
+    mutex.lock(?p.lock);
+    p.over = true;
+    mutex.unlock(?p.lock);
+    os.io_queue_wake(queue);
+}
+
+# start reading a stream
+# ---
+# fd:  its reading end, which the pipe owns from here
+# ret: the pipe, or nil when no thread could be started
+pub fun listen(fd: usize) *Pipe {
+    val got: res[*Pipe, A.Error] = A.allocate[Pipe](mem.a, 1);
+    if (sel got.err) { ret nil; }
+    val p: *Pipe = got.ok;
+    p.fd   = fd;
+    p.lock = mutex.make();
+    p.len  = 0;
+    p.over = false;
+
+    var t:       thread.Thread;
+    val started: thread.Operation = thread.spawn_with(pump, p::*u8, ?t);
+    if (sel started.err) {
+        os.close(fd);
+        val gone: err[A.Error] = A.deallocate[Pipe](mem.a, p, 1);
+        ret nil;
+    }
+    val loose: thread.Operation = thread.detach(?t);
+    ret p;
+}
+
+# move what a pipe has read into a buffer
+# ---
+# p:   the pipe
+# out: receives the bytes
+# ret: whether there were any
+pub fun take(p: *Pipe, out: *Bytes) bool {
+    if (p == nil) { ret false; }
+    mutex.lock(?p.lock);
+    val n: usize = p.len;
+    mem.put(out, ?p.data[0], n);
+    p.len = 0;
+    mutex.unlock(?p.lock);
+    ret n > 0;
+}
+
+# whether a pipe's stream ended and everything it read was taken
+pub fun over(p: *Pipe) bool {
+    if (p == nil) { ret true; }
+    mutex.lock(?p.lock);
+    val done: bool = p.over && p.len == 0;
+    mutex.unlock(?p.lock);
+    ret done;
+}
+
+# stop reading a stream whose writers are gone or going
+#
+# the thread ends when the last writer closes. one that has not ended after a moment is
+# left running with its pipe, which costs the pipe's memory and nothing else.
+pub fun hang_up(p: *Pipe) {
+    if (p == nil) { ret; }
+    var tries: usize = 0;
+    for (tries < 200) {
+        mutex.lock(?p.lock);
+        val done: bool = p.over;
+        mutex.unlock(?p.lock);
+        if (done) {
+            os.close(p.fd);
+            val gone: err[A.Error] = A.deallocate[Pipe](mem.a, p, 1);
+            ret;
+        }
+        os.sleep(1000000);
+        tries = tries + 1;
+    }
+}
+
+# start a process with its streams behind pipes
+# ---
+# c:      receives the child
+# argv:   the program and its arguments, the program looked up on PATH
+# n:      how many
+# cwd:    the directory it runs in, or nil for this one
+# merged: send its error stream to its output rather than keeping it apart
+# ret:    whether it started
+pub fun start(c: *Child, argv: *str, n: usize, cwd: str, merged: bool) bool {
+    c.live = false;
+    c.out  = nil;
+    c.errs = nil;
+    if (n == 0) { ret false; }
+    val program: res[str, exec.Error] = exec.resolve(mem.a, argv[0]);
+    if (sel program.err) { ret false; }
+
+    # the argument list as the system wants it, ended by a nil
+    var args: [64]str;
+    var i:    usize = 0;
+    for (i < n && i < 63) {
+        args[i] = argv[i];
+        i       = i + 1;
+    }
+    args[i] = nil;
+
+    var in_r:  usize = 0;
+    var in_w:  usize = 0;
+    var out_r: usize = 0;
+    var out_w: usize = 0;
+    var err_r: usize = 0;
+    var err_w: usize = 0;
+    if (os.pipe(?in_r, ?in_w) < 0) {
+        mem.free(program.ok);
+        ret false;
+    }
+    if (os.pipe(?out_r, ?out_w) < 0) {
+        os.close(in_r);
+        os.close(in_w);
+        mem.free(program.ok);
+        ret false;
+    }
+    err_w = out_w;
+    if (!merged && os.pipe(?err_r, ?err_w) < 0) {
+        os.close(in_r);
+        os.close(in_w);
+        os.close(out_r);
+        os.close(out_w);
+        mem.free(program.ok);
+        ret false;
+    }
+
+    var opts: exec.SpawnOptions = exec.spawn_options();
+    if (cwd != nil) { opts.cwd = cwd; }
+    opts.stdin   = in_r;
+    opts.stdout  = out_w;
+    opts.stderr  = err_w;
+    opts.grouped = true;
+    val made: res[exec.Child, exec.Error] = exec.spawn_with_options(program.ok, ?args[0], os.Environment.inherit{}, opts);
+    mem.free(program.ok);
+    os.close(in_r);
+    os.close(out_w);
+    if (!merged) { os.close(err_w); }
+    if (sel made.err) {
+        os.close(in_w);
+        os.close(out_r);
+        if (!merged) { os.close(err_r); }
+        ret false;
+    }
+
+    c.run   = made.ok;
+    c.stdin = in_w;
+    c.out   = listen(out_r);
+    if (!merged) { c.errs = listen(err_r); }
+    c.live = true;
+    c.code = 0;
+    ret true;
+}
+
+# write to a child's input, all of it
+# ---
+# c:   the child
+# p:   the bytes
+# n:   how many
+# ret: whether they were all written
+pub fun send(c: *Child, p: *u8, n: usize) bool {
+    var at: usize = 0;
+    for (at < n) {
+        val w: i64 = os.write(c.stdin, ?p[at], n - at);
+        if (w <= 0) { ret false; }
+        at = at + w::usize;
+    }
+    ret true;
+}
+
+# whether a child has exited, its code kept once it has
+pub fun exited(c: *Child) bool {
+    if (!c.live) { ret true; }
+    val st: res[opt[exec.ExitStatus], exec.Error] = exec.try_wait(c.run);
+    if (sel st.err) {
+        c.live = false;
+        c.code = -1;
+        ret true;
+    }
+    if (sel st.ok.none) { ret false; }
+    c.live = false;
+    c.code = exec.code(st.ok.some)::i32;
+    if (exec.signaled(st.ok.some)) { c.code = 128 + exec.signal(st.ok.some); }
+    ret true;
+}
+
+# end a child and everything it started, and stop reading it
+pub fun stop(c: *Child) {
+    if (c.live) {
+        val killed: err[exec.Error] = exec.kill_group(c.run);
+        var tries:  usize           = 0;
+        for (!exited(c) && tries < 200) {
+            os.sleep(1000000);
+            tries = tries + 1;
+        }
+    }
+    if (c.out != nil) { os.close(c.stdin); }
+    hang_up(c.out);
+    hang_up(c.errs);
+    c.out  = nil;
+    c.errs = nil;
+}
+
+test start__runs_a_child_and_reads_what_it_writes {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var q: os.IoQueue;
+    if (os.io_queue_create(?q) < 0) { ret 77; }
+    queue = ?q;
+
+    var c:    Child;
+    var argv: [3]str = [3]str{"sh", "-c", "read line; echo got $line; echo oops >&2; exit 3"};
+    if (!start(?c, ?argv[0], 3, nil, false)) { ret 2; }
+    if (!send(?c, "hello\n", 6))             { ret 3; }
+
+    var out:   Bytes = mem.list[u8]();
+    var errs:  Bytes = mem.list[u8]();
+    var tries: usize = 0;
+    for (tries < 5000 && !(exited(?c) && over(c.out) && over(c.errs))) {
+        os.io_queue_wait(?q, 10);
+        take(c.out, ?out);
+        take(c.errs, ?errs);
+        tries = tries + 1;
+    }
+    take(c.out, ?out);
+    take(c.errs, ?errs);
+    if (c.live || c.code != 3)                                           { ret 4; }
+    if (out.len != 10 || !memory.equal[u8](out.data, "got hello\n", 10)) { ret 5; }
+    if (errs.len != 5 || !memory.equal[u8](errs.data, "oops\n", 5))      { ret 6; }
+    stop(?c);
+}
