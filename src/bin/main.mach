@@ -1,0 +1,9 @@
+use mide.text.doc;
+use mide.text.edit;
+use mide.text.syntax;
+use std.runtime;
+
+#[symbol("main")]
+fun main(argc: i64, argv: **u8) i64 {
+    ret 0;
+}

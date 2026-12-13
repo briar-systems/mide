@@ -1,0 +1,130 @@
+# allocation helpers: growable bytes and the one policy for a refused allocation
+#
+# an editor that cannot allocate cannot keep the user's text, so a refusal is a panic rather
+# than a result threaded through every call. everything that grows goes through these.
+
+use A: std.allocator;
+use std.collections.slice;
+use std.collections.vector;
+use std.collections.vector.Vector;
+use std.memory;
+use std.system.panic;
+use std.types.error.err;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+
+pub def Bytes: Vector[u8];
+
+# the process's allocator, set once by main before anything allocates
+pub var a: *A.Allocator = nil;
+
+# a new empty vector on the process's allocator
+pub fun list[T]() Vector[T] {
+    ret vector.init[T](a);
+}
+
+# append one element
+pub fun push[T](v: *Vector[T], x: T) {
+    val r: res[usize, A.Error] = vector.push[T](v, x);
+    if (sel r.err) { panic.panic("mide: out of memory\n"); }
+}
+
+# insert one element at an index at most the length
+pub fun insert[T](v: *Vector[T], at: usize, x: T) {
+    val r: res[usize, vector.VectorError] = vector.insert[T](v, at, x);
+    if (sel r.err) { panic.panic("mide: out of memory\n"); }
+}
+
+# remove count elements from an index, closing the gap
+pub fun cut[T](v: *Vector[T], at: usize, count: usize) {
+    if (count == 0 || at >= v.len) { ret; }
+    var n: usize = count;
+    if (at + n > v.len) { n = v.len - at; }
+    memory.move[T](?v.data[at], ?v.data[at + n], v.len - at - n);
+    v.len = v.len - n;
+}
+
+# release a vector's storage
+pub fun drop[T](v: *Vector[T]) {
+    vector.dnit[T](v);
+}
+
+# append n bytes
+pub fun put(b: *Bytes, p: *u8, n: usize) {
+    if (n == 0) { ret; }
+    val r: res[usize, A.Error] = vector.extend[u8](b, slice.make[u8](p, n));
+    if (sel r.err) { panic.panic("mide: out of memory\n"); }
+}
+
+# append a string
+pub fun puts(b: *Bytes, s: str) {
+    if (s == nil) { ret; }
+    put(b, s, str_len(s));
+}
+
+# append one byte
+pub fun putc(b: *Bytes, c: u8) {
+    push[u8](b, c);
+}
+
+# append a decimal integer
+pub fun puti(b: *Bytes, v: i64) {
+    var buf: [24]u8;
+    var n:   usize = 0;
+    var u:   u64   = v::u64;
+    if (v < 0) {
+        putc(b, '-');
+        u = (0 - v)::u64;
+    }
+    for {
+        buf[n] = '0' + (u % 10)::u8;
+        n      = n + 1;
+        u      = u / 10;
+        if (u == 0) { brk; }
+    }
+    for (n > 0) {
+        n = n - 1;
+        putc(b, buf[n]);
+    }
+}
+
+# insert n bytes at an offset at most the length
+pub fun splice(b: *Bytes, at: usize, p: *u8, n: usize) {
+    if (n == 0) { ret; }
+    val r: res[usize, A.Error] = vector.reserve[u8](b, n);
+    if (sel r.err) { panic.panic("mide: out of memory\n"); }
+    memory.move[u8](?b.data[at + n], ?b.data[at], b.len - at);
+    memory.copy[u8](?b.data[at], p, n);
+    b.len = b.len + n;
+}
+
+# the bytes as a nul-terminated string, borrowed until the next change
+pub fun z(b: *Bytes) str {
+    putc(b, 0);
+    b.len = b.len - 1;
+    ret b.data;
+}
+
+# an owned copy of n bytes as a nul-terminated string, released with free
+pub fun dup_n(p: *u8, n: usize) str {
+    val r: res[*u8, A.Error] = A.allocate[u8](a, n + 1);
+    if (sel r.err) { panic.panic("mide: out of memory\n"); }
+    val out: *u8 = r.ok;
+    if (n > 0) { memory.copy[u8](out, p, n); }
+    out[n] = 0;
+    ret out;
+}
+
+# an owned copy of a string, released with free
+pub fun dup(s: str) str {
+    if (s == nil) { ret dup_n(nil, 0); }
+    ret dup_n(s, str_len(s));
+}
+
+# release a string dup made
+pub fun free(s: str) {
+    if (s == nil) { ret; }
+    val r: err[A.Error] = A.deallocate[u8](a, s, str_len(s) + 1);
+}

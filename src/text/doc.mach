@@ -1,0 +1,411 @@
+# a document: a buffer with its history, its selections and where it lives on disk
+#
+# every change goes through edit, the buffer's replace wrapped once: it records the undo
+# step, moves every selection to follow the text, and queues the change for the language
+# server. several cursors need nothing more than that, since each one's edit moves the rest.
+#
+# a selection is an anchor and a head, the head being the cursor. they are kept in order of
+# position with none overlapping, and the last one made is the primary, the one the view
+# keeps on screen.
+
+use mide.mem;
+use mide.mem.Bytes;
+use mide.text.buffer;
+use mide.text.buffer.Buffer;
+use mide.text.buffer.Pos;
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+use std.collections.vector.Vector;
+#[testing]
+use std.memory;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+#[testing]
+use std.types.error.err;
+use std.types.size.usize;
+use std.types.string.str;
+
+# one selection
+# ---
+# anchor: where it was started
+# head:   the cursor, where it ends
+# want:   the display column the cursor returns to as it moves between lines, -1 for its own
+pub rec Sel {
+    anchor: Pos;
+    head:   Pos;
+    want:   i32;
+}
+
+# one replace, as undo and redo need it
+# ---
+# from:     where the range started
+# stop:     where the text put in ended
+# removed:  the text the range held
+# inserted: the text put in
+# group:    edits undone together share one
+# rev:      the document's revision before it
+rec Step {
+    from:     Pos;
+    stop:     Pos;
+    removed:  Bytes;
+    inserted: Bytes;
+    group:    u64;
+    rev:      u64;
+}
+
+# one replace, as the language server is told of it
+# ---
+# from: where the range started, before the edit
+# to:   where it ended, before the edit
+# text: what replaced it
+pub rec Change {
+    from: Pos;
+    to:   Pos;
+    text: Bytes;
+}
+
+# what kind of edit the last group was, so typing runs together into one undo step
+pub def Kind: u8;
+pub val OTHER:  Kind = 0;
+pub val TYPE:   Kind = 1;
+pub val DELETE: Kind = 2;
+
+# a document
+# ---
+# buf:     the text
+# path:    the file it is saved to, owned, or nil for one never saved
+# sels:    the selections, in order of position
+# main:    the primary selection's index
+# undo:    the steps taken
+# redo:    the steps undone
+# group:   the current undo group
+# kind:    what the current group does
+# rev:     the revision: which text this is, among those undo and redo reach
+# saved:   the revision on disk
+# version: how many edits were ever made, for the language server
+# changes: the edits the language server has not been told of
+# synced:  the language server has the document open
+# top:     the first line the view shows
+# left:    the first display column the view shows
+pub rec Doc {
+    buf:     Buffer;
+    path:    str;
+    sels:    Vector[Sel];
+    main:    usize;
+    undo:    Vector[Step];
+    redo:    Vector[Step];
+    group:   u64;
+    kind:    Kind;
+    rev:     u64;
+    saved:   u64;
+    version: i64;
+    changes: Vector[Change];
+    synced:  bool;
+    top:     usize;
+    left:    i32;
+}
+
+# an empty document with one cursor at its start
+pub fun init(d: *Doc) {
+    buffer.init(?d.buf);
+    d.path    = nil;
+    d.sels    = mem.list[Sel]();
+    d.main    = 0;
+    d.undo    = mem.list[Step]();
+    d.redo    = mem.list[Step]();
+    d.group   = 1;
+    d.kind    = OTHER;
+    d.rev     = 0;
+    d.saved   = 0;
+    d.version = 1;
+    d.changes = mem.list[Change]();
+    d.synced  = false;
+    d.top     = 0;
+    d.left    = 0;
+    mem.push[Sel](?d.sels, Sel{want: -1});
+}
+
+fun steps_free(v: *Vector[Step]) {
+    var i: usize = 0;
+    for (i < v.len) {
+        mem.drop[u8](?v.data[i].removed);
+        mem.drop[u8](?v.data[i].inserted);
+        i = i + 1;
+    }
+    v.len = 0;
+}
+
+# forget the changes queued for the language server
+pub fun changes_clear(d: *Doc) {
+    var i: usize = 0;
+    for (i < d.changes.len) {
+        mem.drop[u8](?d.changes.data[i].text);
+        i = i + 1;
+    }
+    d.changes.len = 0;
+}
+
+# release everything the document holds
+pub fun free(d: *Doc) {
+    buffer.free(?d.buf);
+    mem.free(d.path);
+    steps_free(?d.undo);
+    steps_free(?d.redo);
+    changes_clear(d);
+    mem.drop[Step](?d.undo);
+    mem.drop[Step](?d.redo);
+    mem.drop[Change](?d.changes);
+    mem.drop[Sel](?d.sels);
+}
+
+# whether the text differs from what is on disk
+pub fun dirty(d: *Doc) bool {
+    ret d.rev != d.saved;
+}
+
+# the start of a selection
+pub fun lo(s: *Sel) Pos {
+    ret buffer.first(s.anchor, s.head);
+}
+
+# the end of a selection
+pub fun hi(s: *Sel) Pos {
+    ret buffer.last(s.anchor, s.head);
+}
+
+# whether a selection covers no text
+pub fun empty(s: *Sel) bool {
+    ret buffer.same(s.anchor, s.head);
+}
+
+# the primary selection
+pub fun primary(d: *Doc) *Sel {
+    ret ?d.sels.data[d.main];
+}
+
+# move every position the document keeps to follow a replace
+fun follow(d: *Doc, from: Pos, to: Pos, stop: Pos) {
+    var i: usize = 0;
+    for (i < d.sels.len) {
+        val s: *Sel = ?d.sels.data[i];
+        s.anchor = buffer.moved(s.anchor, from, to, stop);
+        s.head   = buffer.moved(s.head, from, to, stop);
+        i        = i + 1;
+    }
+}
+
+# replace a range without recording an undo step, as undo and redo themselves do
+fun apply(d: *Doc, from: Pos, to: Pos, text: *u8, n: usize) Pos {
+    var c: Change = Change{from: from, to: to, text: mem.list[u8]()};
+    mem.put(?c.text, text, n);
+    mem.push[Change](?d.changes, c);
+
+    val stop: Pos = buffer.replace(?d.buf, from, to, text, n);
+    follow(d, from, to, stop);
+    d.version = d.version + 1;
+    ret stop;
+}
+
+# replace the text between two positions, the one way a document changes
+# ---
+# d:    the document
+# from: where the range starts
+# to:   where it ends, not before from
+# text: what goes in its place
+# n:    its length in bytes
+# ret:  the position after the text put in
+pub fun edit(d: *Doc, from: Pos, to: Pos, text: *u8, n: usize) Pos {
+    if (buffer.same(from, to) && n == 0) { ret from; }
+
+    var s: Step = Step{from: from, removed: mem.list[u8](), inserted: mem.list[u8](), group: d.group, rev: d.rev};
+    buffer.copy(?d.buf, from, to, ?s.removed);
+    mem.put(?s.inserted, text, n);
+    s.stop = apply(d, from, to, text, n);
+    mem.push[Step](?d.undo, s);
+    steps_free(?d.redo);
+
+    # a revision no undo reaches again, so an edit after an undo never reads as saved
+    d.rev = d.version::u64 << 32;
+    ret s.stop;
+}
+
+# start a new undo group, unless this edit continues the last one
+#
+# typing runs into one step and so does deleting, until the cursor moves or another kind of
+# edit comes between.
+# ---
+# d:    the document
+# kind: what the group does, OTHER for one that never runs on
+pub fun group(d: *Doc, kind: Kind) {
+    if (kind == OTHER || kind != d.kind) { d.group = d.group + 1; }
+    d.kind = kind;
+}
+
+# end the current group, as a cursor move does
+pub fun settle(d: *Doc) {
+    d.kind = OTHER;
+}
+
+# put one cursor at a position
+pub fun place(d: *Doc, p: Pos) {
+    d.sels.len = 0;
+    mem.push[Sel](?d.sels, Sel{anchor: p, head: p, want: -1});
+    d.main = 0;
+}
+
+# keep the selections in order with none overlapping, the primary followed through
+pub fun tidy(d: *Doc) {
+    # insertion sort by start: there are few, and they are nearly in order
+    var i: usize = 1;
+    for (i < d.sels.len) {
+        var k: usize = i;
+        for (k > 0 && buffer.before(lo(?d.sels.data[k]), lo(?d.sels.data[k - 1]))) {
+            val t: Sel = d.sels.data[k];
+            d.sels.data[k]     = d.sels.data[k - 1];
+            d.sels.data[k - 1] = t;
+            if (d.main == k)     { d.main = k - 1; }
+            or (d.main == k - 1) { d.main = k; }
+            k = k - 1;
+        }
+        i = i + 1;
+    }
+
+    i = 1;
+    for (i < d.sels.len) {
+        val p:     *Sel = ?d.sels.data[i - 1];
+        val s:     *Sel = ?d.sels.data[i];
+        val touch: bool = buffer.before(lo(s), hi(p)) || buffer.same(lo(s), lo(p)) || (empty(s) && buffer.same(lo(s), hi(p)));
+        if (touch) {
+            # the later one swallows the earlier, keeping its own direction
+            val start: Pos = lo(p);
+            val stop:  Pos = buffer.last(hi(p), hi(s));
+            if (buffer.before(s.head, s.anchor)) {
+                s.anchor = stop;
+                s.head   = start;
+            }
+            or {
+                s.anchor = start;
+                s.head   = stop;
+            }
+            mem.cut[Sel](?d.sels, i - 1, 1);
+            if (d.main >= i) { d.main = d.main - 1; }
+            cnt;
+        }
+        i = i + 1;
+    }
+    if (d.main >= d.sels.len) { d.main = d.sels.len - 1; }
+}
+
+# replace every selection with some text, each cursor left after its own copy
+# ---
+# d:    the document
+# text: the text
+# n:    its length in bytes
+pub fun insert(d: *Doc, text: *u8, n: usize) {
+    var i: usize = 0;
+    for (i < d.sels.len) {
+        val s:    *Sel = ?d.sels.data[i];
+        val stop: Pos  = edit(d, lo(s), hi(s), text, n);
+        s.anchor = stop;
+        s.head   = stop;
+        s.want   = -1;
+        i        = i + 1;
+    }
+    tidy(d);
+}
+
+# take back or put back one group of steps
+fun replay(d: *Doc, from: *Vector[Step], onto: *Vector[Step]) bool {
+    if (from.len == 0) { ret false; }
+
+    val g: u64 = from.data[from.len - 1].group;
+    d.sels.len = 0;
+    for (from.len > 0 && from.data[from.len - 1].group == g) {
+        var s: Step = from.data[from.len - 1];
+        from.len = from.len - 1;
+
+        # put back what the step removed, and turn it round for the other direction
+        val rev:  u64   = d.rev;
+        val stop: Pos   = apply(d, s.from, s.stop, s.removed.data, s.removed.len);
+        val t:    Bytes = s.removed;
+        s.removed  = s.inserted;
+        s.inserted = t;
+        s.stop     = stop;
+        d.rev      = s.rev;
+        s.rev      = rev;
+        mem.push[Step](onto, s);
+        mem.push[Sel](?d.sels, Sel{anchor: stop, head: stop, want: -1});
+    }
+    d.main = d.sels.len - 1;
+    d.kind = OTHER;
+    tidy(d);
+    ret true;
+}
+
+# take back the last group of edits
+# ---
+# d:   the document
+# ret: whether there was one
+pub fun undo(d: *Doc) bool {
+    ret replay(d, ?d.undo, ?d.redo);
+}
+
+# put back the last group undo took
+# ---
+# d:   the document
+# ret: whether there was one
+pub fun redo(d: *Doc) bool {
+    ret replay(d, ?d.redo, ?d.undo);
+}
+
+# whether line l holds exactly these bytes
+#[testing]
+fun is(d: *Doc, l: usize, s: *u8, n: usize) bool {
+    val ln: *Bytes = buffer.line(?d.buf, l);
+    ret ln.len == n && (n == 0 || memory.equal[u8](ln.data, s, n));
+}
+
+test edit__cursors_follow_and_undo_redo_round_trip {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var d: Doc;
+    init(?d);
+    insert(?d, "ab\ncd", 5);
+    if (!is(?d, 0, "ab", 2) || !is(?d, 1, "cd", 2) || primary(?d).head.col != 2) { ret 2; }
+    d.saved = d.rev;
+
+    # two cursors, one a line: each insert moves the other
+    d.sels.len = 0;
+    mem.push[Sel](?d.sels, Sel{anchor: Pos{line: 0, col: 0}, head: Pos{line: 0, col: 0}, want: -1});
+    mem.push[Sel](?d.sels, Sel{anchor: Pos{line: 1, col: 0}, head: Pos{line: 1, col: 2}, want: -1});
+    group(?d, OTHER);
+    insert(?d, "X\n", 2);
+    if (buffer.count(?d.buf) != 4 || !is(?d, 0, "X", 1) || !is(?d, 1, "ab", 2) || !is(?d, 2, "X", 1) || !is(?d, 3, "", 0)) { ret 3; }
+    if (d.sels.len != 2 || d.sels.data[1].head.line != 3 || !dirty(?d))                                                    { ret 4; }
+
+    if (!undo(?d) || buffer.count(?d.buf) != 2 || !is(?d, 1, "cd", 2) || dirty(?d)) { ret 5; }
+    if (!redo(?d) || buffer.count(?d.buf) != 4 || !is(?d, 2, "X", 1) || !dirty(?d)) { ret 6; }
+    if (redo(?d))                                                                   { ret 7; }
+
+    # typing runs into one group, and overlapping selections merge
+    group(?d, TYPE);
+    place(?d, Pos{line: 3, col: 0});
+    insert(?d, "a", 1);
+    group(?d, TYPE);
+    insert(?d, "b", 1);
+    undo(?d);
+    if (!is(?d, 3, "", 0)) { ret 8; }
+    d.sels.len = 0;
+    mem.push[Sel](?d.sels, Sel{anchor: Pos{line: 1, col: 0}, head: Pos{line: 1, col: 2}, want: -1});
+    mem.push[Sel](?d.sels, Sel{anchor: Pos{line: 1, col: 1}, head: Pos{line: 2, col: 1}, want: -1});
+    d.main = 1;
+    tidy(?d);
+    if (d.sels.len != 1 || d.sels.data[0].anchor.col != 0 || d.sels.data[0].head.line != 2) { ret 9; }
+    free(?d);
+}

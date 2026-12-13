@@ -1,0 +1,247 @@
+# syntax coloring: a class for each byte of one line
+#
+# a language is a row of data: the file endings it claims, how a comment starts and the
+# words it colors. scan reads one line with no memory of the lines around it, which is all
+# these languages need, so a view colors only the lines it shows and an edit never
+# invalidates anything. a language with a form of its own, as mach's attributes and
+# comptime names are, sets a flag the scanner reads.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+
+# what a byte is part of
+pub def Class: u8;
+pub val PLAIN:     Class = 0;
+pub val KEYWORD:   Class = 1;
+pub val TYPE:      Class = 2;
+pub val FUNCTION:  Class = 3;
+pub val CONSTANT:  Class = 4;
+pub val NUMBER:    Class = 5;
+pub val STRING:    Class = 6;
+pub val COMMENT:   Class = 7;
+pub val ATTRIBUTE: Class = 8;
+pub val COMPTIME:  Class = 9;
+pub val PUNCT:     Class = 10;
+pub val CLASSES:   usize = 11;
+
+# the name each class is configured under, in class order
+pub val CLASS_NAMES: [CLASSES]str = [CLASSES]str{
+    "plain", "keyword", "type", "function", "constant", "number", "string", "comment", "attribute", "comptime", "punct"
+};
+
+# a language's forms beyond words, strings and comments
+pub val MACH:  u8 = 1;  # #[attributes], $comptime names and \\ text lines
+pub val SHAPE: u8 = 2;  # a Capitalized word is a type, an UPPER_CASE one a constant, a called one a function
+
+# a language
+# ---
+# name:     what the status bar calls it
+# ends:     the file endings it claims, each with its dot, separated by spaces
+# comment:  what starts a comment that runs to the end of the line, or nil
+# keywords: its keywords, separated by spaces
+# types:    its built-in type names, separated by spaces
+# consts:   its built-in constants, separated by spaces
+# forms:    MACH and SHAPE bits
+pub rec Lang {
+    name:     str;
+    ends:     str;
+    comment:  str;
+    keywords: str;
+    types:    str;
+    consts:   str;
+    forms:    u8;
+}
+
+val LANGS_N: usize         = 6;
+val LANGS:   [LANGS_N]Lang = [LANGS_N]Lang{
+    Lang{
+        name:     "mach", ends: ".mach", comment: "#",
+        keywords: "use fwd pub val var def rec uni tag fun ext test if or for brk cnt ret fin sel asm",
+        types:    "u1 u8 u16 u32 u64 u128 u256 u512 i8 i16 i32 i64 i128 i256 i512 f16 f32 f64 ptr bool usize isize char str",
+        consts:   "nil true false", forms: MACH | SHAPE
+    },
+    Lang{name: "toml", ends: ".toml", comment: "#", keywords: "", types: "", consts: "true false", forms: 0},
+    Lang{name: "json", ends: ".json", comment: nil, keywords: "", types: "", consts: "true false null", forms: 0},
+    Lang{name: "config", ends: ".sh .fish .py .yml .yaml .conf .ini .gitignore", comment: "#", keywords: "", types: "", consts: "", forms: 0},
+    Lang{name: "code", ends: ".c .h .cpp .rs .go .js .ts .zig .java", comment: "//", keywords: "", types: "", consts: "", forms: SHAPE},
+    Lang{name: "text", ends: "", comment: nil, keywords: "", types: "", consts: "", forms: 0}
+};
+
+# whether n bytes are one of the words of a space-separated list
+fun listed(list: str, s: *u8, n: usize) bool {
+    var i: usize = 0;
+    for (list[i] != 0) {
+        var k: usize = 0;
+        for (k < n && list[i + k] == s[k] && list[i + k] != 0) { k = k + 1; }
+        if (k == n && (list[i + k] == ' ' || list[i + k] == 0)) { ret true; }
+        for (list[i] != 0 && list[i] != ' ') { i = i + 1; }
+        for (list[i] == ' ') { i = i + 1; }
+    }
+    ret false;
+}
+
+# the language of a file by its name's ending, plain text for none
+# ---
+# path: the file's path, or nil
+# ret:  the language, never nil
+pub fun of(path: str) *Lang {
+    if (path == nil) { ret ?LANGS[LANGS_N - 1]; }
+
+    val n:   usize = str_len(path);
+    var dot: usize = n;
+    var i:   usize = n;
+    for (i > 0 && path[i - 1] != '/') {
+        i = i - 1;
+        if (path[i] == '.') {
+            dot = i;
+            brk;
+        }
+    }
+    if (dot == n) { ret ?LANGS[LANGS_N - 1]; }
+
+    var l: usize = 0;
+    for (l < LANGS_N) {
+        if (listed(LANGS[l].ends, ?path[dot], n - dot)) { ret ?LANGS[l]; }
+        l = l + 1;
+    }
+    ret ?LANGS[LANGS_N - 1];
+}
+
+fun is_word(c: u8) bool {
+    ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 0x80;
+}
+
+fun is_digit(c: u8) bool {
+    ret c >= '0' && c <= '9';
+}
+
+# mark bytes from to up to a stop with a class
+fun mark(out: *Class, from: usize, to: usize, c: Class) {
+    var i: usize = from;
+    for (i < to) {
+        out[i] = c;
+        i      = i + 1;
+    }
+}
+
+# whether the line continues with a string at i
+fun starts(s: *u8, n: usize, i: usize, word: str) bool {
+    var k: usize = 0;
+    for (word[k] != 0) {
+        if (i + k >= n || s[i + k] != word[k]) { ret false; }
+        k = k + 1;
+    }
+    ret true;
+}
+
+# the class of a word by the language's lists and its shape
+fun word_class(l: *Lang, s: *u8, n: usize, at: usize, len: usize) Class {
+    if (listed(l.keywords, ?s[at], len)) { ret KEYWORD; }
+    if (listed(l.types, ?s[at], len))    { ret TYPE; }
+    if (listed(l.consts, ?s[at], len))   { ret CONSTANT; }
+    if ((l.forms & SHAPE) == 0)          { ret PLAIN; }
+
+    val c: u8 = s[at];
+    if (c >= 'A' && c <= 'Z') {
+        # all capitals is a constant, any lowercase after the first makes it a type
+        var k: usize = 1;
+        for (k < len) {
+            if (s[at + k] >= 'a' && s[at + k] <= 'z') { ret TYPE; }
+            k = k + 1;
+        }
+        if (len > 1) { ret CONSTANT; }
+        ret TYPE;
+    }
+    if (at + len < n && s[at + len] == '(') { ret FUNCTION; }
+    ret PLAIN;
+}
+
+# give every byte of one line its class
+# ---
+# l:   the language
+# s:   the line
+# n:   its length in bytes
+# out: receives n classes
+pub fun scan(l: *Lang, s: *u8, n: usize, out: *Class) {
+    val mach: bool  = (l.forms & MACH) != 0;
+    var i:    usize = 0;
+    for (i < n) {
+        val c: u8 = s[i];
+
+        if (mach && c == '#' && i + 1 < n && s[i + 1] == '[') {
+            var e: usize = i + 2;
+            for (e < n && s[e] != ']') { e = e + 1; }
+            if (e < n) { e = e + 1; }
+            mark(out, i, e, ATTRIBUTE);
+            i = e;
+            cnt;
+        }
+        if (l.comment != nil && starts(s, n, i, l.comment)) {
+            mark(out, i, n, COMMENT);
+            ret;
+        }
+        if (mach && c == '\\' && i + 1 < n && s[i + 1] == '\\') {
+            mark(out, i, n, STRING);
+            ret;
+        }
+        if (c == '"' || c == '\'') {
+            var e: usize = i + 1;
+            for (e < n && s[e] != c) {
+                if (s[e] == '\\' && e + 1 < n) { e = e + 1; }
+                e = e + 1;
+            }
+            if (e < n) { e = e + 1; }
+            mark(out, i, e, STRING);
+            i = e;
+            cnt;
+        }
+        if (is_digit(c)) {
+            var e: usize = i + 1;
+            for (e < n && (is_word(s[e]) || (s[e] == '.' && e + 1 < n && is_digit(s[e + 1])))) { e = e + 1; }
+            mark(out, i, e, NUMBER);
+            i = e;
+            cnt;
+        }
+        if (mach && c == '$' && i + 1 < n && is_word(s[i + 1])) {
+            var e: usize = i + 1;
+            for (e < n && is_word(s[e])) { e = e + 1; }
+            mark(out, i, e, COMPTIME);
+            i = e;
+            cnt;
+        }
+        if (is_word(c)) {
+            var e: usize = i + 1;
+            for (e < n && is_word(s[e])) { e = e + 1; }
+            mark(out, i, e, word_class(l, s, n, i, e - i));
+            i = e;
+            cnt;
+        }
+
+        out[i] = PLAIN;
+        if (c > ' ') { out[i] = PUNCT; }
+        i = i + 1;
+    }
+}
+
+test scan__mach_line_classes {
+    val l: *Lang = of("src/a.mach");
+    if (l.forms != (MACH | SHAPE)) { ret 1; }
+
+    val s: [_]u8 = "pub fun add(a: i64) Point { ret MAX + 0x1f; } # sum";
+    var c: [64]Class;
+    scan(l, ?s[0], $length_of(s), ?c[0]);
+    if (c[0] != KEYWORD || c[4] != KEYWORD || c[8] != FUNCTION || c[12] != PLAIN) { ret 2; }
+    if (c[15] != TYPE || c[20] != TYPE || c[28] != KEYWORD || c[32] != CONSTANT)  { ret 3; }
+    if (c[38] != NUMBER || c[41] != NUMBER || c[42] != PUNCT || c[46] != COMMENT) { ret 4; }
+
+    val t: [_]u8 = "#[symbol(\"main\")] val s: str = \"a\\\"b\" $if";
+    scan(l, ?t[0], $length_of(t), ?c[0]);
+    if (c[0] != ATTRIBUTE || c[16] != ATTRIBUTE || c[18] != KEYWORD || c[25] != TYPE) { ret 5; }
+    if (c[31] != STRING || c[36] != STRING || c[38] != COMPTIME)                      { ret 6; }
+
+    if (of("x.toml").comment == nil || of("README").comment != nil) { ret 7; }
+}

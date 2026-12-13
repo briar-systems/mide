@@ -1,0 +1,288 @@
+# the text of a document: lines of bytes, changed through one primitive
+#
+# a buffer always holds at least one line, and a line never holds its newline. a position is
+# a line and a byte offset into it. every change is replace, which swaps a range for some
+# text and reports where the text it put in ends, so undo, the cursors and the language
+# server all follow the same edits.
+
+use mide.mem;
+use mide.mem.Bytes;
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+use std.collections.vector.Vector;
+use std.memory;
+use std.types.bool.bool;
+use std.types.bool.false;
+#[testing]
+use std.types.error.err;
+use std.types.size.usize;
+
+# a place in the text
+# ---
+# line: the line, from 0
+# col:  the byte offset into it
+pub rec Pos {
+    line: usize;
+    col:  usize;
+}
+
+# the text
+# ---
+# lines: the lines, never empty
+# crlf:  the file it was loaded from ended its lines with a carriage return and newline
+pub rec Buffer {
+    lines: Vector[Bytes];
+    crlf:  bool;
+}
+
+# whether a comes before b
+pub fun before(a: Pos, b: Pos) bool {
+    ret a.line < b.line || (a.line == b.line && a.col < b.col);
+}
+
+# whether two positions are the same place
+pub fun same(a: Pos, b: Pos) bool {
+    ret a.line == b.line && a.col == b.col;
+}
+
+# the earlier of two positions
+pub fun first(a: Pos, b: Pos) Pos {
+    if (before(b, a)) { ret b; }
+    ret a;
+}
+
+# the later of two positions
+pub fun last(a: Pos, b: Pos) Pos {
+    if (before(a, b)) { ret b; }
+    ret a;
+}
+
+# an empty buffer of one empty line
+pub fun init(b: *Buffer) {
+    b.lines = mem.list[Bytes]();
+    b.crlf  = false;
+    mem.push[Bytes](?b.lines, mem.list[u8]());
+}
+
+# release the text
+pub fun free(b: *Buffer) {
+    var i: usize = 0;
+    for (i < b.lines.len) {
+        mem.drop[u8](?b.lines.data[i]);
+        i = i + 1;
+    }
+    mem.drop[Bytes](?b.lines);
+}
+
+# how many lines the buffer holds
+pub fun count(b: *Buffer) usize {
+    ret b.lines.len;
+}
+
+# a line, i below count
+pub fun line(b: *Buffer, i: usize) *Bytes {
+    ret ?b.lines.data[i];
+}
+
+# the position after the last byte
+pub fun end(b: *Buffer) Pos {
+    val n: usize = b.lines.len - 1;
+    ret Pos{line: n, col: b.lines.data[n].len};
+}
+
+# the nearest position inside the text
+pub fun clamp(b: *Buffer, p: Pos) Pos {
+    var r: Pos = p;
+    if (r.line >= b.lines.len)            { ret end(b); }
+    if (r.col > b.lines.data[r.line].len) { r.col = b.lines.data[r.line].len; }
+    ret r;
+}
+
+# append the text between two positions, lines joined by newlines
+# ---
+# b:    the buffer
+# from: where it starts
+# to:   where it ends, not before from
+# out:  receives the text
+pub fun copy(b: *Buffer, from: Pos, to: Pos, out: *Bytes) {
+    var l: usize = from.line;
+    for (l <= to.line) {
+        val ln: *Bytes = line(b, l);
+        var lo: usize  = 0;
+        var hi: usize  = ln.len;
+        if (l == from.line) { lo = from.col; }
+        if (l == to.line)   { hi = to.col; }
+        if (hi > lo)        { mem.put(out, ?ln.data[lo], hi - lo); }
+        if (l < to.line)    { mem.putc(out, '\n'); }
+        l = l + 1;
+    }
+}
+
+# append the whole text as the file holds it, with the line endings it was loaded with
+pub fun save(b: *Buffer, out: *Bytes) {
+    var l: usize = 0;
+    for (l < b.lines.len) {
+        val ln: *Bytes = line(b, l);
+        mem.put(out, ln.data, ln.len);
+        if (l + 1 < b.lines.len) {
+            if (b.crlf) { mem.putc(out, '\r'); }
+            mem.putc(out, '\n');
+        }
+        l = l + 1;
+    }
+}
+
+# replace the text between two positions, the one way a buffer changes
+#
+# a newline in the text starts a new line, and a carriage return before one is dropped.
+# ---
+# b:    the buffer
+# from: where the replaced range starts
+# to:   where it ends, not before from
+# text: what goes in its place
+# n:    its length in bytes
+# ret:  the position after the text put in
+pub fun replace(b: *Buffer, from: Pos, to: Pos, text: *u8, n: usize) Pos {
+    # what follows the range on its last line comes back after the new text
+    var tail:  Bytes  = mem.list[u8]();
+    val last_: *Bytes = line(b, to.line);
+    if (last_.len > to.col) { mem.put(?tail, ?last_.data[to.col], last_.len - to.col); }
+
+    var l: usize = from.line + 1;
+    for (l <= to.line) {
+        mem.drop[u8](?b.lines.data[l]);
+        l = l + 1;
+    }
+    mem.cut[Bytes](?b.lines, from.line + 1, to.line - from.line);
+    b.lines.data[from.line].len = from.col;
+
+    # room for every new line at once, so a large paste moves the lines after it one time
+    var more: usize = 0;
+    var i:    usize = 0;
+    for (i < n) {
+        if (text[i] == '\n') { more = more + 1; }
+        i = i + 1;
+    }
+    if (more > 0) {
+        i = 0;
+        for (i < more) {
+            mem.push[Bytes](?b.lines, mem.list[u8]());
+            i = i + 1;
+        }
+        val at:   usize = from.line + 1;
+        val rest: usize = b.lines.len - more - at;
+        memory.move[Bytes](?b.lines.data[at + more], ?b.lines.data[at], rest);
+        i = 0;
+        for (i < more) {
+            b.lines.data[at + i] = mem.list[u8]();
+            i                    = i + 1;
+        }
+    }
+
+    var cur:   usize = from.line;
+    var start: usize = 0;
+    i = 0;
+    for (i <= n) {
+        if (i == n || text[i] == '\n') {
+            var stop: usize = i;
+            if (i < n && stop > start && text[stop - 1] == '\r') { stop = stop - 1; }
+            if (stop > start)                                    { mem.put(line(b, cur), ?text[start], stop - start); }
+            if (i < n)                                           { cur = cur + 1; }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+
+    val stop: Pos = Pos{line: cur, col: line(b, cur).len};
+    mem.put(line(b, cur), tail.data, tail.len);
+    mem.drop[u8](?tail);
+    ret stop;
+}
+
+# set the whole text from a file's bytes, noting its line endings
+pub fun load(b: *Buffer, data: *u8, n: usize) {
+    replace(b, Pos{line: 0, col: 0}, end(b), data, n);
+    b.crlf = false;
+    var i: usize = 0;
+    for (i < n) {
+        if (data[i] == '\n') {
+            b.crlf = i > 0 && data[i - 1] == '\r';
+            brk;
+        }
+        i = i + 1;
+    }
+}
+
+# where a position lands after a replace of from..to whose text ended at stop
+# ---
+# p:    the position, as it was before the replace
+# from: where the replaced range started
+# to:   where it ended
+# stop: what replace returned
+# ret:  the same place in the new text, or stop for a position inside the range
+pub fun moved(p: Pos, from: Pos, to: Pos, stop: Pos) Pos {
+    if (before(p, from) || same(p, from)) { ret p; }
+    if (before(p, to))                    { ret stop; }
+    if (p.line == to.line)                { ret Pos{line: stop.line, col: stop.col + p.col - to.col}; }
+    ret Pos{line: p.line + stop.line - to.line, col: p.col};
+}
+
+# the byte offset of the character before col in a line, utf-8 aware
+pub fun prev(ln: *Bytes, col: usize) usize {
+    if (col == 0) { ret 0; }
+    var c: usize = col - 1;
+    for (c > 0 && (ln.data[c] & 0xC0) == 0x80) { c = c - 1; }
+    ret c;
+}
+
+# the byte offset after the character at col in a line, utf-8 aware
+pub fun next(ln: *Bytes, col: usize) usize {
+    if (col >= ln.len) { ret ln.len; }
+    var c: usize = col + 1;
+    for (c < ln.len && (ln.data[c] & 0xC0) == 0x80) { c = c + 1; }
+    ret c;
+}
+
+# whether a line holds exactly these bytes
+#[testing]
+fun is(b: *Buffer, l: usize, s: *u8, n: usize) bool {
+    val ln: *Bytes = line(b, l);
+    ret ln.len == n && (n == 0 || memory.equal[u8](ln.data, s, n));
+}
+
+test replace__inserts_splits_joins_and_reports_the_end {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var b: Buffer;
+    init(?b);
+    load(?b, "one\r\ntwo\r\nthree", 15);
+    if (count(?b) != 3 || !b.crlf || !is(?b, 1, "two", 3)) { ret 2; }
+
+    # a replace across lines joins what is left of the first and last
+    val stop: Pos = replace(?b, Pos{line: 0, col: 2}, Pos{line: 2, col: 2}, "X\nYY\nZ", 6);
+    if (count(?b) != 3 || stop.line != 2 || stop.col != 1)                    { ret 3; }
+    if (!is(?b, 0, "onX", 3) || !is(?b, 1, "YY", 2) || !is(?b, 2, "Zree", 4)) { ret 4; }
+
+    # positions follow the edit
+    val after: Pos = moved(Pos{line: 2, col: 4}, Pos{line: 0, col: 2}, Pos{line: 2, col: 2}, stop);
+    if (after.line != 2 || after.col != 3) { ret 5; }
+    val inside: Pos = moved(Pos{line: 1, col: 1}, Pos{line: 0, col: 2}, Pos{line: 2, col: 2}, stop);
+    if (!same(inside, stop)) { ret 6; }
+
+    var out: Bytes = mem.list[u8]();
+    save(?b, ?out);
+    if (out.len != 13 || !memory.equal[u8](out.data, "onX\r\nYY\r\nZree", 13)) { ret 7; }
+    out.len = 0;
+    copy(?b, Pos{line: 0, col: 1}, Pos{line: 1, col: 1}, ?out);
+    if (out.len != 4 || !memory.equal[u8](out.data, "nX\nY", 4)) { ret 8; }
+
+    # a delete to nothing leaves one empty line
+    replace(?b, Pos{line: 0, col: 0}, end(?b), nil, 0);
+    if (count(?b) != 1 || line(?b, 0).len != 0) { ret 9; }
+    free(?b);
+}
