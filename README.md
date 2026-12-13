@@ -35,7 +35,7 @@ The keys follow one rule. **Alt arranges the screen**, Ctrl acts on text and fil
 | Alt | |
 |---|---|
 | Go to the pane on a side | `Alt+Arrow` |
-| Push the pane's edge | `Alt+Shift+Arrow` |
+| Move the pane's right or lower edge, so one arrow grows it and the other shrinks it | `Alt+Shift+Arrow` |
 | Move the tab to the pane on a side, or to a new one along that edge of the screen | `Ctrl+Alt+Arrow` |
 | Split right, split down | `Alt+\`, `Alt+-` |
 | Fold the pane away (go to it or click it to unfold) | `Alt+Enter` |
