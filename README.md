@@ -69,7 +69,7 @@ A terminal takes every key but the ones that arrange panes: Alt with an arrow, E
 
 Alt with arrows, Enter, Delete and letters is in the encoding terminals have always used, so it does not depend on a new one: it was tried under tmux, and with the kitty protocol's sequences. `Ctrl+Shift+letter` and `Ctrl+.` need a terminal that tells them from the plain Ctrl key (kitty, foot, ghostty, wezterm, alacritty, or tmux with `extended-keys on`), and each of those has a second key or the palette.
 
-The mouse does what it does elsewhere: click to place the cursor, drag to select, double click a word, triple click a line, `Alt+click` for another cursor, click the gutter for a breakpoint, click a tab, a tree entry, a problem, a symbol or a stack frame, and the wheel scrolls whatever it is over.
+The mouse does what it does elsewhere: click to place the cursor, drag to select, double click a word, triple click a line, `Alt+click` for another cursor, click the gutter for a breakpoint, click a tab, a tree entry, a problem, a symbol or a stack frame, and the wheel scrolls whatever it is over. A tab is dragged to another pane: dropped on its header or its middle it joins that pane's tabs, and dropped near an edge it takes that half as a pane of its own. The rule between two panes, and the header of a lower one, drag to resize.
 
 The file being worked on is drawn in the accent in the file tree, where its folder is open (`ui.mark_open_file`).
 
@@ -131,7 +131,6 @@ Adding a command is a row in `commands.TABLE` and a function. Adding a setting i
 ## Not yet
 
 - The layout is not kept between runs.
-- Tabs are not dragged between panes with the mouse. `Ctrl+Alt+Arrow` moves one.
 - The terminal view has no selection or copy of its own.
 - Paste from the system clipboard comes through the terminal's own paste. Copy reaches it through OSC 52.
 - No pty outside Linux yet, so no terminal there, and a debugged program's output comes through the adapter.

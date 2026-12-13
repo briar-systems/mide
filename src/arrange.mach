@@ -59,14 +59,37 @@ pub fun push(a: *App, arg: i64) {
     panes.resize(?a.lay, a.lay.focus, arg::u8, by);
 }
 
+pub val INTO: u8 = 4;  # not a side: among a pane's own tabs
+
+# carry a tab to a pane, among its tabs or into a new pane cut from a side of it
+# ---
+# a:    the app
+# t:    the tab, by what it shows
+# to:   the pane
+# side: a panes side to cut the new pane from, or INTO
+pub fun carry(a: *App, t: panes.Tab, to: usize, side: u8) {
+    var tab:  usize = 0;
+    val from: usize = panes.find(?a.lay, t.kind, t.item, ?tab);
+    if (from == panes.NONE || !panes.leaf(?a.lay, to))                        { ret; }
+    if (from == to && (side == INTO || panes.at(?a.lay, from).tabs.len == 1)) { ret; }
+    var dest: usize = to;
+    if (side != INTO) {
+        var axis: u8 = panes.COL;
+        if (side == panes.LEFT || side == panes.RIGHT) { axis = panes.ROW; }
+        dest = panes.split(?a.lay, to, axis, side == panes.LEFT || side == panes.UP, panes.SHARE, 500);
+    }
+    app.add(a, dest, t.kind, t.item);
+    app.take(a, from, tab);
+    app.focus(a, dest);
+}
+
 # move the shown tab to the pane on a side, or to a new one along that edge of the screen
 # when there is none, which is how a view is laid across the whole of a side
 pub fun move(a: *App, arg: i64) {
     val from: usize      = a.lay.focus;
     val t:    *panes.Tab = panes.shown(?a.lay, from);
     if (t == nil || from == a.lay.root) { ret; }
-    val moved: panes.Tab = @t;
-    var to:    usize     = panes.beside(?a.lay, from, arg::u8);
+    var to: usize = panes.beside(?a.lay, from, arg::u8);
     if (to == panes.NONE) {
         val first: bool = arg::u8 == panes.LEFT || arg::u8 == panes.UP;
         var axis:  u8   = panes.COL;
@@ -75,9 +98,7 @@ pub fun move(a: *App, arg: i64) {
         if (first)                                           { size = 300; }
         to = panes.split(?a.lay, a.lay.root, axis, first, panes.SHARE, size);
     }
-    app.add(a, to, moved.kind, moved.item);
-    app.take(a, from, panes.at(?a.lay, from).tab);
-    app.focus(a, to);
+    carry(a, @t, to, INTO);
 }
 
 # cut the focused pane in two along an axis, the new half empty and holding the keyboard

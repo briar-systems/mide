@@ -23,6 +23,7 @@ use loom.widgets.rows;
 use tw: loom.widgets.tree;
 use mide.app;
 use mide.app.App;
+use mide.arrange;
 use mide.code;
 use mide.commands;
 use mide.dap;
@@ -111,9 +112,16 @@ fun header(a: *App, leaf: usize, r: geom.Rect) {
         or (i == p.tab && !p.folded) { st = cell.style(u.theme.text, u.theme.background, cell.BOLD); }
         ui.fill(u, box, st);
         ui.print_in(u, geom.rect(box.x + 1, box.y, box.w - 1, 1), mem.z(?name), st);
-        if (ui.pressed(u, box, io.BUTTON_LEFT) != nil) {
+        val press: *io.Mouse = ui.pressed(u, box, io.BUTTON_LEFT);
+        if (press != nil) {
             p.tab = i;
             app.focus(a, leaf);
+            # held from here, the tab is dropped wherever the pointer lets it go
+            ui.capture(u, ui.id(u, "pull"));
+            a.pulled  = p.tabs.data[i];
+            a.pulling = false;
+            a.pull_x  = press.x;
+            a.pull_y  = press.y;
         }
         if (ui.pressed(u, box, io.BUTTON_MIDDLE) != nil) { shut = i; }
         x = x + w;
@@ -599,6 +607,58 @@ fun rules(a: *App) {
     }
 }
 
+# a tab held by the pointer: where it would land is shown, and a release drops it there
+#
+# over a pane's header or its middle it joins the pane's tabs, and over a quarter of the pane
+# along an edge it takes that half as a pane of its own.
+fun pull(a: *App) {
+    val u:  *ui.Ui = a.u;
+    val id: u64    = ui.id(u, "pull");
+    if (!ui.captured(u, id)) { ret; }
+    var let: bool = false;
+    for {
+        val m: *io.Mouse = ui.drag(u, id);
+        if (m == nil)                           { brk; }
+        if (m.x != a.pull_x || m.y != a.pull_y) { a.pulling = true; }
+        if (m.act == io.RELEASE)                { let = true; }
+    }
+    val to: usize = panes.hit(?a.lay, u.px, u.py);
+    if (!a.pulling || to == panes.NONE) { ret; }
+
+    val r:    geom.Rect = panes.at(?a.lay, to).r;
+    var side: u8        = arrange.INTO;
+    var box:  geom.Rect = r;
+    if (panes.at(?a.lay, to).folded || u.py == r.y) { side = arrange.INTO; }
+    or (u.px < r.x + r.w / 4) {
+        side = panes.LEFT;
+        box  = geom.rect(r.x, r.y, r.w / 2, r.h);
+    }
+    or (u.px >= r.x + r.w - r.w / 4) {
+        side = panes.RIGHT;
+        box  = geom.rect(r.x + r.w - r.w / 2, r.y, r.w / 2, r.h);
+    }
+    or (u.py < r.y + r.h / 4) {
+        side = panes.UP;
+        box  = geom.rect(r.x, r.y, r.w, r.h / 2);
+    }
+    or (u.py >= r.y + r.h - r.h / 4) {
+        side = panes.DOWN;
+        box  = geom.rect(r.x, r.y + r.h - r.h / 2, r.w, r.h / 2);
+    }
+    if (let) {
+        arrange.carry(a, a.pulled, to, side);
+        ui.redraw(u);
+        ret;
+    }
+
+    var name: Bytes = mem.list[u8]();
+    label(a, ?a.pulled, ?name);
+    val w: i32 = ui.text_width(mem.z(?name));
+    ui.fill(u, box, th.selected(?u.theme, false));
+    ui.print_in(u, geom.rect(box.x + geom.max((box.w - w) / 2, 0), box.y + box.h / 2, box.w, 1), mem.z(?name), th.selected(?u.theme, true));
+    mem.drop[u8](?name);
+}
+
 # the hints of one place on the key bar, from a column on
 fun hints(a: *App, at: u8, r: geom.Rect, from: i32) i32 {
     val u:    *ui.Ui = a.u;
@@ -801,6 +861,7 @@ pub fun frame(a: *App) {
     a.cx = -1;
     pane(a, a.lay.root);
     rules(a);
+    pull(a);
     status(a, foot);
     if (keys.h > 0) { keybar(a, keys); }
     completion(a);

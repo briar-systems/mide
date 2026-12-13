@@ -279,6 +279,10 @@ pub rec Find {
 # asking:    what a yes to it does, an ASK_ value
 # shut_leaf: the pane the question is about closing
 # shut:      or the tab
+# pulled:    the tab the pointer holds, to drop on another pane
+# pulling:   the pointer has left where it took it, so a release drops it
+# pull_x:    where it took it
+# pull_y:    and the row
 # question:  its text
 # quit:      the loop should end
 # page:      lines the editor shows, which a page motion moves by
@@ -326,6 +330,10 @@ pub rec App {
     asking:    u8;
     shut_leaf: usize;
     shut:      panes.Tab;
+    pulled:    panes.Tab;
+    pulling:   bool;
+    pull_x:    i32;
+    pull_y:    i32;
     question:  Bytes;
     quit:      bool;
     page:      usize;
