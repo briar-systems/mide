@@ -632,7 +632,7 @@ fun settings(a: *App, arg: i64) {
         app.say(a, app.WARNING, "no folder to keep those settings in", nil);
         ret;
     }
-    val d: *Doc = app.open(a, path);
+    val d: *Doc = app.visit(a, path);
     if (d != nil && !doc.dirty(d) && tb.count(?d.buf) == 1 && tb.line(?d.buf, 0).len == 0) {
         var text: Bytes = mem.list[u8]();
         config.template(?text);

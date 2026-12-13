@@ -263,7 +263,7 @@ pub fun go(a: *App, path: str, at: Pos) {
         }
         mem.push[lsp.Location](?a.trail, lsp.Location{path: mem.dup(was.path), from: doc.primary(was).head, to: doc.primary(was).head});
     }
-    val d: *Doc = app.open(a, path);
+    val d: *Doc = app.visit(a, path);
     if (d != nil) { app.jump(a, d, at); }
 }
 
@@ -275,7 +275,7 @@ pub fun back(a: *App) {
     }
     val l: lsp.Location = a.trail.data[a.trail.len - 1];
     a.trail.len = a.trail.len - 1;
-    val d: *Doc = app.open(a, l.path);
+    val d: *Doc = app.visit(a, l.path);
     if (d != nil) { app.jump(a, d, l.from); }
     mem.free(l.path);
 }

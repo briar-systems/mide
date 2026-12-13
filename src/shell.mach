@@ -55,9 +55,8 @@ use std.types.string.str_equals;
 # a pane's widget holds the keyboard, unless it is already on its way elsewhere
 fun held(a: *App, leaf: usize, z: app.Zone) {
     if (a.refocus) { ret; }
-    a.zone      = z;
-    a.lay.focus = leaf;
-    if (z == app.EDITOR) { a.editor = leaf; }
+    a.zone = z;
+    app.used(a, leaf);
 }
 
 # what a tab is called
@@ -471,7 +470,7 @@ fun outline_view(a: *App, leaf: usize, r: geom.Rect) {
     if (go < n && a.outline.path != nil) {
         val path: str    = mem.dup(a.outline.path);
         val at:   tb.Pos = a.outline.rows.data[go].at;
-        val d:    *Doc   = app.open(a, path);
+        val d:    *Doc   = app.visit(a, path);
         if (d != nil) { app.jump(a, d, at); }
         mem.free(path);
     }

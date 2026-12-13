@@ -261,6 +261,7 @@ pub rec Find {
 # docs:      the open documents
 # lay:       the panes, and which holds the keyboard
 # editor:    the pane a document was last used in, where shown looks, or panes.NONE
+# into:      the pane last used that a file opens in, one showing a document or nothing
 # tree:      the folder's files
 # picked:    the tree's selected entry
 # choice:    the row picked in an empty pane's list
@@ -307,6 +308,7 @@ pub rec App {
     docs:      Vector[*Doc];
     lay:       panes.Layout;
     editor:    usize;
+    into:      usize;
     tree:      files.Tree;
     picked:    u64;
     choice:    usize;
@@ -356,6 +358,7 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.docs    = mem.list[*Doc]();
     panes.init(?a.lay);
     a.editor   = a.lay.root;
+    a.into     = a.lay.root;
     a.picked   = 0;
     a.choice   = 0;
     a.zone     = EDITOR;
@@ -479,18 +482,26 @@ pub fun holds(a: *App, leaf: usize, kind: Kind) bool {
 pub fun focus(a: *App, leaf: usize) {
     if (!panes.leaf(?a.lay, leaf)) { ret; }
     panes.at(?a.lay, leaf).folded = false;
-    a.lay.focus                   = leaf;
     a.to_find                     = false;
     a.refocus                     = true;
+    used(a, leaf);
+}
+
+# note the pane the keyboard is in, and what that makes it for documents
+pub fun used(a: *App, leaf: usize) {
+    a.lay.focus = leaf;
     val t: *panes.Tab = panes.shown(?a.lay, leaf);
+    if (t == nil || t.kind == DOC) { a.into = leaf; }
     if (t != nil && t.kind == DOC) { a.editor = leaf; }
 }
 
 # the pane a document opens in: the focused one when it shows a document or nothing, else
 # where one was last used, else any that holds one, else an empty one, else a new one
 pub fun home(a: *App) usize {
-    val t: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
-    if (t == nil || t.kind == DOC)    { ret a.lay.focus; }
+    if (panes.leaf(?a.lay, a.into)) {
+        val t: *panes.Tab = panes.shown(?a.lay, a.into);
+        if (t == nil || t.kind == DOC) { ret a.into; }
+    }
     if (panes.leaf(?a.lay, a.editor)) { ret a.editor; }
     var spare: usize = panes.NONE;
     var i:     usize = 0;
@@ -749,16 +760,46 @@ pub fun hold(a: *App, path: str) *Doc {
     ret d;
 }
 
-# show a file and give it the keyboard, reading it when it is not open yet
+# the tab a document has in a pane, or panes.NONE
+fun tab_of(a: *App, d: *Doc, leaf: usize) usize {
+    val p: *panes.Node = panes.at(?a.lay, leaf);
+    var i: usize       = 0;
+    for (i < p.tabs.len) {
+        if (p.tabs.data[i].kind == DOC) {
+            val v: *doc.View = p.tabs.data[i].item;
+            if (v.doc == d) { ret i; }
+        }
+        i = i + 1;
+    }
+    ret panes.NONE;
+}
+
+# open a file where documents open, in a view of its own when that pane does not show it
 # ---
 # a:    the app
-# path: the file's absolute path
-# ret:  its document, or nil when it is there and cannot be read
+# path: the file, which need not exist yet
+# ret:  the document, acting through that view, or nil when it cannot be read
 pub fun open(a: *App, path: str) *Doc {
     val d: *Doc = hold(a, path);
     if (d == nil) { ret nil; }
+    val leaf: usize = home(a);
+    val tab:  usize = tab_of(a, d, leaf);
+    if (tab == panes.NONE) { add(a, leaf, DOC, doc.view(d)); }
+    or                     { panes.at(?a.lay, leaf).tab = tab; }
+    focus(a, leaf);
+    ret doc_of(panes.shown(?a.lay, leaf));
+}
 
-    # the tab it has where documents open, else any it has
+# go to a file something points into, by a view it already has when there is one
+# ---
+# a:    the app
+# path: the file
+# ret:  the document, acting through that view, or nil when it cannot be read
+pub fun visit(a: *App, path: str) *Doc {
+    val d: *Doc = hold(a, path);
+    if (d == nil) { ret nil; }
+
+    # the view where documents open, else any
     val to:   usize = home(a);
     var leaf: usize = panes.NONE;
     var tab:  usize = 0;

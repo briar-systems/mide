@@ -197,7 +197,7 @@ pub fun visit(a: *App, at: usize) {
     val p:    *problems.Problem = ?a.problems.data[at];
     val path: str               = mem.dup(p.path);
     val from: Pos               = p.from;
-    val d:    *Doc              = app.open(a, path);
+    val d:    *Doc              = app.visit(a, path);
     if (d != nil) { app.jump(a, d, from); }
     mem.free(path);
 }
