@@ -321,14 +321,14 @@ pub fun stop(s: *Server) {
 }
 
 # bring the server up to date with a document: open it there, or send what changed
+#
+# the queued changes are read from where the server was last told to, and left queued:
+# whoever owns the queue forgets them once every follower of the document has read them.
 # ---
 # s: the server
 # d: the document
 pub fun sync(s: *Server, d: *Doc) {
-    if (s.state != READY || !serves(d.path)) {
-        doc.changes_clear(d);
-        ret;
-    }
+    if (s.state != READY || !serves(d.path)) { ret; }
     if (!d.synced) {
         val b: *Bytes = begin(s, "textDocument/didOpen", 0);
         put_doc(b, d, true);
@@ -342,16 +342,16 @@ pub fun sync(s: *Server, d: *Doc) {
         js.close(b, '}');
         finish(s);
         d.synced = true;
-        doc.changes_clear(d);
+        d.sent   = d.changes.len;
         ret;
     }
-    if (d.changes.len == 0) { ret; }
+    if (d.sent >= d.changes.len) { ret; }
     val b: *Bytes = begin(s, "textDocument/didChange", 0);
     put_doc(b, d, true);
     js.close(b, '}');
     js.key(b, "contentChanges");
     js.open(b, '[');
-    var i: usize = 0;
+    var i: usize = d.sent;
     for (i < d.changes.len) {
         val c: *doc.Change = ?d.changes.data[i];
         js.open(b, '{');
@@ -363,7 +363,7 @@ pub fun sync(s: *Server, d: *Doc) {
     }
     js.close(b, ']');
     finish(s);
-    doc.changes_clear(d);
+    d.sent = d.changes.len;
 }
 
 # tell the server a document reached the disk

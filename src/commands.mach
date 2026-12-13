@@ -291,8 +291,12 @@ pub fun dispatch(a: *App) {
     # what the keys did to the shown document decides what the popups do after them
     val before: *Doc = app.shown(a);
     var was:    i64  = 0;
+    var from:   Pos  = Pos{line: 0, col: 0};
     var ran:    bool = false;
-    if (before != nil) { was = before.version; }
+    if (before != nil) {
+        was  = before.version;
+        from = doc.primary(before).head;
+    }
 
     var text: Bytes = mem.list[u8]();
     var i:    usize = 0;
@@ -333,9 +337,12 @@ pub fun dispatch(a: *App) {
     flush(a, ?text);
     mem.drop[u8](?text);
 
+    # an edit keeps the completion going, and the cursor leaving its place ends it. a key
+    # that did neither, as one the popup took, leaves it alone
     val after: *Doc = app.shown(a);
-    if (after != nil && after == before && after.version != was) { code.edited(a); }
-    or (ran)                                                     { code.moved(a); }
+    if (after != nil && after == before && after.version != was)                    { code.edited(a); }
+    or (after != before || after != nil && !tb.same(doc.primary(after).head, from)) { code.moved(a); }
+    or (ran)                                                                        { a.hover_on = false; }
 
     if (u.in.npaste > 0 && a.zone == app.EDITOR && app.shown(a) != nil) {
         edit.put(app.shown(a), u.in.paste, u.in.npaste);

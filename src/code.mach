@@ -15,6 +15,7 @@ use mide.problems;
 use mide.prompt;
 use tb: mide.text.buffer;
 use mide.text.buffer.Pos;
+use mide.text.diff;
 use mide.text.doc;
 use mide.text.doc.Doc;
 use std.collections.vector.Vector;
@@ -314,25 +315,10 @@ fun line_of(text: *Bytes, line: usize, out: *Bytes) {
     if (end > i) { mem.put(out, ?text.data[i], end - i); }
 }
 
-# a position moved past n bytes of text that starts at it
-fun advance(p: Pos, text: *u8, n: usize) Pos {
-    var r: Pos   = p;
-    var i: usize = 0;
-    for (i < n) {
-        if (text[i] == '\n') {
-            r.line = r.line + 1;
-            r.col  = 0;
-        }
-        or { r.col = r.col + 1; }
-        i = i + 1;
-    }
-    ret r;
-}
-
 # make a list of edits to a file, as one undo step
 #
-# each edit is cut down to what it really changes, so a server that answers with the
-# whole file rewritten moves only the cursors that are in what changed.
+# each edit changes only the lines that differ, so a server that answers with the whole
+# file rewritten moves only the cursors and breakpoints that are in what changed.
 # ---
 # a:     the app
 # path:  the file, opened in a tab when it is not
@@ -358,25 +344,10 @@ pub fun apply(a: *App, path: str, edits: *Vector[lsp.Edit]) usize {
             i = i + 1;
         }
         if (at == edits.len) { brk; }
-        val e:    *lsp.Edit = ?edits.data[at];
-        var from: Pos       = tb.clamp(?d.buf, e.from);
-        var to:   Pos       = tb.clamp(?d.buf, e.to);
-        var old:  Bytes     = mem.list[u8]();
-        tb.copy(?d.buf, from, to, ?old);
-        var n: usize = 0;
+        val e: *lsp.Edit = ?edits.data[at];
+        var n: usize     = 0;
         for (e.text[n] != 0) { n = n + 1; }
-
-        var head: usize = 0;
-        for (head < n && head < old.len && e.text[head] == old.data[head]) { head = head + 1; }
-        var tail: usize = 0;
-        for (tail < n - head && tail < old.len - head && e.text[n - 1 - tail] == old.data[old.len - 1 - tail]) { tail = tail + 1; }
-        if (head < n || head < old.len) {
-            to   = advance(from, old.data, old.len - tail);
-            from = advance(from, old.data, head);
-            doc.edit(d, from, to, ?e.text[head], n - head - tail);
-            made = made + 1;
-        }
-        mem.drop[u8](?old);
+        made = made + diff.replace(d, tb.clamp(?d.buf, e.from), tb.clamp(?d.buf, e.to), e.text, n);
         mem.free(e.text);
         e.text = nil;
         done   = done + 1;

@@ -1,0 +1,236 @@
+# replace a range of a document with new text, touching only what differs
+#
+# a formatter answers with a whole file, most of it unchanged. replacing the lot would put
+# every cursor, breakpoint and mark in it at its start. so the old and the new text are
+# walked line by line, only the runs of lines that differ are replaced, and each of those
+# is cut down again to the bytes that differ.
+
+use mide.mem;
+use mide.mem.Bytes;
+use tb: mide.text.buffer;
+use mide.text.buffer.Pos;
+use mide.text.doc;
+use mide.text.doc.Doc;
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+#[testing]
+use std.types.error.err;
+use std.types.size.usize;
+#[testing]
+use std.types.string.str;
+#[testing]
+use std.types.string.str_len;
+
+val LOOK: usize = 200;  # how many lines ahead a run that differs looks for where the texts agree again
+
+# a line of a text
+# ---
+# at:  where it starts
+# len: its bytes, the newline not among them
+rec Line {
+    at:  usize;
+    len: usize;
+}
+
+# a run of old lines and the new lines that take its place, either of which may be none
+rec Hunk {
+    i0: usize;
+    i1: usize;
+    j0: usize;
+    j1: usize;
+}
+
+fun split(p: *u8, n: usize, out: *Vector[Line]) {
+    var start: usize = 0;
+    var i:     usize = 0;
+    for (i < n) {
+        if (p[i] == '\n') {
+            mem.push[Line](out, Line{at: start, len: i - start});
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    mem.push[Line](out, Line{at: start, len: n - start});
+}
+
+fun same(a: *u8, la: Line, b: *u8, lb: Line) bool {
+    if (la.len != lb.len) { ret false; }
+    var i: usize = 0;
+    for (i < la.len) {
+        if (a[la.at + i] != b[lb.at + i]) { ret false; }
+        i = i + 1;
+    }
+    ret true;
+}
+
+fun blank(p: *u8, l: Line) bool {
+    var i: usize = 0;
+    for (i < l.len) {
+        if (p[l.at + i] != ' ' && p[l.at + i] != '\t' && p[l.at + i] != '\r') { ret false; }
+        i = i + 1;
+    }
+    ret true;
+}
+
+# where an old line starts in the document
+fun start_of(from: Pos, k: usize) Pos {
+    if (k == 0) { ret from; }
+    ret Pos{line: from.line + k, col: 0};
+}
+
+# where an old line ends in the document
+fun end_of(from: Pos, a: *Vector[Line], k: usize) Pos {
+    val p: Pos = start_of(from, k);
+    ret Pos{line: p.line, col: p.col + a.data[k].len};
+}
+
+# a position moved past n bytes of text that starts at it
+fun advance(p: Pos, text: *u8, n: usize) Pos {
+    var r: Pos   = p;
+    var i: usize = 0;
+    for (i < n) {
+        if (text[i] == '\n') {
+            r.line = r.line + 1;
+            r.col  = 0;
+        }
+        or { r.col = r.col + 1; }
+        i = i + 1;
+    }
+    ret r;
+}
+
+# make one hunk's change to the document
+fun put(d: *Doc, from: Pos, old: *u8, a: *Vector[Line], new: *u8, b: *Vector[Line], h: Hunk) {
+    if (h.j1 == h.j0) {
+        # lines go, and a newline with each: the one after them, or the one before the last
+        if (h.i1 < a.len) { doc.edit(d, start_of(from, h.i0), start_of(from, h.i1), new, 0); }
+        or                { doc.edit(d, end_of(from, a, h.i0 - 1), end_of(from, a, a.len - 1), new, 0); }
+        ret;
+    }
+    val text: usize = b.data[h.j0].at;
+    val stop: usize = b.data[h.j1 - 1].at + b.data[h.j1 - 1].len;
+    if (h.i1 == h.i0) {
+        # lines come, and a newline with each, on the same side
+        if (h.i0 < a.len) { doc.edit(d, start_of(from, h.i0), start_of(from, h.i0), ?new[text], b.data[h.j1].at - text); }
+        or {
+            val at: Pos = end_of(from, a, a.len - 1);
+            doc.edit(d, at, at, ?new[text - 1], stop - text + 1);
+        }
+        ret;
+    }
+    # lines are replaced, less the bytes the old and the new share at each end
+    val was:  usize = a.data[h.i0].at;
+    val n:    usize = a.data[h.i1 - 1].at + a.data[h.i1 - 1].len - was;
+    val m:    usize = stop - text;
+    var head: usize = 0;
+    for (head < n && head < m && old[was + head] == new[text + head]) { head = head + 1; }
+    var tail: usize = 0;
+    for (tail < n - head && tail < m - head && old[was + n - 1 - tail] == new[text + m - 1 - tail]) { tail = tail + 1; }
+    val lo: Pos = start_of(from, h.i0);
+    doc.edit(d, advance(lo, ?old[was], head), advance(lo, ?old[was], n - tail), ?new[text + head], m - head - tail);
+}
+
+# replace a range with new text by changing only the lines that differ
+# ---
+# d:    the document
+# from: where the range starts
+# to:   where it ends, not before from
+# text: what goes in its place
+# n:    its length in bytes
+# ret:  how many changes were made, none when the text is what was there
+pub fun replace(d: *Doc, from: Pos, to: Pos, text: *u8, n: usize) usize {
+    var old: Bytes = mem.list[u8]();
+    tb.copy(?d.buf, from, to, ?old);
+    var a: Vector[Line] = mem.list[Line]();
+    var b: Vector[Line] = mem.list[Line]();
+    split(old.data, old.len, ?a);
+    split(text, n, ?b);
+
+    var hunks: Vector[Hunk] = mem.list[Hunk]();
+    var i:     usize        = 0;
+    var j:     usize        = 0;
+    for (i < a.len || j < b.len) {
+        if (i < a.len && j < b.len && same(old.data, a.data[i], text, b.data[j])) {
+            i = i + 1;
+            j = j + 1;
+            cnt;
+        }
+        # the nearest pair of lines ahead that agree ends the run, a blank line never being enough to go by
+        var di:    usize = a.len - i;
+        var dj:    usize = b.len - j;
+        var found: bool  = false;
+        var s:     usize = 1;
+        for (!found && s <= LOOK) {
+            var x: usize = 0;
+            for (!found && x <= s) {
+                val y: usize = s - x;
+                if (i + x < a.len && j + y < b.len && !blank(old.data, a.data[i + x]) && same(old.data, a.data[i + x], text, b.data[j + y])) {
+                    di    = x;
+                    dj    = y;
+                    found = true;
+                }
+                x = x + 1;
+            }
+            s = s + 1;
+        }
+        mem.push[Hunk](?hunks, Hunk{i0: i, i1: i + di, j0: j, j1: j + dj});
+        i = i + di;
+        j = j + dj;
+    }
+
+    # the last goes first, so those before it are still where the old text had them
+    var k: usize = hunks.len;
+    for (k > 0) {
+        k = k - 1;
+        put(d, from, old.data, ?a, text, ?b, hunks.data[k]);
+    }
+    val made: usize = hunks.len;
+    mem.drop[Hunk](?hunks);
+    mem.drop[Line](?a);
+    mem.drop[Line](?b);
+    mem.drop[u8](?old);
+    ret made;
+}
+
+#[testing]
+fun check(al: *A.Allocator, was: str, now: str, cursor: Pos, want: Pos, hunks: usize) bool {
+    var d: Doc;
+    doc.init(?d);
+    tb.load(?d.buf, was, str_len(was));
+    doc.place(?d, cursor);
+    val made: usize = replace(?d, Pos{line: 0, col: 0}, tb.end(?d.buf), now, str_len(now));
+    var got:  Bytes = mem.list[u8]();
+    tb.copy(?d.buf, Pos{line: 0, col: 0}, tb.end(?d.buf), ?got);
+    var ok: bool  = made == hunks && got.len == str_len(now);
+    var i:  usize = 0;
+    for (ok && i < got.len) {
+        if (got.data[i] != now[i]) { ok = false; }
+        i = i + 1;
+    }
+    ret ok && tb.same(doc.primary(?d).head, want);
+}
+
+test replace__changes_only_the_lines_that_differ {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    # a line realigned leaves a cursor on a later line where it was
+    if (!check(?al, "a\nval s: i64 = 1;\nb\n", "a\nval s:  i64 = 1;\nb\n", Pos{line: 2, col: 1}, Pos{line: 2, col: 1}, 1)) { ret 2; }
+    # blank lines taken out carry what is below them up
+    if (!check(?al, "a\n\n\n\nb\nc", "a\n\nb\nc", Pos{line: 5, col: 1}, Pos{line: 3, col: 1}, 1)) { ret 3; }
+    # lines put in push what is below them down, and two changes are two hunks
+    if (!check(?al, "a\nb\nc\nd", "a\nx\ny\nb\nc\nD", Pos{line: 2, col: 0}, Pos{line: 4, col: 0}, 2)) { ret 4; }
+    # lines going from the end, and coming at it
+    if (!check(?al, "a\nb\nc", "a", Pos{line: 0, col: 1}, Pos{line: 0, col: 1}, 1)) { ret 5; }
+    if (!check(?al, "a", "a\nb\nc", Pos{line: 0, col: 0}, Pos{line: 0, col: 0}, 1)) { ret 6; }
+    # nothing differs, nothing changes
+    if (!check(?al, "a\nb", "a\nb", Pos{line: 1, col: 1}, Pos{line: 1, col: 1}, 0)) { ret 7; }
+}

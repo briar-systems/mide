@@ -16,6 +16,8 @@ mach build . --profile release
 mach test .
 ```
 
+loom is taken from a local checkout for now (`[dep.loom]` in `mach.toml` is a path), because mide needs loom's pointer input, modifier keys and field selection, which are on loom's `mide-input` branch and not yet in a release. Once they are, the path becomes a version.
+
 The binary is `out/<target>/release/bin/mide`. It uses whatever `mach` is on `PATH` for the build, the tests and the language server, and `gdb` for the debugger. Both are settings.
 
 ## Keys

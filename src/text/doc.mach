@@ -47,6 +47,8 @@ pub rec Sel {
 # inserted: the text put in
 # group:    edits undone together share one
 # rev:      the document's revision before it
+# sels:     on the step of a group that is replayed last, the selections to go back to
+# main:     which of them is the primary
 rec Step {
     from:     Pos;
     stop:     Pos;
@@ -54,6 +56,8 @@ rec Step {
     inserted: Bytes;
     group:    u64;
     rev:      u64;
+    sels:     Vector[Sel];
+    main:     usize;
 }
 
 # one replace, as the language server is told of it
@@ -88,6 +92,7 @@ pub val DELETE: Kind = 2;
 # version: how many edits were ever made, for the language server
 # changes: the edits the language server has not been told of
 # synced:  the language server has the document open
+# sent:    how many of the queued changes the language server has been told
 # top:     the first line the view shows
 # left:    the first display column the view shows
 # shown:   where the primary cursor was when the view last scrolled to it
@@ -106,6 +111,7 @@ pub rec Doc {
     version: i64;
     changes: Vector[Change];
     synced:  bool;
+    sent:    usize;
     top:     usize;
     left:    i32;
     shown:   Pos;
@@ -127,6 +133,7 @@ pub fun init(d: *Doc) {
     d.version = 1;
     d.changes = mem.list[Change]();
     d.synced  = false;
+    d.sent    = 0;
     d.top     = 0;
     d.left    = 0;
     d.shown   = Pos{line: 0, col: 0};
@@ -139,12 +146,13 @@ fun steps_free(v: *Vector[Step]) {
     for (i < v.len) {
         mem.drop[u8](?v.data[i].removed);
         mem.drop[u8](?v.data[i].inserted);
+        mem.drop[Sel](?v.data[i].sels);
         i = i + 1;
     }
     v.len = 0;
 }
 
-# forget the changes queued for the language server
+# forget the queued changes, once everything that follows the document has read them
 pub fun changes_clear(d: *Doc) {
     var i: usize = 0;
     for (i < d.changes.len) {
@@ -152,6 +160,7 @@ pub fun changes_clear(d: *Doc) {
         i = i + 1;
     }
     d.changes.len = 0;
+    d.sent        = 0;
 }
 
 # release everything the document holds
@@ -226,7 +235,12 @@ fun apply(d: *Doc, from: Pos, to: Pos, text: *u8, n: usize) Pos {
 pub fun edit(d: *Doc, from: Pos, to: Pos, text: *u8, n: usize) Pos {
     if (buffer.same(from, to) && n == 0) { ret from; }
 
-    var s: Step = Step{from: from, removed: mem.list[u8](), inserted: mem.list[u8](), group: d.group, rev: d.rev};
+    var s: Step = Step{from: from, removed: mem.list[u8](), inserted: mem.list[u8](), group: d.group, rev: d.rev, sels: mem.list[Sel](), main: 0};
+    # a group's first step keeps the selections as they were, for undo to go back to
+    if (d.undo.len == 0 || d.undo.data[d.undo.len - 1].group != d.group) {
+        mem.put_all[Sel](?s.sels, d.sels.data, d.sels.len);
+        s.main = d.main;
+    }
     buffer.copy(?d.buf, from, to, ?s.removed);
     mem.put(?s.inserted, text, n);
     s.stop = apply(d, from, to, text, n);
@@ -327,11 +341,25 @@ pub fun insert(d: *Doc, text: *u8, n: usize) {
 fun replay(d: *Doc, from: *Vector[Step], onto: *Vector[Step]) bool {
     if (from.len == 0) { ret false; }
 
-    val g: u64 = from.data[from.len - 1].group;
+    # the selections now are what the other direction comes back to, kept on the step it replays last
+    val g:     u64         = from.data[from.len - 1].group;
+    var here:  Vector[Sel] = mem.list[Sel]();
+    var there: Vector[Sel] = mem.list[Sel]();
+    val main:  usize       = d.main;
+    var back:  usize       = 0;
+    mem.put_all[Sel](?here, d.sels.data, d.sels.len);
     d.sels.len = 0;
     for (from.len > 0 && from.data[from.len - 1].group == g) {
         var s: Step = from.data[from.len - 1];
         from.len = from.len - 1;
+        if (s.sels.len > 0) {
+            mem.drop[Sel](?there);
+            there = s.sels;
+            back  = s.main;
+        }
+        s.sels = here;
+        s.main = main;
+        here   = mem.list[Sel]();
 
         # put back what the step removed, and turn it round for the other direction
         val rev:  u64   = d.rev;
@@ -346,6 +374,18 @@ fun replay(d: *Doc, from: *Vector[Step], onto: *Vector[Step]) bool {
         mem.push[Sel](?d.sels, Sel{anchor: stop, head: stop, want: -1});
     }
     d.main = d.sels.len - 1;
+    if (there.len > 0) {
+        d.sels.len = 0;
+        var i: usize = 0;
+        for (i < there.len) {
+            val k: Sel = there.data[i];
+            mem.push[Sel](?d.sels, Sel{anchor: buffer.clamp(?d.buf, k.anchor), head: buffer.clamp(?d.buf, k.head), want: -1});
+            i = i + 1;
+        }
+        d.main = back;
+    }
+    mem.drop[Sel](?there);
+    mem.drop[Sel](?here);
     d.kind = OTHER;
     tidy(d);
     ret true;

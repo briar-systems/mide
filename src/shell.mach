@@ -358,7 +358,11 @@ fun debug_view(a: *App, r: geom.Rect) {
         buffer.put(?u.buf, rule.x, y, u.theme.lines.v, th.border(?u.theme, false));
         y = y + 1;
     }
-    if (a.runner.open) { terminal.view(u, ui.id(u, "debug-out"), rest, ?a.runner); }
+    # the program's terminal, which takes the keyboard like any other when it is pressed
+    if (a.runner.open) {
+        val out: ui.Response = terminal.view(u, ui.id(u, "debug-out"), rest, ?a.runner);
+        if (out.focused) { a.zone = app.TERM; }
+    }
 
     val n: usize = debug.count(a);
     if (n == 0) {
@@ -566,12 +570,14 @@ fun hover(a: *App) {
     }
 }
 
-# what each document changed goes to those that follow it, then is forgotten
+# what each document changed goes to those that follow it, then is forgotten: the one
+# place the queue is emptied
 fun changes(a: *App) {
     var i: usize = 0;
     for (i < a.docs.len) {
         debug.follow(a, a.docs.data[i]);
         lsp.sync(?a.lsp, a.docs.data[i]);
+        doc.changes_clear(a.docs.data[i]);
         i = i + 1;
     }
 }
@@ -585,7 +591,8 @@ fun target(a: *App, z: app.Zone) u64 {
         ret ui.id(a.u, "problems");
     }
     if (z == app.TERM) {
-        if (a.panel == app.PANEL_RUN) { ret ui.id(a.u, "runner"); }
+        if (a.panel == app.PANEL_RUN)   { ret ui.id(a.u, "runner"); }
+        if (a.panel == app.PANEL_DEBUG) { ret ui.id(a.u, "debug-out"); }
         ret ui.id(a.u, "shell");
     }
     ret ui.id(a.u, "editor");
