@@ -295,7 +295,22 @@ fun status(a: *App, r: geom.Rect) {
     ui.print_in(u, geom.rect(r.x + r.w - rw - 1, r.y, rw + 1, 1), mem.z(?right), bar);
     mem.drop[u8](?right);
 
-    val left: geom.Rect = geom.rect(r.x + 1, r.y, geom.max(r.w - rw - 4, 0), 1);
+    # what is running has a place of its own, which no message covers
+    var doing: str        = nil;
+    var tone:  cell.Style = th.selected(?u.theme, true);
+    if (a.build.running)                  { doing = " building "; }
+    or (a.dbg.state == app.DEBUG_STOPPED) { doing = " paused "; }
+    or (a.dbg.state == app.DEBUG_RUNNING) { doing = " debugging "; }
+    or (debug.on(a))                      { doing = " starting "; }
+    or (a.runner.live)                    { doing = " running "; }
+    if (a.dbg.state == app.DEBUG_STOPPED) { tone = cell.style(u.theme.on_primary, u.theme.warning, cell.BOLD); }
+    var lx: i32 = r.x;
+    if (doing != nil) {
+        lx = lx + ui.text_width(doing);
+        ui.print_in(u, geom.rect(r.x, r.y, geom.min(lx - r.x, r.w), 1), doing, tone);
+    }
+
+    val left: geom.Rect = geom.rect(lx + 1, r.y, geom.max(r.w - rw - 4 - (lx - r.x), 0), 1);
     if (a.note.len > 0) {
         var st: cell.Style = bar;
         if (a.level == app.ERROR)   { st = cell.style(u.theme.on_primary, u.theme.danger, cell.BOLD); }

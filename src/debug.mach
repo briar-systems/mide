@@ -132,6 +132,17 @@ fun resumed(a: *App) {
     a.dbg.row   = 0;
 }
 
+# say what a program exited with, where it shows whether or not its output does
+pub fun ended(a: *App, code: i64) {
+    var note: Bytes = mem.list[u8]();
+    mem.puts(?note, "exited with code ");
+    mem.puti(?note, code);
+    var level: u8 = app.INFO;
+    if (code != 0) { level = app.WARNING; }
+    app.say(a, level, mem.z(?note), nil);
+    mem.drop[u8](?note);
+}
+
 # end the session
 pub fun stop(a: *App) {
     if (!on(a)) { ret; }
@@ -222,8 +233,8 @@ pub fun launch(a: *App, cwd: str) {
     }
     resumed(a);
     a.dbg.state = app.DEBUG_STARTING;
-    app.show(a, app.OUTPUT, false);
-    app.show(a, app.DEBUG, false);
+    a.dbg.code  = -1;
+    app.reveal(a, app.OUTPUT);
     app.say(a, app.INFO, "debugging ", app.name(a, a.build.out));
 }
 
@@ -401,7 +412,7 @@ pub fun tick(a: *App, cwd: str) {
         or (ev.kind == dap.STOPPED) {
             a.dbg.state  = app.DEBUG_STOPPED;
             a.dbg.thread = js.int(js.get(ev.body, "threadId"));
-            app.show(a, app.DEBUG, false);
+            app.reveal(a, app.DEBUG);
             dap.ask(?a.dbg.dap, dap.STACK, "threadId", a.dbg.thread, 0);
             var why: Bytes = mem.list[u8]();
             js.text(js.get(ev.body, "reason"), ?why);
@@ -418,10 +429,14 @@ pub fun tick(a: *App, cwd: str) {
             terminal.print(?a.runner, text.data, text.len);
             mem.drop[u8](?text);
         }
-        or (ev.kind == dap.EXITED) { terminal.note(?a.runner, "[exited with code ", js.int(js.get(ev.body, "exitCode")), "]"); }
+        or (ev.kind == dap.EXITED) {
+            a.dbg.code = js.int(js.get(ev.body, "exitCode"));
+            terminal.note(?a.runner, "[exited with code ", a.dbg.code, "]");
+        }
         or (ev.kind == dap.TERMINATED || ev.kind == dap.DIED) {
             stop(a);
-            app.say(a, app.INFO, "debugging ended", nil);
+            if (a.dbg.code >= 0) { ended(a, a.dbg.code); }
+            or                   { app.say(a, app.INFO, "debugging ended", nil); }
         }
     }
 }

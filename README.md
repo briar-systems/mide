@@ -24,6 +24,8 @@ The binary is `out/<target>/release/bin/mide`. It uses whatever `mach` is on `PA
 
 The screen is a tree of panes, each a stack of tabs, and any pane holds any view. Splitting makes an empty pane that lists what it can show: the document being worked on again, a file, a new file, Files, Outline, Problems, Terminal, Output or Debugger. A view asked for by its key opens where its kind docks (Files and Outline at the left, the rest along the bottom) when it is not already on screen, and from there it goes wherever it is moved. A terminal is a new shell each time. The other views are one each, so picking one that is already shown moves it.
 
+Nothing but a view's own key or a run puts a view on screen. A build that fails and a debug session bring Problems, Output or the Debugger to the front of their pane when they are there, and open nothing when they are not. What is going on shows at the left of the status bar instead: building, running, debugging, or paused at a stop, and what a program exited with.
+
 Drag a rule or a header to resize, click a folded pane to open it, middle click a tab to close it. A file opens where documents were last used.
 
 ## Keys

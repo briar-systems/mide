@@ -133,7 +133,7 @@ fun built(a: *App) {
         mem.puts(?note, "build failed: ");
         mem.counted(?note, a.build.errors, "error");
         app.say(a, app.ERROR, mem.z(?note), nil);
-        app.show(a, app.PROBLEMS, false);
+        app.reveal(a, app.PROBLEMS);
     }
     mem.drop[u8](?note);
     a.then = app.THEN_NOTHING;
@@ -165,7 +165,10 @@ pub fun tick(a: *App) {
 
     val ran: bool = a.runner.live;
     terminal.poll(?a.runner);
-    if (ran && !a.runner.live) { terminal.note(?a.runner, "[exited with code ", a.runner.code::i64, "]"); }
+    if (ran && !a.runner.live) {
+        terminal.note(?a.runner, "[exited with code ", a.runner.code::i64, "]");
+        debug.ended(a, a.runner.code::i64);
+    }
 
     debug.tick(a, app.base(a));
 }

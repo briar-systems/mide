@@ -186,6 +186,7 @@ pub val DEBUG_STOPPED:  u8 = 4;
 # row:    the highlighted row of the debug view, frames first, then variables
 # breaks: the lines to stop at, kept between sessions
 # tty:    the program has the output terminal to itself, so the adapter's word on what it wrote is not needed
+# code:   what the program exited with, or -1 while it has not
 pub rec Debug {
     dap:    dap.Session;
     state:  u8;
@@ -196,6 +197,7 @@ pub rec Debug {
     row:    usize;
     breaks: Vector[Break];
     tty:    bool;
+    code:   i64;
 }
 
 # what a yes to the open question does
@@ -663,6 +665,18 @@ pub fun put(a: *App, leaf: usize, kind: Kind) {
     if (from != panes.NONE) { take(a, from, tab); }
 }
 
+# bring a view that is on screen to the front of its pane, and leave the panes as they are
+# ---
+# a:    the app
+# kind: the view, not a document
+# ret:  the pane it is in, or panes.NONE when it is nowhere
+pub fun reveal(a: *App, kind: Kind) usize {
+    var tab:  usize = 0;
+    val leaf: usize = panes.find(?a.lay, kind, nil, ?tab);
+    if (leaf != panes.NONE) { panes.at(?a.lay, leaf).tab = tab; }
+    ret leaf;
+}
+
 # show a view, opening it where its kind docks when it is not on screen
 # ---
 # a:    the app
@@ -670,8 +684,7 @@ pub fun put(a: *App, leaf: usize, kind: Kind) {
 # grab: give it the keyboard
 # ret:  the pane it is in
 pub fun show(a: *App, kind: Kind, grab: bool) usize {
-    var tab:  usize = 0;
-    var leaf: usize = panes.find(?a.lay, kind, nil, ?tab);
+    var leaf: usize = reveal(a, kind);
     if (leaf == panes.NONE) {
         leaf = dock(a, kind);
         put(a, leaf, kind);
@@ -680,7 +693,6 @@ pub fun show(a: *App, kind: Kind, grab: bool) usize {
             ret panes.NONE;
         }
     }
-    or { panes.at(?a.lay, leaf).tab = tab; }
     panes.at(?a.lay, leaf).folded = false;
     if (grab) { focus(a, leaf); }
     ret leaf;
