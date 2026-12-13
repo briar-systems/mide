@@ -1,0 +1,461 @@
+# the editor's state and the operations on it that every part shares
+#
+# an App is the open documents, the tree, the prompt and what has the focus. the commands
+# act on it, the shell draws it, and neither is known here, so this module is the one
+# both may import.
+
+use loom.core.session;
+use loom.core.ui;
+use loom.widgets.field;
+use mide.config;
+use mide.files;
+use mide.keymap;
+use mide.mem;
+use mide.mem.Bytes;
+use mide.prompt;
+use tb: mide.text.buffer;
+use mide.text.buffer.Pos;
+use mide.text.doc;
+use mide.text.doc.Doc;
+use mide.text.doc.Sel;
+use mide.text.edit;
+use mide.text.syntax;
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+use std.collections.vector.Vector;
+use fs:       std.filesystem;
+use io_error: std.io.error;
+use std.memory;
+use std.process.env;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.OwnedString;
+use std.types.string.owned_dnit;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.string.str_len;
+use std.types.string.str_starts_with;
+
+# what holds the keyboard
+pub def Zone: u8;
+pub val EDITOR: Zone = 0;
+pub val TREE:   Zone = 1;
+pub val FIND:   Zone = 2;
+pub val PANEL:  Zone = 3;
+
+# how much a note or a problem matters, as the editor's marks count it
+pub val INFO:    u8 = 0;
+pub val ERROR:   u8 = 1;
+pub val WARNING: u8 = 2;
+pub val NOTE:    u8 = 3;
+
+# what a yes to the open question does
+pub val ASK_CLOSE: u8 = 0;
+pub val ASK_QUIT:  u8 = 1;
+
+pub val FIND_CAP: usize = 256;
+
+# the find bar
+# ---
+# open:      it is shown
+# replacing: its replace field is shown too
+# needle:    what is looked for
+# with:      what replaces it
+pub rec Find {
+    open:        bool;
+    replacing:   bool;
+    needle_data: [FIND_CAP]u8;
+    with_data:   [FIND_CAP]u8;
+    needle:      field.Text;
+    with:        field.Text;
+}
+
+# everything the editor is
+# ---
+# u:        the ui
+# s:        the terminal session
+# cfg:      the settings
+# keys:     chord to command
+# root:     the folder opened, or nil when a lone file was
+# project:  the mach project around it, the nearest folder up holding a mach.toml, or nil
+# cwd:      the working directory, which paths outside the folder are named under
+# docs:     the open documents, one a tab
+# tab:      the tab shown
+# tree:     the folder's files
+# picked:   the tree's selected entry
+# tree_on:  the tree is shown
+# zone:     what holds the keyboard this frame
+# want:     what should take it, when refocus is set
+# refocus:  move the focus to want on the next frame
+# prompt:   the popup every question is asked in
+# find:     the find bar
+# clip:     the text last copied or cut
+# note:     the status bar's message
+# level:    how much the note matters
+# ask:      a yes or no question is open
+# asking:   what a yes to it does, an ASK_ value
+# question: its text
+# quit:     the loop should end
+# page:     lines the editor shows, which a page motion moves by
+pub rec App {
+    u:        *ui.Ui;
+    s:        *session.Session;
+    cfg:      config.Config;
+    keys:     keymap.Map;
+    root:     str;
+    project:  str;
+    cwd:      str;
+    docs:     Vector[*Doc];
+    tab:      usize;
+    tree:     files.Tree;
+    picked:   u64;
+    tree_on:  bool;
+    zone:     Zone;
+    want:     Zone;
+    refocus:  bool;
+    prompt:   prompt.Prompt;
+    find:     Find;
+    clip:     Bytes;
+    note:     Bytes;
+    level:    u8;
+    ask:      bool;
+    asking:   u8;
+    question: Bytes;
+    quit:     bool;
+    page:     usize;
+}
+
+# append a path's segments to an absolute path, . and .. resolved as text
+fun walk_into(out: *Bytes, p: str) {
+    var i: usize = 0;
+    for (p[i] != 0) {
+        for (p[i] == '/') { i = i + 1; }
+        var e: usize = i;
+        for (p[e] != 0 && p[e] != '/') { e = e + 1; }
+        val n: usize = e - i;
+        if (n == 2 && p[i] == '.' && p[i + 1] == '.') {
+            for (out.len > 0 && out.data[out.len - 1] != '/') { out.len = out.len - 1; }
+            if (out.len > 1) { out.len = out.len - 1; }
+        }
+        or (n > 0 && !(n == 1 && p[i] == '.')) {
+            if (out.len == 0 || out.data[out.len - 1] != '/') { mem.putc(out, '/'); }
+            mem.put(out, ?p[i], n);
+        }
+        i = e;
+    }
+    if (out.len == 0) { mem.putc(out, '/'); }
+}
+
+# a path as an absolute one with no . or .. in it, owned by the caller
+# ---
+# base: what a relative path is under, or nil for the working directory
+# p:    the path
+# ret:  the absolute path
+pub fun absolute(base: str, p: str) str {
+    var out: Bytes = mem.list[u8]();
+    if (p[0] != '/') {
+        if (base != nil) { walk_into(?out, base); }
+        or {
+            var cwd: res[OwnedString, env.EnvError] = env.current_dir(mem.a);
+            if (sel cwd.ok) {
+                walk_into(?out, cwd.ok.data);
+                val gone: err[A.Error] = owned_dnit(?cwd.ok);
+            }
+        }
+    }
+    walk_into(?out, p);
+    val r: str = mem.dup(mem.z(?out));
+    mem.drop[u8](?out);
+    ret r;
+}
+
+# set up an app with no document and no folder
+pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
+    a.u        = u;
+    a.s        = s;
+    a.keys     = mem.list[keymap.Bind]();
+    a.root     = nil;
+    a.project  = nil;
+    a.cwd      = absolute(nil, ".");
+    a.page     = 20;
+    a.docs     = mem.list[*Doc]();
+    a.tab      = 0;
+    a.picked   = 0;
+    a.tree_on  = false;
+    a.zone     = EDITOR;
+    a.want     = EDITOR;
+    a.refocus  = true;
+    a.clip     = mem.list[u8]();
+    a.note     = mem.list[u8]();
+    a.level    = INFO;
+    a.ask      = false;
+    a.question = mem.list[u8]();
+    a.quit     = false;
+    prompt.init(?a.prompt);
+    a.find.open      = false;
+    a.find.replacing = false;
+    a.find.needle    = field.text(?a.find.needle_data[0], FIND_CAP, nil);
+    a.find.with      = field.text(?a.find.with_data[0], FIND_CAP, nil);
+}
+
+# the document shown, or nil when no tab is open
+pub fun shown(a: *App) *Doc {
+    if (a.tab >= a.docs.len) { ret nil; }
+    ret a.docs.data[a.tab];
+}
+
+# how a document's text is laid out, from the settings and its language
+pub fun opts(a: *App, d: *Doc) edit.Opts {
+    var o: edit.Opts;
+    o.tab     = a.cfg.tab::i32;
+    o.spaces  = a.cfg.spaces;
+    o.comment = syntax.of(d.path).comment;
+    o.page    = a.page;
+    if (o.tab < 1) { o.tab = 1; }
+    ret o;
+}
+
+# show a message in the status bar
+# ---
+# a:     the app
+# level: how much it matters
+# text:  the message
+# more:  appended to it, or nil
+pub fun say(a: *App, level: u8, text: str, more: str) {
+    a.note.len = 0;
+    a.level    = level;
+    mem.puts(?a.note, text);
+    if (more != nil) { mem.puts(?a.note, more); }
+    ui.redraw(a.u);
+}
+
+# move the keyboard to a zone
+pub fun focus(a: *App, z: Zone) {
+    a.want    = z;
+    a.refocus = true;
+}
+
+# a path as the interface names it: under the folder when it is, whole otherwise
+# ---
+# a:   the app
+# p:   the path, or nil
+# ret: the name, borrowed from p
+pub fun name(a: *App, p: str) str {
+    if (p == nil) { ret "untitled"; }
+    var base: str = a.root;
+    if (base == nil) { base = a.cwd; }
+    if (str_starts_with(p, base)) {
+        val n: usize = str_len(base);
+        if (p[n] == '/') { ret ?p[n + 1]; }
+    }
+    ret p;
+}
+
+# a new empty tab, shown
+pub fun fresh(a: *App) *Doc {
+    val got: res[*Doc, A.Error] = A.allocate[Doc](mem.a, 1);
+    if (sel got.err) { ret nil; }
+    doc.init(got.ok);
+    mem.push[*Doc](?a.docs, got.ok);
+    a.tab = a.docs.len - 1;
+    focus(a, EDITOR);
+    ret got.ok;
+}
+
+# the tab holding a path, or the number of tabs when none does
+pub fun tab_of(a: *App, path: str) usize {
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        val p: str = a.docs.data[i].path;
+        if (p != nil && str_equals(p, path)) { ret i; }
+        i = i + 1;
+    }
+    ret a.docs.len;
+}
+
+# show a file in a tab, reading it when it is not open yet
+#
+# a path that names no file opens empty, and the file is made when it is saved.
+# ---
+# a:    the app
+# path: the file's absolute path
+# ret:  its document, or nil when it is there and cannot be read
+pub fun open(a: *App, path: str) *Doc {
+    val at: usize = tab_of(a, path);
+    if (at < a.docs.len) {
+        a.tab = at;
+        focus(a, EDITOR);
+        ret a.docs.data[at];
+    }
+
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
+    if (sel got.err) {
+        val there: res[bool, io_error.Error] = fs.exists(path);
+        if (sel there.ok && there.ok) {
+            say(a, ERROR, "cannot read ", name(a, path));
+            ret nil;
+        }
+    }
+
+    # an untouched empty tab is the one a first file replaces
+    var d: *Doc = shown(a);
+    if (d == nil || d.path != nil || doc.dirty(d) || tb.count(?d.buf) > 1 || tb.line(?d.buf, 0).len > 0) { d = fresh(a); }
+    if (d == nil)                                                                                        { ret nil; }
+    d.path = mem.dup(path);
+    if (sel got.ok) {
+        tb.load(?d.buf, got.ok.data, got.ok.len);
+        mem.drop[u8](?got.ok);
+    }
+    focus(a, EDITOR);
+    ret d;
+}
+
+# put the cursor at a place in the shown document, a third of the way down the view
+pub fun jump(a: *App, d: *Doc, p: Pos) {
+    val at: Pos = tb.clamp(?d.buf, p);
+    doc.place(d, at);
+    doc.settle(d);
+    if (at.line < d.top || at.line >= d.top + 10) {
+        d.top = 0;
+        if (at.line > 8) { d.top = at.line - 8; }
+    }
+}
+
+# drop the blanks that end each line, as one undo step
+fun trim(d: *Doc) {
+    doc.group(d, doc.OTHER);
+    var l: usize = 0;
+    for (l < tb.count(?d.buf)) {
+        val ln: *Bytes = tb.line(?d.buf, l);
+        var e:  usize  = ln.len;
+        for (e > 0 && (ln.data[e - 1] == ' ' || ln.data[e - 1] == '\t')) { e = e - 1; }
+        if (e < ln.len) { doc.edit(d, Pos{line: l, col: e}, Pos{line: l, col: ln.len}, nil, 0); }
+        l = l + 1;
+    }
+    doc.settle(d);
+}
+
+# write a document to its path
+#
+# the file is written in place rather than swapped for a new one, so a path that is a
+# link stays a link and the file keeps its owner and mode.
+# ---
+# a:   the app
+# d:   the document, which has a path
+# ret: whether it was written
+pub fun save(a: *App, d: *Doc) bool {
+    if (a.cfg.trim_on_save) { trim(d); }
+    val end: Pos = tb.end(?d.buf);
+    if (a.cfg.final_newline && end.col > 0) {
+        # the cursors stay where they are: nothing before the end moved
+        var kept: Vector[Sel] = mem.list[Sel]();
+        mem.put_all[Sel](?kept, d.sels.data, d.sels.len);
+        doc.group(d, doc.OTHER);
+        doc.edit(d, end, end, "\n", 1);
+        doc.settle(d);
+        memory.copy[Sel](d.sels.data, kept.data, kept.len);
+        mem.drop[Sel](?kept);
+    }
+
+    # the folders above a new file are made with it
+    var up:   Bytes = mem.list[u8]();
+    var last: usize = 0;
+    var i:    usize = 0;
+    for (d.path[i] != 0) {
+        if (d.path[i] == '/') { last = i; }
+        i = i + 1;
+    }
+    if (last > 0) {
+        mem.put(?up, d.path, last);
+        val made: err[fs.FsError] = fs.create_dir_all(mem.a, mem.z(?up), 0o755);
+    }
+    mem.drop[u8](?up);
+
+    var out: Bytes = mem.list[u8]();
+    tb.save(?d.buf, ?out);
+    val wrote: err[fs.FsError] = fs.write_bytes(d.path, out.data, out.len, 0o644);
+    mem.drop[u8](?out);
+    if (sel wrote.err) {
+        say(a, ERROR, "cannot write ", name(a, d.path));
+        ret false;
+    }
+    d.saved = d.rev;
+    say(a, INFO, "saved ", name(a, d.path));
+    ret true;
+}
+
+# close a tab, whatever it holds
+pub fun close(a: *App, at: usize) {
+    if (at >= a.docs.len) { ret; }
+    val d: *Doc = a.docs.data[at];
+    doc.free(d);
+    val gone: err[A.Error] = A.deallocate[Doc](mem.a, d, 1);
+    mem.cut[*Doc](?a.docs, at, 1);
+    if (a.tab > at || a.tab >= a.docs.len && a.tab > 0) { a.tab = a.tab - 1; }
+    if (a.docs.len == 0 && a.root != nil)               { focus(a, TREE); }
+}
+
+# how many documents hold changes not on disk
+pub fun unsaved(a: *App) usize {
+    var n: usize = 0;
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        if (doc.dirty(a.docs.data[i])) { n = n + 1; }
+        i = i + 1;
+    }
+    ret n;
+}
+
+# ask a yes or no question, a yes doing what an ASK_ value names
+pub fun question(a: *App, what: u8, text: str, more: str) {
+    a.ask          = true;
+    a.asking       = what;
+    a.question.len = 0;
+    mem.puts(?a.question, text);
+    if (more != nil) { mem.puts(?a.question, more); }
+}
+
+val B64: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+# hand the copied text to the terminal's clipboard too, by OSC 52
+pub fun share_clip(a: *App) {
+    var out: Bytes = mem.list[u8]();
+    mem.puts(?out, "\x1b]52;c;");
+    var i: usize = 0;
+    for (i < a.clip.len) {
+        var v: u32   = 0;
+        var k: usize = 0;
+        for (k < 3) {
+            v = v << 8;
+            if (i + k < a.clip.len) { v = v | a.clip.data[i + k]::u32; }
+            k = k + 1;
+        }
+        val left: usize = a.clip.len - i;
+        mem.putc(?out, B64[(v >> 18) & 63]);
+        mem.putc(?out, B64[(v >> 12) & 63]);
+        if (left > 1) { mem.putc(?out, B64[(v >> 6) & 63]); }
+        or            { mem.putc(?out, '='); }
+        if (left > 2) { mem.putc(?out, B64[v & 63]); }
+        or            { mem.putc(?out, '='); }
+        i = i + 3;
+    }
+    mem.putc(?out, 0x07);
+    val sent: err[session.Error] = session.write(a.s, out.data, out.len);
+    mem.drop[u8](?out);
+}
+
+test absolute__resolves_dots_against_a_base {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    if (!str_equals(absolute("/a/b", "c/./d"), "/a/b/c/d"))   { ret 2; }
+    if (!str_equals(absolute("/a/b", "../x//y/"), "/a/x/y"))  { ret 3; }
+    if (!str_equals(absolute("/a/b", "/etc/../tmp"), "/tmp")) { ret 4; }
+    if (!str_equals(absolute("/", "../.."), "/"))             { ret 5; }
+}

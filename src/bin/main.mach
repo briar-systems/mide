@@ -1,9 +1,144 @@
-use mide.text.doc;
-use mide.text.edit;
-use mide.text.syntax;
+# mide: a terminal editor for mach
+#
+# `mide <folder>` opens a folder with its tree, `mide <file>` a lone file, and `mide` the
+# working directory.
+
+use loom.core.io;
+use loom.core.session;
+use loom.core.ui;
+use mide.app;
+use mide.commands;
+use mide.files;
+use mide.mem;
+use mide.shell;
+use A: std.allocator;
+use std.allocator.page;
+use fs:       std.filesystem;
+use io_error: std.io.error;
+use std.print;
 use std.runtime;
+use std.types.bool.bool;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.result.res;
+use std.types.string.str;
+use std.types.string.str_equals;
+
+val VERSION: str = "0.1.0";
+val USAGE:   str =
+    \\usage: mide [path]
+    \\
+    \\  path  a folder to open with its file tree, or a file to edit alone.
+    \\        with no path the working directory is opened.
+    \\
+    \\  --help     show this
+    \\  --version  show the version
+;
+
+# the session, for the one thing that must reach it without an app: a dying process
+var live: *session.Session = nil;
+
+fun restore() {
+    if (live != nil) { session.leave(live); }
+}
+
+# the nearest folder at or above one that holds a mach.toml, owned, or nil
+fun project_of(dir: str) str {
+    var at: str = mem.dup(dir);
+    for {
+        val manifest: str                       = app.absolute(at, "mach.toml");
+        val there:    res[bool, io_error.Error] = fs.is_file(manifest);
+        mem.free(manifest);
+        if (sel there.ok && there.ok) { ret at; }
+        if (at[0] == '/' && at[1] == 0) {
+            mem.free(at);
+            ret nil;
+        }
+        val up: str = app.absolute(at, "..");
+        mem.free(at);
+        at = up;
+    }
+    ret nil;
+}
 
 #[symbol("main")]
 fun main(argc: i64, argv: **u8) i64 {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var target: str = ".";
+    var i:      i64 = 1;
+    for (i < argc) {
+        val arg: str = argv[i];
+        if (str_equals(arg, "--help") || str_equals(arg, "-h")) {
+            print.println(USAGE);
+            ret 0;
+        }
+        if (str_equals(arg, "--version")) {
+            print.printlnf("mide {}", VERSION);
+            ret 0;
+        }
+        target = arg;
+        i      = i + 1;
+    }
+
+    val can: err[session.Unsupported] = session.supported();
+    if (sel can.err) {
+        print.eprintlnf("mide: {}", session.reason(can.err));
+        ret 2;
+    }
+
+    var s: session.Session;
+    var u: ui.Ui;
+    ui.init(?u, ?al);
+    var a: app.App;
+    app.init(?a, ?u, ?s);
+
+    val path:   str                       = app.absolute(nil, target);
+    val folder: res[bool, io_error.Error] = fs.is_dir(path);
+    if (sel folder.ok && folder.ok) {
+        a.root    = path;
+        a.project = project_of(path);
+        a.tree_on = true;
+        files.init(?a.tree, path);
+        app.focus(?a, app.TREE);
+    }
+    or {
+        val up: str = app.absolute(path, "..");
+        a.project = project_of(up);
+        mem.free(up);
+    }
+    commands.reload(?a);
+    if (a.root == nil) { app.open(?a, path); }
+
+    var track: session.Track = session.Track.off{};
+    if (a.cfg.mouse) { track = session.Track.drag{}; }
+    val on: err[session.Error] = session.enter(?s, ?al, session.Options{paste: true, mouse: track, keys: true});
+    if (sel on.err) {
+        print.eprintln("mide: the terminal refused to start");
+        ret 2;
+    }
+    live      = ?s;
+    mem.dying = restore;
+    fin { session.leave(?s); }
+
+    var wait: i64 = 0;
+    for (!a.quit) {
+        val got: res[io.Input, session.Error] = session.poll(?s, wait);
+        if (sel got.err) { ret 3; }
+
+        ui.begin(?u, got.ok);
+        shell.frame(?a);
+        val out: io.Output = ui.end(?u);
+
+        val shown: err[session.Error] = session.draw(?s, ui.cells(?u), out.cursor);
+        if (sel shown.err) { ret 3; }
+
+        # a frame that moved state runs again at once, otherwise wait for input or a resize
+        wait = 250;
+        if (out.redraw) { wait = 0; }
+    }
     ret 0;
 }

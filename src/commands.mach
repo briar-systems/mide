@@ -1,0 +1,709 @@
+# the commands: everything a key, the palette or a menu can do, as one table
+#
+# a command is a row: its name, as a settings file binds it, its title, as the palette
+# lists it, the chords it starts on, where it applies and the function that runs it. the
+# key map, the palette and the settings' [keys] table are all read from the rows, so a new
+# command is one row and one function.
+#
+# dispatch runs the frame's keys in the order they came, typing what is text into the
+# document, so a burst of keys does what the same keys would one at a time.
+
+use loom.core.io;
+use loom.core.ui;
+use loom.widgets.field;
+use mide.app;
+use mide.app.App;
+use mide.config;
+use mide.files;
+use mide.keymap;
+use mide.mem;
+use mide.mem.Bytes;
+use mide.prompt;
+use tb: mide.text.buffer;
+use mide.text.buffer.Pos;
+use mide.text.doc;
+use mide.text.doc.Doc;
+use mide.text.doc.Sel;
+use mide.text.edit;
+use std.collections.vector.Vector;
+use std.text.utf8;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+
+# where a command applies
+pub def Scope: u8;
+pub val EDITOR: Scope = 0;  # while a document holds the keyboard
+pub val APP:    Scope = 1;  # anywhere but a terminal, which wants the keys itself
+pub val ALWAYS: Scope = 2;  # anywhere
+
+# one command
+# ---
+# name:  what a settings file calls it
+# title: what the palette calls it
+# keys:  the chords it starts on, separated by spaces
+# scope: where it applies
+# run:   what it does
+# arg:   passed to run, so one function serves a family of rows
+pub rec Command {
+    name:  str;
+    title: str;
+    keys:  str;
+    scope: Scope;
+    run:   fun(*App, i64);
+    arg:   i64;
+}
+
+# the questions the prompt is opened on
+val ASK_COMMAND: usize = 0;
+val ASK_FILE:    usize = 1;
+val ASK_LINE:    usize = 2;
+val ASK_SAVE_AS: usize = 3;
+val ASK_OPEN:    usize = 4;
+
+val EXTEND: i64 = 256;  # added to a motion to move the selection's end alone
+
+pub val COUNT: usize          = 77;
+pub val TABLE: [COUNT]Command = [COUNT]Command{
+    Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
+    Command{name: "file.open", title: "File: Open Path", keys: "ctrl+o", scope: APP, run: file_open},
+    Command{name: "file.find", title: "File: Find in Folder", keys: "ctrl+p", scope: APP, run: file_find},
+    Command{name: "file.save", title: "File: Save", keys: "ctrl+s", scope: APP, run: file_save},
+    Command{name: "file.save_as", title: "File: Save As", keys: "", scope: APP, run: file_save_as},
+    Command{name: "file.close", title: "File: Close Tab", keys: "ctrl+w", scope: APP, run: file_close},
+    Command{name: "app.quit", title: "Quit", keys: "ctrl+q", scope: APP, run: quit},
+    Command{name: "app.palette", title: "Command Palette", keys: "f1 ctrl+shift+p", scope: ALWAYS, run: palette},
+    Command{name: "app.settings", title: "Settings: Open User Settings", keys: "", scope: APP, run: settings, arg: 0},
+    Command{name: "app.project_settings", title: "Settings: Open Project Settings", keys: "", scope: APP, run: settings, arg: 1},
+    Command{name: "view.tree", title: "View: Toggle File Tree", keys: "ctrl+b", scope: APP, run: tree_toggle},
+    Command{name: "view.focus_tree", title: "View: Switch Between Tree and Editor", keys: "ctrl+e", scope: ALWAYS, run: tree_focus},
+    Command{name: "view.refresh", title: "View: Reread the File Tree", keys: "", scope: APP, run: tree_refresh},
+    Command{name: "view.next_tab", title: "View: Next Tab", keys: "ctrl+pagedown alt+right", scope: APP, run: tab_step, arg: 1},
+    Command{name: "view.prev_tab", title: "View: Previous Tab", keys: "ctrl+pageup alt+left", scope: APP, run: tab_step, arg: -1},
+    Command{name: "find.open", title: "Find", keys: "ctrl+f", scope: APP, run: find_open, arg: 0},
+    Command{name: "find.replace", title: "Find and Replace", keys: "ctrl+r", scope: APP, run: find_open, arg: 1},
+    Command{name: "find.next", title: "Find Next", keys: "f3", scope: APP, run: find_step, arg: 0},
+    Command{name: "find.prev", title: "Find Previous", keys: "shift+f3", scope: APP, run: find_step, arg: 1},
+    Command{name: "find.replace_all", title: "Replace All", keys: "alt+enter", scope: APP, run: replace_all},
+    Command{name: "goto.line", title: "Go to Line", keys: "ctrl+g", scope: APP, run: goto_line},
+    Command{name: "edit.undo", title: "Edit: Undo", keys: "ctrl+z", scope: EDITOR, run: undo, arg: 0},
+    Command{name: "edit.redo", title: "Edit: Redo", keys: "ctrl+y ctrl+shift+z", scope: EDITOR, run: undo, arg: 1},
+    Command{name: "edit.cut", title: "Edit: Cut", keys: "ctrl+x", scope: EDITOR, run: clip, arg: 1},
+    Command{name: "edit.copy", title: "Edit: Copy", keys: "ctrl+c", scope: EDITOR, run: clip, arg: 0},
+    Command{name: "edit.paste", title: "Edit: Paste", keys: "ctrl+v", scope: EDITOR, run: paste},
+    Command{name: "edit.newline", title: "Edit: New Line", keys: "enter", scope: EDITOR, run: change, arg: 0},
+    Command{name: "edit.indent", title: "Edit: Indent", keys: "tab", scope: EDITOR, run: change, arg: 1},
+    Command{name: "edit.outdent", title: "Edit: Outdent", keys: "shift+tab", scope: EDITOR, run: change, arg: 2},
+    Command{name: "edit.delete_lines", title: "Edit: Delete Line", keys: "ctrl+shift+k", scope: EDITOR, run: change, arg: 3},
+    Command{name: "edit.duplicate", title: "Edit: Duplicate Line or Selection", keys: "shift+alt+down shift+alt+up", scope: EDITOR, run: change, arg: 4},
+    Command{name: "edit.move_up", title: "Edit: Move Line Up", keys: "alt+up", scope: EDITOR, run: change, arg: 5},
+    Command{name: "edit.move_down", title: "Edit: Move Line Down", keys: "alt+down", scope: EDITOR, run: change, arg: 6},
+    Command{name: "edit.comment", title: "Edit: Toggle Comment", keys: "ctrl+/ ctrl+_", scope: EDITOR, run: change, arg: 7},
+    Command{name: "edit.backspace", title: "Edit: Delete Left", keys: "backspace shift+backspace", scope: EDITOR, run: erase, arg: 0},
+    Command{name: "edit.delete", title: "Edit: Delete Right", keys: "delete", scope: EDITOR, run: erase, arg: 1},
+    Command{name: "edit.delete_word_left", title: "Edit: Delete Word Left", keys: "alt+backspace ctrl+backspace", scope: EDITOR, run: erase, arg: 4},
+    Command{name: "edit.delete_word_right", title: "Edit: Delete Word Right", keys: "ctrl+delete alt+delete", scope: EDITOR, run: erase, arg: 5},
+    Command{name: "select.all", title: "Select: All", keys: "ctrl+a", scope: EDITOR, run: select, arg: 0},
+    Command{name: "select.line", title: "Select: Line", keys: "ctrl+l", scope: EDITOR, run: select, arg: 1},
+    Command{name: "select.next_match", title: "Select: Add Next Occurrence", keys: "ctrl+d", scope: EDITOR, run: select, arg: 2},
+    Command{name: "select.cursor_up", title: "Select: Add Cursor Above", keys: "ctrl+alt+up", scope: EDITOR, run: select, arg: 3},
+    Command{name: "select.cursor_down", title: "Select: Add Cursor Below", keys: "ctrl+alt+down", scope: EDITOR, run: select, arg: 4},
+    Command{name: "select.none", title: "Select: Back to One Cursor", keys: "escape", scope: EDITOR, run: select, arg: 5},
+    Command{name: "move.left", title: "Move: Left", keys: "left", scope: EDITOR, run: move, arg: 0},
+    Command{name: "move.right", title: "Move: Right", keys: "right", scope: EDITOR, run: move, arg: 1},
+    Command{name: "move.up", title: "Move: Up", keys: "up", scope: EDITOR, run: move, arg: 2},
+    Command{name: "move.down", title: "Move: Down", keys: "down", scope: EDITOR, run: move, arg: 3},
+    Command{name: "move.word_left", title: "Move: Word Left", keys: "ctrl+left", scope: EDITOR, run: move, arg: 4},
+    Command{name: "move.word_right", title: "Move: Word Right", keys: "ctrl+right", scope: EDITOR, run: move, arg: 5},
+    Command{name: "move.home", title: "Move: Line Start", keys: "home", scope: EDITOR, run: move, arg: 6},
+    Command{name: "move.end", title: "Move: Line End", keys: "end", scope: EDITOR, run: move, arg: 7},
+    Command{name: "move.page_up", title: "Move: Page Up", keys: "pageup", scope: EDITOR, run: move, arg: 8},
+    Command{name: "move.page_down", title: "Move: Page Down", keys: "pagedown", scope: EDITOR, run: move, arg: 9},
+    Command{name: "move.top", title: "Move: File Start", keys: "ctrl+home", scope: EDITOR, run: move, arg: 10},
+    Command{name: "move.bottom", title: "Move: File End", keys: "ctrl+end", scope: EDITOR, run: move, arg: 11},
+    Command{name: "extend.left", title: "Extend: Left", keys: "shift+left", scope: EDITOR, run: move, arg: 256},
+    Command{name: "extend.right", title: "Extend: Right", keys: "shift+right", scope: EDITOR, run: move, arg: 257},
+    Command{name: "extend.up", title: "Extend: Up", keys: "shift+up", scope: EDITOR, run: move, arg: 258},
+    Command{name: "extend.down", title: "Extend: Down", keys: "shift+down", scope: EDITOR, run: move, arg: 259},
+    Command{name: "extend.word_left", title: "Extend: Word Left", keys: "ctrl+shift+left", scope: EDITOR, run: move, arg: 260},
+    Command{name: "extend.word_right", title: "Extend: Word Right", keys: "ctrl+shift+right", scope: EDITOR, run: move, arg: 261},
+    Command{name: "extend.home", title: "Extend: Line Start", keys: "shift+home", scope: EDITOR, run: move, arg: 262},
+    Command{name: "extend.end", title: "Extend: Line End", keys: "shift+end", scope: EDITOR, run: move, arg: 263},
+    Command{name: "extend.page_up", title: "Extend: Page Up", keys: "shift+pageup", scope: EDITOR, run: move, arg: 264},
+    Command{name: "extend.page_down", title: "Extend: Page Down", keys: "shift+pagedown", scope: EDITOR, run: move, arg: 265},
+    Command{name: "extend.top", title: "Extend: File Start", keys: "ctrl+shift+home", scope: EDITOR, run: move, arg: 266},
+    Command{name: "extend.bottom", title: "Extend: File End", keys: "ctrl+shift+end", scope: EDITOR, run: move, arg: 267},
+    Command{name: "view.tab_1", title: "View: Tab 1", keys: "alt+1", scope: APP, run: tab_pick, arg: 0},
+    Command{name: "view.tab_2", title: "View: Tab 2", keys: "alt+2", scope: APP, run: tab_pick, arg: 1},
+    Command{name: "view.tab_3", title: "View: Tab 3", keys: "alt+3", scope: APP, run: tab_pick, arg: 2},
+    Command{name: "view.tab_4", title: "View: Tab 4", keys: "alt+4", scope: APP, run: tab_pick, arg: 3},
+    Command{name: "view.tab_5", title: "View: Tab 5", keys: "alt+5", scope: APP, run: tab_pick, arg: 4},
+    Command{name: "view.tab_6", title: "View: Tab 6", keys: "alt+6", scope: APP, run: tab_pick, arg: 5},
+    Command{name: "view.tab_7", title: "View: Tab 7", keys: "alt+7", scope: APP, run: tab_pick, arg: 6},
+    Command{name: "view.tab_8", title: "View: Tab 8", keys: "alt+8", scope: APP, run: tab_pick, arg: 7},
+    Command{name: "view.tab_9", title: "View: Tab 9", keys: "alt+9", scope: APP, run: tab_pick, arg: 8}
+};
+
+# the command with a name, or keymap.NONE
+pub fun find(name: str) usize {
+    var i: usize = 0;
+    for (i < COUNT) {
+        if (str_equals(TABLE[i].name, name)) { ret i; }
+        i = i + 1;
+    }
+    ret keymap.NONE;
+}
+
+# bind every chord of a space-separated list to a command, the first of them last, so it is
+# the one the command is shown with
+fun bind_all(a: *App, chords: str, command: usize) {
+    var end: usize = 0;
+    for (chords[end] != 0) { end = end + 1; }
+    var one: Bytes = mem.list[u8]();
+    for (end > 0) {
+        var from: usize = end;
+        for (from > 0 && chords[from - 1] != ' ') { from = from - 1; }
+        one.len = 0;
+        mem.put(?one, ?chords[from], end - from);
+        var k: io.Key;
+        if (one.len > 0 && keymap.parse(mem.z(?one), ?k)) { keymap.bind(?a.keys, k, command); }
+        end = from;
+        for (end > 0 && chords[end - 1] == ' ') { end = end - 1; }
+    }
+    mem.drop[u8](?one);
+}
+
+# read the settings again and build the key map from the table and the settings' [keys]
+# ---
+# a: the app
+pub fun reload(a: *App) {
+    var problems: Bytes = mem.list[u8]();
+    if (a.keys.len > 0 || a.cfg.binds.a != nil) { config.free(?a.cfg); }
+    config.defaults(?a.cfg);
+
+    val user: str = config.user_path();
+    if (user != nil) {
+        config.load(?a.cfg, user, ?problems);
+        mem.free(user);
+    }
+    val local: str = project_settings(a);
+    if (local != nil) {
+        config.load(?a.cfg, local, ?problems);
+        mem.free(local);
+    }
+
+    a.keys.len = 0;
+    var i: usize = 0;
+    for (i < COUNT) {
+        bind_all(a, TABLE[i].keys, i);
+        i = i + 1;
+    }
+    i = 0;
+    for (i < a.cfg.binds.len) {
+        val b:  *config.Bind = ?a.cfg.binds.data[i];
+        var k:  io.Key;
+        val to: usize        = find(b.command);
+        if (!keymap.parse(b.chord, ?k)) {
+            if (problems.len > 0) { mem.puts(?problems, ", "); }
+            mem.puts(?problems, "no such key ");
+            mem.puts(?problems, b.chord);
+        }
+        or (b.command[0] != 0 && to == keymap.NONE) {
+            if (problems.len > 0) { mem.puts(?problems, ", "); }
+            mem.puts(?problems, "no such command ");
+            mem.puts(?problems, b.command);
+        }
+        or { keymap.bind(?a.keys, k, to); }
+        i = i + 1;
+    }
+
+    a.u.theme = a.cfg.theme;
+    if (problems.len > 0) { app.say(a, app.WARNING, "settings: ", mem.z(?problems)); }
+    mem.drop[u8](?problems);
+}
+
+# the project's settings file, owned by the caller, or nil with no folder to hold one
+fun project_settings(a: *App) str {
+    var base: str = a.project;
+    if (base == nil) { base = a.root; }
+    if (base == nil) { ret nil; }
+    ret app.absolute(base, ".mide.toml");
+}
+
+# run one command, when it applies here
+# ---
+# a:   the app
+# at:  its index in the table
+# ret: whether it ran
+pub fun run(a: *App, at: usize) bool {
+    val c: *Command = ?TABLE[at];
+    if (c.scope == EDITOR && app.shown(a) == nil) { ret false; }
+    c.run(a, c.arg);
+    ui.redraw(a.u);
+    ret true;
+}
+
+# type text into the shown document
+fun flush(a: *App, text: *Bytes) {
+    val d: *Doc = app.shown(a);
+    if (d != nil && text.len > 0) { edit.type(d, text.data, text.len); }
+    text.len = 0;
+}
+
+# run this frame's keys, in order: a bound chord its command, text into the document
+# ---
+# a: the app
+pub fun dispatch(a: *App) {
+    val u: *ui.Ui = a.u;
+    if (!ui.active(u) || a.prompt.open || a.ask) { ret; }
+
+    var text: Bytes = mem.list[u8]();
+    var i:    usize = 0;
+    for (i < u.in.nkeys) {
+        val k: *io.Key = ui.key_at(u, i);
+        i = i + 1;
+        if (k == nil) { cnt; }
+        val editing: bool = a.zone == app.EDITOR && app.shown(a) != nil;
+
+        val at: usize = keymap.find(?a.keys, @k);
+        if (at != keymap.NONE) {
+            val c: *Command = ?TABLE[at];
+            if (c.scope == EDITOR && !editing)         { cnt; }
+            if (c.scope == APP && a.zone == app.PANEL) { cnt; }
+            flush(a, ?text);
+            ui.take_at(u, i - 1);
+            a.note.len = 0;
+            run(a, at);
+            # a command that moved the keyboard leaves the keys after it to whatever took it
+            if (a.prompt.open || a.ask || a.refocus && a.want != a.zone) { brk; }
+            cnt;
+        }
+        if (editing && io.is_text(@k)) {
+            var enc: [4]u8;
+            mem.put(?text, ?enc[0], utf8.encode(k.code, ?enc[0], 4));
+            ui.take_at(u, i - 1);
+        }
+    }
+    flush(a, ?text);
+    mem.drop[u8](?text);
+
+    if (u.in.npaste > 0 && a.zone == app.EDITOR && app.shown(a) != nil) {
+        edit.put(app.shown(a), u.in.paste, u.in.npaste);
+        u.in.npaste = 0;
+        ui.redraw(u);
+    }
+}
+
+fun file_new(a: *App, arg: i64) {
+    app.fresh(a);
+}
+
+fun file_open(a: *App, arg: i64) {
+    prompt.ask(?a.prompt, ASK_OPEN, "Open Path", nil, true);
+}
+
+fun file_find(a: *App, arg: i64) {
+    if (a.root == nil) {
+        file_open(a, 0);
+        ret;
+    }
+    prompt.ask(?a.prompt, ASK_FILE, "Open File", nil, false);
+    var found: Vector[str] = mem.list[str]();
+    files.walk(?a.tree, a.cfg.skip, ?found, 50000);
+    var i: usize = 0;
+    for (i < found.len) {
+        prompt.add(?a.prompt, found.data[i], nil, i);
+        mem.free(found.data[i]);
+        i = i + 1;
+    }
+    mem.drop[str](?found);
+}
+
+# what follows a document's reaching the disk
+fun saved(a: *App, d: *Doc) {
+    val user:  str  = config.user_path();
+    val local: str  = project_settings(a);
+    var ours:  bool = user != nil && str_equals(user, d.path);
+    if (local != nil && str_equals(local, d.path)) { ours = true; }
+    mem.free(user);
+    mem.free(local);
+    if (ours) {
+        reload(a);
+        if (a.note.len == 0 || a.level == app.INFO) { app.say(a, app.INFO, "settings applied", nil); }
+    }
+    if (a.root != nil) { files.refresh(?a.tree); }
+}
+
+fun file_save(a: *App, arg: i64) {
+    val d: *Doc = app.shown(a);
+    if (d == nil) { ret; }
+    if (d.path == nil) {
+        file_save_as(a, 0);
+        ret;
+    }
+    if (app.save(a, d)) { saved(a, d); }
+}
+
+fun file_save_as(a: *App, arg: i64) {
+    val d: *Doc = app.shown(a);
+    if (d == nil) { ret; }
+    prompt.ask(?a.prompt, ASK_SAVE_AS, "Save As", app.name(a, d.path), true);
+    if (d.path == nil) { a.prompt.text.len = 0; }
+}
+
+fun file_close(a: *App, arg: i64) {
+    val d: *Doc = app.shown(a);
+    if (d == nil) {
+        quit(a, 0);
+        ret;
+    }
+    if (doc.dirty(d)) {
+        app.question(a, app.ASK_CLOSE, "Discard the changes to ", app.name(a, d.path));
+        ret;
+    }
+    app.close(a, a.tab);
+    if (a.docs.len == 0 && a.root == nil) { a.quit = true; }
+}
+
+fun quit(a: *App, arg: i64) {
+    if (app.unsaved(a) > 0) {
+        app.question(a, app.ASK_QUIT, "Quit and discard unsaved changes", nil);
+        ret;
+    }
+    a.quit = true;
+}
+
+fun palette(a: *App, arg: i64) {
+    prompt.ask(?a.prompt, ASK_COMMAND, "Command", nil, false);
+    var keys: Bytes = mem.list[u8]();
+    var i:    usize = 0;
+    for (i < COUNT) {
+        keys.len = 0;
+        var k: io.Key;
+        if (keymap.key_of(?a.keys, i, ?k)) { keymap.show(k, ?keys); }
+        prompt.add(?a.prompt, TABLE[i].title, mem.z(?keys), i);
+        i = i + 1;
+    }
+    mem.drop[u8](?keys);
+}
+
+fun settings(a: *App, arg: i64) {
+    var path: str = nil;
+    if (arg == 0) { path = config.user_path(); }
+    or            { path = project_settings(a); }
+    if (path == nil) {
+        app.say(a, app.WARNING, "no folder to keep those settings in", nil);
+        ret;
+    }
+    val d: *Doc = app.open(a, path);
+    if (d != nil && !doc.dirty(d) && tb.count(?d.buf) == 1 && tb.line(?d.buf, 0).len == 0) {
+        var text: Bytes = mem.list[u8]();
+        config.template(?text);
+        edit.put(d, text.data, text.len);
+        app.jump(a, d, Pos{line: 0, col: 0});
+        mem.drop[u8](?text);
+    }
+    mem.free(path);
+}
+
+fun tree_toggle(a: *App, arg: i64) {
+    if (a.root == nil) { ret; }
+    a.tree_on = !a.tree_on;
+    if (!a.tree_on && a.zone == app.TREE) { app.focus(a, app.EDITOR); }
+}
+
+fun tree_focus(a: *App, arg: i64) {
+    if (a.root == nil) { ret; }
+    if (a.zone == app.TREE) {
+        app.focus(a, app.EDITOR);
+        ret;
+    }
+    a.tree_on = true;
+    app.focus(a, app.TREE);
+}
+
+fun tree_refresh(a: *App, arg: i64) {
+    if (a.root != nil) { files.refresh(?a.tree); }
+}
+
+fun tab_step(a: *App, arg: i64) {
+    if (a.docs.len == 0) { ret; }
+    a.tab = ((a.tab + a.docs.len)::i64 + arg)::usize % a.docs.len;
+    app.focus(a, app.EDITOR);
+}
+
+fun tab_pick(a: *App, arg: i64) {
+    if (arg::usize < a.docs.len) {
+        a.tab = arg::usize;
+        app.focus(a, app.EDITOR);
+    }
+}
+
+# whether text holds no capital, so a search for it ignores case
+fun folds(s: *u8, n: usize) bool {
+    var i: usize = 0;
+    for (i < n) {
+        if (s[i] >= 'A' && s[i] <= 'Z') { ret false; }
+        i = i + 1;
+    }
+    ret true;
+}
+
+fun pick(d: *Doc, s: Sel) {
+    d.sels.len     = 1;
+    d.main         = 0;
+    d.sels.data[0] = s;
+    doc.settle(d);
+}
+
+fun find_open(a: *App, arg: i64) {
+    val d: *Doc = app.shown(a);
+    if (d == nil) { ret; }
+    a.find.open      = true;
+    a.find.replacing = arg != 0;
+
+    # a selection inside one line is what to look for
+    val s: *Sel = doc.primary(d);
+    if (!doc.empty(s) && s.anchor.line == s.head.line) {
+        var text: Bytes = mem.list[u8]();
+        tb.copy(?d.buf, doc.lo(s), doc.hi(s), ?text);
+        a.find.needle = field.text(?a.find.needle_data[0], app.FIND_CAP, mem.z(?text));
+        mem.drop[u8](?text);
+    }
+    app.focus(a, app.FIND);
+}
+
+# select the next place the find bar's text occurs
+# ---
+# a:    the app
+# from: where to look from
+# back: look toward the start
+# ret:  whether it occurs at all
+pub fun seek(a: *App, from: Pos, back: bool) bool {
+    val d: *Doc = app.shown(a);
+    if (d == nil || a.find.needle.len == 0) { ret false; }
+    var hit: Sel;
+    val n:   usize = a.find.needle.len;
+    if (!edit.find(d, a.find.needle.data, n, from, back, folds(a.find.needle.data, n), ?hit)) {
+        app.say(a, app.WARNING, "not found: ", a.find.needle.data);
+        ret false;
+    }
+    pick(d, hit);
+    ret true;
+}
+
+fun find_step(a: *App, arg: i64) {
+    val d: *Doc = app.shown(a);
+    if (d == nil) { ret; }
+    if (a.find.needle.len == 0) {
+        find_open(a, 0);
+        ret;
+    }
+    if (arg != 0) { seek(a, doc.lo(doc.primary(d)), true); }
+    or            { seek(a, doc.hi(doc.primary(d)), false); }
+}
+
+# replace the selected match and move to the next
+# ---
+# a: the app
+pub fun replace_one(a: *App) {
+    val d: *Doc = app.shown(a);
+    if (d == nil || a.find.needle.len == 0) { ret; }
+    val s:   *Sel  = doc.primary(d);
+    var now: Bytes = mem.list[u8]();
+    tb.copy(?d.buf, doc.lo(s), doc.hi(s), ?now);
+    var hit:  Sel;
+    val n:    usize = a.find.needle.len;
+    val fold: bool  = folds(a.find.needle.data, n);
+    # only a selection that is a match is replaced: the first press finds one
+    if (now.len == n && edit.find(d, a.find.needle.data, n, doc.lo(s), false, fold, ?hit) && tb.same(hit.anchor, doc.lo(s))) {
+        doc.group(d, doc.OTHER);
+        val stop: Pos = doc.edit(d, doc.lo(s), doc.hi(s), a.find.with.data, a.find.with.len);
+        doc.settle(d);
+        doc.place(d, stop);
+    }
+    mem.drop[u8](?now);
+    seek(a, doc.hi(doc.primary(d)), false);
+}
+
+fun replace_all(a: *App, arg: i64) {
+    val d: *Doc = app.shown(a);
+    if (d == nil || !a.find.open || a.find.needle.len == 0) { ret; }
+    val n:     usize = a.find.needle.len;
+    val count: usize = edit.replace_all(d, a.find.needle.data, n, a.find.with.data, a.find.with.len, folds(a.find.needle.data, n));
+    var note:  Bytes = mem.list[u8]();
+    mem.puti(?note, count::i64);
+    mem.puts(?note, " replaced");
+    app.say(a, app.INFO, mem.z(?note), nil);
+    mem.drop[u8](?note);
+}
+
+fun goto_line(a: *App, arg: i64) {
+    if (app.shown(a) == nil) { ret; }
+    prompt.ask(?a.prompt, ASK_LINE, "Go to Line", nil, true);
+}
+
+fun undo(a: *App, arg: i64) {
+    val d:   *Doc = app.shown(a);
+    var did: bool = false;
+    if (arg == 0)         { did = doc.undo(d); }
+    or                    { did = doc.redo(d); }
+    if (!did && arg == 0) { app.say(a, app.INFO, "nothing to undo", nil); }
+    if (!did && arg != 0) { app.say(a, app.INFO, "nothing to redo", nil); }
+}
+
+fun clip(a: *App, arg: i64) {
+    val d: *Doc      = app.shown(a);
+    var o: edit.Opts = app.opts(a, d);
+    a.clip.len = 0;
+    if (arg == 0) { edit.copy(d, ?a.clip); }
+    or            { edit.cut(d, ?o, ?a.clip); }
+    app.share_clip(a);
+}
+
+fun paste(a: *App, arg: i64) {
+    edit.paste(app.shown(a), a.clip.data, a.clip.len);
+}
+
+fun change(a: *App, arg: i64) {
+    val d: *Doc      = app.shown(a);
+    var o: edit.Opts = app.opts(a, d);
+    if (arg == 0) { edit.newline(d, ?o); }
+    or (arg == 1) { edit.indent(d, ?o); }
+    or (arg == 2) { edit.outdent(d, ?o); }
+    or (arg == 3) { edit.delete_lines(d); }
+    or (arg == 4) { edit.duplicate(d); }
+    or (arg == 5) { edit.move_lines(d, false); }
+    or (arg == 6) { edit.move_lines(d, true); }
+    or            { edit.toggle_comment(d, ?o); }
+}
+
+fun erase(a: *App, arg: i64) {
+    val d: *Doc      = app.shown(a);
+    var o: edit.Opts = app.opts(a, d);
+    edit.delete(d, ?o, arg::u8);
+}
+
+fun select(a: *App, arg: i64) {
+    val d: *Doc      = app.shown(a);
+    var o: edit.Opts = app.opts(a, d);
+    if (arg == 0) { edit.select_all(d); }
+    or (arg == 1) { edit.select_lines(d); }
+    or (arg == 2) { edit.add_next(d); }
+    or (arg == 3) { edit.add_cursor(d, ?o, false); }
+    or (arg == 4) { edit.add_cursor(d, ?o, true); }
+    or {
+        edit.collapse(d);
+        a.find.open = false;
+    }
+}
+
+fun move(a: *App, arg: i64) {
+    val d: *Doc      = app.shown(a);
+    var o: edit.Opts = app.opts(a, d);
+    edit.move(d, ?o, (arg % EXTEND)::u8, arg >= EXTEND);
+}
+
+# read "line" or "line:column" as a place, both counted from 1
+fun place_of(s: str, out: *Pos) bool {
+    var v:    [2]usize;
+    var part: usize = 0;
+    var any:  bool  = false;
+    var i:    usize = 0;
+    for (s[i] != 0) {
+        if (s[i] >= '0' && s[i] <= '9') {
+            v[part] = v[part] * 10 + (s[i] - '0')::usize;
+            any     = true;
+        }
+        or ((s[i] == ':' || s[i] == ',' || s[i] == ' ') && part == 0) { part = 1; }
+        or                                                            { ret false; }
+        i = i + 1;
+    }
+    if (!any || v[0] == 0) { ret false; }
+    out.line = v[0] - 1;
+    out.col  = 0;
+    if (v[1] > 0) { out.col = v[1] - 1; }
+    ret true;
+}
+
+# act on what the prompt came to
+# ---
+# a:   the app
+# ans: the prompt's answer this frame
+pub fun answer(a: *App, ans: prompt.Answer) {
+    if (sel ans.none) { ret; }
+    val kind: usize = a.prompt.kind;
+    val text: str   = a.prompt.text.data;
+    if (sel ans.picked) {
+        val tag: usize = ans.picked;
+        if (kind == ASK_COMMAND) {
+            a.note.len = 0;
+            run(a, tag);
+        }
+        or (kind == ASK_FILE) {
+            val rel: str = prompt.label(?a.prompt, tag);
+            if (rel != nil) {
+                val path: str = app.absolute(a.root, rel);
+                app.open(a, path);
+                mem.free(path);
+            }
+        }
+    }
+    or (sel ans.entered && text[0] != 0) {
+        val d: *Doc = app.shown(a);
+        if (kind == ASK_LINE && d != nil) {
+            var p: Pos;
+            if (place_of(text, ?p)) { app.jump(a, d, p); }
+            or                      { app.say(a, app.WARNING, "not a line: ", text); }
+        }
+        or (kind == ASK_SAVE_AS && d != nil) {
+            val path: str = app.absolute(a.root, text);
+            mem.free(d.path);
+            d.path = path;
+            if (app.save(a, d)) { saved(a, d); }
+        }
+        or (kind == ASK_OPEN) {
+            val path: str = app.absolute(a.root, text);
+            app.open(a, path);
+            mem.free(path);
+        }
+    }
+    ui.redraw(a.u);
+}
+
+# act on a yes to the open question
+# ---
+# a: the app
+pub fun agreed(a: *App) {
+    if (a.asking == app.ASK_QUIT) { a.quit = true; }
+    or {
+        app.close(a, a.tab);
+        if (a.docs.len == 0 && a.root == nil) { a.quit = true; }
+    }
+}
+
+test table__names_are_unique_and_every_default_chord_parses {
+    var i: usize = 0;
+    for (i < COUNT) {
+        if (find(TABLE[i].name) != i) { ret 1; }
+        val s: str   = TABLE[i].keys;
+        var j: usize = 0;
+        for (s[j] != 0) {
+            var one: [32]u8;
+            var n:   usize = 0;
+            for (s[j] != 0 && s[j] != ' ' && n < 31) {
+                one[n] = s[j];
+                n      = n + 1;
+                j      = j + 1;
+            }
+            one[n] = 0;
+            for (s[j] == ' ') { j = j + 1; }
+            var k: io.Key;
+            if (!keymap.parse(?one[0], ?k)) { ret 2; }
+        }
+        i = i + 1;
+    }
+}

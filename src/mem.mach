@@ -20,6 +20,15 @@ pub def Bytes: Vector[u8];
 # the process's allocator, set once by main before anything allocates
 pub var a: *A.Allocator = nil;
 
+# called before the process dies of a refused allocation, to hand the terminal back
+pub var dying: fun() = nil;
+
+#[noreturn]
+fun refused() {
+    if (dying != nil) { dying(); }
+    panic.panic("mide: out of memory\n");
+}
+
 # a new empty vector on the process's allocator
 pub fun list[T]() Vector[T] {
     ret vector.init[T](a);
@@ -28,13 +37,13 @@ pub fun list[T]() Vector[T] {
 # append one element
 pub fun push[T](v: *Vector[T], x: T) {
     val r: res[usize, A.Error] = vector.push[T](v, x);
-    if (sel r.err) { panic.panic("mide: out of memory\n"); }
+    if (sel r.err) { refused(); }
 }
 
 # insert one element at an index at most the length
 pub fun insert[T](v: *Vector[T], at: usize, x: T) {
     val r: res[usize, vector.VectorError] = vector.insert[T](v, at, x);
-    if (sel r.err) { panic.panic("mide: out of memory\n"); }
+    if (sel r.err) { refused(); }
 }
 
 # remove count elements from an index, closing the gap
@@ -51,11 +60,16 @@ pub fun drop[T](v: *Vector[T]) {
     vector.dnit[T](v);
 }
 
+# append n items
+pub fun put_all[T](v: *Vector[T], p: *T, n: usize) {
+    if (n == 0) { ret; }
+    val r: res[usize, A.Error] = vector.extend[T](v, slice.make[T](p, n));
+    if (sel r.err) { refused(); }
+}
+
 # append n bytes
 pub fun put(b: *Bytes, p: *u8, n: usize) {
-    if (n == 0) { ret; }
-    val r: res[usize, A.Error] = vector.extend[u8](b, slice.make[u8](p, n));
-    if (sel r.err) { panic.panic("mide: out of memory\n"); }
+    put_all[u8](b, p, n);
 }
 
 # append a string
@@ -94,7 +108,7 @@ pub fun puti(b: *Bytes, v: i64) {
 pub fun splice(b: *Bytes, at: usize, p: *u8, n: usize) {
     if (n == 0) { ret; }
     val r: res[usize, A.Error] = vector.reserve[u8](b, n);
-    if (sel r.err) { panic.panic("mide: out of memory\n"); }
+    if (sel r.err) { refused(); }
     memory.move[u8](?b.data[at + n], ?b.data[at], b.len - at);
     memory.copy[u8](?b.data[at], p, n);
     b.len = b.len + n;
@@ -110,7 +124,7 @@ pub fun z(b: *Bytes) str {
 # an owned copy of n bytes as a nul-terminated string, released with free
 pub fun dup_n(p: *u8, n: usize) str {
     val r: res[*u8, A.Error] = A.allocate[u8](a, n + 1);
-    if (sel r.err) { panic.panic("mide: out of memory\n"); }
+    if (sel r.err) { refused(); }
     val out: *u8 = r.ok;
     if (n > 0) { memory.copy[u8](out, p, n); }
     out[n] = 0;

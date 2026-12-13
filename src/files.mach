@@ -1,0 +1,257 @@
+# the file tree: a directory read as it is opened, as the tree widget's source
+#
+# every entry has a key hashed from its path, so the nodes a user opened stay open when the
+# tree is read again. a directory's children are listed the first time the widget asks for
+# them and kept until refresh, directories first and each kind by name.
+
+use tw: loom.widgets.tree;
+use mide.mem;
+use mide.mem.Bytes;
+use std.collections.sort;
+use std.collections.vector.Vector;
+use std.crypto.hash.fnv1a;
+use fs:       std.filesystem;
+use io_error: std.io.error;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_compare;
+use std.types.string.str_equals;
+use std.types.string.str_len;
+
+# one file or directory
+# ---
+# key:    its key in the tree, hashed from its path and never 0
+# path:   its whole path, owned
+# name:   its last segment, borrowed from path
+# dir:    it is a directory
+# listed: its children were read
+# kids:   its children's indices in the tree's entries
+pub rec Entry {
+    key:    u64;
+    path:   str;
+    name:   str;
+    dir:    bool;
+    listed: bool;
+    kids:   Vector[usize];
+}
+
+# a directory and what was read of it
+# ---
+# entries: every entry read so far, the root first
+pub rec Tree {
+    entries: Vector[Entry];
+}
+
+fun key_of(path: str) u64 {
+    val h: u64 = fnv1a.step_bytes(fnv1a.FNV_INIT, path, str_len(path));
+    if (h == 0) { ret 1; }
+    ret h;
+}
+
+fun add(t: *Tree, path: str, dir: bool) usize {
+    var e: Entry;
+    e.path = path;
+    e.name = path;
+    var i: usize = 0;
+    for (path[i] != 0) {
+        if (path[i] == '/' && path[i + 1] != 0) { e.name = ?path[i + 1]; }
+        i = i + 1;
+    }
+    e.key  = key_of(path);
+    e.dir  = dir;
+    e.kids = mem.list[usize]();
+    mem.push[Entry](?t.entries, e);
+    ret t.entries.len - 1;
+}
+
+# a tree over a directory, nothing of it read yet
+# ---
+# t:    the tree
+# root: the directory's path, copied
+pub fun init(t: *Tree, root: str) {
+    t.entries = mem.list[Entry]();
+    add(t, mem.dup(root), true);
+}
+
+# release everything the tree holds
+pub fun free(t: *Tree) {
+    var i: usize = 0;
+    for (i < t.entries.len) {
+        mem.free(t.entries.data[i].path);
+        mem.drop[usize](?t.entries.data[i].kids);
+        i = i + 1;
+    }
+    mem.drop[Entry](?t.entries);
+}
+
+# forget what was read, so the next frame reads the directory again
+pub fun refresh(t: *Tree) {
+    val root: str = mem.dup(t.entries.data[0].path);
+    free(t);
+    init(t, root);
+    mem.free(root);
+}
+
+# the entry with a key, or nil. key 0 is the root
+pub fun find(t: *Tree, key: u64) *Entry {
+    if (key == 0) { ret ?t.entries.data[0]; }
+    var i: usize = 1;
+    for (i < t.entries.len) {
+        if (t.entries.data[i].key == key) { ret ?t.entries.data[i]; }
+        i = i + 1;
+    }
+    ret nil;
+}
+
+# directories before files, each by name
+fun order(a: *Entry, b: *Entry) i64 {
+    if (a.dir != b.dir) {
+        if (a.dir) { ret -1; }
+        ret 1;
+    }
+    ret str_compare(a.name, b.name);
+}
+
+# read a directory's children
+fun list(t: *Tree, at: usize) {
+    t.entries.data[at].listed = true;
+    var got: res[Vector[fs.Listed], fs.FsError] = fs.read_dir(mem.a, t.entries.data[at].path);
+    if (sel got.err) { ret; }
+
+    val first: usize = t.entries.len;
+    var i:     usize = 0;
+    for (i < got.ok.len) {
+        val item: *fs.Listed = ?got.ok.data[i];
+        if (sel item.name) {
+            val name: str = item.name;
+            if (!str_equals(name, ".git")) {
+                var path: Bytes = mem.list[u8]();
+                mem.puts(?path, t.entries.data[at].path);
+                if (path.len > 0 && path.data[path.len - 1] != '/') { mem.putc(?path, '/'); }
+                mem.puts(?path, name);
+                val full: str = mem.dup(mem.z(?path));
+                mem.drop[u8](?path);
+                val dir: res[bool, io_error.Error] = fs.is_dir(full);
+                add(t, full, sel dir.ok && dir.ok);
+            }
+        }
+        i = i + 1;
+    }
+    fs.listed_dnit(?got.ok);
+
+    sort.sort_by[Entry](?t.entries.data[first], t.entries.len - first, order);
+    i = first;
+    for (i < t.entries.len) {
+        mem.push[usize](?t.entries.data[at].kids, i);
+        i = i + 1;
+    }
+}
+
+# the entry a key names, its children read
+fun opened(t: *Tree, key: u64) *Entry {
+    val e: *Entry = find(t, key);
+    if (e == nil || !e.dir) { ret nil; }
+    if (!e.listed) {
+        var at: usize = 0;
+        for (?t.entries.data[at] != e) { at = at + 1; }
+        list(t, at);
+    }
+    # the entries may have moved as they grew
+    ret find(t, key);
+}
+
+fun count(self: ptr, parent: u64) usize {
+    val e: *Entry = opened(self::*Tree, parent);
+    if (e == nil) { ret 0; }
+    ret e.kids.len;
+}
+
+fun child(self: ptr, parent: u64, i: usize) tw.Node {
+    val t: *Tree  = self::*Tree;
+    val e: *Entry = opened(t, parent);
+    val k: *Entry = ?t.entries.data[e.kids.data[i]];
+    ret tw.Node{key: k.key, label: k.name, leaf: !k.dir};
+}
+
+# the tree as the tree widget reads it
+# ---
+# t:   the tree, which must outlive the source
+# ret: the source
+pub fun source(t: *Tree) tw.Source {
+    ret tw.Source{self: t::ptr, count: count, child: child};
+}
+
+# append every file under the tree's root, as paths below it, for a finder
+# ---
+# t:     the tree
+# skip:  directory names never entered, separated by spaces
+# out:   receives one owned path a file
+# limit: stop once this many are found
+pub fun walk(t: *Tree, skip: str, out: *Vector[str], limit: usize) {
+    val root: str         = t.entries.data[0].path;
+    var dirs: Vector[str] = mem.list[str]();
+    mem.push[str](?dirs, mem.dup(""));
+    var at: usize = 0;
+    for (at < dirs.len && out.len < limit) {
+        var path: Bytes = mem.list[u8]();
+        mem.puts(?path, root);
+        if (dirs.data[at][0] != 0) {
+            mem.putc(?path, '/');
+            mem.puts(?path, dirs.data[at]);
+        }
+        var got: res[Vector[fs.Listed], fs.FsError] = fs.read_dir(mem.a, mem.z(?path));
+        if (sel got.ok) {
+            var i: usize = 0;
+            for (i < got.ok.len) {
+                val item: *fs.Listed = ?got.ok.data[i];
+                if (sel item.name) {
+                    val name: str   = item.name;
+                    var rel:  Bytes = mem.list[u8]();
+                    if (dirs.data[at][0] != 0) {
+                        mem.puts(?rel, dirs.data[at]);
+                        mem.putc(?rel, '/');
+                    }
+                    mem.puts(?rel, name);
+                    var full: Bytes = mem.list[u8]();
+                    mem.put(?full, path.data, path.len);
+                    mem.putc(?full, '/');
+                    mem.puts(?full, name);
+                    val dir: res[bool, io_error.Error] = fs.is_dir(mem.z(?full));
+                    if (sel dir.ok && dir.ok) {
+                        if (name[0] != '.' && !skipped(skip, name)) { mem.push[str](?dirs, mem.dup(mem.z(?rel))); }
+                    }
+                    or { mem.push[str](out, mem.dup(mem.z(?rel))); }
+                    mem.drop[u8](?rel);
+                    mem.drop[u8](?full);
+                }
+                i = i + 1;
+            }
+            fs.listed_dnit(?got.ok);
+        }
+        mem.drop[u8](?path);
+        at = at + 1;
+    }
+    at = 0;
+    for (at < dirs.len) {
+        mem.free(dirs.data[at]);
+        at = at + 1;
+    }
+    mem.drop[str](?dirs);
+}
+
+fun skipped(list: str, name: str) bool {
+    val n: usize = str_len(name);
+    var i: usize = 0;
+    for (list[i] != 0) {
+        var k: usize = 0;
+        for (k < n && list[i + k] == name[k]) { k = k + 1; }
+        if (k == n && (list[i + k] == ' ' || list[i + k] == 0)) { ret true; }
+        for (list[i] != 0 && list[i] != ' ') { i = i + 1; }
+        for (list[i] == ' ') { i = i + 1; }
+    }
+    ret false;
+}

@@ -90,6 +90,7 @@ pub val DELETE: Kind = 2;
 # synced:  the language server has the document open
 # top:     the first line the view shows
 # left:    the first display column the view shows
+# shown:   where the primary cursor was when the view last scrolled to it
 pub rec Doc {
     buf:     Buffer;
     path:    str;
@@ -106,6 +107,7 @@ pub rec Doc {
     synced:  bool;
     top:     usize;
     left:    i32;
+    shown:   Pos;
 }
 
 # an empty document with one cursor at its start
@@ -125,6 +127,7 @@ pub fun init(d: *Doc) {
     d.synced  = false;
     d.top     = 0;
     d.left    = 0;
+    d.shown   = Pos{line: 0, col: 0};
     mem.push[Sel](?d.sels, Sel{want: -1});
 }
 

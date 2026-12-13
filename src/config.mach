@@ -1,0 +1,688 @@
+# settings: one record, filled from defaults, then the user's file, then the project's
+#
+# a setting is a field of Config and one row of the table rows builds, which names the key
+# it is read from and what it holds. load reads a TOML file over the record, so a file sets
+# only what it names and the project's file wins over the user's. the [keys] table maps a
+# key chord to a command by name, and is kept as written for the command table to resolve.
+#
+# the user's file is $XDG_CONFIG_HOME/mide/config.toml, or ~/.config/mide/config.toml, and
+# a project's is .mide.toml at its root.
+
+use loom.core.cell;
+use loom.core.color;
+use th: loom.core.theme;
+use mide.mem;
+use mide.mem.Bytes;
+use mide.text.syntax;
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+use std.collections.vector.Vector;
+use fs: std.filesystem;
+use std.process.env;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+#[testing]
+use std.types.error.err;
+use std.types.option.opt;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.string.str_len;
+use toml.error.TomlError;
+use toml.lookup;
+use toml.parse;
+use toml.tree;
+use toml.value;
+
+# a key chord bound to a command, as a file wrote it
+# ---
+# chord:   the keys, as "ctrl+shift+p"
+# command: the command's name, empty to unbind the chord
+pub rec Bind {
+    chord:   str;
+    command: str;
+}
+
+# every setting
+# ---
+# tab:            cells a tab shows as, and the width of one indent
+# spaces:         indent with spaces rather than tabs
+# numbers:        show line numbers
+# format_on_save: format a mach file with the compiler as it is saved
+# trim_on_save:   drop trailing blanks from every line as a file is saved
+# final_newline:  end a file with a newline as it is saved
+# scroll_margin:  lines kept between the cursor and the view's edge
+# mouse:          take the mouse
+# tree_width:     columns of the file tree
+# panel_height:   rows of the bottom panel
+# skip:           folder names the file finder never enters, separated by spaces
+# mach:           the compiler's command
+# lsp:            run the compiler's language server
+# shell:          the terminal's shell, empty for $SHELL
+# debugger:       the debug adapter's command line
+# target:         the target built and run, empty for the manifest's default
+# profile:        the profile built and run, empty for the manifest's default
+# artifact:       the artifact built and run, empty for the manifest's default
+# args:           arguments the program is run with
+# syntax:         the style of each syntax class
+# theme:          the colors of the interface
+# selection:      the background of selected text
+# gutter:         line numbers
+# gutter_now:     the cursor's line number
+# binds:          the [keys] tables read so far, later ones winning
+pub rec Config {
+    tab:            i64;
+    spaces:         bool;
+    numbers:        bool;
+    format_on_save: bool;
+    trim_on_save:   bool;
+    final_newline:  bool;
+    scroll_margin:  i64;
+    mouse:          bool;
+    tree_width:     i64;
+    panel_height:   i64;
+    skip:           str;
+    mach:           str;
+    lsp:            bool;
+    shell:          str;
+    debugger:       Vector[str];
+    target:         str;
+    profile:        str;
+    artifact:       str;
+    args:           Vector[str];
+    syntax:         [syntax.CLASSES]cell.Style;
+    theme:          th.Theme;
+    selection:      color.Color;
+    gutter:         cell.Style;
+    gutter_now:     cell.Style;
+    binds:          Vector[Bind];
+}
+
+# what a setting holds
+def Kind: u8;
+val INT:   Kind = 0;
+val BOOL:  Kind = 1;
+val TEXT:  Kind = 2;  # an owned str
+val LIST:  Kind = 3;  # a Vector[str] of owned strs
+val COLOR: Kind = 4;
+val STYLE: Kind = 5;
+
+# one setting: where a file names it and where it lives
+# ---
+# path: its dotted key
+# kind: what it holds
+# at:   the field
+rec Row {
+    path: str;
+    kind: Kind;
+    at:   ptr;
+}
+
+val ROWS_MAX: usize = 64;
+
+fun row(out: *[ROWS_MAX]Row, n: *usize, path: str, kind: Kind, at: ptr) {
+    out[0][@n] = Row{path: path, kind: kind, at: at};
+    @n         = @n + 1;
+}
+
+# the table of settings over one record
+fun rows(c: *Config, out: *[ROWS_MAX]Row) usize {
+    var n: usize = 0;
+    row(out, ?n, "editor.tab_width", INT, (?c.tab)::ptr);
+    row(out, ?n, "editor.spaces", BOOL, (?c.spaces)::ptr);
+    row(out, ?n, "editor.line_numbers", BOOL, (?c.numbers)::ptr);
+    row(out, ?n, "editor.format_on_save", BOOL, (?c.format_on_save)::ptr);
+    row(out, ?n, "editor.trim_on_save", BOOL, (?c.trim_on_save)::ptr);
+    row(out, ?n, "editor.final_newline", BOOL, (?c.final_newline)::ptr);
+    row(out, ?n, "editor.scroll_margin", INT, (?c.scroll_margin)::ptr);
+    row(out, ?n, "ui.mouse", BOOL, (?c.mouse)::ptr);
+    row(out, ?n, "ui.tree_width", INT, (?c.tree_width)::ptr);
+    row(out, ?n, "ui.panel_height", INT, (?c.panel_height)::ptr);
+    row(out, ?n, "ui.finder_skip", TEXT, (?c.skip)::ptr);
+    row(out, ?n, "tools.mach", TEXT, (?c.mach)::ptr);
+    row(out, ?n, "tools.lsp", BOOL, (?c.lsp)::ptr);
+    row(out, ?n, "tools.shell", TEXT, (?c.shell)::ptr);
+    row(out, ?n, "tools.debugger", LIST, (?c.debugger)::ptr);
+    row(out, ?n, "build.target", TEXT, (?c.target)::ptr);
+    row(out, ?n, "build.profile", TEXT, (?c.profile)::ptr);
+    row(out, ?n, "build.artifact", TEXT, (?c.artifact)::ptr);
+    row(out, ?n, "build.args", LIST, (?c.args)::ptr);
+    row(out, ?n, "theme.background", COLOR, (?c.theme.background)::ptr);
+    row(out, ?n, "theme.overlay", COLOR, (?c.theme.overlay)::ptr);
+    row(out, ?n, "theme.raised", COLOR, (?c.theme.raised)::ptr);
+    row(out, ?n, "theme.primary", COLOR, (?c.theme.primary)::ptr);
+    row(out, ?n, "theme.on_primary", COLOR, (?c.theme.on_primary)::ptr);
+    row(out, ?n, "theme.text", COLOR, (?c.theme.text)::ptr);
+    row(out, ?n, "theme.muted", COLOR, (?c.theme.muted)::ptr);
+    row(out, ?n, "theme.border", COLOR, (?c.theme.border)::ptr);
+    row(out, ?n, "theme.bar", COLOR, (?c.theme.bar)::ptr);
+    row(out, ?n, "theme.on_bar", COLOR, (?c.theme.on_bar)::ptr);
+    row(out, ?n, "theme.success", COLOR, (?c.theme.success)::ptr);
+    row(out, ?n, "theme.warning", COLOR, (?c.theme.warning)::ptr);
+    row(out, ?n, "theme.danger", COLOR, (?c.theme.danger)::ptr);
+    row(out, ?n, "theme.selection", COLOR, (?c.selection)::ptr);
+    row(out, ?n, "theme.line_number", STYLE, (?c.gutter)::ptr);
+    row(out, ?n, "theme.line_number_current", STYLE, (?c.gutter_now)::ptr);
+    ret n;
+}
+
+fun set_text(at: *str, s: str) {
+    mem.free(@at);
+    @at = mem.dup(s);
+}
+
+fun list_clear(v: *Vector[str]) {
+    var i: usize = 0;
+    for (i < v.len) {
+        mem.free(v.data[i]);
+        i = i + 1;
+    }
+    v.len = 0;
+}
+
+# the settings every run starts from
+pub fun defaults(c: *Config) {
+    c.tab            = 4;
+    c.spaces         = true;
+    c.numbers        = true;
+    c.format_on_save = false;
+    c.trim_on_save   = false;
+    c.final_newline  = true;
+    c.scroll_margin  = 3;
+    c.mouse          = true;
+    c.tree_width     = 28;
+    c.panel_height   = 12;
+    c.skip           = mem.dup("out dep target build node_modules");
+    c.mach           = mem.dup("mach");
+    c.lsp            = true;
+    c.shell          = mem.dup("");
+    c.debugger       = mem.list[str]();
+    mem.push[str](?c.debugger, mem.dup("gdb"));
+    mem.push[str](?c.debugger, mem.dup("-q"));
+    mem.push[str](?c.debugger, mem.dup("-i"));
+    mem.push[str](?c.debugger, mem.dup("dap"));
+    c.target   = mem.dup("");
+    c.profile  = mem.dup("");
+    c.artifact = mem.dup("");
+    c.args     = mem.list[str]();
+    c.binds    = mem.list[Bind]();
+
+    # the terminal's own sixteen colors, so the look follows the user's palette
+    c.theme                    = th.DEFAULT;
+    c.selection                = color.Color.ansi{8};
+    c.gutter                   = cell.ink(color.Color.ansi{8});
+    c.gutter_now               = cell.ink(color.Color.none{});
+    c.syntax[syntax.PLAIN]     = cell.Style{};
+    c.syntax[syntax.KEYWORD]   = cell.ink(color.MAGENTA);
+    c.syntax[syntax.TYPE]      = cell.ink(color.CYAN);
+    c.syntax[syntax.FUNCTION]  = cell.ink(color.BLUE);
+    c.syntax[syntax.CONSTANT]  = cell.ink(color.YELLOW);
+    c.syntax[syntax.NUMBER]    = cell.ink(color.YELLOW);
+    c.syntax[syntax.STRING]    = cell.ink(color.GREEN);
+    c.syntax[syntax.COMMENT]   = cell.style(color.BRIGHT_BLACK, color.DEFAULT, cell.ITALIC);
+    c.syntax[syntax.ATTRIBUTE] = cell.ink(color.BRIGHT_BLACK);
+    c.syntax[syntax.COMPTIME]  = cell.ink(color.RED);
+    c.syntax[syntax.PUNCT]     = cell.Style{};
+}
+
+# release everything the record owns
+pub fun free(c: *Config) {
+    mem.free(c.mach);
+    mem.free(c.skip);
+    mem.free(c.shell);
+    mem.free(c.target);
+    mem.free(c.profile);
+    mem.free(c.artifact);
+    list_clear(?c.debugger);
+    list_clear(?c.args);
+    mem.drop[str](?c.debugger);
+    mem.drop[str](?c.args);
+    var i: usize = 0;
+    for (i < c.binds.len) {
+        mem.free(c.binds.data[i].chord);
+        mem.free(c.binds.data[i].command);
+        i = i + 1;
+    }
+    mem.drop[Bind](?c.binds);
+}
+
+val COLOR_NAMES: [16]str = [16]str{
+    "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "bright-black", "bright-red", "bright-green",
+    "bright-yellow", "bright-blue", "bright-magenta", "bright-cyan", "bright-white"
+};
+
+fun hex(c: u8) i32 {
+    if (c >= '0' && c <= '9') { ret (c - '0')::i32; }
+    if (c >= 'a' && c <= 'f') { ret (c - 'a')::i32 + 10; }
+    if (c >= 'A' && c <= 'F') { ret (c - 'A')::i32 + 10; }
+    ret -1;
+}
+
+# read a color from n bytes: a name, "default", "#rrggbb" or a palette index
+# ---
+# s:   the text
+# n:   its length
+# out: receives the color
+# ret: whether it is one
+pub fun color_of(s: *u8, n: usize, out: *color.Color) bool {
+    if (n == 7 && s[0] == '#') {
+        var v: u32   = 0;
+        var i: usize = 1;
+        for (i < 7) {
+            val d: i32 = hex(s[i]);
+            if (d < 0) { ret false; }
+            v = v * 16 + d::u32;
+            i = i + 1;
+        }
+        @out = color.hex(v);
+        ret true;
+    }
+    if (n > 0 && s[0] >= '0' && s[0] <= '9') {
+        var v: u32   = 0;
+        var i: usize = 0;
+        for (i < n) {
+            if (s[i] < '0' || s[i] > '9') { ret false; }
+            v = v * 10 + (s[i] - '0')::u32;
+            i = i + 1;
+        }
+        if (v > 255) { ret false; }
+        @out = color.index(v::u8);
+        ret true;
+    }
+    if (word_is(s, n, "default")) {
+        @out = color.Color.none{};
+        ret true;
+    }
+    if (word_is(s, n, "gray") || word_is(s, n, "grey")) {
+        @out = color.Color.ansi{8};
+        ret true;
+    }
+    var i: u8 = 0;
+    for (i < 16) {
+        if (word_is(s, n, COLOR_NAMES[i])) {
+            @out = color.Color.ansi{i};
+            ret true;
+        }
+        i = i + 1;
+    }
+    ret false;
+}
+
+fun word_is(s: *u8, n: usize, w: str) bool {
+    var i: usize = 0;
+    for (i < n) {
+        if (w[i] == 0 || w[i] != s[i]) { ret false; }
+        i = i + 1;
+    }
+    ret w[n] == 0;
+}
+
+# read a style: a color, attributes and "on" before a background, as "bold red on black"
+# ---
+# s:   the text
+# out: receives the style
+# ret: whether every word of it was understood
+pub fun style_of(s: str, out: *cell.Style) bool {
+    var st: cell.Style;
+    var bg: bool  = false;
+    var i:  usize = 0;
+    for (s[i] != 0) {
+        for (s[i] == ' ') { i = i + 1; }
+        var e: usize = i;
+        for (s[e] != 0 && s[e] != ' ') { e = e + 1; }
+        val n: usize = e - i;
+        if (n == 0) { brk; }
+
+        var c: color.Color;
+        if (word_is(?s[i], n, "on"))        { bg = true; }
+        or (word_is(?s[i], n, "bold"))      { st.attrs = st.attrs | cell.BOLD; }
+        or (word_is(?s[i], n, "dim"))       { st.attrs = st.attrs | cell.DIM; }
+        or (word_is(?s[i], n, "italic"))    { st.attrs = st.attrs | cell.ITALIC; }
+        or (word_is(?s[i], n, "underline")) { st.attrs = st.attrs | cell.UNDERLINE; }
+        or (word_is(?s[i], n, "reverse"))   { st.attrs = st.attrs | cell.REVERSE; }
+        or (color_of(?s[i], n, ?c)) {
+            if (bg) { st.bg = c; }
+            or      { st.fg = c; }
+            bg = false;
+        }
+        or { ret false; }
+        i = e;
+    }
+    @out = st;
+    ret true;
+}
+
+fun show_color(c: color.Color, out: *Bytes) {
+    if (sel c.ansi)  { mem.puts(out, COLOR_NAMES[c.ansi & 15]); }
+    or (sel c.index) { mem.puti(out, c.index::i64); }
+    or (sel c.rgb) {
+        val digits: str = "0123456789abcdef";
+        mem.putc(out, '#');
+        mem.putc(out, digits[c.rgb.r >> 4]);
+        mem.putc(out, digits[c.rgb.r & 15]);
+        mem.putc(out, digits[c.rgb.g >> 4]);
+        mem.putc(out, digits[c.rgb.g & 15]);
+        mem.putc(out, digits[c.rgb.b >> 4]);
+        mem.putc(out, digits[c.rgb.b & 15]);
+    }
+    or { mem.puts(out, "default"); }
+}
+
+fun show_style(st: *cell.Style, out: *Bytes) {
+    if ((st.attrs & cell.BOLD) != 0)      { mem.puts(out, "bold "); }
+    if ((st.attrs & cell.DIM) != 0)       { mem.puts(out, "dim "); }
+    if ((st.attrs & cell.ITALIC) != 0)    { mem.puts(out, "italic "); }
+    if ((st.attrs & cell.UNDERLINE) != 0) { mem.puts(out, "underline "); }
+    if ((st.attrs & cell.REVERSE) != 0)   { mem.puts(out, "reverse "); }
+    show_color(st.fg, out);
+    if (!sel st.bg.none) {
+        mem.puts(out, " on ");
+        show_color(st.bg, out);
+    }
+}
+
+# one setting as a line of TOML, commented out
+fun show_row(r: *Row, key: str, out: *Bytes) {
+    mem.puts(out, "# ");
+    mem.puts(out, key);
+    mem.puts(out, " = ");
+    if (r.kind == INT) { mem.puti(out, @(r.at::*i64)); }
+    or (r.kind == BOOL) {
+        if (@(r.at::*bool)) { mem.puts(out, "true"); }
+        or                  { mem.puts(out, "false"); }
+    }
+    or (r.kind == LIST) {
+        val list: *Vector[str] = r.at::*Vector[str];
+        mem.putc(out, '[');
+        var i: usize = 0;
+        for (i < list.len) {
+            if (i > 0) { mem.puts(out, ", "); }
+            mem.putc(out, '"');
+            mem.puts(out, list.data[i]);
+            mem.putc(out, '"');
+            i = i + 1;
+        }
+        mem.putc(out, ']');
+    }
+    or {
+        mem.putc(out, '"');
+        if (r.kind == TEXT)  { mem.puts(out, @(r.at::*str)); }
+        or (r.kind == COLOR) { show_color(@(r.at::*color.Color), out); }
+        or                   { show_style(r.at::*cell.Style, out); }
+        mem.putc(out, '"');
+    }
+    mem.putc(out, '\n');
+}
+
+# append a settings file that names every setting at its default, commented out
+#
+# it is written from the same table the settings are read by, so it never falls behind.
+# ---
+# out: receives the text
+pub fun template(out: *Bytes) {
+    var c: Config;
+    defaults(?c);
+    mem.puts(out, "# mide settings. a line is a default: take its # away and change it.\n");
+    mem.puts(out, "# a project's .mide.toml is read over the user's file.\n");
+    mem.puts(out, "# a color is a name (red, bright-blue, gray, default), a palette number or \"#rrggbb\".\n");
+    mem.puts(out, "# a style is a color with bold, dim, italic, underline or reverse, and \"on\" a background.\n");
+
+    var table: [ROWS_MAX]Row;
+    val count: usize = rows(?c, ?table);
+    var cut:   usize = 0;
+    var i:     usize = 0;
+    for (i < count) {
+        # a row's section is its path up to the dot, and a new one gets its header
+        val path: str   = table[i].path;
+        var dot:  usize = 0;
+        for (path[dot] != '.') { dot = dot + 1; }
+        var fresh: bool  = i == 0 || table[i - 1].path[cut] != '.';
+        var k:     usize = 0;
+        for (!fresh && k < dot) {
+            if (table[i - 1].path[k] != path[k]) { fresh = true; }
+            k = k + 1;
+        }
+        if (fresh) {
+            mem.puts(out, "\n[");
+            mem.put(out, path, dot);
+            mem.puts(out, "]\n");
+        }
+        cut = dot;
+        show_row(?table[i], ?path[dot + 1], out);
+        i = i + 1;
+    }
+
+    mem.puts(out, "\n[syntax]\n");
+    var k: usize = 0;
+    for (k < syntax.CLASSES) {
+        var r: Row = Row{path: nil, kind: STYLE, at: (?c.syntax[k])::ptr};
+        show_row(?r, syntax.CLASS_NAMES[k], out);
+        k = k + 1;
+    }
+
+    mem.puts(out, "\n# a key chord to a command by name, as the command palette lists them.\n");
+    mem.puts(out, "# an empty name unbinds the chord.\n");
+    mem.puts(out, "[keys]\n# \"ctrl+s\" = \"file.save\"\n# \"ctrl+q\" = \"\"\n");
+    free(?c);
+}
+
+# report a setting a file wrote in a shape it cannot take
+fun complain(problems: *Bytes, path: str, want: str) {
+    if (problems.len > 0) { mem.puts(problems, ", "); }
+    mem.puts(problems, path);
+    mem.puts(problems, " wants ");
+    mem.puts(problems, want);
+}
+
+# read one setting from a table, when the table names it
+fun read_row(t: *value.Table, r: *Row, problems: *Bytes) {
+    val got: opt[*value.Value] = lookup.get(t, r.path);
+    if (sel got.none) { ret; }
+    val v: *value.Value = got.some;
+
+    if (r.kind == INT) {
+        if (v.tag != value.TYPE_INTEGER) {
+            complain(problems, r.path, "a number");
+            ret;
+        }
+        @(r.at::*i64) = v.data.integer;
+    }
+    or (r.kind == BOOL) {
+        if (v.tag != value.TYPE_BOOL) {
+            complain(problems, r.path, "true or false");
+            ret;
+        }
+        @(r.at::*bool) = v.data.boolean;
+    }
+    or (r.kind == TEXT) {
+        if (v.tag != value.TYPE_STRING) {
+            complain(problems, r.path, "a string");
+            ret;
+        }
+        set_text(r.at::*str, v.data.string);
+    }
+    or (r.kind == LIST) {
+        if (v.tag != value.TYPE_ARRAY) {
+            complain(problems, r.path, "a list of strings");
+            ret;
+        }
+        val list: *Vector[str] = r.at::*Vector[str];
+        list_clear(list);
+        var i: usize = 0;
+        for (i < lookup.array_len(?v.data.array)) {
+            val e: opt[*value.Value] = lookup.array_get(?v.data.array, i);
+            if (sel e.some) {
+                val item: *value.Value = e.some;
+                if (item.tag == value.TYPE_STRING) { mem.push[str](list, mem.dup(item.data.string)); }
+            }
+            i = i + 1;
+        }
+    }
+    or (r.kind == COLOR) {
+        if (v.tag != value.TYPE_STRING || !color_of(v.data.string, str_len(v.data.string), r.at::*color.Color)) {
+            complain(problems, r.path, "a color");
+        }
+    }
+    or {
+        if (v.tag != value.TYPE_STRING || !style_of(v.data.string, r.at::*cell.Style)) { complain(problems, r.path, "a style"); }
+    }
+}
+
+# read TOML text over the settings
+# ---
+# c:        the settings
+# src:      the text
+# n:        its length
+# problems: receives what was wrong with it, left alone when nothing was
+pub fun apply(c: *Config, src: *u8, n: usize, problems: *Bytes) {
+    var parsed: res[value.Table, TomlError] = parse.parse_bytes(mem.a, src, n);
+    if (sel parsed.err) {
+        mem.puts(problems, "not valid TOML");
+        ret;
+    }
+    val t: *value.Table = ?parsed.ok;
+
+    var table: [ROWS_MAX]Row;
+    val count: usize = rows(c, ?table);
+    var i:     usize = 0;
+    for (i < count) {
+        read_row(t, ?table[i], problems);
+        i = i + 1;
+    }
+
+    # [syntax] styles, by class name
+    var k: usize = 0;
+    for (k < syntax.CLASSES) {
+        var path: Bytes = mem.list[u8]();
+        mem.puts(?path, "syntax.");
+        mem.puts(?path, syntax.CLASS_NAMES[k]);
+        var r: Row = Row{path: mem.z(?path), kind: STYLE, at: (?c.syntax[k])::ptr};
+        read_row(t, ?r, problems);
+        mem.drop[u8](?path);
+        k = k + 1;
+    }
+
+    # [keys], kept as written
+    val keys: opt[*value.Table] = lookup.get_table(t, "keys");
+    if (sel keys.some) {
+        i = 0;
+        for (i < lookup.table_len(keys.some)) {
+            val key: opt[str]          = lookup.table_key(keys.some, i);
+            val to:  opt[*value.Value] = lookup.table_value(keys.some, i);
+            if (sel key.some) {
+                if (sel to.some) {
+                    val command: *value.Value = to.some;
+                    if (command.tag == value.TYPE_STRING) {
+                        mem.push[Bind](?c.binds, Bind{chord: mem.dup(key.some), command: mem.dup(command.data.string)});
+                    }
+                }
+            }
+            i = i + 1;
+        }
+    }
+    tree.dnit(mem.a, t);
+}
+
+# read a settings file over the settings, a missing file changing nothing
+# ---
+# c:        the settings
+# path:     the file
+# problems: receives what was wrong with it
+pub fun load(c: *Config, path: str, problems: *Bytes) {
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
+    if (sel got.err) { ret; }
+    val before: usize = problems.len;
+    apply(c, got.ok.data, got.ok.len, problems);
+    if (problems.len > before) {
+        mem.puts(problems, " in ");
+        mem.puts(problems, path);
+    }
+    mem.drop[u8](?got.ok);
+}
+
+# append an environment variable's value
+# ---
+# name: the variable
+# out:  receives its value
+# ret:  whether it is set to something
+pub fun env_text(name: str, out: *Bytes) bool {
+    var buf: [2048]u8;
+    val got: res[opt[usize], env.EnvError] = env.get(name, ?buf[0], 2048);
+    if (sel got.err)     { ret false; }
+    if (sel got.ok.none) { ret false; }
+    val n: usize = got.ok.some;
+    if (n == 0 || n >= 2048) { ret false; }
+    mem.put(out, ?buf[0], n);
+    ret true;
+}
+
+# the user's settings file, owned by the caller, or nil when no home is known
+pub fun user_path() str {
+    var out: Bytes = mem.list[u8]();
+    if (!env_text("XDG_CONFIG_HOME", ?out)) {
+        if (!env_text("HOME", ?out)) {
+            mem.drop[u8](?out);
+            ret nil;
+        }
+        mem.puts(?out, "/.config");
+    }
+    mem.puts(?out, "/mide/config.toml");
+    val path: str = mem.dup(mem.z(?out));
+    mem.drop[u8](?out);
+    ret path;
+}
+
+test apply__layers_settings_styles_and_keys {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var c: Config;
+    defaults(?c);
+    var problems: Bytes = mem.list[u8]();
+    val user:     str   = "[editor]\ntab_width = 2\nspaces = false\n[tools]\ndebugger = [\"lldb-dap\"]\n[syntax]\nkeyword = \"bold #ff8800 on black\"\n[keys]\n\"ctrl+s\" = \"file.save\"\n";
+    apply(?c, user, str_len(user), ?problems);
+    if (problems.len != 0 || c.tab != 2 || c.spaces || c.debugger.len != 1) { ret 2; }
+    if (!str_equals(c.debugger.data[0], "lldb-dap") || c.binds.len != 1)    { ret 3; }
+    val kw: cell.Style = c.syntax[syntax.KEYWORD];
+    if (kw.attrs != cell.BOLD || !sel kw.fg.rgb || !sel kw.bg.ansi) { ret 4; }
+
+    # the project's file sets only what it names, and a wrong shape is reported, not taken
+    val project: str = "[editor]\ntab_width = \"wide\"\n[build]\nprofile = \"release\"\n[theme]\nprimary = \"teal\"\n";
+    apply(?c, project, str_len(project), ?problems);
+    if (c.tab != 2 || !str_equals(c.profile, "release") || problems.len == 0) { ret 5; }
+    free(?c);
+
+    # the template names every setting and, uncommented, is read back without complaint
+    var text: Bytes = mem.list[u8]();
+    template(?text);
+    var bare: Bytes = mem.list[u8]();
+    var i:    usize = 0;
+    for (i < text.len) {
+        val starts: bool = i == 0 || text.data[i - 1] == '\n';
+        if (starts && text.data[i] == '#' && i + 2 < text.len && text.data[i + 1] == ' ' && text.data[i + 2] >= 'a' && text.data[i + 2] <= 'z') {
+            var e: usize = i;
+            for (e < text.len && text.data[e] != '\n') { e = e + 1; }
+            var eq: bool  = false;
+            var j:  usize = i;
+            for (j < e) {
+                if (text.data[j] == '=') { eq = true; }
+                j = j + 1;
+            }
+            if (eq) { i = i + 2; }
+        }
+        mem.putc(?bare, text.data[i]);
+        i = i + 1;
+    }
+    var d: Config;
+    defaults(?d);
+    problems.len = 0;
+    apply(?d, bare.data, bare.len, ?problems);
+    if (problems.len != 0 || d.tab != 4 || d.debugger.len != 4) { ret 6; }
+    free(?d);
+}
