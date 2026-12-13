@@ -4,6 +4,7 @@
 # tree is read again. a directory's children are listed the first time the widget asks for
 # them and kept until refresh, directories first and each kind by name.
 
+use th: loom.core.theme;
 use tw: loom.widgets.tree;
 use mide.mem;
 use mide.mem.Bytes;
@@ -42,8 +43,10 @@ pub rec Entry {
 # a directory and what was read of it
 # ---
 # entries: every entry read so far, the root first
+# marked:  the key of the entry drawn in the accent, the file being worked on, or 0
 pub rec Tree {
     entries: Vector[Entry];
+    marked:  u64;
 }
 
 fun key_of(path: str) u64 {
@@ -171,10 +174,21 @@ fun count(self: ptr, parent: u64) usize {
 }
 
 fun child(self: ptr, parent: u64, i: usize) tw.Node {
-    val t: *Tree  = self::*Tree;
-    val e: *Entry = opened(t, parent);
-    val k: *Entry = ?t.entries.data[e.kids.data[i]];
-    ret tw.Node{key: k.key, label: k.name, leaf: !k.dir};
+    val t:    *Tree   = self::*Tree;
+    val e:    *Entry  = opened(t, parent);
+    val k:    *Entry  = ?t.entries.data[e.kids.data[i]];
+    var tone: th.Tone = th.Tone.text{};
+    if (k.key == t.marked) { tone = th.Tone.accent{}; }
+    ret tw.Node{key: k.key, label: k.name, leaf: !k.dir, tone: tone};
+}
+
+# draw one file in the accent
+# ---
+# t:    the tree
+# path: the file's path, or nil for none
+pub fun mark(t: *Tree, path: str) {
+    t.marked = 0;
+    if (path != nil) { t.marked = key_of(path); }
 }
 
 # the tree as the tree widget reads it

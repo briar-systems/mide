@@ -69,6 +69,8 @@ Alt with arrows, Enter, Delete and letters is in the encoding terminals have alw
 
 The mouse does what it does elsewhere: click to place the cursor, drag to select, double click a word, triple click a line, `Alt+click` for another cursor, click the gutter for a breakpoint, click a tab, a tree entry, a problem, a symbol or a stack frame, and the wheel scrolls whatever it is over.
 
+The file being worked on is drawn in the accent in the file tree, where its folder is open (`ui.mark_open_file`).
+
 ## Settings
 
 Two files in the same format, the project's read over the user's:

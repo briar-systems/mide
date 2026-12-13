@@ -58,6 +58,7 @@ pub rec Bind {
 # auto_complete:  offer completions as a word is typed, not only when asked
 # scroll_margin:  lines kept between the cursor and the view's edge
 # mouse:          take the mouse
+# mark_open:      draw the file being worked on in the accent in the file tree
 # tree_width:     columns the views docked at the left open with
 # panel_height:   rows the views docked along the bottom open with
 # skip:           folder names the file finder never enters, separated by spaces
@@ -85,6 +86,7 @@ pub rec Config {
     auto_complete:  bool;
     scroll_margin:  i64;
     mouse:          bool;
+    mark_open:      bool;
     tree_width:     i64;
     panel_height:   i64;
     skip:           str;
@@ -143,6 +145,7 @@ fun rows(c: *Config, out: *[ROWS_MAX]Row) usize {
     row(out, ?n, "editor.auto_complete", BOOL, (?c.auto_complete)::ptr);
     row(out, ?n, "editor.scroll_margin", INT, (?c.scroll_margin)::ptr);
     row(out, ?n, "ui.mouse", BOOL, (?c.mouse)::ptr);
+    row(out, ?n, "ui.mark_open_file", BOOL, (?c.mark_open)::ptr);
     row(out, ?n, "ui.tree_width", INT, (?c.tree_width)::ptr);
     row(out, ?n, "ui.panel_height", INT, (?c.panel_height)::ptr);
     row(out, ?n, "ui.finder_skip", TEXT, (?c.skip)::ptr);
@@ -198,6 +201,7 @@ pub fun defaults(c: *Config) {
     c.auto_complete  = true;
     c.scroll_margin  = 3;
     c.mouse          = true;
+    c.mark_open      = true;
     c.tree_width     = 28;
     c.panel_height   = 12;
     c.skip           = mem.dup("out dep target build node_modules");

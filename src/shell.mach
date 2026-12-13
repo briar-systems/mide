@@ -157,6 +157,9 @@ fun files_view(a: *App, leaf: usize, r: geom.Rect) {
     val head: geom.Rect = geom.cut_top(?area, 1);
     ui.print_in(u, geom.rect(head.x + 1, head.y, head.w - 1, 1), paths.leaf(a.root), th.title(?u.theme, leaf == a.lay.focus));
 
+    val d: *Doc = app.shown(a);
+    files.mark(?a.tree, nil);
+    if (a.cfg.mark_open && d != nil) { files.mark(?a.tree, d.path); }
     var src: tw.Source = files.source(?a.tree);
     layout.push(u, area, ui.Axis.column{}, 0);
     val rs: ui.Response = tw.view(u, "tree", ?src, ?a.picked, layout.fill());
