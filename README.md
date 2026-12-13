@@ -123,7 +123,7 @@ args = ["--verbose"]
 
 ## Source
 
-Everything is under `src/`, one module a file, all but `app` under 950 lines.
+Everything is under `src/`, one module a file, most under 900 lines and none much over 1,000.
 
 | | |
 |---|---|
