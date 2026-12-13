@@ -56,20 +56,20 @@ A terminal takes every key but the ones that arrange panes: Alt with an arrow, E
 |---|---|
 | Palette, find file, go to line | `F1`, `Ctrl+P`, `Ctrl+G` |
 | New, open path, save, save all, close tab, quit | `Ctrl+N`, `Ctrl+O`, `Ctrl+S`, `Ctrl+Alt+S`, `Ctrl+W`, `Ctrl+Q` |
-| Find, replace, next, previous, replace all | `Ctrl+F`, `Ctrl+R`, `F3`, `Shift+F3`, `Ctrl+Shift+R` |
+| Find, replace, next, previous, replace all | `Ctrl+F`, `Ctrl+R`, `F3`, `Shift+F3`, `Alt+Shift+R` |
 | Undo, redo, cut, copy, paste | `Ctrl+Z`, `Ctrl+Y`, `Ctrl+X`, `Ctrl+C`, `Ctrl+V` |
-| Line: delete, duplicate, move, comment | `Ctrl+Shift+K`, `Ctrl+Shift+D`, `Ctrl+Shift+Up/Down`, `Ctrl+/` |
-| Delete a word left, right | `Ctrl+Backspace` or `Alt+Backspace`, `Ctrl+Delete` |
+| Line: delete, duplicate, move, comment | `Alt+Shift+K`, `Alt+Shift+D`, `Ctrl+Shift+Up/Down`, `Ctrl+/` |
+| Delete a word left, right | `Alt+Backspace`, `Ctrl+Delete` |
 | Select all, line, next occurrence | `Ctrl+A`, `Ctrl+L`, `Ctrl+D` |
 | Add a cursor above or below, back to one | `Ctrl+Up/Down`, `Esc` |
 | Build, build and run, tests, stop | `F7`, `Ctrl+F5`, `F6`, `Shift+F5` |
 | Next and previous problem | `F8`, `Shift+F8` |
 | Complete, describe, definition, references | `Ctrl+Space`, `Ctrl+K`, `F12`, `Shift+F12` |
-| Rename, format, symbols, apply fix, go back | `F2`, `Ctrl+Shift+F`, `Ctrl+T`, `F4` or `Ctrl+.`, `Ctrl+B` |
+| Rename, format, symbols, apply fix, go back | `F2`, `Alt+Shift+F`, `Ctrl+T`, `F4`, `Ctrl+B` |
 | Debug or continue, breakpoint | `F5`, `F9` |
 | Step over, into, out | `F10`, `F11`, `Shift+F11` |
 
-Alt with arrows, Enter, Delete and letters is in the encoding terminals have always used, so it does not depend on a new one: it was tried under tmux, and with the kitty protocol's sequences. `Ctrl+Shift+letter` and `Ctrl+.` need a terminal that tells them from the plain Ctrl key (kitty, foot, ghostty, wezterm, alacritty, or tmux with `extended-keys on`), and each of those has a second key or the palette.
+Every command's first key is one that every terminal sends, and a test holds the command table to it. A terminal of the old kind sends `Ctrl+Shift+P` as `Ctrl+P`, and has nothing for `Ctrl+.` or `Ctrl+Backspace`, so none of those is the only way to anything. Where an editor elsewhere has `Ctrl+Shift+letter`, the key here is `Alt+Shift+letter`. The `Ctrl+Shift` chords are bound as well (`Ctrl+Shift+P`, `R`, `F`, `O`, `K`, `D`, `Z`, and `Ctrl+.`, `Ctrl+Backspace`), and work in a terminal that reports keys in full: kitty, foot, ghostty, wezterm, alacritty, or tmux with `extended-keys on`.
 
 The mouse does what it does elsewhere: click to place the cursor, drag to select, double click a word, triple click a line, `Alt+click` for another cursor, click the gutter for a breakpoint, click a tab, a tree entry, a problem, a symbol or a stack frame, and the wheel scrolls whatever it is over. A tab is dragged to another pane: dropped on its header or its middle it joins that pane's tabs, and dropped near an edge it takes that half as a pane of its own. The rule between two panes, and the header of a lower one, drag to resize.
 
@@ -99,7 +99,7 @@ profile = "release"
 args = ["--verbose"]
 
 [keys]
-"ctrl+shift+b" = "build.build"
+"alt+shift+b" = "build.build"
 "f6" = ""
 ```
 

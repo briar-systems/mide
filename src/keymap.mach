@@ -71,7 +71,8 @@ fun word_is(s: *u8, n: usize, w: str) bool {
 }
 
 # the one spelling of a key: a letter held with ctrl or alt is its lowercase with shift named
-# apart, since a terminal may send either
+# apart, since a terminal may send either, and ctrl with a slash is the byte most terminals
+# send for it, which reads as ctrl with an underscore
 # ---
 # k:   the key as decoded or parsed
 # ret: the key as the table holds it
@@ -81,7 +82,36 @@ pub fun normal(k: io.Key) io.Key {
         r.code = r.code + 32;
         r.mods = r.mods | io.MOD_SHIFT;
     }
+    if (r.code == '_' && (r.mods & io.MOD_CTRL) != 0) { r.code = '/'; }
     ret r;
+}
+
+# whether every terminal can send a chord, and not only one that reports keys in full
+#
+# a terminal of the old kind sends ctrl with a letter as one byte, whatever shift is doing,
+# so ctrl+shift+p arrives as ctrl+p. it has no byte at all for ctrl with most other
+# characters, and enter, tab, backspace and escape take few modifiers. arrows, the keys
+# around them and the function keys carry any modifiers.
+# ---
+# k:   the chord, as normal spells it
+# ret: whether it arrives as itself everywhere
+pub fun plain(k: io.Key) bool {
+    val ctrl:  bool = (k.mods & io.MOD_CTRL) != 0;
+    val shift: bool = (k.mods & io.MOD_SHIFT) != 0;
+    val alt:   bool = (k.mods & io.MOD_ALT) != 0;
+    if (k.code == io.KEY_ENTER || k.code == io.KEY_BACKSPACE) { ret !ctrl && !shift; }
+    if (k.code == io.KEY_TAB)                                 { ret !ctrl && !alt; }
+    if (k.code == io.KEY_ESCAPE)                              { ret k.mods == 0; }
+    if (!io.is_char(k))                                       { ret true; }
+    if (k.code >= 'a' && k.code <= 'z') {
+        # ctrl with h, i, j and m are backspace, tab and the two line ends
+        if (ctrl) { ret !shift && k.code != 'h' && k.code != 'i' && k.code != 'j' && k.code != 'm'; }
+        # alt with shift sends escape and a capital, and escape with O begins a function key
+        ret !shift || alt && k.code != 'o';
+    }
+    if (shift) { ret false; }
+    if (ctrl)  { ret k.code == ' ' || k.code == '/' || k.code == '\\' || k.code == ']' || k.code == '^'; }
+    ret true;
 }
 
 # read a chord
@@ -212,4 +242,23 @@ test parse__chords_and_one_spelling_of_a_key {
     # alt-shift-f arrives as an uppercase letter from one terminal and with shift named from another
     val legacy: io.Key = normal(io.Key{code: 'F', mods: io.MOD_ALT});
     if (!parse("alt+shift+f", ?k) || k.code != legacy.code || k.mods != legacy.mods) { ret 6; }
+
+    # ctrl with a slash is the byte that reads as ctrl with an underscore
+    val slash: io.Key = normal(io.Key{code: '_', mods: io.MOD_CTRL});
+    if (!parse("ctrl+/", ?k) || k.code != slash.code || k.mods != slash.mods) { ret 7; }
+}
+
+#[testing]
+fun is_plain(s: str) bool {
+    var k: io.Key;
+    ret parse(s, ?k) && plain(k);
+}
+
+test plain__tells_the_chords_every_terminal_sends {
+    if (!is_plain("ctrl+p") || !is_plain("alt+shift+f") || !is_plain("ctrl+alt+s") || !is_plain("ctrl+/"))         { ret 1; }
+    if (!is_plain("ctrl+shift+left") || !is_plain("shift+f5") || !is_plain("alt+enter") || !is_plain("shift+tab")) { ret 2; }
+    if (!is_plain("alt+\\") || !is_plain("alt+1") || !is_plain("ctrl+space") || !is_plain("alt+backspace"))        { ret 3; }
+    if (is_plain("ctrl+shift+p") || is_plain("ctrl+.") || is_plain("ctrl+backspace") || is_plain("ctrl+enter"))    { ret 4; }
+    if (is_plain("ctrl+i") || is_plain("ctrl+m") || is_plain("shift+enter") || is_plain("alt+shift+1"))            { ret 5; }
+    if (is_plain("ctrl+1") || is_plain("alt+shift+o") || is_plain("ctrl+tab"))                                     { ret 6; }
 }
