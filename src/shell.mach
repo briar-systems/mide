@@ -300,7 +300,7 @@ fun problem_list(a: *App, r: geom.Rect) {
     for (rows.next(u, ?list)) {
         val p:  *problems.Problem = ?a.problems.data[list.index];
         val rs: ui.Response       = rows.select(u, ?list, ?a.problem);
-        if (rs.activated) { go = list.index; }
+        if (rs.activated || rs.clicked) { go = list.index; }
         val st:   cell.Style = rows.style(u, ?list, a.problem);
         var mark: cell.Style = st;
         var sign: str        = "note ";

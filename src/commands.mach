@@ -565,6 +565,8 @@ fun find_open(a: *App, arg: i64) {
         a.find.needle = field.text(?a.find.needle_data[0], app.FIND_CAP, mem.z(?text));
         mem.drop[u8](?text);
     }
+    # what was looked for last stays, selected so typing replaces it
+    field.select_all(?a.find.needle);
     app.focus(a, app.FIND);
 }
 

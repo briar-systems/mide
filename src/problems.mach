@@ -72,6 +72,14 @@ pub fun clear(l: *List, source: u8, path: str) {
 
 # add a problem in its place, the strings copied
 pub fun add(l: *List, source: u8, level: u8, path: str, from: Pos, to: Pos, text: str, code: str) {
+    # the build and the language server find the same things, and each is listed once
+    var i: usize = 0;
+    for (i < l.len) {
+        val q: *Problem = ?l.data[i];
+        if (q.source != source && q.from.line == from.line && q.from.col == from.col && str_equals(q.code, code) && str_equals(q.path, path)) { ret; }
+        i = i + 1;
+    }
+
     var at: usize = l.len;
     for (at > 0) {
         val q:     *Problem = ?l.data[at - 1];

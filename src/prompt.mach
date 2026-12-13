@@ -124,6 +124,8 @@ pub fun ask(p: *Prompt, kind: usize, title: str, start: str, free: bool) {
     p.title = title;
     p.free  = free;
     p.text  = field.text(?p.data[0], TEXT_CAP, start);
+    # a value it opens on is replaced by the first key typed
+    field.select_all(?p.text);
     p.row   = 0;
     p.stale = true;
 }
