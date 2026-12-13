@@ -60,6 +60,7 @@ pub rec Bind {
 # mouse:          take the mouse
 # mark_open:      draw the file being worked on in the accent in the file tree
 # key_bar:        a row under the status bar naming the keys that matter where the keyboard is
+# outline_follow: the outline's row follows the cursor to the symbol it is in
 # tree_width:     columns the views docked at the left open with
 # panel_height:   rows the views docked along the bottom open with
 # skip:           folder names the file finder never enters, separated by spaces
@@ -89,6 +90,7 @@ pub rec Config {
     mouse:          bool;
     mark_open:      bool;
     key_bar:        bool;
+    outline_follow: bool;
     tree_width:     i64;
     panel_height:   i64;
     skip:           str;
@@ -149,6 +151,7 @@ fun rows(c: *Config, out: *[ROWS_MAX]Row) usize {
     row(out, ?n, "ui.mouse", BOOL, (?c.mouse)::ptr);
     row(out, ?n, "ui.mark_open_file", BOOL, (?c.mark_open)::ptr);
     row(out, ?n, "ui.key_bar", BOOL, (?c.key_bar)::ptr);
+    row(out, ?n, "ui.outline_follows_cursor", BOOL, (?c.outline_follow)::ptr);
     row(out, ?n, "ui.tree_width", INT, (?c.tree_width)::ptr);
     row(out, ?n, "ui.panel_height", INT, (?c.panel_height)::ptr);
     row(out, ?n, "ui.finder_skip", TEXT, (?c.skip)::ptr);
@@ -206,6 +209,7 @@ pub fun defaults(c: *Config) {
     c.mouse          = true;
     c.mark_open      = true;
     c.key_bar        = true;
+    c.outline_follow = false;
     c.tree_width     = 28;
     c.panel_height   = 12;
     c.skip           = mem.dup("out dep target build node_modules");

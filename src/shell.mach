@@ -467,7 +467,7 @@ fun debug_view(a: *App, leaf: usize, r: geom.Rect) {
     if (go < n) { debug.pick(a, go); }
 }
 
-# the symbols of the document being worked on, enter or a press going to one
+# the symbols of the document being worked on, enter or a press putting the cursor at one
 fun outline_view(a: *App, leaf: usize, r: geom.Rect) {
     val u: *ui.Ui = a.u;
     val n: usize  = a.outline.rows.len;
@@ -491,14 +491,15 @@ fun outline_view(a: *App, leaf: usize, r: geom.Rect) {
         x = ui.print_in(u, geom.rect(x, list.rect.y, geom.max(end - x, 0), 1), s.name, st);
         ui.print_in(u, geom.rect(x + 1, list.rect.y, geom.max(end - x - 1, 0), 1), s.detail, dim);
     }
+    if (a.outline.fresh) { rows.reveal(u, ?list, a.outline.row); }
+    a.outline.fresh = false;
     rows.end(u, ?list);
     layout.pop(u);
-    if (go < n && a.outline.path != nil) {
-        val path: str    = mem.dup(a.outline.path);
-        val at:   tb.Pos = a.outline.rows.data[go].at;
-        val d:    *Doc   = app.visit(a, path);
-        if (d != nil) { app.jump(a, d, at); }
-        mem.free(path);
+
+    # the cursor goes to the symbol and the keyboard stays here, to go on to another
+    val d: *Doc = app.shown(a);
+    if (go < n && d != nil && d.path != nil && a.outline.path != nil && str_equals(d.path, a.outline.path)) {
+        app.jump(a, d, a.outline.rows.data[go].at);
     }
 }
 

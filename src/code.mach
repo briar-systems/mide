@@ -470,8 +470,37 @@ fun outline_fill(a: *App, list: *js.Value, depth: usize) {
     for (i < js.count(list)) {
         val one: *js.Value = js.at(list, i);
         val at:  Pos       = lsp.pos_of(js.get(js.get(one, "selectionRange"), "start"));
-        mem.push[app.Symbol](?a.outline.rows, app.Symbol{name: js.dup(js.get(one, "name")), detail: js.dup(js.get(one, "detail")), depth: depth, at: at});
+        val all: *js.Value = js.get(one, "range");
+        mem.push[app.Symbol](?a.outline.rows, app.Symbol{
+            name:   js.dup(js.get(one, "name")),
+            detail: js.dup(js.get(one, "detail")),
+            depth:  depth,
+            at:     at,
+            from:   lsp.pos_of(js.get(all, "start")),
+            to:     lsp.pos_of(js.get(all, "end"))
+        });
         outline_fill(a, js.get(one, "children"), depth + 1);
+        i = i + 1;
+    }
+}
+
+# a place no cursor is at, so the next look at the cursor counts as a move
+val NOWHERE: Pos = Pos{line: 0 - 1, col: 0};
+
+# move the outline's row to the innermost symbol the cursor is in, when the cursor has moved
+fun follow(a: *App, d: *Doc) {
+    val o:    *app.Outline = ?a.outline;
+    val head: Pos          = doc.primary(d).head;
+    if (!a.cfg.outline_follow || tb.same(head, o.seen)) { ret; }
+    o.seen = head;
+    var i: usize = 0;
+    for (i < o.rows.len) {
+        val s: *app.Symbol = ?o.rows.data[i];
+        # a symbol's children come after it, so the last one holding the cursor is the innermost
+        if (!tb.before(head, s.from) && !tb.before(s.to, head)) {
+            o.row   = i;
+            o.fresh = true;
+        }
         i = i + 1;
     }
 }
@@ -489,6 +518,7 @@ fun outline(a: *App) {
         ret;
     }
     val same: bool = o.path != nil && str_equals(o.path, d.path);
+    if (same)                                          { follow(a, d); }
     if (o.wait != 0 || same && o.version == d.version) { ret; }
     val id: i64 = lsp.ask(?a.lsp, lsp.SYMBOLS, d, Pos{line: 0, col: 0}, nil, OUTLINE);
     if (id == 0) { ret; }
@@ -505,9 +535,13 @@ fun reply(a: *App, ev: *lsp.Event) {
     val d:    *Doc      = app.shown(a);
     if (ev.what == lsp.SYMBOLS && ev.tag == OUTLINE) {
         if (ev.id != a.outline.wait) { ret; }
+        # the same file asked of again keeps its row
+        val row: usize = a.outline.row;
         outline_clear(a);
         outline_fill(a, body, 0);
+        if (row < a.outline.rows.len) { a.outline.row = row; }
         a.outline.wait = 0;
+        a.outline.seen = NOWHERE;
     }
     or (ev.what == lsp.COMPLETION) {
         if (ev.id == a.comp.wait) { completions(a, body); }

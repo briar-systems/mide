@@ -28,6 +28,8 @@ Nothing but a view's own key or a run puts a view on screen. A build that fails 
 
 Under the status bar a key bar names the keys that matter where the keyboard is: a document, a list, the find bar, a terminal, an empty pane, a prompt, and the stepping keys while a debugged program is stopped. It reads the keys from the bindings, so a key bound anew shows as it is. `ui.key_bar = false` takes it away.
 
+Enter or a press on a symbol in the Outline puts the cursor there and leaves the keyboard in the Outline, to go on to another. With `ui.outline_follows_cursor = true` its row follows the cursor to the symbol it is in.
+
 Drag a rule or a header to resize, click a folded pane to open it, middle click a tab to close it. A file opens where documents were last used.
 
 ## Keys
