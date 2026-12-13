@@ -1,5 +1,6 @@
 # the pty of a system that has none here yet: every open is refused
 
+use mide.mem.Bytes;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.size.usize;
@@ -12,6 +13,7 @@ use std.types.string.str;
 pub rec Pty {
     master: usize;
     pid:    i64;
+    slave:  usize;
 }
 
 # whether this system has a pty
@@ -26,3 +28,11 @@ pub fun open(p: *Pty, argv: *str, n: usize, cwd: str, rows: u16, cols: u16) bool
 
 # tell the terminal its size
 pub fun resize(p: *Pty, rows: u16, cols: u16) {}
+
+# open a pseudo terminal with no child
+pub fun lend(p: *Pty, rows: u16, cols: u16, name: *Bytes) bool {
+    ret false;
+}
+
+# give back the end kept open for a terminal lent out
+pub fun release(p: *Pty) {}

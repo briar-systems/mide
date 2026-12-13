@@ -1,0 +1,365 @@
+# the debug adapter: a debugger spoken to over its pipes
+#
+# this is the protocol and nothing else. it starts the adapter, sends the requests the
+# editor makes and hands back what comes in as events for the editor to act on. lines are
+# counted from 0 here and from 1 on the wire.
+
+use mide.js;
+use mide.mem;
+use mide.mem.Bytes;
+use mide.rpc;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+
+# what a request asks for
+pub def What: u8;
+pub val INITIALIZE:  What = 0;
+pub val LAUNCH:      What = 1;
+pub val BREAKPOINTS: What = 2;
+pub val CONFIGURED:  What = 3;
+pub val STACK:       What = 4;
+pub val SCOPES:      What = 5;
+pub val VARIABLES:   What = 6;
+pub val CONTINUE:    What = 7;
+pub val NEXT:        What = 8;
+pub val STEP_IN:     What = 9;
+pub val STEP_OUT:    What = 10;
+pub val PAUSE:       What = 11;
+pub val EVALUATE:    What = 12;
+pub val DISCONNECT:  What = 13;
+
+val COMMANDS: [14]str = [14]str{
+    "initialize", "launch", "setBreakpoints", "configurationDone", "stackTrace", "scopes", "variables", "continue", "next",
+    "stepIn", "stepOut", "pause", "evaluate", "disconnect"
+};
+
+# what came in
+pub def Kind: u8;
+pub val NOTHING:     Kind = 0;
+pub val REPLY:       Kind = 1;  # the answer to a request
+pub val INITIALIZED: Kind = 2;  # the adapter is ready for breakpoints
+pub val STOPPED:     Kind = 3;  # the program stopped
+pub val CONTINUED:   Kind = 4;  # the program runs again
+pub val OUTPUT:      Kind = 5;  # the program or the debugger wrote something
+pub val EXITED:      Kind = 6;  # the program ended
+pub val TERMINATED:  Kind = 7;  # the session is over
+pub val DIED:        Kind = 8;  # the adapter is gone
+
+val EVENTS: [6]str = [6]str{"initialized", "stopped", "continued", "output", "exited", "terminated"};
+
+# a request the adapter has not answered
+rec Wait {
+    seq:  i64;
+    what: What;
+    tag:  i64;
+}
+
+# a session with an adapter
+# ---
+# peer:  the process and its messages
+# on:    it was started and has not ended
+# seq:   the number of the last request sent
+# waits: requests not answered yet
+# out:   the message being written
+pub rec Session {
+    peer:  rpc.Peer;
+    on:    bool;
+    seq:   i64;
+    waits: Vector[Wait];
+    out:   Bytes;
+}
+
+# one thing that came in
+# ---
+# kind: what it is
+# what: for a reply, what was asked
+# tag:  for a reply, the asker's number
+# ok:   for a reply, whether the request succeeded
+# body: the message's body, valid until the next call
+# why:  for a reply that failed, the adapter's reason
+pub rec Event {
+    kind: Kind;
+    what: What;
+    tag:  i64;
+    ok:   bool;
+    body: *js.Value;
+    why:  *js.Value;
+}
+
+# a function being run, one entry of the stack
+# ---
+# id:   what the adapter knows it by
+# name: the function, owned
+# path: its source file, owned, or nil when it has none
+# line: the line it is at
+pub rec Frame {
+    id:   i64;
+    name: str;
+    path: str;
+    line: usize;
+}
+
+# a variable, or a scope holding some
+# ---
+# name:  its name, owned
+# value: its value as text, owned
+# ref:   what its children are asked for by, 0 when it has none
+pub rec Var {
+    name:  str;
+    value: str;
+    ref:   i64;
+}
+
+# set up with no adapter running
+pub fun init(s: *Session) {
+    rpc.init(?s.peer);
+    s.on    = false;
+    s.seq   = 0;
+    s.waits = mem.list[Wait]();
+    s.out   = mem.list[u8]();
+}
+
+# begin a request, its arguments left open
+fun begin(s: *Session, what: What, tag: i64) *Bytes {
+    s.seq = s.seq + 1;
+    mem.push[Wait](?s.waits, Wait{seq: s.seq, what: what, tag: tag});
+    val b: *Bytes = ?s.out;
+    b.len = 0;
+    js.open(b, '{');
+    js.key(b, "seq");
+    js.num(b, s.seq);
+    js.key(b, "type");
+    js.string(b, "request");
+    js.key(b, "command");
+    js.string(b, COMMANDS[what]);
+    js.key(b, "arguments");
+    js.open(b, '{');
+    ret b;
+}
+
+fun finish(s: *Session) {
+    js.close(?s.out, '}');
+    js.close(?s.out, '}');
+    rpc.send(?s.peer, ?s.out);
+}
+
+# start the adapter
+# ---
+# s:    the session
+# argv: the adapter's command line
+# n:    how many arguments
+# cwd:  the folder it runs in
+# ret:  whether it started
+pub fun start(s: *Session, argv: *str, n: usize, cwd: str) bool {
+    stop(s);
+    if (!rpc.start(?s.peer, argv, n, cwd)) { ret false; }
+    s.on  = true;
+    s.seq = 0;
+    val b: *Bytes = begin(s, INITIALIZE, 0);
+    js.key(b, "clientID");
+    js.string(b, "mide");
+    js.key(b, "adapterID");
+    js.string(b, "mide");
+    js.key(b, "linesStartAt1");
+    js.flag(b, true);
+    js.key(b, "columnsStartAt1");
+    js.flag(b, true);
+    js.key(b, "pathFormat");
+    js.string(b, "path");
+    finish(s);
+    ret true;
+}
+
+# end the adapter and the program it runs
+pub fun stop(s: *Session) {
+    if (s.on) {
+        val b: *Bytes = begin(s, DISCONNECT, 0);
+        js.key(b, "terminateDebuggee");
+        js.flag(b, true);
+        finish(s);
+    }
+    rpc.stop(?s.peer);
+    s.waits.len = 0;
+    s.on        = false;
+}
+
+# run a program under the debugger
+# ---
+# s:       the session
+# program: the program's file
+# cwd:     the folder it runs in
+# args:    its arguments
+# n:       how many
+pub fun launch(s: *Session, program: str, cwd: str, args: *str, n: usize) {
+    val b: *Bytes = begin(s, LAUNCH, 0);
+    js.key(b, "program");
+    js.string(b, program);
+    js.key(b, "cwd");
+    js.string(b, cwd);
+    js.key(b, "args");
+    js.open(b, '[');
+    var i: usize = 0;
+    for (i < n) {
+        js.string(b, args[i]);
+        i = i + 1;
+    }
+    js.close(b, ']');
+    finish(s);
+}
+
+# say which lines of a file to stop at, replacing what was said of it before
+# ---
+# s:     the session
+# path:  the file
+# lines: the lines
+# n:     how many
+pub fun breakpoints(s: *Session, path: str, lines: *usize, n: usize) {
+    val b: *Bytes = begin(s, BREAKPOINTS, 0);
+    js.key(b, "source");
+    js.open(b, '{');
+    js.key(b, "path");
+    js.string(b, path);
+    js.close(b, '}');
+    js.key(b, "breakpoints");
+    js.open(b, '[');
+    var i: usize = 0;
+    for (i < n) {
+        js.open(b, '{');
+        js.key(b, "line");
+        js.num(b, (lines[i] + 1)::i64);
+        js.close(b, '}');
+        i = i + 1;
+    }
+    js.close(b, ']');
+    finish(s);
+}
+
+# a request that names one thing by a number
+# ---
+# s:    the session
+# what: the request
+# key:  what the number is called
+# n:    the number
+# tag:  handed back with the answer
+pub fun ask(s: *Session, what: What, key: str, n: i64, tag: i64) {
+    if (!s.on) { ret; }
+    val b: *Bytes = begin(s, what, tag);
+    if (key != nil) {
+        js.key(b, key);
+        js.num(b, n);
+    }
+    finish(s);
+}
+
+# ask what an expression is worth in a frame
+pub fun evaluate(s: *Session, text: str, frame: i64) {
+    if (!s.on) { ret; }
+    val b: *Bytes = begin(s, EVALUATE, 0);
+    js.key(b, "expression");
+    js.string(b, text);
+    js.key(b, "frameId");
+    js.num(b, frame);
+    js.key(b, "context");
+    js.string(b, "hover");
+    finish(s);
+}
+
+# the next thing that came in
+# ---
+# s:   the session
+# out: receives it
+# ret: whether there was one
+pub fun next(s: *Session, out: *Event) bool {
+    out.kind = NOTHING;
+    if (!s.on) { ret false; }
+    for {
+        val m: *js.Value = rpc.next(?s.peer);
+        if (m == nil) { brk; }
+        out.body = js.get(m, "body");
+        val kind: str  = js.dup(js.get(m, "type"));
+        val is:   bool = str_equals(kind, "event");
+        val re:   bool = str_equals(kind, "response");
+        mem.free(kind);
+
+        if (is) {
+            val name: str   = js.dup(js.get(m, "event"));
+            var i:    usize = 0;
+            for (i < 6 && !str_equals(name, EVENTS[i])) { i = i + 1; }
+            mem.free(name);
+            if (i < 6) {
+                out.kind = INITIALIZED + i::u8;
+                ret true;
+            }
+        }
+        or (re) {
+            val seq: i64   = js.int(js.get(m, "request_seq"));
+            var i:   usize = 0;
+            for (i < s.waits.len && s.waits.data[i].seq != seq) { i = i + 1; }
+            if (i >= s.waits.len) { cnt; }
+            out.kind = REPLY;
+            out.what = s.waits.data[i].what;
+            out.tag  = s.waits.data[i].tag;
+            out.ok   = js.truth(js.get(m, "success"));
+            out.why  = js.get(m, "message");
+            mem.cut[Wait](?s.waits, i, 1);
+            ret true;
+        }
+    }
+    if (rpc.gone(?s.peer)) {
+        rpc.stop(?s.peer);
+        s.waits.len = 0;
+        s.on        = false;
+        out.kind    = DIED;
+        ret true;
+    }
+    ret false;
+}
+
+# drop a list of frames
+pub fun frames_clear(v: *Vector[Frame]) {
+    var i: usize = 0;
+    for (i < v.len) {
+        mem.free(v.data[i].name);
+        mem.free(v.data[i].path);
+        i = i + 1;
+    }
+    v.len = 0;
+}
+
+# read the frames of a stack
+# ---
+# body: the answer to a STACK request
+# out:  receives them, the innermost first
+pub fun frames(body: *js.Value, out: *Vector[Frame]) {
+    frames_clear(out);
+    val list: *js.Value = js.get(body, "stackFrames");
+    var i:    usize     = 0;
+    for (i < js.count(list)) {
+        val one:  *js.Value = js.at(list, i);
+        val path: *js.Value = js.get(js.get(one, "source"), "path");
+        var f:    Frame;
+        f.id   = js.int(js.get(one, "id"));
+        f.name = js.dup(js.get(one, "name"));
+        f.path = nil;
+        f.line = 0;
+        if (js.is_text(path))                { f.path = js.dup(path); }
+        if (js.int(js.get(one, "line")) > 0) { f.line = (js.int(js.get(one, "line")) - 1)::usize; }
+        mem.push[Frame](out, f);
+        i = i + 1;
+    }
+}
+
+# read one of a list of variables or scopes
+# ---
+# list: the list
+# i:    which
+# ret:  it, its text owned
+pub fun var_at(list: *js.Value, i: usize) Var {
+    val one: *js.Value = js.at(list, i);
+    ret Var{name: js.dup(js.get(one, "name")), value: js.dup(js.get(one, "value")), ref: js.int(js.get(one, "variablesReference"))};
+}

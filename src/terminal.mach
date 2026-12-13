@@ -56,6 +56,12 @@ pub fun init(t: *Terminal) {
 
 # whether the program has ended, its code kept once it has
 fun reaped(t: *Terminal) bool {
+    # a terminal lent out has no program of its own to wait for
+    if (t.pty.pid == 0) {
+        pty.release(?t.pty);
+        t.live = false;
+        ret true;
+    }
     val st: res[opt[exec.ExitStatus], exec.Error] = exec.try_wait(exec.Child{pid: t.pty.pid, pgid: 0});
     if (sel st.err) {
         t.live = false;
@@ -70,14 +76,17 @@ fun reaped(t: *Terminal) bool {
 
 # end the program, the screen staying for reading
 pub fun stop(t: *Terminal) {
-    if (!t.live) { ret; }
-    val group:  exec.Child      = exec.Child{pid: t.pty.pid, pgid: t.pty.pid};
-    val killed: err[exec.Error] = exec.kill_group(group);
-    var tries:  usize           = 0;
-    for (t.live && tries < 200) {
-        if (reaped(t)) { brk; }
-        os.sleep(1000000);
-        tries = tries + 1;
+    if (!t.live)        { ret; }
+    if (t.pty.pid == 0) { pty.release(?t.pty); }
+    or {
+        val group:  exec.Child      = exec.Child{pid: t.pty.pid, pgid: t.pty.pid};
+        val killed: err[exec.Error] = exec.kill_group(group);
+        var tries:  usize           = 0;
+        for (t.live && tries < 200) {
+            if (reaped(t)) { brk; }
+            os.sleep(1000000);
+            tries = tries + 1;
+        }
     }
     t.live = false;
     proc.hang_up(t.pipe);
@@ -109,6 +118,47 @@ pub fun start(t: *Terminal, argv: *str, n: usize, cwd: str, rows: i32, cols: i32
     t.pipe = proc.listen(t.pty.master);
     t.live = t.pipe != nil;
     ret t.live;
+}
+
+# start a fresh screen on a terminal that something else puts a program on
+# ---
+# t:    the terminal, whatever it ran before ended first
+# rows: the screen's rows, until the view gives it its real size
+# cols: its columns
+# name: receives the path the program opens to be on it
+# ret:  whether there is such a terminal
+pub fun lend(t: *Terminal, rows: i32, cols: i32, name: *Bytes) bool {
+    close(t);
+    vt.init(?t.vt, geom.max(rows, 2), geom.max(cols, 10));
+    t.open = true;
+    t.back = 0;
+    if (!pty.lend(?t.pty, t.vt.rows::u16, t.vt.cols::u16, name)) { ret false; }
+    t.pipe = proc.listen(t.pty.master);
+    t.live = t.pipe != nil;
+    ret t.live;
+}
+
+# a fresh screen with no program, for text the editor is handed
+pub fun blank(t: *Terminal, rows: i32, cols: i32) {
+    close(t);
+    vt.init(?t.vt, geom.max(rows, 2), geom.max(cols, 10));
+    t.open = true;
+    t.back = 0;
+}
+
+# write plain text onto the screen, its lines ended by newlines alone
+pub fun print(t: *Terminal, p: *u8, n: usize) {
+    if (!t.open) { ret; }
+    var text: Bytes = mem.list[u8]();
+    var i:    usize = 0;
+    for (i < n) {
+        if (p[i] == '\n') { mem.putc(?text, '\r'); }
+        mem.putc(?text, p[i]);
+        i = i + 1;
+    }
+    vt.feed(?t.vt, text.data, text.len);
+    t.vt.reply.len = 0;
+    mem.drop[u8](?text);
 }
 
 # write a line of the editor's own onto the screen

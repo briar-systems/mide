@@ -601,10 +601,4 @@ pub fun tick(a: *App) {
             app.say(a, app.WARNING, "the language server stopped", nil);
         }
     }
-
-    var i: usize = 0;
-    for (i < a.docs.len) {
-        lsp.sync(s, a.docs.data[i]);
-        i = i + 1;
-    }
 }

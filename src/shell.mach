@@ -21,9 +21,12 @@ use mide.app;
 use mide.app.App;
 use mide.code;
 use mide.commands;
+use mide.dap;
+use mide.debug;
 use mide.editor;
 use mide.files;
 use mide.keymap;
+use mide.lsp;
 use mide.mem;
 use mide.mem.Bytes;
 use mide.paths;
@@ -205,14 +208,20 @@ fun document(a: *App, r: geom.Rect) {
         if (str_equals(p.path, d.path)) { mem.push[editor.Mark](?found, editor.Mark{from: p.from, to: p.to, level: p.level}); }
         i = i + 1;
     }
+    var stops: Vector[usize] = mem.list[usize]();
+    debug.lines(a, d.path, ?stops);
     var marks: editor.Marks;
     marks.marks   = found.data;
     marks.nmarks  = found.len;
-    marks.stopped = editor.NONE;
+    marks.breaks  = stops.data;
+    marks.nbreaks = stops.len;
+    marks.stopped = debug.stopped(a, d.path);
 
     val out: editor.Out = editor.view(u, ui.id(u, "editor"), r, d, ?o, ?look, ?marks);
     mem.drop[editor.Mark](?found);
-    if (out.rs.focused) { a.zone = app.EDITOR; }
+    mem.drop[usize](?stops);
+    if (out.gutter != editor.NONE) { debug.toggle(a, d, out.gutter); }
+    if (out.rs.focused)            { a.zone = app.EDITOR; }
     a.cx = out.cx;
     a.cy = out.cy;
 }
@@ -335,9 +344,78 @@ fun terminal_view(a: *App, r: geom.Rect, t: *terminal.Terminal, key: str, hint: 
 }
 
 # the commands that show the panel's views, in the order of their names
-val VIEWS: [3]str = [3]str{"view.problems", "view.terminal", "view.output"};
+val VIEWS: [4]str = [4]str{"view.problems", "view.terminal", "view.output", "view.debug"};
 
 # the bottom panel: its views' names, and the one shown
+# the debugger: the stack and the picked frame's variables, beside what the program wrote
+fun debug_view(a: *App, r: geom.Rect) {
+    val u:    *ui.Ui    = a.u;
+    var rest: geom.Rect = r;
+    val side: geom.Rect = geom.cut_left(?rest, geom.clamp(r.w / 2, 20, geom.max(r.w - 20, 20)));
+    val rule: geom.Rect = geom.cut_left(?rest, 1);
+    var y:    i32       = rule.y;
+    for (y < rule.y + rule.h) {
+        buffer.put(?u.buf, rule.x, y, u.theme.lines.v, th.border(?u.theme, false));
+        y = y + 1;
+    }
+    if (a.runner.open) { terminal.view(u, ui.id(u, "debug-out"), rest, ?a.runner); }
+
+    val n: usize = debug.count(a);
+    if (n == 0) {
+        var hint: str = "f5 builds the project and runs it under the debugger";
+        if (a.dbg.state == app.DEBUG_STARTING || a.dbg.state == app.DEBUG_LOADING) { hint = "starting..."; }
+        if (a.dbg.state == app.DEBUG_RUNNING)                                      { hint = "running"; }
+        ui.print_in(u, geom.rect(side.x + 1, side.y, side.w - 1, 1), hint, th.muted(?u.theme));
+        val rs: ui.Response = ui.interact(u, ui.id(u, "debug"), side);
+        if (rs.focused) { a.zone = app.PANEL; }
+        ret;
+    }
+    var go: usize = n;
+    layout.push(u, side, ui.Axis.column{}, 0);
+    var list: rows.Rows = rows.begin(u, "debug", n, layout.fill());
+    if (list.focused) { a.zone = app.PANEL; }
+    for (rows.next(u, ?list)) {
+        val rs: ui.Response = rows.select(u, ?list, ?a.dbg.row);
+        if (rs.activated || rs.clicked) { go = list.index; }
+        val st:   cell.Style = rows.style(u, ?list, a.dbg.row);
+        var dim:  cell.Style = st;
+        val end:  i32        = list.rect.x + list.rect.w;
+        val here: bool       = list.index == a.dbg.row && list.focused;
+        if (!here) { dim.fg = u.theme.muted; }
+        if (list.index < a.dbg.frames.len) {
+            val f:    *dap.Frame = ?a.dbg.frames.data[list.index];
+            var sign: str        = "  ";
+            if (list.index == a.dbg.frame) { sign = "▶ "; }
+            var x: i32 = ui.print_in(u, geom.rect(list.rect.x + 1, list.rect.y, 2, 1), sign, st);
+            x = ui.print_in(u, geom.rect(x, list.rect.y, geom.max(end - x, 0), 1), f.name, st);
+            if (f.path != nil) {
+                var where: Bytes = mem.list[u8]();
+                mem.puts(?where, paths.leaf(f.path));
+                mem.putc(?where, ':');
+                mem.puti(?where, (f.line + 1)::i64);
+                ui.print_in(u, geom.rect(x + 2, list.rect.y, geom.max(end - x - 2, 0), 1), mem.z(?where), dim);
+                mem.drop[u8](?where);
+            }
+        }
+        or {
+            val v:    *app.Row = ?a.dbg.vars.data[list.index - a.dbg.frames.len];
+            var sign: str      = "  ";
+            if (v.v.ref != 0) { sign = "▸ "; }
+            if (v.open)       { sign = "▾ "; }
+            var x: i32 = list.rect.x + 1 + (v.depth * 2)::i32;
+            x = ui.print_in(u, geom.rect(x, list.rect.y, geom.max(end - x, 0), 1), sign, dim);
+            x = ui.print_in(u, geom.rect(x, list.rect.y, geom.max(end - x, 0), 1), v.v.name, st);
+            if (v.v.value[0] != 0) {
+                x = ui.print_in(u, geom.rect(x, list.rect.y, geom.max(end - x, 0), 1), " = ", dim);
+                ui.print_in(u, geom.rect(x, list.rect.y, geom.max(end - x, 0), 1), v.v.value, st);
+            }
+        }
+    }
+    rows.end(u, ?list);
+    layout.pop(u);
+    if (go < n) { debug.pick(a, go); }
+}
+
 fun panel(a: *App, r: geom.Rect) {
     val u:    *ui.Ui     = a.u;
     var body: geom.Rect  = r;
@@ -351,11 +429,11 @@ fun panel(a: *App, r: geom.Rect) {
         mem.putc(?counted, ' ');
         mem.puti(?counted, a.problems.len::i64);
     }
-    val names: [3]str = [3]str{mem.z(?counted), "Terminal", "Output"};
+    val names: [4]str = [4]str{mem.z(?counted), "Terminal", "Output", "Debug"};
     val held:  bool   = a.zone == app.PANEL || a.zone == app.TERM;
     var x:     i32    = head.x;
     var i:     u8     = 0;
-    for (i < 3) {
+    for (i < 4) {
         val w:   i32        = ui.text_width(names[i]) + 2;
         val box: geom.Rect  = geom.intersect(head, geom.rect(x, head.y, w, 1));
         var st:  cell.Style = bar;
@@ -370,6 +448,7 @@ fun panel(a: *App, r: geom.Rect) {
 
     if (a.panel == app.PANEL_PROBLEMS) { problem_list(a, body); }
     or (a.panel == app.PANEL_TERMINAL) { terminal_view(a, body, ?a.shell, "shell", "no terminal is open"); }
+    or (a.panel == app.PANEL_DEBUG)    { debug_view(a, body); }
     or                                 { terminal_view(a, body, ?a.runner, "runner", "nothing has run yet"); }
 }
 
@@ -383,16 +462,21 @@ fun offered_from(a: *App) usize {
 
 # a press on the completion popup takes the row under it, before the document sees it
 fun popup_pointer(a: *App) {
-    if (!a.comp.open) { ret; }
     val box:  geom.Rect = a.comp.box;
     val from: usize     = offered_from(a);
     var row:  i32       = 0;
-    for (row < box.h) {
+    for (a.comp.open && row < box.h) {
         if (ui.pressed(a.u, geom.rect(box.x, box.y + row, box.w, 1), io.BUTTON_LEFT) != nil) {
             code.pick(a, from + row::usize);
             ret;
         }
         row = row + 1;
+    }
+    # a press anywhere else puts the popups away
+    var i: usize = 0;
+    for (i < a.u.in.nmouse) {
+        if (a.u.in.mouse[i].act == io.PRESS) { code.moved(a); }
+        i = i + 1;
     }
 }
 
@@ -482,11 +566,24 @@ fun hover(a: *App) {
     }
 }
 
+# what each document changed goes to those that follow it, then is forgotten
+fun changes(a: *App) {
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        debug.follow(a, a.docs.data[i]);
+        lsp.sync(?a.lsp, a.docs.data[i]);
+        i = i + 1;
+    }
+}
+
 # the id of the widget a zone's keyboard goes to
 fun target(a: *App, z: app.Zone) u64 {
-    if (z == app.TREE)  { ret ui.id(a.u, "tree"); }
-    if (z == app.FIND)  { ret ui.id(a.u, "find"); }
-    if (z == app.PANEL) { ret ui.id(a.u, "problems"); }
+    if (z == app.TREE) { ret ui.id(a.u, "tree"); }
+    if (z == app.FIND) { ret ui.id(a.u, "find"); }
+    if (z == app.PANEL) {
+        if (a.panel == app.PANEL_DEBUG) { ret ui.id(a.u, "debug"); }
+        ret ui.id(a.u, "problems");
+    }
     if (z == app.TERM) {
         if (a.panel == app.PANEL_RUN) { ret ui.id(a.u, "runner"); }
         ret ui.id(a.u, "shell");
@@ -503,6 +600,7 @@ pub fun frame(a: *App) {
     code.tick(a);
     commands.dispatch(a);
     popup_pointer(a);
+    changes(a);
     if (a.refocus) {
         ui.focus(u, target(a, a.want));
         a.zone    = a.want;

@@ -10,6 +10,7 @@ use loom.core.ui;
 use loom.widgets.field;
 use mide.build;
 use mide.config;
+use mide.dap;
 use mide.files;
 use mide.keymap;
 use mide.lsp;
@@ -52,10 +53,12 @@ pub val TERM:   Zone = 4;  # a terminal in the bottom panel, which takes nearly 
 pub val PANEL_PROBLEMS: u8 = 0;
 pub val PANEL_TERMINAL: u8 = 1;
 pub val PANEL_RUN:      u8 = 2;
+pub val PANEL_DEBUG:    u8 = 3;
 
 # what follows a build that succeeds
 pub val THEN_NOTHING: u8 = 0;
 pub val THEN_RUN:     u8 = 1;
+pub val THEN_DEBUG:   u8 = 2;
 
 # how much a note or a problem matters, as the editor's marks count it
 pub val INFO:    u8 = 0;
@@ -102,6 +105,56 @@ pub rec Completion {
     at:     Pos;
     wait:   i64;
     box:    geom.Rect;
+}
+
+# a line the debugger is to stop at
+# ---
+# path: the file, owned
+# line: the line
+pub rec Break {
+    path: str;
+    line: usize;
+}
+
+# a row of the debugger's variables: a scope, a variable, or a part of one
+# ---
+# v:     the variable
+# depth: how far inside others it is
+# open:  its parts are listed after it
+pub rec Row {
+    v:     dap.Var;
+    depth: usize;
+    open:  bool;
+}
+
+# where a debugged program is
+pub val DEBUG_OFF:      u8 = 0;
+pub val DEBUG_STARTING: u8 = 1;  # the adapter is not ready for breakpoints yet
+pub val DEBUG_LOADING:  u8 = 2;  # it has them and is loading the program
+pub val DEBUG_RUNNING:  u8 = 3;
+pub val DEBUG_STOPPED:  u8 = 4;
+
+# the debugger
+# ---
+# dap:    the adapter
+# state:  where the program is, a DEBUG_ value
+# thread: the thread that stopped
+# frames: the stack it stopped with, the innermost first
+# frame:  the one of them the variables are of
+# vars:   that frame's variables, as the rows of a tree
+# row:    the highlighted row of the debug view, frames first, then variables
+# breaks: the lines to stop at, kept between sessions
+# tty:    the program has the output terminal to itself, so the adapter's word on what it wrote is not needed
+pub rec Debug {
+    dap:    dap.Session;
+    state:  u8;
+    thread: i64;
+    frames: Vector[dap.Frame];
+    frame:  usize;
+    vars:   Vector[Row];
+    row:    usize;
+    breaks: Vector[Break];
+    tty:    bool;
 }
 
 # what a yes to the open question does
@@ -167,6 +220,7 @@ pub rec Find {
 # places:   the places the prompt lists: references, or a file's symbols
 # trail:    where the cursor was before each jump, for going back
 # shaping:  the file a format was asked for, owned, or nil
+# dbg:      the debugger
 # cx:       the column of the screen the cursor was drawn at, -1 when it was not
 # cy:       its row
 pub rec App {
@@ -210,6 +264,7 @@ pub rec App {
     places:   Vector[lsp.Location];
     trail:    Vector[lsp.Location];
     shaping:  str;
+    dbg:      Debug;
     cx:       i32;
     cy:       i32;
 }
@@ -246,14 +301,21 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     terminal.init(?a.shell);
     terminal.init(?a.runner);
     lsp.init(?a.lsp);
-    a.comp.open      = false;
-    a.comp.items     = mem.list[Item]();
-    a.comp.shown     = mem.list[usize]();
-    a.hover          = mem.list[u8]();
-    a.hover_on       = false;
-    a.places         = mem.list[lsp.Location]();
-    a.trail          = mem.list[lsp.Location]();
-    a.shaping        = nil;
+    a.comp.open  = false;
+    a.comp.items = mem.list[Item]();
+    a.comp.shown = mem.list[usize]();
+    a.hover      = mem.list[u8]();
+    a.hover_on   = false;
+    a.places     = mem.list[lsp.Location]();
+    a.trail      = mem.list[lsp.Location]();
+    a.shaping    = nil;
+    dap.init(?a.dbg.dap);
+    a.dbg.state      = DEBUG_OFF;
+    a.dbg.frames     = mem.list[dap.Frame]();
+    a.dbg.vars       = mem.list[Row]();
+    a.dbg.breaks     = mem.list[Break]();
+    a.dbg.frame      = 0;
+    a.dbg.row        = 0;
     a.cx             = -1;
     a.cy             = -1;
     a.find.open      = false;

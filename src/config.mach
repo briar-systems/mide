@@ -64,7 +64,7 @@ pub rec Bind {
 # mach:           the compiler's command
 # lsp:            run the compiler's language server
 # shell:          the terminal's shell, empty for $SHELL
-# debugger:       the debug adapter's command line
+# debugger:       the debug adapter's command line, {tty} in it standing for the terminal the program is put on
 # target:         the target built and run, empty for the manifest's default
 # profile:        the profile built and run, empty for the manifest's default
 # artifact:       the artifact built and run, empty for the manifest's default
@@ -209,6 +209,8 @@ pub fun defaults(c: *Config) {
     mem.push[str](?c.debugger, mem.dup("-q"));
     mem.push[str](?c.debugger, mem.dup("-i"));
     mem.push[str](?c.debugger, mem.dup("dap"));
+    mem.push[str](?c.debugger, mem.dup("-iex"));
+    mem.push[str](?c.debugger, mem.dup("set inferior-tty {tty}"));
     c.target   = mem.dup("");
     c.profile  = mem.dup("");
     c.artifact = mem.dup("");
@@ -687,6 +689,6 @@ test apply__layers_settings_styles_and_keys {
     defaults(?d);
     problems.len = 0;
     apply(?d, bare.data, bare.len, ?problems);
-    if (problems.len != 0 || d.tab != 4 || d.debugger.len != 4) { ret 6; }
+    if (problems.len != 0 || d.tab != 4 || d.debugger.len != 6) { ret 6; }
     free(?d);
 }

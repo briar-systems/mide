@@ -8,6 +8,8 @@ use mide.app;
 use mide.app.App;
 use mide.build;
 use mide.config;
+use mide.dap;
+use mide.debug;
 use mide.mem;
 use mide.mem.Bytes;
 use mide.problems;
@@ -33,8 +35,8 @@ pub fun base(a: *App) str {
 pub fun show(a: *App, view: u8) {
     a.panel_on = true;
     a.panel    = view;
-    if (view == app.PANEL_PROBLEMS) { app.focus(a, app.PANEL); }
-    or                              { app.focus(a, app.TERM); }
+    if (view == app.PANEL_PROBLEMS || view == app.PANEL_DEBUG) { app.focus(a, app.PANEL); }
+    or                                                         { app.focus(a, app.TERM); }
 }
 
 # write every changed document that has a file, as a build reads the disk
@@ -78,6 +80,7 @@ fun rows(a: *App) i32 {
 
 # run a command line in the run terminal
 fun launch(a: *App, argv: *Vector[str]) {
+    debug.stop(a);
     if (!terminal.start(?a.runner, argv.data, argv.len, base(a), rows(a), a.u.screen.w)) {
         app.say(a, app.ERROR, "cannot start ", argv.data[0]);
         ret;
@@ -128,12 +131,20 @@ pub fun shell(a: *App) bool {
     ret ok;
 }
 
-# end whatever runs: the build, then the program
+# build, then run what was built under the debugger, or run on when it has stopped
+pub fun debug_run(a: *App) {
+    if (a.dbg.state == app.DEBUG_STOPPED) { debug.step(a, dap.CONTINUE); }
+    or (debug.on(a))                      { app.say(a, app.INFO, "the program is running", nil); }
+    or                                    { compile(a, app.THEN_DEBUG); }
+}
+
+# end whatever runs: the build, then the debugger, then the program
 pub fun stop(a: *App) {
     if (a.build.running) {
         build.stop(?a.build);
         app.say(a, app.INFO, "build stopped", nil);
     }
+    or (debug.on(a)) { debug.stop(a); }
     or (a.runner.live) {
         terminal.stop(?a.runner);
         terminal.note(?a.runner, "[stopped]", -1, "");
@@ -150,7 +161,8 @@ fun built(a: *App) {
             mem.counted(?note, a.build.warnings, "warning");
         }
         app.say(a, app.INFO, mem.z(?note), nil);
-        if (a.then == app.THEN_RUN) { run(a); }
+        if (a.then == app.THEN_RUN)   { run(a); }
+        if (a.then == app.THEN_DEBUG) { debug.launch(a, base(a)); }
     }
     or {
         mem.puts(?note, "build failed: ");
@@ -182,11 +194,14 @@ pub fun tick(a: *App) {
     val ran: bool = a.runner.live;
     terminal.poll(?a.runner);
     if (ran && !a.runner.live) { terminal.note(?a.runner, "[exited with code ", a.runner.code::i64, "]"); }
+
+    debug.tick(a, base(a));
 }
 
 # end every child, as the editor closes
 pub fun close(a: *App) {
     build.stop(?a.build);
+    debug.stop(a);
     terminal.close(?a.shell);
     terminal.close(?a.runner);
 }

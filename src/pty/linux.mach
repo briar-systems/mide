@@ -48,15 +48,18 @@ val TIOCSCTTY:   usize = 0x540E;
 val TIOCSWINSZ:  usize = 0x5414;
 val TIOCSPTLCK:  usize = 0x40045431;
 val TIOCGPTPEER: usize = 0x5441;
+val TIOCGPTN:    usize = 0x80045430;
 val SIGPIPE:     usize = 13;
 
 # a pseudo terminal and the child on it
 # ---
 # master: the handle the child's output is read from and its input written to
-# pid:    the child's process id, which is also its process group
+# pid:    the child's process id, which is also its process group, 0 for a terminal lent out
+# slave:  the other end, kept open while the terminal is lent out
 pub rec Pty {
     master: usize;
     pid:    i64;
+    slave:  usize;
 }
 
 # whether this system has a pty
@@ -72,6 +75,43 @@ pub fun supported() bool {
 pub fun resize(p: *Pty, rows: u16, cols: u16) {
     var size: [4]u16 = [4]u16{rows, cols, 0, 0};
     linux.syscall3(SYS_IOCTL, p.master, TIOCSWINSZ, (?size[0])::usize);
+}
+
+# open a pseudo terminal with no child, for a program something else starts on it
+#
+# the other end stays open here, so the terminal outlives each program that uses it.
+# ---
+# p:    receives the pty
+# rows: the terminal's rows
+# cols: its columns
+# name: receives the path a program opens to be on it
+# ret:  whether it opened
+pub fun lend(p: *Pty, rows: u16, cols: u16, name: *mem.Bytes) bool {
+    val master: i64 = linux.syscall4(SYS_OPENAT, AT_FDCWD, "/dev/ptmx"::*u8::usize, O_RDWR | O_NOCTTY | O_CLOEXEC, 0);
+    if (master < 0) { ret false; }
+    var unlock: i32 = 0;
+    var number: u32 = 0;
+    linux.syscall3(SYS_IOCTL, master::usize, TIOCSPTLCK, (?unlock)::usize);
+    val slave: i64 = linux.syscall3(SYS_IOCTL, master::usize, TIOCGPTPEER, O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (slave < 0 || linux.syscall3(SYS_IOCTL, master::usize, TIOCGPTN, (?number)::usize) < 0) {
+        if (slave >= 0) { linux.syscall1(SYS_CLOSE, slave::usize); }
+        linux.syscall1(SYS_CLOSE, master::usize);
+        ret false;
+    }
+    p.master = master::usize;
+    p.slave  = slave::usize;
+    p.pid    = 0;
+    resize(p, rows, cols);
+    name.len = 0;
+    mem.puts(name, "/dev/pts/");
+    mem.puti(name, number::i64);
+    ret true;
+}
+
+# give back the end kept open for a terminal lent out
+pub fun release(p: *Pty) {
+    if (p.pid == 0 && p.slave != 0) { linux.syscall1(SYS_CLOSE, p.slave); }
+    p.slave = 0;
 }
 
 # the environment a child on a terminal gets: this one's, with TERM naming what the
@@ -158,6 +198,7 @@ pub fun open(p: *Pty, argv: *str, n: usize, cwd: str, rows: u16, cols: u16) bool
         linux.syscall1(SYS_CLOSE, master::usize);
         ret false;
     }
-    p.pid = pid;
+    p.pid   = pid;
+    p.slave = 0;
     ret true;
 }

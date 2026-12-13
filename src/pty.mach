@@ -12,6 +12,8 @@ $or {
 }
 
 fwd impl.Pty;
+fwd impl.lend;
 fwd impl.open;
+fwd impl.release;
 fwd impl.resize;
 fwd impl.supported;

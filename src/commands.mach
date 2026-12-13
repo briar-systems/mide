@@ -15,6 +15,8 @@ use mide.app;
 use mide.app.App;
 use mide.code;
 use mide.config;
+use mide.dap;
+use mide.debug;
 use mide.files;
 use mide.keymap;
 use mide.lsp;
@@ -64,7 +66,7 @@ pub rec Command {
 
 val EXTEND: i64 = 256;  # added to a motion to move the selection's end alone
 
-pub val COUNT: usize          = 98;
+pub val COUNT: usize          = 105;
 pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.open", title: "File: Open Path", keys: "ctrl+o", scope: APP, run: file_open},
@@ -90,13 +92,20 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "build.build", title: "Build", keys: "f7", scope: ALWAYS, run: build, arg: 0},
     Command{name: "build.run", title: "Build and Run", keys: "ctrl+f5", scope: ALWAYS, run: build, arg: 1},
     Command{name: "build.test", title: "Run Tests", keys: "f6", scope: ALWAYS, run: build, arg: 2},
-    Command{name: "build.stop", title: "Stop the Build or the Program", keys: "shift+f5", scope: ALWAYS, run: build, arg: 3},
+    Command{name: "build.stop", title: "Stop the Build, the Debugger or the Program", keys: "shift+f5", scope: ALWAYS, run: build, arg: 3},
     Command{name: "problems.next", title: "Problems: Go to Next", keys: "f8", scope: APP, run: problem_step, arg: 1},
     Command{name: "problems.prev", title: "Problems: Go to Previous", keys: "shift+f8", scope: APP, run: problem_step, arg: -1},
     Command{name: "view.problems", title: "View: Problems", keys: "ctrl+shift+m", scope: ALWAYS, run: panel, arg: 0},
     Command{name: "view.terminal", title: "View: Terminal", keys: "ctrl+t", scope: ALWAYS, run: panel, arg: 1},
     Command{name: "view.output", title: "View: Program Output", keys: "", scope: ALWAYS, run: panel, arg: 2},
-    Command{name: "view.panel", title: "View: Toggle Bottom Panel", keys: "ctrl+\\", scope: ALWAYS, run: panel, arg: 3},
+    Command{name: "view.panel", title: "View: Toggle Bottom Panel", keys: "ctrl+\\", scope: ALWAYS, run: panel, arg: -1},
+    Command{name: "view.debug", title: "View: Debugger", keys: "ctrl+shift+d", scope: ALWAYS, run: panel, arg: 3},
+    Command{name: "debug.start", title: "Debug: Start or Continue", keys: "f5", scope: ALWAYS, run: debug_do, arg: 0},
+    Command{name: "debug.step_over", title: "Debug: Step Over", keys: "f10", scope: ALWAYS, run: debug_do, arg: 1},
+    Command{name: "debug.step_in", title: "Debug: Step Into", keys: "f11", scope: ALWAYS, run: debug_do, arg: 2},
+    Command{name: "debug.step_out", title: "Debug: Step Out", keys: "shift+f11", scope: ALWAYS, run: debug_do, arg: 3},
+    Command{name: "debug.pause", title: "Debug: Pause", keys: "", scope: ALWAYS, run: debug_do, arg: 4},
+    Command{name: "debug.breakpoint", title: "Debug: Toggle Breakpoint", keys: "f9", scope: EDITOR, run: debug_do, arg: 5},
     Command{name: "view.focus_editor", title: "View: Focus the Editor", keys: "", scope: ALWAYS, run: editor_focus},
     Command{name: "code.complete", title: "Code: Complete", keys: "ctrl+space", scope: EDITOR, run: code_ask, arg: 1},
     Command{name: "code.hover", title: "Code: Describe What Is Under the Cursor", keys: "ctrl+k", scope: EDITOR, run: code_ask, arg: 2},
@@ -407,6 +416,13 @@ fun file_save_all(a: *App, arg: i64) {
 
 fun code_ask(a: *App, arg: i64) {
     if (arg == 1) { code.complete(a, true); }
+    or (arg == 2) {
+        # while a program is stopped, what is under the cursor is read from it
+        var now: Bytes = mem.list[u8]();
+        code.word(a, ?now);
+        if (!debug.inspect(a, mem.z(?now))) { code.ask(a, lsp.HOVER, nil); }
+        mem.drop[u8](?now);
+    }
     or (arg == 5) {
         var now: Bytes = mem.list[u8]();
         code.word(a, ?now);
@@ -644,8 +660,18 @@ fun problem_step(a: *App, arg: i64) {
     app.say(a, p.level, p.text, nil);
 }
 
+fun debug_do(a: *App, arg: i64) {
+    val d: *Doc = app.shown(a);
+    if (arg == 0) { tasks.debug_run(a); }
+    or (arg == 1) { debug.step(a, dap.NEXT); }
+    or (arg == 2) { debug.step(a, dap.STEP_IN); }
+    or (arg == 3) { debug.step(a, dap.STEP_OUT); }
+    or (arg == 4) { debug.pause(a); }
+    or (d != nil) { debug.toggle(a, d, doc.primary(d).head.line); }
+}
+
 fun panel(a: *App, arg: i64) {
-    if (arg == 3) {
+    if (arg < 0) {
         a.panel_on = !a.panel_on;
         if (!a.panel_on && (a.zone == app.PANEL || a.zone == app.TERM)) { app.focus(a, app.EDITOR); }
         ret;
