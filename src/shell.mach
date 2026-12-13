@@ -30,6 +30,7 @@ use mide.dap;
 use mide.debug;
 use mide.editor;
 use mide.files;
+use mide.hints;
 use mide.lsp;
 use mide.mem;
 use mide.mem.Bytes;
@@ -655,16 +656,16 @@ fun pull(a: *App) {
 }
 
 # the hints of one place on the key bar, from a column on
-fun hints(a: *App, at: u8, r: geom.Rect, from: i32) i32 {
+fun named(a: *App, at: u8, r: geom.Rect, from: i32) i32 {
     val u:    *ui.Ui = a.u;
     var name: Bytes  = mem.list[u8]();
     var x:    i32    = from;
     var i:    usize  = 0;
-    for (i < commands.HINTS_N) {
-        val h: *commands.Hint = ?commands.HINTS[i];
+    for (i < hints.COUNT) {
+        val h: *hints.Hint = ?hints.TABLE[i];
         i        = i + 1;
         name.len = 0;
-        if (h.at != at || !commands.hint_key(a, h, ?name)) { cnt; }
+        if (h.at != at || !hints.key(a, h, ?name)) { cnt; }
         val kw: i32 = ui.text_width(mem.z(?name));
         if (x + kw + ui.text_width(h.label) + 3 > r.x + r.w) { brk; }
         ui.print_in(u, geom.rect(x, r.y, kw, 1), mem.z(?name), cell.style(u.theme.text, u.theme.background, cell.BOLD));
@@ -681,26 +682,26 @@ fun keybar(a: *App, r: geom.Rect) {
     ui.fill(a.u, r, th.text(?a.u.theme));
     var x: i32 = r.x + 1;
     if (a.ask) {
-        hints(a, commands.AT_ASK, r, x);
+        named(a, hints.AT_ASK, r, x);
         ret;
     }
     if (a.prompt.open) {
-        hints(a, commands.AT_PROMPT, r, x);
+        named(a, hints.AT_PROMPT, r, x);
         ret;
     }
     if (a.set.mode != app.SET_NONE) {
-        hints(a, settings.hints(a), r, x);
+        named(a, settings.bar(a), r, x);
         ret;
     }
-    if (a.dbg.state == app.DEBUG_STOPPED)                { x = hints(a, commands.AT_PAUSED, r, x); }
-    or (debug.on(a) || a.runner.live || a.build.running) { x = hints(a, commands.AT_RUNNING, r, x); }
-    var at: u8 = commands.AT_EDITOR;
-    if (a.zone == app.FIND)                      { at = commands.AT_FIND; }
-    or (a.zone == app.TERM)                      { at = commands.AT_TERM; }
-    or (panes.shown(?a.lay, a.lay.focus) == nil) { at = commands.AT_EMPTY; }
-    or (app.holds_shown(a, app.SETTINGS))        { at = commands.AT_SET; }
-    or (a.zone == app.LIST)                      { at = commands.AT_LIST; }
-    hints(a, at, r, x);
+    if (a.dbg.state == app.DEBUG_STOPPED)                { x = named(a, hints.AT_PAUSED, r, x); }
+    or (debug.on(a) || a.runner.live || a.build.running) { x = named(a, hints.AT_RUNNING, r, x); }
+    var at: u8 = hints.AT_EDITOR;
+    if (a.zone == app.FIND)                      { at = hints.AT_FIND; }
+    or (a.zone == app.TERM)                      { at = hints.AT_TERM; }
+    or (panes.shown(?a.lay, a.lay.focus) == nil) { at = hints.AT_EMPTY; }
+    or (app.holds_shown(a, app.SETTINGS))        { at = hints.AT_SET; }
+    or (a.zone == app.LIST)                      { at = hints.AT_LIST; }
+    named(a, at, r, x);
 }
 
 val OFFERED: i32 = 8;  # rows the completion popup shows at most

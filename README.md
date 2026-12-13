@@ -123,7 +123,7 @@ args = ["--verbose"]
 
 ## Source
 
-Everything is under `src/`, one module a file, none over about 900 lines.
+Everything is under `src/`, one module a file, all but `app` under 950 lines.
 
 | | |
 |---|---|
@@ -131,7 +131,8 @@ Everything is under `src/`, one module a file, none over about 900 lines.
 | `editor` | the document view: draws a `Doc` and takes the pointer. Keys never reach it |
 | `commands` | the command table. A row is a name, a title, default keys, a scope and a function. The key map, the palette and `[keys]` are all read from it |
 | `keymap`, `config`, `paths`, `mem`, `js` | chords, settings (a table of rows too), path arithmetic, lists and bytes, JSON |
-| `store`, `settings` | one line of a settings file set and the rest left alone, and the Settings view, drawn from `config.rows` and `commands.TABLE` |
+| `store`, `settings`, `colors` | one line of a settings file set and the rest left alone, the Settings view, drawn from `config.rows` and `commands.TABLE`, and the color picker |
+| `hints` | the key bar's table: which keys are named where the keyboard is |
 | `app` | the state everything shares: the kinds of view, where each docks, and opening, saving and closing |
 | `panes` | the tree of splits and tabs, which knows nothing of what a tab shows |
 | `shell` | one frame: the panes, each view's drawing, the status bar, the popups |

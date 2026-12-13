@@ -6,8 +6,7 @@
 # ever shows what the files say and a hand edit and a change made here are the same thing.
 #
 # a truth flips, a number, a text and a list are typed, a color and a style are picked
-# from the terminal's palettes with the interface taking them on as they are tried, and a
-# key is pressed.
+# with the interface taking them on as they are tried, and a key is pressed.
 
 use loom.core.cell;
 use loom.core.color;
@@ -21,9 +20,11 @@ use loom.widgets.modal;
 use loom.widgets.rows;
 use mide.app;
 use mide.app.App;
+use mide.colors;
 use mide.commands;
 use mide.config;
 use mide.files;
+use mide.hints;
 use mide.keymap;
 use mide.mem;
 use mide.mem.Bytes;
@@ -46,11 +47,6 @@ use std.types.string.str;
 use std.types.string.str_equals;
 
 val KEYS: str = "keys";  # the table of the file the chords are in
-
-# the swatches a color is picked from: the terminal's own color and its 16 named ones, the
-# six planes of the 256 palette's cube, and its ramp of grays
-val GRID_ROWS: i32 = 8;
-val GRID_COLS: i32 = 36;
 
 # the file changes go to, owned by the caller, or nil when there is none
 fun target(a: *App) str {
@@ -425,11 +421,8 @@ fun change(a: *App, e: app.Entry, table: *[config.ROWS_MAX]config.Row) {
         s.was = cell.Style{};
         if (r.kind == config.COLOR) { s.was.fg = @(r.at::*color.Color); }
         or                          { s.was = @(r.at::*cell.Style); }
-        s.ground = false;
-        s.typing = false;
-        s.nhex   = 0;
-        s.mode   = app.SET_PICK;
-        if (!locate(s.was.fg, ?s.gy, ?s.gx)) { s.gy = -1; }
+        s.mode = app.SET_PICK;
+        colors.begin(?s.pick, s.was.fg);
         ret;
     }
 
@@ -443,290 +436,33 @@ fun change(a: *App, e: app.Entry, table: *[config.ROWS_MAX]config.Row) {
     s.mode = app.SET_EDIT;
 }
 
-# how many swatches a row of the grid has
-fun across(gy: i32) i32 {
-    if (gy == 0) { ret 17; }
-    if (gy == 7) { ret 24; }
-    ret GRID_COLS;
-}
-
-# the color of a swatch
-fun swatch(gy: i32, gx: i32) color.Color {
-    if (gy == 0) {
-        if (gx == 0) { ret color.DEFAULT; }
-        ret color.ansi((gx - 1)::u8);
-    }
-    if (gy == 7) { ret color.index((232 + gx)::u8); }
-    ret color.index((16 + (gy - 1) * GRID_COLS + gx)::u8);
-}
-
-# the swatch a color is, false for one no swatch shows
-fun locate(c: color.Color, gy: *i32, gx: *i32) bool {
-    if (sel c.rgb) { ret false; }
-    @gy = 0;
-    @gx = 0;
-    if (sel c.ansi) { @gx = c.ansi::i32 + 1; }
-    if (sel c.index) {
-        val n: i32 = c.index::i32;
-        if (n < 16) { @gx = n + 1; }
-        or (n >= 232) {
-            @gy = 7;
-            @gx = n - 232;
-        }
-        or {
-            @gy = 1 + (n - 16) / GRID_COLS;
-            @gx = (n - 16) % GRID_COLS;
-        }
-    }
-    ret true;
-}
-
-# where a swatch starts along its row, and how wide it is, in a grid of a scale
-fun swatch_x(gy: i32, gx: i32, scale: i32) i32 {
-    if (gy != 0) { ret gx * scale; }
-    if (gx == 0) { ret 0; }
-    ret (1 + gx) * 2 * scale;
-}
-
-fun swatch_w(gy: i32, gx: i32, scale: i32) i32 {
-    if (gy != 0) { ret scale; }
-    if (gx == 0) { ret 4 * scale; }
-    ret 2 * scale;
-}
-
-# a style on a background of its own, or on one given when it has none
-fun backed(st: cell.Style, bg: color.Color) cell.Style {
-    val bare: bool       = sel st.bg.none;
-    var r:    cell.Style = st;
-    if (bare) { r.bg = bg; }
-    ret r;
-}
-
-# black or white, whichever shows on a color
-fun over(c: color.Color) color.Color {
-    var v: color.Rgb = color.Rgb{r: 0, g: 0, b: 0};
-    if (sel c.none)                                          { ret color.DEFAULT; }
-    or (sel c.rgb)                                           { v = c.rgb; }
-    or (sel c.ansi)                                          { v = color.palette_rgb(c.ansi); }
-    or (sel c.index)                                         { v = color.palette_rgb(c.index); }
-    if ((v.r::i32 * 3 + v.g::i32 * 6 + v.b::i32) / 10 > 128) { ret color.hex(0x000000); }
-    ret color.hex(0xFFFFFF);
-}
-
-# the color a pick is choosing: a color setting, or one side of a style
-fun picked(a: *App, r: *config.Row) *color.Color {
-    if (r.kind == config.COLOR) { ret r.at::*color.Color; }
-    val st: *cell.Style = r.at::*cell.Style;
-    if (a.set.ground) { ret ?st.bg; }
-    ret ?st.fg;
-}
-
-fun digit(c: u32) i32 {
-    if (c >= '0' && c <= '9') { ret (c - '0')::i32; }
-    if (c >= 'a' && c <= 'f') { ret (c - 'a')::i32 + 10; }
-    if (c >= 'A' && c <= 'F') { ret (c - 'A')::i32 + 10; }
-    ret -1;
-}
-
-# a character typed over the swatches: # begins a color in digits, and a style's letters turn its attributes
-fun typed(a: *App, r: *config.Row, c: u32) {
-    val s: *app.Settings = ?a.set;
-    if (c == '#') {
-        s.typing = true;
-        s.nhex   = 0;
-        ret;
-    }
-    if (s.typing) {
-        if (digit(c) < 0 || s.nhex >= 6) { ret; }
-        s.hex[s.nhex] = c::u8;
-        s.nhex        = s.nhex + 1;
-        if (s.nhex < 6) { ret; }
-        var v: u32   = 0;
-        var i: usize = 0;
-        for (i < 6) {
-            v = v * 16 + digit(s.hex[i]::u32)::u32;
-            i = i + 1;
-        }
-        @picked(a, r) = color.hex(v);
-        s.gy          = -1;
-        ret;
-    }
-    if (r.kind != config.STYLE) { ret; }
-    val st:  *cell.Style = r.at::*cell.Style;
-    var bit: u8          = 0;
-    if (c == 'b') { bit = cell.BOLD; }
-    if (c == 'd') { bit = cell.DIM; }
-    if (c == 'i') { bit = cell.ITALIC; }
-    if (c == 'u') { bit = cell.UNDERLINE; }
-    if (c == 'r') { bit = cell.REVERSE; }
-    st.attrs = st.attrs ^ bit;
-}
-
-# one attribute of a style on the picker's line of them, lit when the style has it
-fun attribute(a: *App, x: i32, y: i32, st: *cell.Style, bit: u8, name: str) i32 {
-    var look: cell.Style = th.muted(?a.u.theme);
-    if ((st.attrs & bit) != 0) { look = th.title(?a.u.theme, true); }
-    ret ui.print(a.u, x, y, name, look) + 2;
-}
-
-# the picker: the swatches, the color in digits, and a style's attributes and two sides
+# a color or a style being picked
 #
 # the setting itself is changed as a color is tried, so the interface behind the picker
-# shows it. enter writes it to the file, and escape puts back what it was.
+# shows it. taking it writes it to the file, and leaving puts back what it was.
 fun pick(a: *App, r: *config.Row) {
-    val u:     *ui.Ui        = a.u;
     val s:     *app.Settings = ?a.set;
-    var scale: i32           = 2;
-    if (u.screen.w < GRID_COLS * 2 + 6) { scale = 1; }
-    var title: Bytes = mem.list[u8]();
+    var title: Bytes         = mem.list[u8]();
     path_of(r, ?title);
-    val m: modal.Modal = modal.begin(u, "set.pick", mem.z(?title), GRID_COLS * scale + 6, 17);
+    var about: str = r.about;
+    if (about == nil) { about = "text of this kind in a document"; }
+    var st: cell.Style = cell.Style{};
+    if (r.kind == config.COLOR) { st.fg = @(r.at::*color.Color); }
+    or                          { st = @(r.at::*cell.Style); }
+    val done: u8 = colors.view(a.u, ?s.pick, mem.z(?title), about, ?st, r.kind == config.STYLE);
     mem.drop[u8](?title);
-
-    var done: u8 = 0;
-    if (ui.active(u)) {
-        if (modal.dismissed(u) || modal.outside(u, m)) { done = 2; }
-        or (ui.take(u, io.KEY_ENTER))                  { done = 1; }
-        if (r.kind == config.STYLE && ui.take(u, io.KEY_TAB)) {
-            s.ground = !s.ground;
-            s.typing = false;
-            if (!locate(@picked(a, r), ?s.gy, ?s.gx)) { s.gy = -1; }
-        }
-
-        var dx: i32 = 0;
-        var dy: i32 = 0;
-        for (ui.take(u, io.KEY_LEFT)) { dx = dx - 1; }
-        for (ui.take(u, io.KEY_RIGHT)) { dx = dx + 1; }
-        for (ui.take(u, io.KEY_UP)) { dy = dy - 1; }
-        for (ui.take(u, io.KEY_DOWN)) { dy = dy + 1; }
-        if (dx != 0 || dy != 0) {
-            if (s.gy < 0) {
-                s.gy = 0;
-                s.gx = 0;
-            }
-            or {
-                # a move between rows keeps to what is under the swatch left
-                val mid: i32 = swatch_x(s.gy, s.gx, scale) + swatch_w(s.gy, s.gx, scale) / 2;
-                val to:  i32 = geom.clamp(s.gy + dy, 0, GRID_ROWS - 1);
-                if (to != s.gy) {
-                    s.gy = to;
-                    s.gx = across(to) - 1;
-                    var k: i32 = 0;
-                    for (k < across(to)) {
-                        if (mid < swatch_x(to, k, scale) + swatch_w(to, k, scale)) {
-                            s.gx = k;
-                            brk;
-                        }
-                        k = k + 1;
-                    }
-                }
-                s.gx = geom.clamp(s.gx + dx, 0, across(s.gy) - 1);
-            }
-            s.typing      = false;
-            @picked(a, r) = swatch(s.gy, s.gx);
-        }
-
-        if (s.typing && ui.take(u, io.KEY_BACKSPACE)) {
-            if (s.nhex > 0) { s.nhex = s.nhex - 1; }
-            or              { s.typing = false; }
-        }
-        var i: usize = 0;
-        for (i < u.in.nkeys) {
-            val k: *io.Key = ui.key_at(u, i);
-            i = i + 1;
-            if (k == nil || !io.is_text(@k)) { cnt; }
-            ui.take_at(u, i - 1);
-            typed(a, r, k.code);
-        }
-    }
-
-    val x0: i32 = m.inner.x;
-    var y:  i32 = m.inner.y;
-    if (r.about != nil) { ui.print_in(u, geom.rect(x0, y, m.inner.w, 1), r.about, th.muted(?u.theme)); }
-    or                  { ui.print_in(u, geom.rect(x0, y, m.inner.w, 1), "text of this kind in a document", th.muted(?u.theme)); }
-    y = y + 2;
-
-    var gy: i32 = 0;
-    for (gy < GRID_ROWS) {
-        var gx: i32 = 0;
-        for (gx < across(gy)) {
-            val c:    color.Color = swatch(gy, gx);
-            val box:  geom.Rect   = geom.rect(x0 + swatch_x(gy, gx, scale), y + gy, swatch_w(gy, gx, scale), 1);
-            val here: bool        = gy == s.gy && gx == s.gx;
-            if (ui.pressed(u, box, io.BUTTON_LEFT) != nil) {
-                s.gy          = gy;
-                s.gx          = gx;
-                s.typing      = false;
-                @picked(a, r) = c;
-            }
-            if (gy == 0 && gx == 0) {
-                var look: cell.Style = th.text(?u.theme);
-                if (here) { look = th.selected(?u.theme, true); }
-                ui.fill(u, box, look);
-                if (box.w >= 7) { ui.print_in(u, box, "default", look); }
-                or              { ui.print_in(u, box, "dflt", look); }
-            }
-            or {
-                ui.fill(u, box, cell.style(over(c), c, 0));
-                if (here) { ui.print_in(u, box, "\xe2\x97\x8f", cell.style(over(c), c, 0)); }
-            }
-            gx = gx + 1;
-        }
-        gy = gy + 1;
-    }
-    y = y + GRID_ROWS + 1;
-
-    # the color as the file will name it, or the digits being typed
-    val c:    *color.Color = picked(a, r);
-    var name: Bytes        = mem.list[u8]();
-    if (s.typing) {
-        mem.putc(?name, '#');
-        mem.put(?name, ?s.hex[0], s.nhex);
-        var k: usize = s.nhex;
-        for (k < 6) {
-            mem.putc(?name, '_');
-            k = k + 1;
-        }
-    }
-    or { config.color_name(@c, ?name); }
-    var x: i32 = ui.print(u, x0, y, mem.z(?name), th.title(?u.theme, true)) + 2;
-    ui.fill(u, geom.rect(x, y, 6, 1), cell.style(over(@c), @c, 0));
-    mem.drop[u8](?name);
-    y = y + 1;
-
-    if (r.kind == config.STYLE) {
-        val st: *cell.Style = r.at::*cell.Style;
-        var on: str         = "the text";
-        if (s.ground) { on = "the background"; }
-        x = ui.print(u, x0, y, "coloring ", th.muted(?u.theme));
-        ui.print(u, x, y, on, th.title(?u.theme, true));
-        y = y + 1;
-        x = attribute(a, x0, y, st, cell.BOLD, "bold");
-        x = attribute(a, x, y, st, cell.DIM, "dim");
-        x = attribute(a, x, y, st, cell.ITALIC, "italic");
-        x = attribute(a, x, y, st, cell.UNDERLINE, "underline");
-        attribute(a, x, y, st, cell.REVERSE, "reverse");
-        y = y + 1;
-        val look: cell.Style = backed(@st, u.theme.overlay);
-        ui.print_in(u, geom.rect(x0, y, m.inner.w, 1), "fun main(argc: i64) i64 { ret 0; }  # 0123", look);
-    }
-    or { ui.print_in(u, geom.rect(x0, y, m.inner.w, 1), "The interface behind this shows it as it is tried.", th.muted(?u.theme)); }
-    modal.end(u, m);
-
+    if (done == colors.LEFT)    { st = s.was; }
+    if (r.kind == config.COLOR) { @(r.at::*color.Color) = st.fg; }
+    or                          { @(r.at::*cell.Style) = st; }
     a.u.theme = a.cfg.theme;
-    if (done == 0) { ret; }
+    if (done == colors.OPEN) { ret; }
     s.mode = app.SET_NONE;
-    ui.redraw(u);
-    if (done == 1) {
+    if (done == colors.TAKEN) {
         var value: Bytes = mem.list[u8]();
         config.show(r, ?value);
         set(a, r, mem.z(?value));
         mem.drop[u8](?value);
-        ret;
     }
-    if (r.kind == config.COLOR) { @(r.at::*color.Color) = s.was.fg; }
-    or                          { @(r.at::*cell.Style) = s.was; }
-    a.u.theme = a.cfg.theme;
 }
 
 # a number, a text or a list being typed
@@ -772,15 +508,15 @@ fun edit(a: *App, r: *config.Row) {
 # the key bar's place for what is open over the view
 # ---
 # a:   the app
-# ret: a commands.AT_ value
-pub fun hints(a: *App) u8 {
+# ret: a hints.AT_ value
+pub fun bar(a: *App) u8 {
     val s: *app.Settings = ?a.set;
-    if (s.mode == app.SET_EDIT) { ret commands.AT_TYPE; }
-    if (s.mode != app.SET_PICK) { ret commands.AT_PRESS; }
+    if (s.mode == app.SET_EDIT) { ret hints.AT_TYPE; }
+    if (s.mode != app.SET_PICK) { ret hints.AT_PRESS; }
     var table: [config.ROWS_MAX]config.Row;
     config.rows(?a.cfg, ?table);
-    if (table[s.at.i].kind == config.STYLE) { ret commands.AT_STYLE; }
-    ret commands.AT_PICK;
+    if (table[s.at.i].kind == config.STYLE) { ret hints.AT_STYLE; }
+    ret hints.AT_PICK;
 }
 
 # a key being pressed for a command, and the yes a key another command has waits for
@@ -864,7 +600,7 @@ fun value_of(a: *App, r: *config.Row, box: geom.Rect, st: cell.Style) {
         config.color_name(c, ?text);
     }
     or (r.kind == config.STYLE) {
-        val look: cell.Style = backed(@(r.at::*cell.Style), u.theme.background);
+        val look: cell.Style = colors.backed(@(r.at::*cell.Style), u.theme.background);
         ui.print_in(u, geom.rect(x, box.y, geom.min(2, box.w), 1), "Ab", look);
         x = x + 3;
         config.style_name(r.at::*cell.Style, ?text);
@@ -1015,24 +751,4 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     or (s.mode == app.SET_EDIT)         { edit(a, ?now[s.at.i]); }
     or (s.mode == app.SET_PICK)         { pick(a, ?now[s.at.i]); }
     or (s.mode != app.SET_NONE)         { capture(a); }
-}
-
-test swatch__every_one_is_found_again_by_its_color {
-    var gy: i32 = 0;
-    for (gy < GRID_ROWS) {
-        var gx: i32 = 0;
-        for (gx < across(gy)) {
-            var y: i32 = -1;
-            var x: i32 = -1;
-            if (!locate(swatch(gy, gx), ?y, ?x) || y != gy || x != gx) { ret 1; }
-            # the swatches of a row lie side by side with no gap, at either scale
-            if (gx > 0 && swatch_x(gy, gx, 2) != swatch_x(gy, gx - 1, 2) + swatch_w(gy, gx - 1, 2)) { ret 2; }
-            gx = gx + 1;
-        }
-        gy = gy + 1;
-    }
-    var y: i32 = 0;
-    var x: i32 = 0;
-    if (locate(color.hex(0x102030), ?y, ?x))                                              { ret 3; }
-    if (swatch_x(0, 16, 1) + swatch_w(0, 16, 1) != GRID_COLS || swatch_x(1, 35, 2) != 70) { ret 4; }
 }

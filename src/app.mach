@@ -14,6 +14,7 @@ use loom.core.session;
 use loom.core.ui;
 use loom.widgets.field;
 use mide.build;
+use mide.colors;
 use mide.config;
 use mide.dap;
 use mide.files;
@@ -300,12 +301,7 @@ pub val SET_CAP: usize = 512;
 # text:   the value being typed
 # wrong:  why what was typed is not taken
 # was:    the style a pick started from, put back when it is given up
-# ground: a pick is choosing a style's background, not its text color
-# gx:     the swatch picked, along its row
-# gy:     the swatch's row
-# hex:    the digits typed after a #
-# nhex:   how many
-# typing: digits are being typed
+# pick:   the color being picked
 # key:    the key pressed for a command
 # base:   the settings every run starts from
 # user:   those under the user's file
@@ -321,12 +317,7 @@ pub rec Settings {
     text:   field.Text;
     wrong:  Bytes;
     was:    cell.Style;
-    ground: bool;
-    gx:     i32;
-    gy:     i32;
-    hex:    [6]u8;
-    nhex:   usize;
-    typing: bool;
+    pick:   colors.Pick;
     key:    io.Key;
     base:   config.Config;
     user:   config.Config;
