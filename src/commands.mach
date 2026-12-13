@@ -195,6 +195,111 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "view.tab_9", title: "View: Tab 9", keys: "alt+9", scope: ALWAYS, run: tab_pick, arg: 8}
 };
 
+# where a hint on the key bar applies
+pub val AT_EDITOR:  u8 = 0;  # a document
+pub val AT_LIST:    u8 = 1;  # a list: the files, the outline, problems, the debugger
+pub val AT_FIND:    u8 = 2;  # the find bar
+pub val AT_TERM:    u8 = 3;  # a terminal or a running program, which take every key but these
+pub val AT_EMPTY:   u8 = 4;  # a pane with nothing in it
+pub val AT_PAUSED:  u8 = 5;  # a debugged program is stopped
+pub val AT_RUNNING: u8 = 6;  # something is running
+pub val AT_PROMPT:  u8 = 7;  # a prompt is open
+pub val AT_ASK:     u8 = 8;  # a yes or no question is open
+
+# one hint on the key bar
+# ---
+# at:      where it shows, an AT_ value
+# command: the command whose key it names, so a key bound anew shows as it is
+# key:     the key's name where there is no command, a key a widget reads itself
+# label:   what it does, in a word or two
+pub rec Hint {
+    at:      u8;
+    command: str;
+    key:     str;
+    label:   str;
+}
+
+pub val HINTS_N: usize         = 45;
+pub val HINTS:   [HINTS_N]Hint = [HINTS_N]Hint{
+    Hint{at: AT_ASK, key: "Y", label: "Yes"},
+    Hint{at: AT_ASK, key: "N", label: "No"},
+    Hint{at: AT_PROMPT, key: "Enter", label: "Accept"},
+    Hint{at: AT_PROMPT, key: "Up/Down", label: "Choose"},
+    Hint{at: AT_PROMPT, key: "Esc", label: "Cancel"},
+    Hint{at: AT_PAUSED, command: "debug.start", label: "Continue"},
+    Hint{at: AT_PAUSED, command: "debug.step_over", label: "Step Over"},
+    Hint{at: AT_PAUSED, command: "debug.step_in", label: "Into"},
+    Hint{at: AT_PAUSED, command: "debug.step_out", label: "Out"},
+    Hint{at: AT_PAUSED, command: "build.stop", label: "Stop"},
+    Hint{at: AT_RUNNING, command: "build.stop", label: "Stop"},
+    Hint{at: AT_FIND, key: "Enter", label: "Next"},
+    Hint{at: AT_FIND, command: "find.prev", label: "Previous"},
+    Hint{at: AT_FIND, command: "find.replace", label: "Replace"},
+    Hint{at: AT_FIND, command: "find.replace_all", label: "Replace All"},
+    Hint{at: AT_FIND, key: "Esc", label: "Close"},
+    Hint{at: AT_EDITOR, command: "file.save", label: "Save"},
+    Hint{at: AT_EDITOR, command: "file.find", label: "Open"},
+    Hint{at: AT_EDITOR, command: "find.open", label: "Find"},
+    Hint{at: AT_EDITOR, command: "app.palette", label: "Commands"},
+    Hint{at: AT_EDITOR, command: "pane.left", label: "Panes"},
+    Hint{at: AT_EDITOR, command: "pane.split_right", label: "Split"},
+    Hint{at: AT_EDITOR, command: "pane.add", label: "Add View"},
+    Hint{at: AT_EDITOR, command: "build.build", label: "Build"},
+    Hint{at: AT_EDITOR, command: "debug.start", label: "Debug"},
+    Hint{at: AT_EDITOR, command: "app.quit", label: "Quit"},
+    Hint{at: AT_LIST, key: "Enter", label: "Open"},
+    Hint{at: AT_LIST, command: "pane.left", label: "Panes"},
+    Hint{at: AT_LIST, command: "view.editor", label: "Editor"},
+    Hint{at: AT_LIST, command: "pane.fold", label: "Fold"},
+    Hint{at: AT_LIST, command: "pane.close_tab", label: "Close"},
+    Hint{at: AT_LIST, command: "pane.move_left", label: "Move Tab"},
+    Hint{at: AT_LIST, command: "app.palette", label: "Commands"},
+    Hint{at: AT_TERM, command: "pane.left", label: "Panes"},
+    Hint{at: AT_TERM, command: "pane.push_left", label: "Size"},
+    Hint{at: AT_TERM, command: "pane.move_left", label: "Move Tab"},
+    Hint{at: AT_TERM, command: "pane.split_right", label: "Split"},
+    Hint{at: AT_TERM, command: "pane.fold", label: "Fold"},
+    Hint{at: AT_TERM, command: "pane.add", label: "Add View"},
+    Hint{at: AT_TERM, command: "view.next_tab", label: "Next Tab"},
+    Hint{at: AT_TERM, command: "pane.close_tab", label: "Close"},
+    Hint{at: AT_EMPTY, key: "Enter", label: "Show"},
+    Hint{at: AT_EMPTY, command: "pane.left", label: "Panes"},
+    Hint{at: AT_EMPTY, command: "pane.close", label: "Close Pane"},
+    Hint{at: AT_EMPTY, command: "app.palette", label: "Commands"}
+};
+
+# append the name of a hint's key as it is read on the bar
+#
+# a command on an arrow stands for the four of its family, and is named for them all.
+# ---
+# a:   the app
+# h:   the hint
+# out: receives the name
+# ret: whether it has a key
+pub fun hint_key(a: *App, h: *Hint, out: *Bytes) bool {
+    val from: usize = out.len;
+    if (h.command == nil) { mem.puts(out, h.key); }
+    or {
+        var k: io.Key;
+        if (!keymap.key_of(?a.keys, find(h.command), ?k)) { ret false; }
+        if (k.code == io.KEY_LEFT) {
+            k.code = 0;
+            keymap.show(k, out);
+            out.len = out.len - 1;
+            mem.puts(out, "arrows");
+        }
+        or { keymap.show(k, out); }
+    }
+    # each word of a chord begins with a capital
+    var i: usize = from;
+    for (i < out.len) {
+        val c: u8 = out.data[i];
+        if ((i == from || out.data[i - 1] == '+') && c >= 'a' && c <= 'z') { out.data[i] = c - 32; }
+        i = i + 1;
+    }
+    ret true;
+}
+
 # the command with a name, or keymap.NONE
 pub fun find(name: str) usize {
     var i: usize = 0;

@@ -599,6 +599,50 @@ fun rules(a: *App) {
     }
 }
 
+# the hints of one place on the key bar, from a column on
+fun hints(a: *App, at: u8, r: geom.Rect, from: i32) i32 {
+    val u:    *ui.Ui = a.u;
+    var name: Bytes  = mem.list[u8]();
+    var x:    i32    = from;
+    var i:    usize  = 0;
+    for (i < commands.HINTS_N) {
+        val h: *commands.Hint = ?commands.HINTS[i];
+        i        = i + 1;
+        name.len = 0;
+        if (h.at != at || !commands.hint_key(a, h, ?name)) { cnt; }
+        val kw: i32 = ui.text_width(mem.z(?name));
+        if (x + kw + ui.text_width(h.label) + 3 > r.x + r.w) { brk; }
+        ui.print_in(u, geom.rect(x, r.y, kw, 1), mem.z(?name), cell.style(u.theme.text, u.theme.background, cell.BOLD));
+        x = x + kw + 1;
+        ui.print_in(u, geom.rect(x, r.y, r.x + r.w - x, 1), h.label, th.muted(?u.theme));
+        x = x + ui.text_width(h.label) + 3;
+    }
+    mem.drop[u8](?name);
+    ret x;
+}
+
+# the key bar: the keys that matter where the keyboard is, and for what is going on
+fun keybar(a: *App, r: geom.Rect) {
+    ui.fill(a.u, r, th.text(?a.u.theme));
+    var x: i32 = r.x + 1;
+    if (a.ask) {
+        hints(a, commands.AT_ASK, r, x);
+        ret;
+    }
+    if (a.prompt.open) {
+        hints(a, commands.AT_PROMPT, r, x);
+        ret;
+    }
+    if (a.dbg.state == app.DEBUG_STOPPED)                { x = hints(a, commands.AT_PAUSED, r, x); }
+    or (debug.on(a) || a.runner.live || a.build.running) { x = hints(a, commands.AT_RUNNING, r, x); }
+    var at: u8 = commands.AT_EDITOR;
+    if (a.zone == app.FIND)                      { at = commands.AT_FIND; }
+    or (a.zone == app.TERM)                      { at = commands.AT_TERM; }
+    or (panes.shown(?a.lay, a.lay.focus) == nil) { at = commands.AT_EMPTY; }
+    or (a.zone == app.LIST)                      { at = commands.AT_LIST; }
+    hints(a, at, r, x);
+}
+
 val OFFERED: i32 = 8;  # rows the completion popup shows at most
 
 # the first row of the completion popup that is shown, so the highlighted one is in view
@@ -737,6 +781,8 @@ pub fun frame(a: *App) {
     changes(a);
 
     var body: geom.Rect = u.screen;
+    var keys: geom.Rect = geom.rect(0, 0, 0, 0);
+    if (a.cfg.key_bar && body.h > 8) { keys = geom.cut_bottom(?body, 1); }
     val foot: geom.Rect = geom.cut_bottom(?body, 1);
     panes.place(?a.lay, a.lay.root, body);
     if (a.refocus) {
@@ -756,6 +802,7 @@ pub fun frame(a: *App) {
     pane(a, a.lay.root);
     rules(a);
     status(a, foot);
+    if (keys.h > 0) { keybar(a, keys); }
     completion(a);
     hover(a);
 

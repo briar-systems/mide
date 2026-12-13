@@ -26,6 +26,8 @@ The screen is a tree of panes, each a stack of tabs, and any pane holds any view
 
 Nothing but a view's own key or a run puts a view on screen. A build that fails and a debug session bring Problems, Output or the Debugger to the front of their pane when they are there, and open nothing when they are not. What is going on shows at the left of the status bar instead: building, running, debugging, or paused at a stop, and what a program exited with.
 
+Under the status bar a key bar names the keys that matter where the keyboard is: a document, a list, the find bar, a terminal, an empty pane, a prompt, and the stepping keys while a debugged program is stopped. It reads the keys from the bindings, so a key bound anew shows as it is. `ui.key_bar = false` takes it away.
+
 Drag a rule or a header to resize, click a folded pane to open it, middle click a tab to close it. A file opens where documents were last used.
 
 ## Keys
