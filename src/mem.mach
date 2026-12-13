@@ -55,6 +55,19 @@ pub fun cut[T](v: *Vector[T], at: usize, count: usize) {
     v.len = v.len - n;
 }
 
+# one object, zeroed
+pub fun new[T]() *T {
+    val r: res[*T, A.Error] = A.allocate[T](a, 1);
+    if (sel r.err) { refused(); }
+    memory.zero[T](r.ok, 1);
+    ret r.ok;
+}
+
+# give back an object new made
+pub fun del[T](p: *T) {
+    val r: err[A.Error] = A.deallocate[T](a, p, 1);
+}
+
 # release a vector's storage
 pub fun drop[T](v: *Vector[T]) {
     vector.dnit[T](v);

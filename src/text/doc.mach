@@ -1,8 +1,12 @@
-# a document: a buffer with its history, its selections and where it lives on disk
+# a document: a buffer with its history, the views onto it and where it lives on disk
 #
 # every change goes through edit, the buffer's replace wrapped once: it records the undo
 # step, moves every selection to follow the text, and queues the change for the language
 # server. several cursors need nothing more than that, since each one's edit moves the rest.
+#
+# a view is one place the document is shown: its selections and how far it is scrolled. a
+# document shown in two panes has two, and every cursor operation goes through v, the view
+# acting on it, while an edit moves the selections of them all.
 #
 # a selection is an anchor and a head, the head being the cursor. they are kept in order of
 # position with none overlapping, and the last one made is the primary, the one the view
@@ -77,12 +81,29 @@ pub val OTHER:  Kind = 0;
 pub val TYPE:   Kind = 1;
 pub val DELETE: Kind = 2;
 
+# one place a document is shown
+# ---
+# sels:   the selections, in order of position
+# main:   the primary selection's index
+# top:    the first line shown
+# left:   the first display column shown
+# shown:  where the primary cursor was when the view last scrolled to it
+# jumped: the cursor was sent somewhere far, so the view scrolls to it even if it did not move
+pub rec View {
+    sels:   Vector[Sel];
+    main:   usize;
+    top:    usize;
+    left:   i32;
+    shown:  Pos;
+    jumped: bool;
+}
+
 # a document
 # ---
 # buf:     the text
 # path:    the file it is saved to, owned, or nil for one never saved
-# sels:    the selections, in order of position
-# main:    the primary selection's index
+# views:   the places it is shown, never none
+# v:       the view acting on it
 # undo:    the steps taken
 # redo:    the steps undone
 # group:   the current undo group
@@ -93,15 +114,11 @@ pub val DELETE: Kind = 2;
 # changes: the edits the language server has not been told of
 # synced:  the language server has the document open
 # sent:    how many of the queued changes the language server has been told
-# top:     the first line the view shows
-# left:    the first display column the view shows
-# shown:   where the primary cursor was when the view last scrolled to it
-# jumped:  the cursor was sent somewhere far, so the view scrolls to it even if it did not move
 pub rec Doc {
     buf:     Buffer;
     path:    str;
-    sels:    Vector[Sel];
-    main:    usize;
+    views:   Vector[*View];
+    v:       *View;
     undo:    Vector[Step];
     redo:    Vector[Step];
     group:   u64;
@@ -112,18 +129,45 @@ pub rec Doc {
     changes: Vector[Change];
     synced:  bool;
     sent:    usize;
-    top:     usize;
-    left:    i32;
-    shown:   Pos;
-    jumped:  bool;
+}
+
+# another view of a document, starting where the acting one is
+# ---
+# d:   the document
+# ret: the view, which the document owns
+pub fun view(d: *Doc) *View {
+    val v: *View = mem.new[View]();
+    v.sels = mem.list[Sel]();
+    if (d.v == nil) { mem.push[Sel](?v.sels, Sel{want: -1}); }
+    or {
+        mem.put_all[Sel](?v.sels, d.v.sels.data, d.v.sels.len);
+        v.main = d.v.main;
+        v.top  = d.v.top;
+        v.left = d.v.left;
+    }
+    mem.push[*View](?d.views, v);
+    ret v;
+}
+
+# take a view away, which is never the document's last
+pub fun unview(d: *Doc, v: *View) {
+    var i: usize = 0;
+    for (i < d.views.len) {
+        if (d.views.data[i] == v) { mem.cut[*View](?d.views, i, 1); }
+        or                        { i = i + 1; }
+    }
+    if (d.v == v) { d.v = d.views.data[0]; }
+    mem.drop[Sel](?v.sels);
+    mem.del[View](v);
 }
 
 # an empty document with one cursor at its start
 pub fun init(d: *Doc) {
     buffer.init(?d.buf);
     d.path    = nil;
-    d.sels    = mem.list[Sel]();
-    d.main    = 0;
+    d.views   = mem.list[*View]();
+    d.v       = nil;
+    d.v       = view(d);
     d.undo    = mem.list[Step]();
     d.redo    = mem.list[Step]();
     d.group   = 1;
@@ -134,11 +178,6 @@ pub fun init(d: *Doc) {
     d.changes = mem.list[Change]();
     d.synced  = false;
     d.sent    = 0;
-    d.top     = 0;
-    d.left    = 0;
-    d.shown   = Pos{line: 0, col: 0};
-    d.jumped  = false;
-    mem.push[Sel](?d.sels, Sel{want: -1});
 }
 
 fun steps_free(v: *Vector[Step]) {
@@ -173,7 +212,13 @@ pub fun free(d: *Doc) {
     mem.drop[Step](?d.undo);
     mem.drop[Step](?d.redo);
     mem.drop[Change](?d.changes);
-    mem.drop[Sel](?d.sels);
+    var i: usize = 0;
+    for (i < d.views.len) {
+        mem.drop[Sel](?d.views.data[i].sels);
+        mem.del[View](d.views.data[i]);
+        i = i + 1;
+    }
+    mem.drop[*View](?d.views);
 }
 
 # whether the text differs from what is on disk
@@ -198,17 +243,22 @@ pub fun empty(s: *Sel) bool {
 
 # the primary selection
 pub fun primary(d: *Doc) *Sel {
-    ret ?d.sels.data[d.main];
+    ret ?d.v.sels.data[d.v.main];
 }
 
 # move every position the document keeps to follow a replace
 fun follow(d: *Doc, from: Pos, to: Pos, stop: Pos) {
-    var i: usize = 0;
-    for (i < d.sels.len) {
-        val s: *Sel = ?d.sels.data[i];
-        s.anchor = buffer.moved(s.anchor, from, to, stop);
-        s.head   = buffer.moved(s.head, from, to, stop);
-        i        = i + 1;
+    var k: usize = 0;
+    for (k < d.views.len) {
+        val v: *View = d.views.data[k];
+        var i: usize = 0;
+        for (i < v.sels.len) {
+            val s: *Sel = ?v.sels.data[i];
+            s.anchor = buffer.moved(s.anchor, from, to, stop);
+            s.head   = buffer.moved(s.head, from, to, stop);
+            i        = i + 1;
+        }
+        k = k + 1;
     }
 }
 
@@ -238,8 +288,8 @@ pub fun edit(d: *Doc, from: Pos, to: Pos, text: *u8, n: usize) Pos {
     var s: Step = Step{from: from, removed: mem.list[u8](), inserted: mem.list[u8](), group: d.group, rev: d.rev, sels: mem.list[Sel](), main: 0};
     # a group's first step keeps the selections as they were, for undo to go back to
     if (d.undo.len == 0 || d.undo.data[d.undo.len - 1].group != d.group) {
-        mem.put_all[Sel](?s.sels, d.sels.data, d.sels.len);
-        s.main = d.main;
+        mem.put_all[Sel](?s.sels, d.v.sels.data, d.v.sels.len);
+        s.main = d.v.main;
     }
     buffer.copy(?d.buf, from, to, ?s.removed);
     mem.put(?s.inserted, text, n);
@@ -271,32 +321,32 @@ pub fun settle(d: *Doc) {
 
 # put one cursor at a position
 pub fun place(d: *Doc, p: Pos) {
-    d.sels.len = 0;
-    mem.push[Sel](?d.sels, Sel{anchor: p, head: p, want: -1});
-    d.main = 0;
+    d.v.sels.len = 0;
+    mem.push[Sel](?d.v.sels, Sel{anchor: p, head: p, want: -1});
+    d.v.main = 0;
 }
 
 # keep the selections in order with none overlapping, the primary followed through
 pub fun tidy(d: *Doc) {
     # insertion sort by start: there are few, and they are nearly in order
     var i: usize = 1;
-    for (i < d.sels.len) {
+    for (i < d.v.sels.len) {
         var k: usize = i;
-        for (k > 0 && buffer.before(lo(?d.sels.data[k]), lo(?d.sels.data[k - 1]))) {
-            val t: Sel = d.sels.data[k];
-            d.sels.data[k]     = d.sels.data[k - 1];
-            d.sels.data[k - 1] = t;
-            if (d.main == k)     { d.main = k - 1; }
-            or (d.main == k - 1) { d.main = k; }
+        for (k > 0 && buffer.before(lo(?d.v.sels.data[k]), lo(?d.v.sels.data[k - 1]))) {
+            val t: Sel = d.v.sels.data[k];
+            d.v.sels.data[k]     = d.v.sels.data[k - 1];
+            d.v.sels.data[k - 1] = t;
+            if (d.v.main == k)     { d.v.main = k - 1; }
+            or (d.v.main == k - 1) { d.v.main = k; }
             k = k - 1;
         }
         i = i + 1;
     }
 
     i = 1;
-    for (i < d.sels.len) {
-        val p:     *Sel = ?d.sels.data[i - 1];
-        val s:     *Sel = ?d.sels.data[i];
+    for (i < d.v.sels.len) {
+        val p:     *Sel = ?d.v.sels.data[i - 1];
+        val s:     *Sel = ?d.v.sels.data[i];
         val touch: bool = buffer.before(lo(s), hi(p)) || buffer.same(lo(s), lo(p)) || (empty(s) && buffer.same(lo(s), hi(p)));
         if (touch) {
             # the later one swallows the earlier, keeping its own direction
@@ -310,13 +360,13 @@ pub fun tidy(d: *Doc) {
                 s.anchor = start;
                 s.head   = stop;
             }
-            mem.cut[Sel](?d.sels, i - 1, 1);
-            if (d.main >= i) { d.main = d.main - 1; }
+            mem.cut[Sel](?d.v.sels, i - 1, 1);
+            if (d.v.main >= i) { d.v.main = d.v.main - 1; }
             cnt;
         }
         i = i + 1;
     }
-    if (d.main >= d.sels.len) { d.main = d.sels.len - 1; }
+    if (d.v.main >= d.v.sels.len) { d.v.main = d.v.sels.len - 1; }
 }
 
 # replace every selection with some text, each cursor left after its own copy
@@ -326,8 +376,8 @@ pub fun tidy(d: *Doc) {
 # n:    its length in bytes
 pub fun insert(d: *Doc, text: *u8, n: usize) {
     var i: usize = 0;
-    for (i < d.sels.len) {
-        val s:    *Sel = ?d.sels.data[i];
+    for (i < d.v.sels.len) {
+        val s:    *Sel = ?d.v.sels.data[i];
         val stop: Pos  = edit(d, lo(s), hi(s), text, n);
         s.anchor = stop;
         s.head   = stop;
@@ -345,10 +395,10 @@ fun replay(d: *Doc, from: *Vector[Step], onto: *Vector[Step]) bool {
     val g:     u64         = from.data[from.len - 1].group;
     var here:  Vector[Sel] = mem.list[Sel]();
     var there: Vector[Sel] = mem.list[Sel]();
-    val main:  usize       = d.main;
+    val main:  usize       = d.v.main;
     var back:  usize       = 0;
-    mem.put_all[Sel](?here, d.sels.data, d.sels.len);
-    d.sels.len = 0;
+    mem.put_all[Sel](?here, d.v.sels.data, d.v.sels.len);
+    d.v.sels.len = 0;
     for (from.len > 0 && from.data[from.len - 1].group == g) {
         var s: Step = from.data[from.len - 1];
         from.len = from.len - 1;
@@ -371,18 +421,18 @@ fun replay(d: *Doc, from: *Vector[Step], onto: *Vector[Step]) bool {
         d.rev      = s.rev;
         s.rev      = rev;
         mem.push[Step](onto, s);
-        mem.push[Sel](?d.sels, Sel{anchor: stop, head: stop, want: -1});
+        mem.push[Sel](?d.v.sels, Sel{anchor: stop, head: stop, want: -1});
     }
-    d.main = d.sels.len - 1;
+    d.v.main = d.v.sels.len - 1;
     if (there.len > 0) {
-        d.sels.len = 0;
+        d.v.sels.len = 0;
         var i: usize = 0;
         for (i < there.len) {
             val k: Sel = there.data[i];
-            mem.push[Sel](?d.sels, Sel{anchor: buffer.clamp(?d.buf, k.anchor), head: buffer.clamp(?d.buf, k.head), want: -1});
+            mem.push[Sel](?d.v.sels, Sel{anchor: buffer.clamp(?d.buf, k.anchor), head: buffer.clamp(?d.buf, k.head), want: -1});
             i = i + 1;
         }
-        d.main = back;
+        d.v.main = back;
     }
     mem.drop[Sel](?there);
     mem.drop[Sel](?here);
@@ -427,13 +477,13 @@ test edit__cursors_follow_and_undo_redo_round_trip {
     d.saved = d.rev;
 
     # two cursors, one a line: each insert moves the other
-    d.sels.len = 0;
-    mem.push[Sel](?d.sels, Sel{anchor: Pos{line: 0, col: 0}, head: Pos{line: 0, col: 0}, want: -1});
-    mem.push[Sel](?d.sels, Sel{anchor: Pos{line: 1, col: 0}, head: Pos{line: 1, col: 2}, want: -1});
+    d.v.sels.len = 0;
+    mem.push[Sel](?d.v.sels, Sel{anchor: Pos{line: 0, col: 0}, head: Pos{line: 0, col: 0}, want: -1});
+    mem.push[Sel](?d.v.sels, Sel{anchor: Pos{line: 1, col: 0}, head: Pos{line: 1, col: 2}, want: -1});
     group(?d, OTHER);
     insert(?d, "X\n", 2);
     if (buffer.count(?d.buf) != 4 || !is(?d, 0, "X", 1) || !is(?d, 1, "ab", 2) || !is(?d, 2, "X", 1) || !is(?d, 3, "", 0)) { ret 3; }
-    if (d.sels.len != 2 || d.sels.data[1].head.line != 3 || !dirty(?d))                                                    { ret 4; }
+    if (d.v.sels.len != 2 || d.v.sels.data[1].head.line != 3 || !dirty(?d))                                                { ret 4; }
 
     if (!undo(?d) || buffer.count(?d.buf) != 2 || !is(?d, 1, "cd", 2) || dirty(?d)) { ret 5; }
     if (!redo(?d) || buffer.count(?d.buf) != 4 || !is(?d, 2, "X", 1) || !dirty(?d)) { ret 6; }
@@ -447,11 +497,11 @@ test edit__cursors_follow_and_undo_redo_round_trip {
     insert(?d, "b", 1);
     undo(?d);
     if (!is(?d, 3, "", 0)) { ret 8; }
-    d.sels.len = 0;
-    mem.push[Sel](?d.sels, Sel{anchor: Pos{line: 1, col: 0}, head: Pos{line: 1, col: 2}, want: -1});
-    mem.push[Sel](?d.sels, Sel{anchor: Pos{line: 1, col: 1}, head: Pos{line: 2, col: 1}, want: -1});
-    d.main = 1;
+    d.v.sels.len = 0;
+    mem.push[Sel](?d.v.sels, Sel{anchor: Pos{line: 1, col: 0}, head: Pos{line: 1, col: 2}, want: -1});
+    mem.push[Sel](?d.v.sels, Sel{anchor: Pos{line: 1, col: 1}, head: Pos{line: 2, col: 1}, want: -1});
+    d.v.main = 1;
     tidy(?d);
-    if (d.sels.len != 1 || d.sels.data[0].anchor.col != 0 || d.sels.data[0].head.line != 2) { ret 9; }
+    if (d.v.sels.len != 1 || d.v.sels.data[0].anchor.col != 0 || d.v.sels.data[0].head.line != 2) { ret 9; }
     free(?d);
 }

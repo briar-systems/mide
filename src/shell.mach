@@ -246,8 +246,8 @@ fun status(a: *App, r: geom.Rect) {
     }
     if (d != nil) {
         val s: *doc.Sel = doc.primary(d);
-        if (d.sels.len > 1) {
-            mem.puti(?right, d.sels.len::i64);
+        if (d.v.sels.len > 1) {
+            mem.puti(?right, d.v.sels.len::i64);
             mem.puts(?right, " cursors   ");
         }
         mem.puts(?right, "Ln ");

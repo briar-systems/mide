@@ -552,9 +552,9 @@ fun folds(s: *u8, n: usize) bool {
 }
 
 fun pick(d: *Doc, s: Sel) {
-    d.sels.len     = 1;
-    d.main         = 0;
-    d.sels.data[0] = s;
+    d.v.sels.len     = 1;
+    d.v.main         = 0;
+    d.v.sels.data[0] = s;
     doc.settle(d);
 }
 

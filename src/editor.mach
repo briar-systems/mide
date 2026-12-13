@@ -115,9 +115,9 @@ fun gutter_width(d: *Doc, look: *Look) i32 {
 fun pos_at(d: *Doc, o: *edit.Opts, text: geom.Rect, x: i32, y: i32) Pos {
     var row: i32 = y - text.y;
     if (row < 0) { row = 0; }
-    var l: usize = d.top + row::usize;
+    var l: usize = d.v.top + row::usize;
     if (l >= tb.count(?d.buf)) { ret tb.end(?d.buf); }
-    val col: i32 = geom.max(x - text.x, 0) + d.left;
+    val col: i32 = geom.max(x - text.x, 0) + d.v.left;
     ret Pos{line: l, col: edit.col_at(tb.line(?d.buf, l), col, o.tab::i32)};
 }
 
@@ -129,22 +129,22 @@ fun reveal(d: *Doc, o: *edit.Opts, look: *Look, text: geom.Rect) {
     if (pad * 2 + 1 > rows) { pad = (rows - 1) / 2; }
 
     # a jump to a line out of view puts it a third of the way down
-    if (d.jumped && (head.line < d.top || head.line >= d.top + rows)) {
-        d.top = 0;
-        if (head.line > rows / 3) { d.top = head.line - rows / 3; }
+    if (d.v.jumped && (head.line < d.v.top || head.line >= d.v.top + rows)) {
+        d.v.top = 0;
+        if (head.line > rows / 3) { d.v.top = head.line - rows / 3; }
     }
-    d.jumped = false;
+    d.v.jumped = false;
 
-    if (head.line < d.top + pad) {
-        if (head.line > pad) { d.top = head.line - pad; }
-        or                   { d.top = 0; }
+    if (head.line < d.v.top + pad) {
+        if (head.line > pad) { d.v.top = head.line - pad; }
+        or                   { d.v.top = 0; }
     }
-    if (head.line + pad + 1 > d.top + rows) { d.top = head.line + pad + 1 - rows; }
+    if (head.line + pad + 1 > d.v.top + rows) { d.v.top = head.line + pad + 1 - rows; }
 
     val x: i32 = edit.x_of(tb.line(?d.buf, head.line), head.col, o.tab::i32);
-    if (x < d.left)               { d.left = geom.max(x - 4, 0); }
-    if (x >= d.left + text.w - 1) { d.left = x - text.w + 5; }
-    d.shown = head;
+    if (x < d.v.left)               { d.v.left = geom.max(x - 4, 0); }
+    if (x >= d.v.left + text.w - 1) { d.v.left = x - text.w + 5; }
+    d.v.shown = head;
 }
 
 # act on the pointer: presses, the drag they start and the wheel
@@ -152,24 +152,24 @@ fun point(u: *ui.Ui, id: u64, d: *Doc, o: *edit.Opts, area: geom.Rect, text: geo
     val turn: i32 = ui.wheel(u, area);
     if (turn < 0) {
         val up: usize = (0 - turn)::usize * WHEEL;
-        if (d.top > up) { d.top = d.top - up; }
-        or              { d.top = 0; }
+        if (d.v.top > up) { d.v.top = d.v.top - up; }
+        or                { d.v.top = 0; }
     }
-    if (turn > 0) { d.top = d.top + turn::usize * WHEEL; }
+    if (turn > 0) { d.v.top = d.v.top + turn::usize * WHEEL; }
     val last: usize = tb.count(?d.buf) - 1;
-    if (d.top > last) { d.top = last; }
+    if (d.v.top > last) { d.v.top = last; }
 
     val m: *io.Mouse = ui.pressed(u, area, io.BUTTON_LEFT);
     if (m != nil) {
         if (m.x < text.x) {
-            val l: usize = d.top + (m.y - area.y)::usize;
+            val l: usize = d.v.top + (m.y - area.y)::usize;
             if (l <= last) { out.gutter = l; }
         }
         or {
             val p: Pos = pos_at(d, o, text, m.x, m.y);
             if ((m.mods & io.MOD_ALT) != 0) {
-                mem.push[Sel](?d.sels, Sel{anchor: p, head: p, want: -1});
-                d.main = d.sels.len - 1;
+                mem.push[Sel](?d.v.sels, Sel{anchor: p, head: p, want: -1});
+                d.v.main = d.v.sels.len - 1;
             }
             or ((m.mods & io.MOD_SHIFT) != 0) { doc.primary(d).head = p; }
             or (m.clicks == 2) {
@@ -194,8 +194,8 @@ fun point(u: *ui.Ui, id: u64, d: *Doc, o: *edit.Opts, area: geom.Rect, text: geo
         doc.primary(d).head = pos_at(d, o, text, g.x, g.y);
         doc.primary(d).want = -1;
         # a drag past an edge scrolls toward it
-        if (g.y < text.y && d.top > 0)              { d.top = d.top - 1; }
-        if (g.y >= text.y + text.h && d.top < last) { d.top = d.top + 1; }
+        if (g.y < text.y && d.v.top > 0)              { d.v.top = d.v.top - 1; }
+        if (g.y >= text.y + text.h && d.v.top < last) { d.v.top = d.v.top + 1; }
         doc.tidy(d);
     }
 }
@@ -241,19 +241,19 @@ fun draw_line(u: *ui.Ui, d: *Doc, o: *edit.Opts, look: *Look, lang: *syntax.Lang
     }
     syntax.scan(lang, ln.data, n, classes.data);
 
-    val stop: i32   = d.left + text.w;
+    val stop: i32   = d.v.left + text.w;
     var x:    i32   = 0;
     var i:    usize = 0;
     for (i <= ln.len && x < stop) {
         # the selection this byte falls in: they are in order, so the index only moves on
         val p: Pos = Pos{line: l, col: i};
-        for (@si < d.sels.len && !tb.before(p, doc.hi(?d.sels.data[@si]))) { @si = @si + 1; }
+        for (@si < d.v.sels.len && !tb.before(p, doc.hi(?d.v.sels.data[@si]))) { @si = @si + 1; }
         var picked: bool = false;
-        if (@si < d.sels.len) { picked = !tb.before(p, doc.lo(?d.sels.data[@si])); }
+        if (@si < d.v.sels.len) { picked = !tb.before(p, doc.lo(?d.v.sels.data[@si])); }
 
         if (i == ln.len) {
             # a selection running on to the next line shows its newline
-            if (picked && x >= d.left) { buffer.put(?u.buf, text.x + x - d.left, y, ' ', cell.style(color.DEFAULT, look.selection, 0)); }
+            if (picked && x >= d.v.left) { buffer.put(?u.buf, text.x + x - d.v.left, y, ' ', cell.style(color.DEFAULT, look.selection, 0)); }
             brk;
         }
 
@@ -262,7 +262,7 @@ fun draw_line(u: *ui.Ui, d: *Doc, o: *edit.Opts, look: *Look, lang: *syntax.Lang
         if (ln.data[i] == '\t') {
             val to: i32 = (x / tab + 1) * tab;
             for (x < to) {
-                if (x >= d.left && x < stop) { buffer.put(?u.buf, text.x + x - d.left, y, ' ', st); }
+                if (x >= d.v.left && x < stop) { buffer.put(?u.buf, text.x + x - d.v.left, y, ' ', st); }
                 x = x + 1;
             }
             i = i + 1;
@@ -276,7 +276,7 @@ fun draw_line(u: *ui.Ui, d: *Doc, o: *edit.Opts, look: *Look, lang: *syntax.Lang
         }
         if (width.is_control(cp)) { cp = 0xB7; }
         val w: i32 = width.of(cp)::i32;
-        if (x >= d.left && x + w <= stop) { buffer.put(?u.buf, text.x + x - d.left, y, cp, st); }
+        if (x >= d.v.left && x + w <= stop) { buffer.put(?u.buf, text.x + x - d.v.left, y, cp, st); }
         x = x + w;
         i = i + took;
     }
@@ -284,11 +284,11 @@ fun draw_line(u: *ui.Ui, d: *Doc, o: *edit.Opts, look: *Look, lang: *syntax.Lang
 
 # restyle the cells of a span of one line
 fun restyle(u: *ui.Ui, d: *Doc, o: *edit.Opts, text: geom.Rect, l: usize, from: usize, to: usize, attrs: u8, fg: color.Color, inked: bool) {
-    if (l < d.top || l >= d.top + text.h::usize) { ret; }
+    if (l < d.v.top || l >= d.v.top + text.h::usize) { ret; }
     val ln: *Bytes = tb.line(?d.buf, l);
-    val y:  i32    = text.y + (l - d.top)::i32;
-    var a:  i32    = edit.x_of(ln, from, o.tab::i32) - d.left;
-    var b:  i32    = edit.x_of(ln, to, o.tab::i32) - d.left;
+    val y:  i32    = text.y + (l - d.v.top)::i32;
+    var a:  i32    = edit.x_of(ln, from, o.tab::i32) - d.v.left;
+    var b:  i32    = edit.x_of(ln, to, o.tab::i32) - d.v.left;
     if (b <= a)     { b = a + 1; }
     if (a < 0)      { a = 0; }
     if (b > text.w) { b = text.w; }
@@ -323,8 +323,8 @@ pub fun view(u: *ui.Ui, id: u64, area: geom.Rect, d: *Doc, o: *edit.Opts, look: 
     val gw:   i32       = gutter_width(d, look);
     val text: geom.Rect = geom.Rect{x: area.x + gw, y: area.y, w: geom.max(area.w - gw, 1), h: area.h};
     point(u, id, d, o, area, text, ?out);
-    if (out.rs.focused)                                     { ui.typing(u); }
-    if (d.jumped || !tb.same(d.shown, doc.primary(d).head)) { reveal(d, o, look, text); }
+    if (out.rs.focused)                                         { ui.typing(u); }
+    if (d.v.jumped || !tb.same(d.v.shown, doc.primary(d).head)) { reveal(d, o, look, text); }
 
     ui.push_clip(u, area);
     val lang: *syntax.Lang = syntax.of(d.path);
@@ -332,7 +332,7 @@ pub fun view(u: *ui.Ui, id: u64, area: geom.Rect, d: *Doc, o: *edit.Opts, look: 
     var si:   usize        = 0;
     var row:  i32          = 0;
     for (row < area.h) {
-        val l: usize = d.top + row::usize;
+        val l: usize = d.v.top + row::usize;
         val y: i32   = area.y + row;
         if (l >= tb.count(?d.buf)) { brk; }
 
@@ -369,18 +369,18 @@ pub fun view(u: *ui.Ui, id: u64, area: geom.Rect, d: *Doc, o: *edit.Opts, look: 
         }
     }
     var i: usize = 0;
-    for (i < d.sels.len) {
-        val h: Pos = d.sels.data[i].head;
-        if (i != d.main || !out.rs.focused) { restyle(u, d, o, text, h.line, h.col, h.col, cell.REVERSE, color.DEFAULT, false); }
+    for (i < d.v.sels.len) {
+        val h: Pos = d.v.sels.data[i].head;
+        if (i != d.v.main || !out.rs.focused) { restyle(u, d, o, text, h.line, h.col, h.col, cell.REVERSE, color.DEFAULT, false); }
         i = i + 1;
     }
     ui.pop_clip(u);
 
-    if (head.line >= d.top && head.line < d.top + area.h::usize) {
-        val x: i32 = edit.x_of(tb.line(?d.buf, head.line), head.col, o.tab::i32) - d.left;
+    if (head.line >= d.v.top && head.line < d.v.top + area.h::usize) {
+        val x: i32 = edit.x_of(tb.line(?d.buf, head.line), head.col, o.tab::i32) - d.v.left;
         if (x >= 0 && x < text.w) {
             out.cx = text.x + x;
-            out.cy = area.y + (head.line - d.top)::i32;
+            out.cy = area.y + (head.line - d.v.top)::i32;
             if (out.rs.focused) { ui.set_cursor(u, out.cx, out.cy); }
         }
     }

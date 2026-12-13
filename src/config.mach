@@ -217,8 +217,10 @@ pub fun defaults(c: *Config) {
     c.args     = mem.list[str]();
     c.binds    = mem.list[Bind]();
 
-    # the terminal's own sixteen colors, so the look follows the user's palette
+    # the terminal's own sixteen colors, so the look follows the user's palette, under mach's magenta
     c.theme                    = th.DEFAULT;
+    c.theme.primary            = color.hex(0xFF00FF);
+    c.theme.on_primary         = color.hex(0x000000);
     c.selection                = color.Color.ansi{8};
     c.gutter                   = cell.ink(color.Color.ansi{8});
     c.gutter_now               = cell.ink(color.Color.none{});

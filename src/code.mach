@@ -100,7 +100,7 @@ fun narrow(a: *App) {
 # asked: the user asked, rather than the typing
 pub fun complete(a: *App, asked: bool) {
     val d: *Doc = app.shown(a);
-    if (d == nil || d.sels.len != 1) {
+    if (d == nil || d.v.sels.len != 1) {
         dismiss(a);
         ret;
     }
@@ -174,7 +174,7 @@ pub fun key(a: *App, k: io.Key) bool {
 pub fun edited(a: *App) {
     a.hover_on = false;
     val d: *Doc = app.shown(a);
-    if (d == nil || d.sels.len != 1 || a.lsp.state != lsp.READY || !lsp.serves(d.path)) {
+    if (d == nil || d.v.sels.len != 1 || a.lsp.state != lsp.READY || !lsp.serves(d.path)) {
         dismiss(a);
         ret;
     }

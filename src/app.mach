@@ -436,7 +436,7 @@ pub fun jump(a: *App, d: *Doc, p: Pos) {
     val at: Pos = tb.clamp(?d.buf, p);
     doc.place(d, at);
     doc.settle(d);
-    d.jumped = true;
+    d.v.jumped = true;
 }
 
 # drop the blanks that end each line, as one undo step
@@ -467,11 +467,11 @@ pub fun save(a: *App, d: *Doc) bool {
     if (a.cfg.final_newline && end.col > 0) {
         # the cursors stay where they are: nothing before the end moved
         var kept: Vector[Sel] = mem.list[Sel]();
-        mem.put_all[Sel](?kept, d.sels.data, d.sels.len);
+        mem.put_all[Sel](?kept, d.v.sels.data, d.v.sels.len);
         doc.group(d, doc.OTHER);
         doc.edit(d, end, end, "\n", 1);
         doc.settle(d);
-        memory.copy[Sel](d.sels.data, kept.data, kept.len);
+        memory.copy[Sel](d.v.sels.data, kept.data, kept.len);
         mem.drop[Sel](?kept);
     }
 
