@@ -110,7 +110,9 @@ pub fun plain(k: io.Key) bool {
         ret !shift || alt && k.code != 'o';
     }
     if (shift) { ret false; }
-    if (ctrl)  { ret k.code == ' ' || k.code == '/' || k.code == '\\' || k.code == ']' || k.code == '^'; }
+    # escape and [ begin every key the terminal sends as a sequence
+    if (alt && k.code == '[') { ret false; }
+    if (ctrl)                 { ret k.code == ' ' || k.code == '/' || k.code == '\\' || k.code == ']' || k.code == '^'; }
     ret true;
 }
 
@@ -271,5 +273,5 @@ test plain__tells_the_chords_every_terminal_sends {
     if (!is_plain("alt+\\") || !is_plain("alt+1") || !is_plain("ctrl+space") || !is_plain("alt+backspace"))        { ret 3; }
     if (is_plain("ctrl+shift+p") || is_plain("ctrl+.") || is_plain("ctrl+backspace") || is_plain("ctrl+enter"))    { ret 4; }
     if (is_plain("ctrl+i") || is_plain("ctrl+m") || is_plain("shift+enter") || is_plain("alt+shift+1"))            { ret 5; }
-    if (is_plain("ctrl+1") || is_plain("alt+shift+o") || is_plain("ctrl+tab"))                                     { ret 6; }
+    if (is_plain("ctrl+1") || is_plain("alt+shift+o") || is_plain("ctrl+tab") || is_plain("alt+["))                { ret 6; }
 }

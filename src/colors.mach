@@ -161,6 +161,7 @@ fun typed(s: *Pick, st: *cell.Style, whole: bool, c: u32) {
         }
         @side(s, st) = color.hex(v);
         s.gy         = -1;
+        s.typing     = false;
         ret;
     }
     if (!whole) { ret; }

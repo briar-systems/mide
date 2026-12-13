@@ -861,6 +861,7 @@ pub fun frame(a: *App) {
 
     a.cx = -1;
     pane(a, a.lay.root);
+    settings.settle(a);
     rules(a);
     pull(a);
     status(a, foot);

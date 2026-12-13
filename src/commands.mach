@@ -343,12 +343,34 @@ fun flush(a: *App, text: *Bytes) {
     text.len = 0;
 }
 
+# keep the keys of this frame from an index on for the frame after, in their order
+fun hold(a: *App, from: usize) {
+    val u:   *ui.Ui = a.u;
+    var any: bool   = false;
+    var i:   usize  = from;
+    for (i < u.in.nkeys) {
+        val k: *io.Key = ui.key_at(u, i);
+        if (k != nil) {
+            mem.push[io.Key](?a.later, @k);
+            ui.take_at(u, i);
+            any = true;
+        }
+        i = i + 1;
+    }
+    if (any) { ui.redraw(u); }
+}
+
 # run this frame's keys, in order: a bound chord its command, text into the document
 # ---
 # a: the app
 pub fun dispatch(a: *App) {
     val u: *ui.Ui = a.u;
-    if (!ui.active(u) || a.prompt.open || a.ask) { ret; }
+    # a box that is up has the keys. one asked for and not up yet has them kept for it
+    if (!ui.active(u)) { ret; }
+    if (a.prompt.open || a.ask || a.set.mode != app.SET_NONE) {
+        hold(a, 0);
+        ret;
+    }
 
     # what the keys did to the shown document decides what the popups do after them
     val before: *Doc = app.shown(a);
@@ -361,6 +383,7 @@ pub fun dispatch(a: *App) {
     }
 
     var text: Bytes = mem.list[u8]();
+    var owed: bool  = false;
     var i:    usize = 0;
     for (i < u.in.nkeys) {
         val k: *io.Key = ui.key_at(u, i);
@@ -379,22 +402,43 @@ pub fun dispatch(a: *App) {
 
         val at: usize = keymap.find(?a.keys, @k);
         if (at != keymap.NONE) {
-            val c: *Command = ?TABLE[at];
-            if (c.scope == EDITOR && !editing)        { cnt; }
-            if (c.scope == APP && a.zone == app.TERM) { cnt; }
-            flush(a, ?text);
-            ui.take_at(u, i - 1);
-            a.note.len = 0;
-            run(a, at);
-            # a command that moved the keyboard off a document leaves the keys after it to whatever took it
-            val on: bool = a.zone == app.EDITOR && !a.to_find && app.zone_of(a, a.lay.focus) == app.EDITOR;
-            if (a.prompt.open || a.ask || a.refocus && !on) { brk; }
-            cnt;
+            val c:    *Command = ?TABLE[at];
+            val runs: bool     = !(c.scope == EDITOR && !editing) && !(c.scope == APP && a.zone == app.TERM);
+            if (runs && owed) {
+                # a view has a key of this burst still to act on, and the command comes after it
+                hold(a, i - 1);
+                brk;
+            }
+            if (runs) {
+                flush(a, ?text);
+                ui.take_at(u, i - 1);
+                a.note.len = 0;
+                run(a, at);
+                # a box the command opened is not up until the frame after, and the keys after it are its own
+                if (a.prompt.open || a.ask) {
+                    hold(a, i);
+                    brk;
+                }
+                # a command that moved the keyboard off a document leaves the keys after it to whatever took it
+                val on: bool = a.zone == app.EDITOR && !a.to_find && app.zone_of(a, a.lay.focus) == app.EDITOR;
+                if (a.refocus && !on) { brk; }
+                cnt;
+            }
         }
         if (editing && io.is_text(@k)) {
             var enc: [4]u8;
             mem.put(?text, ?enc[0], utf8.encode(k.code, ?enc[0], 4));
             ui.take_at(u, i - 1);
+        }
+        or (!editing) {
+            # the key is a view's to act on when it is drawn. a list or a field takes one a
+            # frame, so what follows finds things as that key left them. a terminal takes
+            # them as they come, and only a command waits its turn behind them
+            owed = true;
+            if (a.zone != app.TERM) {
+                hold(a, i);
+                brk;
+            }
         }
     }
     flush(a, ?text);

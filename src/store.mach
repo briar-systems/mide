@@ -59,6 +59,38 @@ fun same(t: *Bytes, at: usize, n: usize, s: str) bool {
     ret true;
 }
 
+# where the line ends on which a list closes, a list written over several lines ending on
+# a later one than it opens on
+# ---
+# t:    the text
+# from: where the list opens
+# to:   the end of the line it opens on, kept for a list that never closes
+fun closes(t: *Bytes, from: usize, to: usize) usize {
+    var depth: i32   = 0;
+    var quote: u8    = 0;
+    var i:     usize = from;
+    for (i < t.len) {
+        val c: u8 = t.data[i];
+        if (c == '\n') { quote = 0; }
+        or (quote != 0) {
+            if (c == '\\' && quote == '"') { i = i + 1; }
+            or (c == quote)                { quote = 0; }
+        }
+        or (c == '"' || c == '\'') { quote = c; }
+        or (c == '#') {
+            i = line_end(t, i);
+            cnt;
+        }
+        or (c == '[') { depth = depth + 1; }
+        or (c == ']') {
+            depth = depth - 1;
+            if (depth == 0) { ret line_end(t, i); }
+        }
+        i = i + 1;
+    }
+    ret to;
+}
+
 # read the line at an offset as one that sets a key, false for any other line
 fun read(t: *Bytes, at: usize, out: *Line) bool {
     var l: Line;
@@ -99,6 +131,7 @@ fun read(t: *Bytes, at: usize, out: *Line) bool {
     i = i + 1;
     for (i < l.to && blank(t.data[i])) { i = i + 1; }
     l.val = i;
+    if (l.live && i < l.to && t.data[i] == '[') { l.to = closes(t, i, l.to); }
     var e: usize = l.to;
     for (e > i && blank(t.data[e - 1])) { e = e - 1; }
     l.val_n = e - i;
@@ -153,13 +186,16 @@ fun find(t: *Bytes, section: str, key: str, out: *Line) bool {
     var found: bool  = false;
     var at:    usize = from;
     for (at < to) {
-        var l: Line;
-        if (read(t, at, ?l) && same(t, l.key, l.key_n, key) && (l.live || !found)) {
+        var l:   Line;
+        val set: bool = read(t, at, ?l);
+        if (set && same(t, l.key, l.key_n, key) && (l.live || !found)) {
             @out  = l;
             found = true;
             if (l.live) { ret true; }
         }
-        at = line_end(t, at) + 1;
+        # a list over several lines is passed whole
+        if (set) { at = l.to + 1; }
+        or       { at = line_end(t, at) + 1; }
     }
     ret found;
 }
@@ -262,8 +298,9 @@ pub fun drop_valued(t: *Bytes, section: str, value: str) usize {
     if (!span(t, section, ?from, ?to)) { ret 0; }
     var at: usize = from;
     for (at < to) {
-        var l: Line;
-        if (read(t, at, ?l) && l.live && same(t, l.val, l.val_n, value)) {
+        var l:   Line;
+        val set: bool = read(t, at, ?l);
+        if (set && l.live && same(t, l.val, l.val_n, value)) {
             var cut: usize = l.to - l.from;
             if (l.to < t.len) { cut = cut + 1; }
             mem.cut[u8](t, l.from, cut);
@@ -271,7 +308,8 @@ pub fun drop_valued(t: *Bytes, section: str, value: str) usize {
             n  = n + 1;
             cnt;
         }
-        at = line_end(t, at) + 1;
+        if (set) { at = l.to + 1; }
+        or       { at = line_end(t, at) + 1; }
     }
     ret n;
 }
@@ -312,6 +350,13 @@ test put__rewrites_a_line_in_place_and_adds_what_is_missing {
     put(?t, "keys", "\"ctrl+e\"", "\"pane.add\"", true);
     if (drop_valued(?t, "keys", "\"pane.add\"") != 2 || drop(?t, "keys", "\"alt+=\""))                                                     { ret 6; }
     if (!is(?t, "# notes\n[editor]\n# tab_width = 4\nspaces = false\nline_numbers = false\n\n[keys]\n\n[theme]\nprimary = \"#00ff00\"\n")) { ret 7; }
+
+    # a list written over several lines is one value, replaced whole, a ] in a string or a comment no end of it
+    t.len = 0;
+    mem.puts(?t, "[tools]\ndebugger = [\n  \"gdb\",  # ]\n  \"a]b\",\n]\nlsp = true\n");
+    put(?t, "tools", "debugger", "[\"lldb\"]", true);
+    put(?t, "tools", "lsp", "false", true);
+    if (!is(?t, "[tools]\ndebugger = [\"lldb\"]\nlsp = false\n")) { ret 9; }
 
     # an empty file takes a table
     t.len = 0;

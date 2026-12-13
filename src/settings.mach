@@ -142,20 +142,24 @@ fun list(a: *App, table: *[config.ROWS_MAX]config.Row, count: usize) {
     val s: *app.Settings = ?a.set;
     s.rows.len = 0;
     mem.push[app.Entry](?s.rows, app.Entry{what: app.ROW_FILE});
+    # with no filter every row is listed, and none is read to see whether it matches
+    val all:  bool  = s.filter.len == 0;
     var text: Bytes = mem.list[u8]();
     var head: str   = nil;
     var i:    usize = 0;
     for (i < count) {
         val r: *config.Row = ?table[0][i];
         text.len = 0;
-        mem.puts(?text, r.section);
-        mem.putc(?text, '.');
-        mem.puts(?text, r.key);
-        mem.putc(?text, ' ');
-        if (r.about != nil) { mem.puts(?text, r.about); }
-        mem.putc(?text, ' ');
-        config.show(r, ?text);
-        if (holds(?text, ?s.filter)) {
+        if (!all) {
+            mem.puts(?text, r.section);
+            mem.putc(?text, '.');
+            mem.puts(?text, r.key);
+            mem.putc(?text, ' ');
+            if (r.about != nil) { mem.puts(?text, r.about); }
+            mem.putc(?text, ' ');
+            config.show(r, ?text);
+        }
+        if (all || holds(?text, ?s.filter)) {
             if (head == nil || !str_equals(head, r.section)) {
                 head = r.section;
                 mem.push[app.Entry](?s.rows, app.Entry{what: app.ROW_HEAD, name: head});
@@ -168,12 +172,14 @@ fun list(a: *App, table: *[config.ROWS_MAX]config.Row, count: usize) {
     i    = 0;
     for (i < commands.COUNT) {
         text.len = 0;
-        mem.puts(?text, commands.TABLE[i].title);
-        mem.putc(?text, ' ');
-        mem.puts(?text, commands.TABLE[i].name);
-        mem.putc(?text, ' ');
-        keys_of(a, i, ?text);
-        if (holds(?text, ?s.filter)) {
+        if (!all) {
+            mem.puts(?text, commands.TABLE[i].title);
+            mem.putc(?text, ' ');
+            mem.puts(?text, commands.TABLE[i].name);
+            mem.putc(?text, ' ');
+            keys_of(a, i, ?text);
+        }
+        if (all || holds(?text, ?s.filter)) {
             if (head == nil) {
                 head = KEYS;
                 mem.push[app.Entry](?s.rows, app.Entry{what: app.ROW_HEAD, name: head});
@@ -451,18 +457,43 @@ fun pick(a: *App, r: *config.Row) {
     or                          { st = @(r.at::*cell.Style); }
     val done: u8 = colors.view(a.u, ?s.pick, mem.z(?title), about, ?st, r.kind == config.STYLE);
     mem.drop[u8](?title);
-    if (done == colors.LEFT)    { st = s.was; }
     if (r.kind == config.COLOR) { @(r.at::*color.Color) = st.fg; }
     or                          { @(r.at::*cell.Style) = st; }
     a.u.theme = a.cfg.theme;
     if (done == colors.OPEN) { ret; }
+
+    # what was there goes back either way: a choice taken comes in again from the file
+    var value: Bytes = mem.list[u8]();
+    config.show(r, ?value);
+    unpick(a, r);
     s.mode = app.SET_NONE;
-    if (done == colors.TAKEN) {
-        var value: Bytes = mem.list[u8]();
-        config.show(r, ?value);
-        set(a, r, mem.z(?value));
-        mem.drop[u8](?value);
+    if (done == colors.TAKEN) { set(a, r, mem.z(?value)); }
+    mem.drop[u8](?value);
+}
+
+# put back what a setting was before a pick tried colors in it
+fun unpick(a: *App, r: *config.Row) {
+    if (r.kind == config.COLOR) { @(r.at::*color.Color) = a.set.was.fg; }
+    or                          { @(r.at::*cell.Style) = a.set.was; }
+    a.u.theme = a.cfg.theme;
+}
+
+# close what is open over the view when the view was not drawn, as when its tab gave way
+# to another, so no box is left holding the keys with nowhere to be shown
+# ---
+# a: the app, once its panes are drawn
+pub fun settle(a: *App) {
+    val s:    *app.Settings = ?a.set;
+    val seen: bool          = s.drawn;
+    s.drawn = false;
+    if (seen || s.mode == app.SET_NONE) { ret; }
+    if (s.mode == app.SET_PICK) {
+        var table: [config.ROWS_MAX]config.Row;
+        config.rows(?a.cfg, ?table);
+        unpick(a, ?table[s.at.i]);
     }
+    s.mode = app.SET_NONE;
+    ui.redraw(a.u);
 }
 
 # a number, a text or a list being typed
@@ -571,6 +602,10 @@ fun capture(a: *App) {
                     s.key  = key;
                     s.mode = app.SET_TAKE;
                 }
+                or (has == command) {
+                    app.say(a, app.INFO, "that key is the command's already", nil);
+                    shut = true;
+                }
                 or {
                     rebind(a, command, KEY_ADD, key);
                     shut = true;
@@ -631,6 +666,7 @@ fun alike(x: *config.Row, y: *config.Row) bool {
 pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     val u: *ui.Ui        = a.u;
     val s: *app.Settings = ?a.set;
+    s.drawn = true;
     layers(a);
     var now:   [config.ROWS_MAX]config.Row;
     var user:  [config.ROWS_MAX]config.Row;
@@ -745,7 +781,10 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     mem.drop[u8](?text);
 
     val e: app.Entry = s.rows.data[s.row];
-    if (go < s.rows.len)                { change(a, s.rows.data[go], ?now); }
+    if (go < s.rows.len) {
+        change(a, s.rows.data[go], ?now);
+        ui.redraw(u);
+    }
     or (reset && e.what == app.ROW_SET) { unset(a, ?now[e.i], ?first[e.i]); }
     or (reset && e.what == app.ROW_KEY) { rebind(a, e.i, KEY_FIRST, io.Key{}); }
     or (s.mode == app.SET_EDIT)         { edit(a, ?now[s.at.i]); }

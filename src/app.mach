@@ -306,6 +306,7 @@ pub val SET_CAP: usize = 512;
 # base:   the settings every run starts from
 # user:   those under the user's file
 # stamp:  the reading of the settings base and user are of, 0 for none
+# drawn:  the view was drawn this frame
 pub rec Settings {
     row:    usize;
     local:  bool;
@@ -322,6 +323,7 @@ pub rec Settings {
     base:   config.Config;
     user:   config.Config;
     stamp:  u64;
+    drawn:  bool;
 }
 
 # everything the editor is
@@ -374,6 +376,8 @@ pub rec Settings {
 # shaping:   the file a format was asked for, owned, or nil
 # dbg:       the debugger
 # outline:   the outline view's symbols
+# later:     keys of a frame kept for the one after, so a burst is acted on in its order
+# turn:      the keys of this frame, those kept from the last one first
 # set:       the settings view
 # loaded:    how many times the settings have been read
 # cx:        the column of the screen the cursor was drawn at, -1 when it was not
@@ -427,6 +431,8 @@ pub rec App {
     shaping:   str;
     dbg:       Debug;
     outline:   Outline;
+    later:     Vector[io.Key];
+    turn:      Vector[io.Key];
     set:       Settings;
     loaded:    u64;
     cx:        i32;
@@ -474,6 +480,8 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.trail      = mem.list[lsp.Location]();
     a.shaping    = nil;
     a.outline    = Outline{rows: mem.list[Symbol]()};
+    a.later      = mem.list[io.Key]();
+    a.turn       = mem.list[io.Key]();
     a.set.filter = mem.list[u8]();
     a.set.rows   = mem.list[Entry]();
     a.set.wrong  = mem.list[u8]();
@@ -586,6 +594,20 @@ pub fun focus(a: *App, leaf: usize) {
     a.to_find                     = false;
     a.refocus                     = true;
     used(a, leaf);
+}
+
+# put the keys kept from the last frame before this frame's
+# ---
+# a:  the app
+# in: the frame's input, its keys replaced by the joined list
+pub fun resume(a: *App, in: *io.Input) {
+    if (a.later.len == 0) { ret; }
+    a.turn.len = 0;
+    mem.put_all[io.Key](?a.turn, a.later.data, a.later.len);
+    mem.put_all[io.Key](?a.turn, in.keys, in.nkeys);
+    a.later.len = 0;
+    in.keys     = a.turn.data;
+    in.nkeys    = a.turn.len;
 }
 
 # a pane's widget holds the keyboard, unless it is already on its way elsewhere

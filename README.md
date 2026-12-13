@@ -1,6 +1,6 @@
 # mide
 
-A terminal IDE for Mach. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger), a build with problems, the language server and a debugger, in one static binary of about 700 KB. Opened on a single file it is a plain text editor with none of that in the way.
+A terminal IDE for Mach. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger, settings), a build with problems, the language server and a debugger, in one static binary of about 700 KB. Opened on a single file it is a plain text editor with none of that in the way.
 
 ```
 mide            an empty document
@@ -22,7 +22,7 @@ The binary is `out/<target>/release/bin/mide`. It uses whatever `mach` is on `PA
 
 ## Panes
 
-The screen is a tree of panes, each a stack of tabs, and any pane holds any view. Splitting makes an empty pane that lists what it can show: the document being worked on again, a file, a new file, Files, Outline, Problems, Terminal, Output or Debugger. A view asked for by its key opens where its kind docks (Files and Outline at the left, the rest along the bottom) when it is not already on screen, and from there it goes wherever it is moved. A terminal is a new shell each time. The other views are one each, so picking one that is already shown moves it.
+The screen is a tree of panes, each a stack of tabs, and any pane holds any view. Splitting makes an empty pane that lists what it can show: the document being worked on again, a file, a new file, Files, Outline, Problems, Terminal, Output, Debugger or Settings. A view asked for by its key opens where its kind docks (Files and Outline at the left, Settings beside the documents, the rest along the bottom) when it is not already on screen, and from there it goes wherever it is moved. A terminal is a new shell each time. The other views are one each, so picking one that is already shown moves it.
 
 Nothing but a view's own key or a run puts a view on screen. A build that fails and a debug session bring Problems, Output or the Debugger to the front of their pane when they are there, and open nothing when they are not. What is going on shows at the left of the status bar instead: building, running, debugging, or paused at a stop, and what a program exited with.
 
@@ -69,7 +69,7 @@ A terminal takes every key but the ones that arrange panes: Alt with an arrow, E
 | Debug or continue, breakpoint | `F5`, `F9` |
 | Step over, into, out | `F10`, `F11`, `Shift+F11` |
 
-Every command's first key is one that every terminal sends, and a test holds the command table to it. A terminal of the old kind sends `Ctrl+Shift+P` as `Ctrl+P`, and has nothing for `Ctrl+.` or `Ctrl+Backspace`, so none of those is the only way to anything. Where an editor elsewhere has `Ctrl+Shift+letter`, the key here is `Alt+Shift+letter`. The `Ctrl+Shift` chords are bound as well (`Ctrl+Shift+P`, `R`, `F`, `O`, `K`, `D`, `Z`, and `Ctrl+.`, `Ctrl+Backspace`), and work in a terminal that reports keys in full: kitty, foot, ghostty, wezterm, alacritty, or tmux with `extended-keys on`.
+Every command's first key is one that every terminal sends, and a test holds the command table to it. A terminal of the old kind sends `Ctrl+Shift+P` as `Ctrl+P`, and has nothing for `Ctrl+.` or `Ctrl+Backspace`, so none of those is the only way to anything. Four commands that other editors put on `Ctrl+Shift+letter` have `Alt+Shift+letter` as that first key for now: Replace All, Format, Delete Line and Duplicate (`R`, `F`, `K`, `D`). Any of them is changed in the Settings view. The `Ctrl+Shift` chords are bound as well (`Ctrl+Shift+P`, `R`, `F`, `O`, `K`, `D`, `Z`, and `Ctrl+.`, `Ctrl+Backspace`), and work in a terminal that reports keys in full: kitty, foot, ghostty, wezterm, alacritty, or tmux with `extended-keys on`.
 
 The mouse does what it does elsewhere: click to place the cursor, drag to select, double click a word, triple click a line, `Alt+click` for another cursor, click the gutter for a breakpoint, click a tab, a tree entry, a problem, a symbol or a stack frame, and the wheel scrolls whatever it is over. A tab is dragged to another pane: dropped on its header or its middle it joins that pane's tabs, and dropped near an edge it takes that half as a pane of its own. The rule between two panes, and the header of a lower one, drag to resize.
 
@@ -86,8 +86,8 @@ Two files in the same format, the project's read over the user's:
 
 `Alt+,`, or `mide --settings`, opens every setting and every command's keys as a list, in a tab beside the documents. Typing narrows the list, and `Esc` shows all of it again. `Enter` changes the row the selection is on, and `Delete` puts it back to its default.
 
-- A yes or no flips at once. A number, a text and a list are typed, and a value the setting cannot take is refused with what it wants.
-- A color opens a picker: the terminal's own color and its 16 named ones, the 256 palette, and `#` to type one as `#rrggbb`. The arrows or the mouse choose, and the interface behind the picker takes the color on as it is tried. A style (the syntax classes and the line numbers) has `Tab` to switch between its text and its background, and `B`, `D`, `I`, `U`, `R` for bold, dim, italic, underline and reverse.
+- A yes or no flips at once. A number, a text and a list are typed, and a value the setting cannot take is refused with what it wants. A number has a range, held to in a file as well.
+- A color opens a picker: the terminal's own color and its 16 named ones, the 256 palette, and `#` to type one as `#rrggbb`. The arrows or the mouse choose, and the interface takes the color on as it is tried. Code only shows behind the picker when a document is on screen too, so move the Settings tab to a pane of its own (`Ctrl+Alt+Right`) to watch the syntax colors, the selection or the line numbers change. A style (the syntax classes and the line numbers) has `Tab` to switch between its text and its background, and `B`, `D`, `I`, `U`, `R` for bold, dim, italic, underline and reverse.
 - A command asks for a key to be pressed, and adds it to the ones the command has. A key another command has is named with that command before it is taken. `Backspace` alone leaves the command with no key.
 
 The first row says which of the two files changes go to, and `Enter` on it switches. Each value is marked `yours` or `folder` for the file it comes from, so a change in your file that a folder's file overrides does not look like nothing happened. A setting read only as mide starts (`ui.mouse`, `tools.lsp`) says so.

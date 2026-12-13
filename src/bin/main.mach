@@ -180,7 +180,9 @@ fun main(argc: i64, argv: **u8) i64 {
         }
         if (a.quit) { brk; }
 
-        ui.begin(?u, got.ok);
+        var in: io.Input = got.ok;
+        app.resume(?a, ?in);
+        ui.begin(?u, in);
         shell.frame(?a);
         val out: io.Output = ui.end(?u);
 
