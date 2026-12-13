@@ -1,11 +1,11 @@
 # mide
 
-A terminal IDE for Mach. A file tree, tabs, a build with problems, a terminal, the language server and a debugger, in one static binary of about 580 KB. Opened on a single file it is a plain text editor with none of that in the way.
+A terminal IDE for Mach. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger), a build with problems, the language server and a debugger, in one static binary of about 600 KB. Opened on a single file it is a plain text editor with none of that in the way.
 
 ```
-mide            open the current folder
-mide <folder>   open a folder
-mide <file>     edit one file
+mide            an empty document
+mide <file>     edit a file, the tree put away
+mide <folder>   open a folder with its tree
 ```
 
 ## Build
@@ -20,29 +20,52 @@ loom is taken from a local checkout for now (`[dep.loom]` in `mach.toml` is a pa
 
 The binary is `out/<target>/release/bin/mide`. It uses whatever `mach` is on `PATH` for the build, the tests and the language server, and `gdb` for the debugger. Both are settings.
 
+## Panes
+
+The screen is a tree of panes, each a stack of tabs, and any pane holds any view. Splitting makes an empty pane that lists what it can show: the document being worked on again, a file, a new file, Files, Outline, Problems, Terminal, Output or Debugger. A view asked for by its key opens where its kind docks (Files and Outline at the left, the rest along the bottom) when it is not already on screen, and from there it goes wherever it is moved. A terminal is a new shell each time. The other views are one each, so picking one that is already shown moves it.
+
+Drag a rule or a header to resize, click a folded pane to open it, middle click a tab to close it. A file opens where documents were last used.
+
 ## Keys
 
 Nothing is modal and nothing is a chord sequence. Every command is in the palette (`F1`), which shows its key, and every key can be rebound.
 
+The keys follow one rule. **Alt arranges the screen**, Ctrl acts on text and files, and the function keys build, run and debug.
+
+| Alt | |
+|---|---|
+| Go to the pane on a side | `Alt+Arrow` |
+| Push the pane's edge | `Alt+Shift+Arrow` |
+| Move the tab to the pane on a side | `Ctrl+Alt+Arrow` |
+| Split right, split down | `Alt+\`, `Alt+-` |
+| Fold the pane away (go to it or click it to unfold) | `Alt+Enter` |
+| Add a view to the pane | `Alt+Insert`, `Alt+=` |
+| Close the tab, close the pane | `Alt+Delete`, `Alt+Shift+Delete` |
+| Tab by number, next, previous | `Alt+1..9`, `Alt+PageDown`, `Alt+PageUp` |
+| Editor, Files, Outline (symbols), Problems, Terminal, Output, Debugger | `Alt+E`, `Alt+F`, `Alt+S`, `Alt+P`, `Alt+T`, `Alt+O`, `Alt+D` |
+
+A terminal takes every key but the ones that arrange panes: Alt with an arrow, Enter, Insert, Delete, a digit, PageUp, PageDown, `\`, `-` or `=`, and the function keys. Alt with a letter and `Alt+Backspace` reach the shell.
+
 | | |
 |---|---|
 | Palette, find file, go to line | `F1`, `Ctrl+P`, `Ctrl+G` |
-| New, open path, save, save all, close, quit | `Ctrl+N`, `Ctrl+O`, `Ctrl+S`, `Ctrl+Alt+S`, `Ctrl+W`, `Ctrl+Q` |
-| Tree, tree or editor, tabs | `Ctrl+B`, `Ctrl+E`, `Ctrl+PageUp/PageDown`, `Alt+1..9` |
-| Find, replace, next, previous | `Ctrl+F`, `Ctrl+R`, `F3`, `Shift+F3` (`Alt+Enter` in the bar replaces all) |
+| New, open path, save, save all, close tab, quit | `Ctrl+N`, `Ctrl+O`, `Ctrl+S`, `Ctrl+Alt+S`, `Ctrl+W`, `Ctrl+Q` |
+| Find, replace, next, previous, replace all | `Ctrl+F`, `Ctrl+R`, `F3`, `Shift+F3`, `Ctrl+Shift+R` |
 | Undo, redo, cut, copy, paste | `Ctrl+Z`, `Ctrl+Y`, `Ctrl+X`, `Ctrl+C`, `Ctrl+V` |
-| Line: delete, duplicate, move, comment | `Ctrl+Shift+K`, `Shift+Alt+Up/Down`, `Alt+Up/Down`, `Ctrl+/` |
+| Line: delete, duplicate, move, comment | `Ctrl+Shift+K`, `Ctrl+Shift+D`, `Ctrl+Shift+Up/Down`, `Ctrl+/` |
+| Delete a word left, right | `Ctrl+Backspace` or `Alt+Backspace`, `Ctrl+Delete` |
 | Select all, line, next occurrence | `Ctrl+A`, `Ctrl+L`, `Ctrl+D` |
-| Add a cursor above or below, back to one | `Ctrl+Alt+Up/Down`, `Esc` |
+| Add a cursor above or below, back to one | `Ctrl+Up/Down`, `Esc` |
 | Build, build and run, tests, stop | `F7`, `Ctrl+F5`, `F6`, `Shift+F5` |
 | Next and previous problem | `F8`, `Shift+F8` |
-| Problems, terminal, debugger, hide the panel | `Ctrl+Shift+M`, `Ctrl+T`, `Ctrl+Shift+D`, `Ctrl+\` |
 | Complete, describe, definition, references | `Ctrl+Space`, `Ctrl+K`, `F12`, `Shift+F12` |
-| Rename, format, symbols, apply fix, go back | `F2`, `Alt+Shift+F`, `Alt+O`, `Alt+Enter`, `Alt+Left` |
+| Rename, format, symbols, apply fix, go back | `F2`, `Ctrl+Shift+F`, `Ctrl+T`, `F4` or `Ctrl+.`, `Ctrl+B` |
 | Debug or continue, breakpoint | `F5`, `F9` |
 | Step over, into, out | `F10`, `F11`, `Shift+F11` |
 
-The mouse does what it does elsewhere: click to place the cursor, drag to select, double click a word, triple click a line, `Alt+click` for another cursor, click the gutter for a breakpoint, click a tab, a tree entry, a problem or a stack frame, and the wheel scrolls whatever it is over.
+Alt with arrows, Enter, Delete and letters reaches a program through any terminal, old or new, and through ssh. `Ctrl+Shift+letter` and `Ctrl+.` need a terminal that tells them from the plain Ctrl key (kitty, foot, ghostty, wezterm, alacritty, or tmux with `extended-keys on`), and each of those has a second key or the palette.
+
+The mouse does what it does elsewhere: click to place the cursor, drag to select, double click a word, triple click a line, `Alt+click` for another cursor, click the gutter for a breakpoint, click a tab, a tree entry, a problem, a symbol or a stack frame, and the wheel scrolls whatever it is over.
 
 ## Settings
 
@@ -74,7 +97,7 @@ args = ["--verbose"]
 
 `[build]` picks the target, profile and artifact the build, the run and the debugger use, and the arguments the program is run with. With none set the compiler's defaults apply, so a project needs no file at all.
 
-`{tty}` in the debugger's command line is replaced by a terminal mide opens for the program, so a debugged program reads and writes in the Debug view like one that is simply run. An adapter that cannot be told a terminal is used without it, and what it reports of the program's output is shown instead.
+`{tty}` in the debugger's command line is replaced by a terminal mide opens for the program, so a debugged program reads and writes in the Output view like one that is simply run. An adapter that cannot be told a terminal is used without it, and what it reports of the program's output is shown instead.
 
 ## Source
 
@@ -86,8 +109,10 @@ Everything is under `src/`, one module a file, none over about 900 lines.
 | `editor` | the document view: draws a `Doc` and takes the pointer. Keys never reach it |
 | `commands` | the command table. A row is a name, a title, default keys, a scope and a function. The key map, the palette and `[keys]` are all read from it |
 | `keymap`, `config`, `paths`, `mem`, `js` | chords, settings (a table of rows too), path arithmetic, lists and bytes, JSON |
-| `app` | the state everything shares, and opening, saving and closing documents |
-| `shell` | one frame: layout, the tree, tabs, the bottom panel, the status bar, the popups |
+| `app` | the state everything shares: the kinds of view, where each docks, and opening, saving and closing |
+| `panes` | the tree of splits and tabs, which knows nothing of what a tab shows |
+| `shell` | one frame: the panes, each view's drawing, the status bar, the popups |
+| `arrange`, `search` | what the pane keys do, and find and replace |
 | `prompt`, `files` | the one popup every question uses, and the file tree's model |
 | `proc`, `rpc` | a child on pipes with a reader thread, and Content-Length JSON over one |
 | `build`, `problems`, `tasks` | the compiler and its JSON report, the problems list, and what runs when |
@@ -95,10 +120,12 @@ Everything is under `src/`, one module a file, none over about 900 lines.
 | `lsp`, `code` | the language server's protocol, and what the editor does with it |
 | `dap`, `debug` | the debug adapter's protocol, and what the editor does with it |
 
-Adding a command is a row in `commands.TABLE` and a function. Adding a setting is a field in `config.Config` and a row in `config.rows`. Neither touches anything else.
+Adding a command is a row in `commands.TABLE` and a function. Adding a setting is a field in `config.Config` and a row in `config.rows`. Adding a kind of view is a row in `app.VIEWS` and its drawing function in `shell.DRAW`. None touches anything else.
 
 ## Not yet
 
+- The layout is not kept between runs.
+- Tabs are not dragged between panes with the mouse. `Ctrl+Alt+Arrow` moves one.
 - The terminal view has no selection or copy of its own.
 - Paste from the system clipboard comes through the terminal's own paste. Copy reaches it through OSC 52.
 - No pty outside Linux yet, so no terminal there, and a debugged program's output comes through the adapter.

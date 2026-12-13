@@ -11,6 +11,7 @@ use mide.js;
 use mide.lsp;
 use mide.mem;
 use mide.mem.Bytes;
+use mide.panes;
 use mide.problems;
 use mide.prompt;
 use tb: mide.text.buffer;
@@ -29,6 +30,7 @@ use std.types.string.str;
 use std.types.string.str_equals;
 
 val SAVE_AFTER: i64 = 1;  # a format's tag: write the file once it is formatted
+val OUTLINE:    i64 = 2;  # a symbols request's tag: the answer fills the outline view
 
 fun word_byte(c: u8) bool {
     ret c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c >= 0x80;
@@ -289,9 +291,9 @@ pub fun visit(a: *App, at: usize) {
 # a file's text: what its tab holds, else what is on the disk
 fun contents(a: *App, path: str, out: *Bytes) {
     out.len = 0;
-    val at: usize = app.tab_of(a, path);
-    if (at < a.docs.len) {
-        tb.save(?a.docs.data[at].buf, out);
+    val has: *Doc = app.doc_at(a, path);
+    if (has != nil) {
+        tb.save(?has.buf, out);
         ret;
     }
     var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
@@ -325,10 +327,7 @@ fun line_of(text: *Bytes, line: usize, out: *Bytes) {
 # edits: the edits, in any order, none overlapping
 # ret:   how many were made
 pub fun apply(a: *App, path: str, edits: *Vector[lsp.Edit]) usize {
-    val tab: usize = a.tab;
-    val had: usize = a.docs.len;
-    val d:   *Doc  = app.open(a, path);
-    if (had > 0)  { a.tab = tab; }
+    val d: *Doc = app.hold(a, path);
     if (d == nil) { ret 0; }
 
     doc.group(d, doc.OTHER);
@@ -454,11 +453,63 @@ fun symbols(a: *App, path: str, list: *js.Value, depth: usize) {
     }
 }
 
+fun outline_clear(a: *App) {
+    var i: usize = 0;
+    for (i < a.outline.rows.len) {
+        mem.free(a.outline.rows.data[i].name);
+        mem.free(a.outline.rows.data[i].detail);
+        i = i + 1;
+    }
+    a.outline.rows.len = 0;
+    a.outline.row      = 0;
+}
+
+# append a file's symbols to the outline, each deeper than the one that holds it
+fun outline_fill(a: *App, list: *js.Value, depth: usize) {
+    var i: usize = 0;
+    for (i < js.count(list)) {
+        val one: *js.Value = js.at(list, i);
+        val at:  Pos       = lsp.pos_of(js.get(js.get(one, "selectionRange"), "start"));
+        mem.push[app.Symbol](?a.outline.rows, app.Symbol{name: js.dup(js.get(one, "name")), detail: js.dup(js.get(one, "detail")), depth: depth, at: at});
+        outline_fill(a, js.get(one, "children"), depth + 1);
+        i = i + 1;
+    }
+}
+
+# keep the outline on the document being worked on, while the view is on screen
+fun outline(a: *App) {
+    var tab: usize = 0;
+    if (panes.find(?a.lay, app.OUTLINE, nil, ?tab) == panes.NONE) { ret; }
+    val o: *app.Outline = ?a.outline;
+    val d: *Doc         = app.shown(a);
+    if (d == nil || d.path == nil || !lsp.serves(d.path)) {
+        outline_clear(a);
+        mem.free(o.path);
+        o.path = nil;
+        ret;
+    }
+    val same: bool = o.path != nil && str_equals(o.path, d.path);
+    if (o.wait != 0 || same && o.version == d.version) { ret; }
+    val id: i64 = lsp.ask(?a.lsp, lsp.SYMBOLS, d, Pos{line: 0, col: 0}, nil, OUTLINE);
+    if (id == 0) { ret; }
+    if (!same)   { outline_clear(a); }
+    mem.free(o.path);
+    o.path    = mem.dup(d.path);
+    o.version = d.version;
+    o.wait    = id;
+}
+
 # act on an answer
 fun reply(a: *App, ev: *lsp.Event) {
     val body: *js.Value = ev.body;
     val d:    *Doc      = app.shown(a);
-    if (ev.what == lsp.COMPLETION) {
+    if (ev.what == lsp.SYMBOLS && ev.tag == OUTLINE) {
+        if (ev.id != a.outline.wait) { ret; }
+        outline_clear(a);
+        outline_fill(a, body, 0);
+        a.outline.wait = 0;
+    }
+    or (ev.what == lsp.COMPLETION) {
         if (ev.id == a.comp.wait) { completions(a, body); }
     }
     or (ev.what == lsp.HOVER) {
@@ -534,8 +585,8 @@ fun reply(a: *App, ev: *lsp.Event) {
         lsp.edits(body, ?list);
         apply(a, a.shaping, ?list);
         mem.drop[lsp.Edit](?list);
-        val at: usize = app.tab_of(a, a.shaping);
-        if (ev.tag == SAVE_AFTER && at < a.docs.len) { app.save(a, a.docs.data[at]); }
+        val shaped: *Doc = app.doc_at(a, a.shaping);
+        if (ev.tag == SAVE_AFTER && shaped != nil) { app.save(a, shaped); }
         mem.free(a.shaping);
         a.shaping = nil;
     }
@@ -568,8 +619,10 @@ pub fun tick(a: *App) {
                 a.docs.data[i].synced = false;
                 i                     = i + 1;
             }
+            a.outline.wait = 0;
             dismiss(a);
             app.say(a, app.WARNING, "the language server stopped", nil);
         }
     }
+    outline(a);
 }

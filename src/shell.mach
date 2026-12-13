@@ -1,9 +1,13 @@
 # the shell: one frame of the whole interface
 #
-# a frame runs the keys as commands, then draws what the app holds: the tree beside the
-# tabs and the document, the find bar under it, the status bar at the foot, and whichever
-# popup is open over them. what each widget reports goes back into the app, and nothing
-# about the interface is kept here between frames.
+# a frame runs the keys as commands, then draws what the app holds: every pane with its
+# tabs and the view its shown tab names, the rules between them, the status bar at the
+# foot, and whichever popup is open over them. what each widget reports goes back into the
+# app, and nothing about the interface is kept here between frames.
+#
+# a view is one function taking the app, its pane and a rect, listed in DRAW in the order
+# of the app's kinds. a view that takes the keyboard says so with held, which is how a
+# press in a pane makes it the focused one.
 
 use loom.core.buffer;
 use loom.core.cell;
@@ -25,13 +29,14 @@ use mide.dap;
 use mide.debug;
 use mide.editor;
 use mide.files;
-use mide.keymap;
 use mide.lsp;
 use mide.mem;
 use mide.mem.Bytes;
+use mide.panes;
 use mide.paths;
 use mide.problems;
 use mide.prompt;
+use mide.search;
 use mide.tasks;
 use mide.terminal;
 use tb: mide.text.buffer;
@@ -47,71 +52,116 @@ use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
 
-# the cells a tab takes: its name between blanks, and a mark when it holds changes
-fun tab_width(a: *App, d: *Doc) i32 {
-    var w: i32 = ui.text_width(paths.leaf(app.name(a, d.path))) + 2;
-    if (doc.dirty(d)) { w = w + 2; }
-    ret w;
+# a pane's widget holds the keyboard
+fun held(a: *App, leaf: usize, z: app.Zone) {
+    a.zone      = z;
+    a.lay.focus = leaf;
+    if (z == app.EDITOR) { a.editor = leaf; }
 }
 
-# the row of tabs, a press choosing one and a middle press closing it
-fun tabs(a: *App, r: geom.Rect) {
-    val u:   *ui.Ui     = a.u;
-    val bar: cell.Style = th.bar(?u.theme);
+# what a tab is called
+fun label(a: *App, t: *panes.Tab, out: *Bytes) {
+    out.len = 0;
+    if (t.kind == app.DOC) {
+        val v: *doc.View = t.item;
+        mem.puts(out, paths.leaf(app.name(a, v.doc.path)));
+        if (doc.dirty(v.doc)) { mem.puts(out, " \xe2\x97\x8f"); }
+        ret;
+    }
+    mem.puts(out, app.VIEWS[t.kind].title);
+    if (t.kind == app.PROBLEMS && a.problems.len > 0) {
+        mem.putc(out, ' ');
+        mem.puti(out, a.problems.len::i64);
+    }
+}
+
+# a pane's row of tabs, a press choosing one and a middle press closing it
+fun header(a: *App, leaf: usize, r: geom.Rect) {
+    val u:    *ui.Ui      = a.u;
+    val p:    *panes.Node = panes.at(?a.lay, leaf);
+    val bar:  cell.Style  = th.bar(?u.theme);
+    val here: bool        = leaf == a.lay.focus && !p.folded;
     ui.fill(u, r, bar);
+    if (p.tabs.len == 0) { ui.print_in(u, geom.rect(r.x + 1, r.y, r.w - 1, 1), "empty", bar); }
 
     # start far enough along that the shown tab fits
+    var name:  Bytes = mem.list[u8]();
     var first: usize = 0;
     var need:  i32   = 0;
-    var i:     usize = geom.min((a.tab + 1)::i32, a.docs.len::i32)::usize;
+    var i:     usize = geom.min((p.tab + 1)::i32, p.tabs.len::i32)::usize;
     for (i > 0) {
-        i    = i - 1;
-        need = need + tab_width(a, a.docs.data[i]);
-        if (need > r.w && i < a.tab) {
+        i = i - 1;
+        label(a, ?p.tabs.data[i], ?name);
+        need = need + ui.text_width(mem.z(?name)) + 2;
+        if (need > r.w && i < p.tab) {
             first = i + 1;
             brk;
         }
     }
 
-    var close: usize = a.docs.len;
-    var x:     i32   = r.x;
+    var shut: usize = panes.NONE;
+    var x:    i32   = r.x;
     i = first;
-    for (i < a.docs.len && x < r.x + r.w) {
-        val d:   *Doc       = a.docs.data[i];
-        val w:   i32        = tab_width(a, d);
+    for (i < p.tabs.len && x < r.x + r.w) {
+        label(a, ?p.tabs.data[i], ?name);
+        val w:   i32        = ui.text_width(mem.z(?name)) + 2;
         val box: geom.Rect  = geom.intersect(r, geom.rect(x, r.y, w, 1));
         var st:  cell.Style = bar;
-        if (i == a.tab) { st = th.selected(?u.theme, a.zone == app.EDITOR); }
+        if (i == p.tab && here)      { st = th.selected(?u.theme, true); }
+        or (i == p.tab && !p.folded) { st = cell.style(u.theme.text, u.theme.background, cell.BOLD); }
         ui.fill(u, box, st);
-        var e: i32 = ui.print_in(u, geom.rect(box.x + 1, box.y, box.w - 1, 1), paths.leaf(app.name(a, d.path)), st);
-        if (doc.dirty(d)) { ui.print_in(u, geom.rect(e + 1, box.y, box.x + box.w - e - 1, 1), "\xe2\x97\x8f", st); }
-
+        ui.print_in(u, geom.rect(box.x + 1, box.y, box.w - 1, 1), mem.z(?name), st);
         if (ui.pressed(u, box, io.BUTTON_LEFT) != nil) {
-            a.tab = i;
-            app.focus(a, app.EDITOR);
+            p.tab = i;
+            app.focus(a, leaf);
         }
-        if (ui.pressed(u, box, io.BUTTON_MIDDLE) != nil) { close = i; }
+        if (ui.pressed(u, box, io.BUTTON_MIDDLE) != nil) { shut = i; }
         x = x + w;
         i = i + 1;
     }
-    if (close < a.docs.len) {
-        a.tab = close;
-        commands.run(a, commands.find("file.close"));
+    mem.drop[u8](?name);
+    if (shut != panes.NONE) { commands.shut(a, leaf, shut); }
+}
+
+# a folded pane standing on end: its tabs' names written downward, a press opening it
+fun strip(a: *App, leaf: usize, r: geom.Rect) {
+    val u:   *ui.Ui      = a.u;
+    val p:   *panes.Node = panes.at(?a.lay, leaf);
+    val bar: cell.Style  = th.bar(?u.theme);
+    ui.fill(u, r, bar);
+    var name: Bytes = mem.list[u8]();
+    var y:    i32   = r.y;
+    var i:    usize = 0;
+    for (i < p.tabs.len) {
+        label(a, ?p.tabs.data[i], ?name);
+        var k: usize = 0;
+        for (k < name.len && y < r.y + r.h) {
+            # one character a row, its continuation bytes with it
+            var n: usize = 1;
+            for (k + n < name.len && (name.data[k + n] & 0xC0) == 0x80) { n = n + 1; }
+            ui.print_n(u, r.x, y, ?name.data[k], n, bar);
+            y = y + 1;
+            k = k + n;
+        }
+        y = y + 1;
+        i = i + 1;
     }
+    mem.drop[u8](?name);
+    if (ui.pressed(u, r, io.BUTTON_LEFT) != nil) { app.focus(a, leaf); }
 }
 
 # the file tree under its folder's name
-fun tree(a: *App, r: geom.Rect) {
+fun files_view(a: *App, leaf: usize, r: geom.Rect) {
     val u:    *ui.Ui    = a.u;
     var area: geom.Rect = r;
     val head: geom.Rect = geom.cut_top(?area, 1);
-    ui.print_in(u, geom.rect(head.x + 1, head.y, head.w - 1, 1), paths.leaf(a.root), th.title(?u.theme, a.zone == app.TREE));
+    ui.print_in(u, geom.rect(head.x + 1, head.y, head.w - 1, 1), paths.leaf(a.root), th.title(?u.theme, leaf == a.lay.focus));
 
     var src: tw.Source = files.source(?a.tree);
     layout.push(u, area, ui.Axis.column{}, 0);
     val rs: ui.Response = tw.view(u, "tree", ?src, ?a.picked, layout.fill());
     layout.pop(u);
-    if (rs.focused) { a.zone = app.TREE; }
+    if (rs.focused) { held(a, leaf, app.LIST); }
 
     if (rs.activated || rs.clicked) {
         val e: *files.Entry = files.find(?a.tree, a.picked);
@@ -129,10 +179,9 @@ fun find(a: *App, r: geom.Rect) {
     val u: *ui.Ui = a.u;
     if (a.zone == app.FIND && ui.active(u) && ui.take(u, io.KEY_ESCAPE)) {
         a.find.open = false;
-        app.focus(a, app.EDITOR);
+        app.focus_doc(a);
         ret;
     }
-    if (a.zone == app.FIND && ui.active(u) && ui.take_chord(u, io.KEY_ENTER, io.MOD_ALT)) { commands.run(a, commands.find("find.replace_all")); }
     val d: *Doc = app.shown(a);
     ui.fill(u, r, th.overlay(?u.theme));
     layout.push(u, geom.pad(r, geom.Edges{top: 0, right: 1, bottom: 0, left: 1}), ui.Axis.row{}, 1);
@@ -143,52 +192,31 @@ fun find(a: *App, r: geom.Rect) {
     layout.width(u, layout.cells(geom.clamp(r.w / 3, 10, 40)));
     val f: ui.Response = field.field(u, "find", ?a.find.needle, nil, nil);
     if (f.focused)               { at = true; }
-    if (f.changed && d != nil)   { commands.seek(a, doc.lo(doc.primary(d)), false); }
-    if (f.activated && d != nil) { commands.seek(a, doc.hi(doc.primary(d)), false); }
+    if (f.changed && d != nil)   { search.seek(a, doc.lo(doc.primary(d)), false); }
+    if (f.activated && d != nil) { search.seek(a, doc.hi(doc.primary(d)), false); }
 
     if (a.find.replacing) {
         ui.print_in(u, layout.next(u, layout.cells(7), layout.cells(1)), "Replace", th.muted(?u.theme));
         layout.width(u, layout.cells(geom.clamp(r.w / 3, 10, 40)));
         val w: ui.Response = field.field(u, "replace", ?a.find.with, nil, nil);
         if (w.focused)   { at = true; }
-        if (w.activated) { commands.replace_one(a); }
+        if (w.activated) { search.replace_one(a); }
     }
     layout.pop(u);
-    if (at) { a.zone = app.FIND; }
+    if (at) {
+        a.zone      = app.FIND;
+        a.lay.focus = a.editor;
+    }
 }
 
-# what is drawn where a document would be when none is open
-fun empty(a: *App, r: geom.Rect) {
-    val u:     *ui.Ui = a.u;
-    val names: [4]str = [4]str{"file.find", "app.palette", "view.focus_tree", "app.quit"};
-    val texts: [4]str = [4]str{"find a file", "every command", "the file tree", "quit"};
-    var y:     i32    = r.y + geom.max(r.h / 2 - 3, 0);
-    ui.print_in(u, geom.rect(r.x + geom.max(r.w / 2 - 2, 0), y, r.w, 1), "mide", th.title(?u.theme, true));
-    y = y + 2;
-    var keys: Bytes = mem.list[u8]();
-    var i:    usize = 0;
-    for (i < 4) {
-        var k: io.Key;
-        keys.len = 0;
-        if (keymap.key_of(?a.keys, commands.find(names[i]), ?k)) { keymap.show(k, ?keys); }
-        val x: i32 = r.x + geom.max(r.w / 2 - 12, 0);
-        ui.print_in(u, geom.rect(x, y, 10, 1), mem.z(?keys), th.tint(?u.theme, u.theme.primary));
-        ui.print_in(u, geom.rect(x + 11, y, r.w, 1), texts[i], th.muted(?u.theme));
-        y = y + 1;
-        i = i + 1;
-    }
-    mem.drop[u8](?keys);
-}
-
-# the shown document
-fun document(a: *App, r: geom.Rect) {
-    val u: *ui.Ui = a.u;
-    val d: *Doc   = app.shown(a);
-    if (d == nil) {
-        empty(a, r);
-        ret;
-    }
-    a.page = geom.max(r.h - 1, 1)::usize;
+# a document, the find bar under the one being worked on
+fun doc_view(a: *App, leaf: usize, r: geom.Rect) {
+    val u:    *ui.Ui    = a.u;
+    var area: geom.Rect = r;
+    if (a.find.open && leaf == a.editor && area.h > 2) { find(a, geom.cut_bottom(?area, 1)); }
+    val d: *Doc = app.doc_of(panes.shown(?a.lay, leaf));
+    if (d == nil)         { ret; }
+    if (leaf == a.editor) { a.page = geom.max(area.h - 1, 1)::usize; }
 
     var look: editor.Look;
     look.syntax     = ?a.cfg.syntax[0];
@@ -217,13 +245,15 @@ fun document(a: *App, r: geom.Rect) {
     marks.nbreaks = stops.len;
     marks.stopped = debug.stopped(a, d.path);
 
-    val out: editor.Out = editor.view(u, ui.id(u, "editor"), r, d, ?o, ?look, ?marks);
+    val out: editor.Out = editor.view(u, app.widget(a, leaf), area, d, ?o, ?look, ?marks);
     mem.drop[editor.Mark](?found);
     mem.drop[usize](?stops);
     if (out.gutter != editor.NONE) { debug.toggle(a, d, out.gutter); }
-    if (out.rs.focused)            { a.zone = app.EDITOR; }
-    a.cx = out.cx;
-    a.cy = out.cy;
+    if (out.rs.focused)            { held(a, leaf, app.EDITOR); }
+    if (leaf == a.editor) {
+        a.cx = out.cx;
+        a.cy = out.cy;
+    }
 }
 
 # the foot of the screen: the note or the file, and where the cursor is
@@ -285,18 +315,24 @@ fun status(a: *App, r: geom.Rect) {
     }
 }
 
-# the list of problems, enter or a double press going to one
-fun problem_list(a: *App, r: geom.Rect) {
+# a line said in a view that has nothing to show, which still takes the keyboard
+fun hint(a: *App, leaf: usize, r: geom.Rect, text: str, z: app.Zone) {
+    ui.print_in(a.u, geom.rect(r.x + 1, r.y, r.w - 1, 1), text, th.muted(?a.u.theme));
+    val rs: ui.Response = ui.interact(a.u, app.widget(a, leaf), r);
+    if (rs.focused) { held(a, leaf, z); }
+}
+
+# the list of problems, enter or a press going to one
+fun problems_view(a: *App, leaf: usize, r: geom.Rect) {
     val u: *ui.Ui = a.u;
     if (a.problems.len == 0) {
-        ui.print_in(u, geom.rect(r.x + 1, r.y, r.w - 1, 1), "no problems", th.muted(?u.theme));
-        ui.interact(u, ui.id(u, "problems"), r);
+        hint(a, leaf, r, "no problems", app.LIST);
         ret;
     }
     var go: usize = a.problems.len;
     layout.push(u, r, ui.Axis.column{}, 0);
     var list: rows.Rows = rows.begin(u, "problems", a.problems.len, layout.fill());
-    if (list.focused) { a.zone = app.PANEL; }
+    if (list.focused) { held(a, leaf, app.LIST); }
     for (rows.next(u, ?list)) {
         val p:  *problems.Problem = ?a.problems.data[list.index];
         val rs: ui.Response       = rows.select(u, ?list, ?a.problem);
@@ -331,53 +367,38 @@ fun problem_list(a: *App, r: geom.Rect) {
     if (go < a.problems.len) { tasks.visit(a, go); }
 }
 
-# one of the panel's terminals, or a hint when it has nothing to show
-fun terminal_view(a: *App, r: geom.Rect, t: *terminal.Terminal, key: str, hint: str) {
-    val u: *ui.Ui = a.u;
-    if (!t.open) {
-        ui.print_in(u, geom.rect(r.x + 1, r.y, r.w - 1, 1), hint, th.muted(?u.theme));
-        ui.interact(u, ui.id(u, key), r);
-        ret;
-    }
-    val rs: ui.Response = terminal.view(u, ui.id(u, key), r, t);
-    if (rs.focused) { a.zone = app.TERM; }
+# a shell's terminal
+fun terminal_view(a: *App, leaf: usize, r: geom.Rect) {
+    val sh: *terminal.Terminal = panes.shown(?a.lay, leaf).item;
+    val rs: ui.Response        = terminal.view(a.u, app.widget(a, leaf), r, sh);
+    if (rs.focused) { held(a, leaf, app.TERM); }
 }
 
-# the commands that show the panel's views, in the order of their names
-val VIEWS: [4]str = [4]str{"view.problems", "view.terminal", "view.output", "view.debug"};
-
-# the bottom panel: its views' names, and the one shown
-# the debugger: the stack and the picked frame's variables, beside what the program wrote
-fun debug_view(a: *App, r: geom.Rect) {
-    val u:    *ui.Ui    = a.u;
-    var rest: geom.Rect = r;
-    val side: geom.Rect = geom.cut_left(?rest, geom.clamp(r.w / 2, 20, geom.max(r.w - 20, 20)));
-    val rule: geom.Rect = geom.cut_left(?rest, 1);
-    var y:    i32       = rule.y;
-    for (y < rule.y + rule.h) {
-        buffer.put(?u.buf, rule.x, y, u.theme.lines.v, th.border(?u.theme, false));
-        y = y + 1;
+# the terminal the project's program and its tests run in
+fun output_view(a: *App, leaf: usize, r: geom.Rect) {
+    if (!a.runner.open) {
+        hint(a, leaf, r, "nothing has run yet", app.TERM);
+        ret;
     }
-    # the program's terminal, which takes the keyboard like any other when it is pressed
-    if (a.runner.open) {
-        val out: ui.Response = terminal.view(u, ui.id(u, "debug-out"), rest, ?a.runner);
-        if (out.focused) { a.zone = app.TERM; }
-    }
+    val rs: ui.Response = terminal.view(a.u, app.widget(a, leaf), r, ?a.runner);
+    if (rs.focused) { held(a, leaf, app.TERM); }
+}
 
-    val n: usize = debug.count(a);
+# the debugger: the stack, and under it the picked frame's variables
+fun debug_view(a: *App, leaf: usize, r: geom.Rect) {
+    val u: *ui.Ui = a.u;
+    val n: usize  = debug.count(a);
     if (n == 0) {
-        var hint: str = "f5 builds the project and runs it under the debugger";
-        if (a.dbg.state == app.DEBUG_STARTING || a.dbg.state == app.DEBUG_LOADING) { hint = "starting..."; }
-        if (a.dbg.state == app.DEBUG_RUNNING)                                      { hint = "running"; }
-        ui.print_in(u, geom.rect(side.x + 1, side.y, side.w - 1, 1), hint, th.muted(?u.theme));
-        val rs: ui.Response = ui.interact(u, ui.id(u, "debug"), side);
-        if (rs.focused) { a.zone = app.PANEL; }
+        var text: str = "f5 builds the project and runs it under the debugger";
+        if (a.dbg.state == app.DEBUG_STARTING || a.dbg.state == app.DEBUG_LOADING) { text = "starting..."; }
+        if (a.dbg.state == app.DEBUG_RUNNING)                                      { text = "running"; }
+        hint(a, leaf, r, text, app.LIST);
         ret;
     }
     var go: usize = n;
-    layout.push(u, side, ui.Axis.column{}, 0);
+    layout.push(u, r, ui.Axis.column{}, 0);
     var list: rows.Rows = rows.begin(u, "debug", n, layout.fill());
-    if (list.focused) { a.zone = app.PANEL; }
+    if (list.focused) { held(a, leaf, app.LIST); }
     for (rows.next(u, ?list)) {
         val rs: ui.Response = rows.select(u, ?list, ?a.dbg.row);
         if (rs.activated || rs.clicked) { go = list.index; }
@@ -389,7 +410,7 @@ fun debug_view(a: *App, r: geom.Rect) {
         if (list.index < a.dbg.frames.len) {
             val f:    *dap.Frame = ?a.dbg.frames.data[list.index];
             var sign: str        = "  ";
-            if (list.index == a.dbg.frame) { sign = "▶ "; }
+            if (list.index == a.dbg.frame) { sign = "\xe2\x96\xb6 "; }
             var x: i32 = ui.print_in(u, geom.rect(list.rect.x + 1, list.rect.y, 2, 1), sign, st);
             x = ui.print_in(u, geom.rect(x, list.rect.y, geom.max(end - x, 0), 1), f.name, st);
             if (f.path != nil) {
@@ -404,8 +425,8 @@ fun debug_view(a: *App, r: geom.Rect) {
         or {
             val v:    *app.Row = ?a.dbg.vars.data[list.index - a.dbg.frames.len];
             var sign: str      = "  ";
-            if (v.v.ref != 0) { sign = "▸ "; }
-            if (v.open)       { sign = "▾ "; }
+            if (v.v.ref != 0) { sign = "\xe2\x96\xb8 "; }
+            if (v.open)       { sign = "\xe2\x96\xbe "; }
             var x: i32 = list.rect.x + 1 + (v.depth * 2)::i32;
             x = ui.print_in(u, geom.rect(x, list.rect.y, geom.max(end - x, 0), 1), sign, dim);
             x = ui.print_in(u, geom.rect(x, list.rect.y, geom.max(end - x, 0), 1), v.v.name, st);
@@ -420,40 +441,147 @@ fun debug_view(a: *App, r: geom.Rect) {
     if (go < n) { debug.pick(a, go); }
 }
 
-fun panel(a: *App, r: geom.Rect) {
-    val u:    *ui.Ui     = a.u;
-    var body: geom.Rect  = r;
-    val head: geom.Rect  = geom.cut_top(?body, 1);
-    val bar:  cell.Style = th.bar(?u.theme);
-    ui.fill(u, head, bar);
-
-    var counted: Bytes = mem.list[u8]();
-    mem.puts(?counted, "Problems");
-    if (a.problems.len > 0) {
-        mem.putc(?counted, ' ');
-        mem.puti(?counted, a.problems.len::i64);
+# the symbols of the document being worked on, enter or a press going to one
+fun outline_view(a: *App, leaf: usize, r: geom.Rect) {
+    val u: *ui.Ui = a.u;
+    val n: usize  = a.outline.rows.len;
+    if (n == 0) {
+        hint(a, leaf, r, "no outline of this", app.LIST);
+        ret;
     }
-    val names: [4]str = [4]str{mem.z(?counted), "Terminal", "Output", "Debug"};
-    val held:  bool   = a.zone == app.PANEL || a.zone == app.TERM;
-    var x:     i32    = head.x;
-    var i:     u8     = 0;
-    for (i < 4) {
-        val w:   i32        = ui.text_width(names[i]) + 2;
-        val box: geom.Rect  = geom.intersect(head, geom.rect(x, head.y, w, 1));
-        var st:  cell.Style = bar;
-        if (i == a.panel) { st = th.selected(?u.theme, held); }
-        ui.fill(u, box, st);
-        ui.print_in(u, geom.rect(box.x + 1, box.y, box.w - 1, 1), names[i], st);
-        if (ui.pressed(u, box, io.BUTTON_LEFT) != nil && !(i == a.panel && held)) { commands.run(a, commands.find(VIEWS[i])); }
-        x = x + w;
-        i = i + 1;
+    var go: usize = n;
+    layout.push(u, r, ui.Axis.column{}, 0);
+    var list: rows.Rows = rows.begin(u, "outline", n, layout.fill());
+    if (list.focused) { held(a, leaf, app.LIST); }
+    for (rows.next(u, ?list)) {
+        val s:  *app.Symbol = ?a.outline.rows.data[list.index];
+        val rs: ui.Response = rows.select(u, ?list, ?a.outline.row);
+        if (rs.activated || rs.clicked) { go = list.index; }
+        val st:  cell.Style = rows.style(u, ?list, a.outline.row);
+        var dim: cell.Style = st;
+        if (list.index != a.outline.row || !list.focused) { dim.fg = u.theme.muted; }
+        val end: i32 = list.rect.x + list.rect.w;
+        var x:   i32 = list.rect.x + 1 + (s.depth * 2)::i32;
+        x = ui.print_in(u, geom.rect(x, list.rect.y, geom.max(end - x, 0), 1), s.name, st);
+        ui.print_in(u, geom.rect(x + 1, list.rect.y, geom.max(end - x - 1, 0), 1), s.detail, dim);
     }
-    mem.drop[u8](?counted);
+    rows.end(u, ?list);
+    layout.pop(u);
+    if (go < n && a.outline.path != nil) {
+        val path: str    = mem.dup(a.outline.path);
+        val at:   tb.Pos = a.outline.rows.data[go].at;
+        val d:    *Doc   = app.open(a, path);
+        if (d != nil) { app.jump(a, d, at); }
+        mem.free(path);
+    }
+}
 
-    if (a.panel == app.PANEL_PROBLEMS) { problem_list(a, body); }
-    or (a.panel == app.PANEL_TERMINAL) { terminal_view(a, body, ?a.shell, "shell", "no terminal is open"); }
-    or (a.panel == app.PANEL_DEBUG)    { debug_view(a, body); }
-    or                                 { terminal_view(a, body, ?a.runner, "runner", "nothing has run yet"); }
+# an empty pane: the list of what it can show
+fun chooser(a: *App, leaf: usize, r: geom.Rect) {
+    val u:    *ui.Ui    = a.u;
+    var area: geom.Rect = geom.pad(r, geom.Edges{top: 1, right: 1, bottom: 0, left: 1});
+    ui.print_in(u, geom.cut_top(?area, 2), "Show here", th.title(?u.theme, leaf == a.lay.focus));
+
+    # the first choice is the document being worked on, when there is one
+    var from: usize = commands.PICK_AGAIN;
+    if (app.shown(a) == nil) { from = commands.PICK_OPEN; }
+    val n:    usize = commands.PICKS - from;
+    var go:   usize = n;
+    var name: Bytes = mem.list[u8]();
+    layout.push(u, area, ui.Axis.column{}, 0);
+    var list: rows.Rows = rows.begin_id(u, app.widget(a, leaf), n, layout.cells(geom.min(n::i32, area.h)));
+    if (list.focused) { held(a, leaf, app.LIST); }
+    for (rows.next(u, ?list)) {
+        val rs: ui.Response = rows.select(u, ?list, ?a.choice);
+        if (rs.activated || rs.clicked) { go = list.index; }
+        commands.pick_name(a, from + list.index, ?name);
+        ui.print_in(u, geom.rect(list.rect.x + 1, list.rect.y, list.rect.w - 1, 1), mem.z(?name), rows.style(u, ?list, a.choice));
+    }
+    rows.end(u, ?list);
+    layout.pop(u);
+    mem.drop[u8](?name);
+    if (go < n) { commands.give(a, leaf, from + go); }
+}
+
+# what draws each kind of view, in the order of the app's kinds
+val DRAW: [app.KINDS]fun(*App, usize, geom.Rect) = [app.KINDS]fun(*App, usize, geom.Rect){
+    doc_view, files_view, outline_view, problems_view, terminal_view, output_view, debug_view
+};
+
+# a node of the panes: a leaf's tabs and view, or a split's two sides
+fun pane(a: *App, n: usize) {
+    val u: *ui.Ui     = a.u;
+    val p: panes.Node = @panes.at(?a.lay, n);
+    if (!p.used) { ret; }
+    if (p.axis != panes.LEAF) {
+        pane(a, p.a);
+        pane(a, p.b);
+        ret;
+    }
+    if (geom.empty(p.r)) { ret; }
+    if (p.folded) {
+        if (p.r.h == 1 && p.r.w > 1) { header(a, n, p.r); }
+        or                           { strip(a, n, p.r); }
+        ret;
+    }
+
+    # the one pane of a screen with one thing in it needs no row to say so
+    var body: geom.Rect = p.r;
+    if (n != a.lay.root || p.tabs.len > 1)          { header(a, n, geom.cut_top(?body, 1)); }
+    if (!panes.leaf(?a.lay, n) || geom.empty(body)) { ret; }
+
+    val t: *panes.Tab = panes.shown(?a.lay, n);
+    ui.push_clip(u, body);
+    if (t == nil) { chooser(a, n, body); }
+    or            { DRAW[t.kind](a, n, body); }
+    ui.pop_clip(u);
+}
+
+# the rules between panes, and the pointer dragging a cut along
+fun rules(a: *App) {
+    val u: *ui.Ui = a.u;
+    var s: usize  = 0;
+    for (s < a.lay.nodes.len) {
+        val p: panes.Node = @panes.at(?a.lay, s);
+        s = s + 1;
+        if (!p.used || p.axis == panes.LEAF || panes.thin(?a.lay, p.a) || panes.thin(?a.lay, p.b)) { cnt; }
+
+        # a cut between two side by side is the rule, between two stacked the lower one's header
+        val first: geom.Rect = panes.at(?a.lay, p.a).r;
+        val below: geom.Rect = panes.at(?a.lay, p.b).r;
+        val id:    u64       = ui.id_int(u, 0x70000 + s::u64);
+        var grab:  geom.Rect = geom.rect(p.r.x, below.y, p.r.w, 1);
+        if (p.axis == panes.ROW)                        { grab = geom.rect(first.x + first.w, p.r.y, 1, p.r.h); }
+        if (ui.pressed(u, grab, io.BUTTON_LEFT) != nil) { ui.capture(u, id); }
+        var to: *io.Mouse = nil;
+        for {
+            val m: *io.Mouse = ui.drag(u, id);
+            if (m == nil) { brk; }
+            to = m;
+        }
+        if (to != nil) {
+            if (p.axis == panes.ROW) { panes.nudge(?a.lay, s - 1, to.x - grab.x); }
+            or                       { panes.nudge(?a.lay, s - 1, to.y - grab.y); }
+            ui.redraw(u);
+        }
+        if (p.axis != panes.ROW) { cnt; }
+
+        val lit: bool = ui.captured(u, id) || ui.hovered(u, grab);
+        var y:   i32  = grab.y;
+        for (y < grab.y + grab.h) {
+            # beside a header the rule is part of the bar, so the headers run on as one
+            var beside: usize = panes.hit(?a.lay, grab.x - 1, y);
+            if (beside == panes.NONE || panes.at(?a.lay, beside).r.y != y) { beside = panes.hit(?a.lay, grab.x + 1, y); }
+            val top: bool = beside != panes.NONE && panes.at(?a.lay, beside).r.y == y && (beside != a.lay.root);
+            # the focused pane's edge is drawn in the accent, and the cut under the pointer heavy
+            val ours: bool = panes.hit(?a.lay, grab.x - 1, y) == a.lay.focus || panes.hit(?a.lay, grab.x + 1, y) == a.lay.focus;
+            if (lit)  { buffer.put(?u.buf, grab.x, y, 0x2503, th.tint(?u.theme, u.theme.primary)); }
+            or (top)  { buffer.put(?u.buf, grab.x, y, ' ', th.bar(?u.theme)); }
+            or (ours) { buffer.put(?u.buf, grab.x, y, u.theme.lines.v, th.tint(?u.theme, u.theme.primary)); }
+            or        { buffer.put(?u.buf, grab.x, y, u.theme.lines.v, th.border(?u.theme, false)); }
+            y = y + 1;
+        }
+    }
 }
 
 val OFFERED: i32 = 8;  # rows the completion popup shows at most
@@ -582,22 +710,6 @@ fun changes(a: *App) {
     }
 }
 
-# the id of the widget a zone's keyboard goes to
-fun target(a: *App, z: app.Zone) u64 {
-    if (z == app.TREE) { ret ui.id(a.u, "tree"); }
-    if (z == app.FIND) { ret ui.id(a.u, "find"); }
-    if (z == app.PANEL) {
-        if (a.panel == app.PANEL_DEBUG) { ret ui.id(a.u, "debug"); }
-        ret ui.id(a.u, "problems");
-    }
-    if (z == app.TERM) {
-        if (a.panel == app.PANEL_RUN)   { ret ui.id(a.u, "runner"); }
-        if (a.panel == app.PANEL_DEBUG) { ret ui.id(a.u, "debug-out"); }
-        ret ui.id(a.u, "shell");
-    }
-    ret ui.id(a.u, "editor");
-}
-
 # run one frame
 # ---
 # a: the app
@@ -608,33 +720,26 @@ pub fun frame(a: *App) {
     commands.dispatch(a);
     popup_pointer(a);
     changes(a);
-    if (a.refocus) {
-        ui.focus(u, target(a, a.want));
-        a.zone    = a.want;
-        a.refocus = false;
-    }
 
     var body: geom.Rect = u.screen;
     val foot: geom.Rect = geom.cut_bottom(?body, 1);
-    if (a.tree_on && a.root != nil) {
-        val w:    i32       = geom.clamp(a.cfg.tree_width::i32, 8, geom.max(body.w / 2, 8));
-        val side: geom.Rect = geom.cut_left(?body, w);
-        val rule: geom.Rect = geom.cut_left(?body, 1);
-        tree(a, side);
-        var y: i32 = rule.y;
-        for (y < rule.y + rule.h) {
-            buffer.put(?u.buf, rule.x, y, u.theme.lines.v, th.border(?u.theme, false));
-            y = y + 1;
+    panes.place(?a.lay, a.lay.root, body);
+    if (a.refocus) {
+        if (a.to_find) {
+            ui.focus(u, ui.id(u, "find"));
+            a.zone = app.FIND;
         }
+        or {
+            ui.focus(u, app.widget(a, a.lay.focus));
+            a.zone = app.zone_of(a, a.lay.focus);
+        }
+        a.refocus = false;
+        a.to_find = false;
     }
-    if (a.root != nil || a.docs.len > 1) { tabs(a, geom.cut_top(?body, 1)); }
-    if (a.panel_on && body.h > 6) {
-        val h: i32 = geom.clamp(a.cfg.panel_height::i32, 3, body.h - 3);
-        panel(a, geom.cut_bottom(?body, h));
-    }
-    if (a.find.open && app.shown(a) != nil) { find(a, geom.cut_bottom(?body, 1)); }
+
     a.cx = -1;
-    document(a, body);
+    pane(a, a.lay.root);
+    rules(a);
     status(a, foot);
     completion(a);
     hover(a);

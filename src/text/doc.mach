@@ -83,6 +83,7 @@ pub val DELETE: Kind = 2;
 
 # one place a document is shown
 # ---
+# doc:    the document
 # sels:   the selections, in order of position
 # main:   the primary selection's index
 # top:    the first line shown
@@ -90,6 +91,7 @@ pub val DELETE: Kind = 2;
 # shown:  where the primary cursor was when the view last scrolled to it
 # jumped: the cursor was sent somewhere far, so the view scrolls to it even if it did not move
 pub rec View {
+    doc:    *Doc;
     sels:   Vector[Sel];
     main:   usize;
     top:    usize;
@@ -137,6 +139,7 @@ pub rec Doc {
 # ret: the view, which the document owns
 pub fun view(d: *Doc) *View {
     val v: *View = mem.new[View]();
+    v.doc  = d;
     v.sels = mem.list[Sel]();
     if (d.v == nil) { mem.push[Sel](?v.sels, Sel{want: -1}); }
     or {

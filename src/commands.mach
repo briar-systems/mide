@@ -13,6 +13,7 @@ use loom.core.ui;
 use loom.widgets.field;
 use mide.app;
 use mide.app.App;
+use mide.arrange;
 use mide.code;
 use mide.config;
 use mide.dap;
@@ -22,15 +23,17 @@ use mide.keymap;
 use mide.lsp;
 use mide.mem;
 use mide.mem.Bytes;
+use mide.panes;
 use mide.paths;
 use mide.problems;
 use mide.prompt;
+use mide.search;
 use mide.tasks;
+use mide.terminal;
 use tb: mide.text.buffer;
 use mide.text.buffer.Pos;
 use mide.text.doc;
 use mide.text.doc.Doc;
-use mide.text.doc.Sel;
 use mide.text.edit;
 use std.collections.vector.Vector;
 use std.text.utf8;
@@ -45,7 +48,7 @@ use std.types.string.str_equals;
 pub def Scope: u8;
 pub val EDITOR: Scope = 0;  # while a document holds the keyboard
 pub val APP:    Scope = 1;  # anywhere but a terminal, which wants the keys itself
-pub val ALWAYS: Scope = 2;  # anywhere
+pub val ALWAYS: Scope = 2;  # anywhere: the keys that move between panes, which a terminal gives up
 
 # one command
 # ---
@@ -66,7 +69,7 @@ pub rec Command {
 
 val EXTEND: i64 = 256;  # added to a motion to move the selection's end alone
 
-pub val COUNT: usize          = 105;
+pub val COUNT: usize          = 122;
 pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.open", title: "File: Open Path", keys: "ctrl+o", scope: APP, run: file_open},
@@ -78,16 +81,14 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "app.palette", title: "Command Palette", keys: "f1 ctrl+shift+p", scope: ALWAYS, run: palette},
     Command{name: "app.settings", title: "Settings: Open User Settings", keys: "", scope: APP, run: settings, arg: 0},
     Command{name: "app.project_settings", title: "Settings: Open Project Settings", keys: "", scope: APP, run: settings, arg: 1},
-    Command{name: "view.tree", title: "View: Toggle File Tree", keys: "ctrl+b", scope: APP, run: tree_toggle},
-    Command{name: "view.focus_tree", title: "View: Switch Between Tree and Editor", keys: "ctrl+e", scope: ALWAYS, run: tree_focus},
     Command{name: "view.refresh", title: "View: Reread the File Tree", keys: "", scope: APP, run: tree_refresh},
-    Command{name: "view.next_tab", title: "View: Next Tab", keys: "ctrl+pagedown", scope: APP, run: tab_step, arg: 1},
-    Command{name: "view.prev_tab", title: "View: Previous Tab", keys: "ctrl+pageup", scope: APP, run: tab_step, arg: -1},
-    Command{name: "find.open", title: "Find", keys: "ctrl+f", scope: APP, run: find_open, arg: 0},
-    Command{name: "find.replace", title: "Find and Replace", keys: "ctrl+r", scope: APP, run: find_open, arg: 1},
-    Command{name: "find.next", title: "Find Next", keys: "f3", scope: APP, run: find_step, arg: 0},
-    Command{name: "find.prev", title: "Find Previous", keys: "shift+f3", scope: APP, run: find_step, arg: 1},
-    Command{name: "find.replace_all", title: "Replace All", keys: "", scope: APP, run: replace_all},
+    Command{name: "view.next_tab", title: "View: Next Tab", keys: "alt+pagedown ctrl+pagedown", scope: ALWAYS, run: tab_step, arg: 1},
+    Command{name: "view.prev_tab", title: "View: Previous Tab", keys: "alt+pageup ctrl+pageup", scope: ALWAYS, run: tab_step, arg: -1},
+    Command{name: "find.open", title: "Find", keys: "ctrl+f", scope: APP, run: search.open, arg: 0},
+    Command{name: "find.replace", title: "Find and Replace", keys: "ctrl+r", scope: APP, run: search.open, arg: 1},
+    Command{name: "find.next", title: "Find Next", keys: "f3", scope: APP, run: search.step, arg: 0},
+    Command{name: "find.prev", title: "Find Previous", keys: "shift+f3", scope: APP, run: search.step, arg: 1},
+    Command{name: "find.replace_all", title: "Replace All", keys: "ctrl+shift+r", scope: APP, run: search.replace_all},
     Command{name: "goto.line", title: "Go to Line", keys: "ctrl+g", scope: APP, run: goto_line},
     Command{name: "build.build", title: "Build", keys: "f7", scope: ALWAYS, run: build, arg: 0},
     Command{name: "build.run", title: "Build and Run", keys: "ctrl+f5", scope: ALWAYS, run: build, arg: 1},
@@ -95,27 +96,46 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "build.stop", title: "Stop the Build, the Debugger or the Program", keys: "shift+f5", scope: ALWAYS, run: build, arg: 3},
     Command{name: "problems.next", title: "Problems: Go to Next", keys: "f8", scope: APP, run: problem_step, arg: 1},
     Command{name: "problems.prev", title: "Problems: Go to Previous", keys: "shift+f8", scope: APP, run: problem_step, arg: -1},
-    Command{name: "view.problems", title: "View: Problems", keys: "ctrl+shift+m", scope: ALWAYS, run: panel, arg: 0},
-    Command{name: "view.terminal", title: "View: Terminal", keys: "ctrl+t", scope: ALWAYS, run: panel, arg: 1},
-    Command{name: "view.output", title: "View: Program Output", keys: "", scope: ALWAYS, run: panel, arg: 2},
-    Command{name: "view.panel", title: "View: Toggle Bottom Panel", keys: "ctrl+\\", scope: ALWAYS, run: panel, arg: -1},
-    Command{name: "view.debug", title: "View: Debugger", keys: "ctrl+shift+d", scope: ALWAYS, run: panel, arg: 3},
+    Command{name: "view.editor", title: "View: Editor", keys: "alt+e", scope: APP, run: view, arg: 0},
+    Command{name: "view.files", title: "View: Files", keys: "alt+f", scope: APP, run: view, arg: 1},
+    Command{name: "view.outline", title: "View: Outline", keys: "alt+s", scope: APP, run: view, arg: 2},
+    Command{name: "view.problems", title: "View: Problems", keys: "alt+p", scope: APP, run: view, arg: 3},
+    Command{name: "view.terminal", title: "View: Terminal", keys: "alt+t", scope: APP, run: view, arg: 4},
+    Command{name: "view.output", title: "View: Program Output", keys: "alt+o", scope: APP, run: view, arg: 5},
+    Command{name: "view.debug", title: "View: Debugger", keys: "alt+d", scope: APP, run: view, arg: 6},
+    Command{name: "pane.left", title: "Pane: Go Left", keys: "alt+left", scope: ALWAYS, run: arrange.go, arg: 0},
+    Command{name: "pane.right", title: "Pane: Go Right", keys: "alt+right", scope: ALWAYS, run: arrange.go, arg: 1},
+    Command{name: "pane.up", title: "Pane: Go Up", keys: "alt+up", scope: ALWAYS, run: arrange.go, arg: 2},
+    Command{name: "pane.down", title: "Pane: Go Down", keys: "alt+down", scope: ALWAYS, run: arrange.go, arg: 3},
+    Command{name: "pane.push_left", title: "Pane: Push Edge Left", keys: "alt+shift+left", scope: ALWAYS, run: arrange.push, arg: 0},
+    Command{name: "pane.push_right", title: "Pane: Push Edge Right", keys: "alt+shift+right", scope: ALWAYS, run: arrange.push, arg: 1},
+    Command{name: "pane.push_up", title: "Pane: Push Edge Up", keys: "alt+shift+up", scope: ALWAYS, run: arrange.push, arg: 2},
+    Command{name: "pane.push_down", title: "Pane: Push Edge Down", keys: "alt+shift+down", scope: ALWAYS, run: arrange.push, arg: 3},
+    Command{name: "pane.move_left", title: "Pane: Move Tab Left", keys: "ctrl+alt+left", scope: ALWAYS, run: arrange.move, arg: 0},
+    Command{name: "pane.move_right", title: "Pane: Move Tab Right", keys: "ctrl+alt+right", scope: ALWAYS, run: arrange.move, arg: 1},
+    Command{name: "pane.move_up", title: "Pane: Move Tab Up", keys: "ctrl+alt+up", scope: ALWAYS, run: arrange.move, arg: 2},
+    Command{name: "pane.move_down", title: "Pane: Move Tab Down", keys: "ctrl+alt+down", scope: ALWAYS, run: arrange.move, arg: 3},
+    Command{name: "pane.split_right", title: "Pane: Split Right", keys: "alt+\\", scope: ALWAYS, run: arrange.split, arg: 1},
+    Command{name: "pane.split_down", title: "Pane: Split Down", keys: "alt+-", scope: ALWAYS, run: arrange.split, arg: 2},
+    Command{name: "pane.fold", title: "Pane: Fold Away", keys: "alt+enter", scope: ALWAYS, run: arrange.fold},
+    Command{name: "pane.add", title: "Pane: Add a View", keys: "alt+insert alt+=", scope: ALWAYS, run: pane_add},
+    Command{name: "pane.close_tab", title: "Pane: Close Tab", keys: "alt+delete", scope: ALWAYS, run: file_close},
+    Command{name: "pane.close", title: "Pane: Close", keys: "alt+shift+delete", scope: ALWAYS, run: pane_close},
     Command{name: "debug.start", title: "Debug: Start or Continue", keys: "f5", scope: ALWAYS, run: debug_do, arg: 0},
     Command{name: "debug.step_over", title: "Debug: Step Over", keys: "f10", scope: ALWAYS, run: debug_do, arg: 1},
     Command{name: "debug.step_in", title: "Debug: Step Into", keys: "f11", scope: ALWAYS, run: debug_do, arg: 2},
     Command{name: "debug.step_out", title: "Debug: Step Out", keys: "shift+f11", scope: ALWAYS, run: debug_do, arg: 3},
     Command{name: "debug.pause", title: "Debug: Pause", keys: "", scope: ALWAYS, run: debug_do, arg: 4},
     Command{name: "debug.breakpoint", title: "Debug: Toggle Breakpoint", keys: "f9", scope: EDITOR, run: debug_do, arg: 5},
-    Command{name: "view.focus_editor", title: "View: Focus the Editor", keys: "", scope: ALWAYS, run: editor_focus},
     Command{name: "code.complete", title: "Code: Complete", keys: "ctrl+space", scope: EDITOR, run: code_ask, arg: 1},
     Command{name: "code.hover", title: "Code: Describe What Is Under the Cursor", keys: "ctrl+k", scope: EDITOR, run: code_ask, arg: 2},
     Command{name: "code.definition", title: "Code: Go to Definition", keys: "f12", scope: EDITOR, run: code_ask, arg: 3},
     Command{name: "code.references", title: "Code: Find References", keys: "shift+f12", scope: EDITOR, run: code_ask, arg: 4},
     Command{name: "code.rename", title: "Code: Rename", keys: "f2", scope: EDITOR, run: code_ask, arg: 5},
-    Command{name: "code.format", title: "Code: Format File", keys: "alt+shift+f", scope: EDITOR, run: code_ask, arg: 6},
-    Command{name: "code.symbols", title: "Code: Go to Symbol in File", keys: "alt+o ctrl+shift+o", scope: EDITOR, run: code_ask, arg: 7},
-    Command{name: "code.fix", title: "Code: Apply the Fix Offered Here", keys: "alt+enter ctrl+.", scope: EDITOR, run: code_ask, arg: 8},
-    Command{name: "goto.back", title: "Go Back", keys: "alt+left", scope: APP, run: go_back},
+    Command{name: "code.format", title: "Code: Format File", keys: "ctrl+shift+f", scope: EDITOR, run: code_ask, arg: 6},
+    Command{name: "code.symbols", title: "Code: Go to Symbol in File", keys: "ctrl+shift+o ctrl+t", scope: EDITOR, run: code_ask, arg: 7},
+    Command{name: "code.fix", title: "Code: Apply the Fix Offered Here", keys: "ctrl+. f4", scope: EDITOR, run: code_ask, arg: 8},
+    Command{name: "goto.back", title: "Go Back", keys: "ctrl+b", scope: APP, run: go_back},
     Command{name: "file.save_all", title: "File: Save All", keys: "ctrl+alt+s", scope: APP, run: file_save_all},
     Command{name: "edit.undo", title: "Edit: Undo", keys: "ctrl+z", scope: EDITOR, run: undo, arg: 0},
     Command{name: "edit.redo", title: "Edit: Redo", keys: "ctrl+y ctrl+shift+z", scope: EDITOR, run: undo, arg: 1},
@@ -126,19 +146,19 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "edit.indent", title: "Edit: Indent", keys: "tab", scope: EDITOR, run: change, arg: 1},
     Command{name: "edit.outdent", title: "Edit: Outdent", keys: "shift+tab", scope: EDITOR, run: change, arg: 2},
     Command{name: "edit.delete_lines", title: "Edit: Delete Line", keys: "ctrl+shift+k", scope: EDITOR, run: change, arg: 3},
-    Command{name: "edit.duplicate", title: "Edit: Duplicate Line or Selection", keys: "shift+alt+down shift+alt+up", scope: EDITOR, run: change, arg: 4},
-    Command{name: "edit.move_up", title: "Edit: Move Line Up", keys: "alt+up", scope: EDITOR, run: change, arg: 5},
-    Command{name: "edit.move_down", title: "Edit: Move Line Down", keys: "alt+down", scope: EDITOR, run: change, arg: 6},
+    Command{name: "edit.duplicate", title: "Edit: Duplicate Line or Selection", keys: "ctrl+shift+d", scope: EDITOR, run: change, arg: 4},
+    Command{name: "edit.move_up", title: "Edit: Move Line Up", keys: "ctrl+shift+up", scope: EDITOR, run: change, arg: 5},
+    Command{name: "edit.move_down", title: "Edit: Move Line Down", keys: "ctrl+shift+down", scope: EDITOR, run: change, arg: 6},
     Command{name: "edit.comment", title: "Edit: Toggle Comment", keys: "ctrl+/ ctrl+_", scope: EDITOR, run: change, arg: 7},
     Command{name: "edit.backspace", title: "Edit: Delete Left", keys: "backspace shift+backspace", scope: EDITOR, run: erase, arg: 0},
     Command{name: "edit.delete", title: "Edit: Delete Right", keys: "delete", scope: EDITOR, run: erase, arg: 1},
-    Command{name: "edit.delete_word_left", title: "Edit: Delete Word Left", keys: "alt+backspace ctrl+backspace", scope: EDITOR, run: erase, arg: 4},
-    Command{name: "edit.delete_word_right", title: "Edit: Delete Word Right", keys: "ctrl+delete alt+delete", scope: EDITOR, run: erase, arg: 5},
+    Command{name: "edit.delete_word_left", title: "Edit: Delete Word Left", keys: "ctrl+backspace alt+backspace", scope: EDITOR, run: erase, arg: 4},
+    Command{name: "edit.delete_word_right", title: "Edit: Delete Word Right", keys: "ctrl+delete", scope: EDITOR, run: erase, arg: 5},
     Command{name: "select.all", title: "Select: All", keys: "ctrl+a", scope: EDITOR, run: select, arg: 0},
     Command{name: "select.line", title: "Select: Line", keys: "ctrl+l", scope: EDITOR, run: select, arg: 1},
     Command{name: "select.next_match", title: "Select: Add Next Occurrence", keys: "ctrl+d", scope: EDITOR, run: select, arg: 2},
-    Command{name: "select.cursor_up", title: "Select: Add Cursor Above", keys: "ctrl+alt+up", scope: EDITOR, run: select, arg: 3},
-    Command{name: "select.cursor_down", title: "Select: Add Cursor Below", keys: "ctrl+alt+down", scope: EDITOR, run: select, arg: 4},
+    Command{name: "select.cursor_up", title: "Select: Add Cursor Above", keys: "ctrl+up", scope: EDITOR, run: select, arg: 3},
+    Command{name: "select.cursor_down", title: "Select: Add Cursor Below", keys: "ctrl+down", scope: EDITOR, run: select, arg: 4},
     Command{name: "select.none", title: "Select: Back to One Cursor", keys: "escape", scope: EDITOR, run: select, arg: 5},
     Command{name: "move.left", title: "Move: Left", keys: "left", scope: EDITOR, run: move, arg: 0},
     Command{name: "move.right", title: "Move: Right", keys: "right", scope: EDITOR, run: move, arg: 1},
@@ -164,15 +184,15 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "extend.page_down", title: "Extend: Page Down", keys: "shift+pagedown", scope: EDITOR, run: move, arg: 265},
     Command{name: "extend.top", title: "Extend: File Start", keys: "ctrl+shift+home", scope: EDITOR, run: move, arg: 266},
     Command{name: "extend.bottom", title: "Extend: File End", keys: "ctrl+shift+end", scope: EDITOR, run: move, arg: 267},
-    Command{name: "view.tab_1", title: "View: Tab 1", keys: "alt+1", scope: APP, run: tab_pick, arg: 0},
-    Command{name: "view.tab_2", title: "View: Tab 2", keys: "alt+2", scope: APP, run: tab_pick, arg: 1},
-    Command{name: "view.tab_3", title: "View: Tab 3", keys: "alt+3", scope: APP, run: tab_pick, arg: 2},
-    Command{name: "view.tab_4", title: "View: Tab 4", keys: "alt+4", scope: APP, run: tab_pick, arg: 3},
-    Command{name: "view.tab_5", title: "View: Tab 5", keys: "alt+5", scope: APP, run: tab_pick, arg: 4},
-    Command{name: "view.tab_6", title: "View: Tab 6", keys: "alt+6", scope: APP, run: tab_pick, arg: 5},
-    Command{name: "view.tab_7", title: "View: Tab 7", keys: "alt+7", scope: APP, run: tab_pick, arg: 6},
-    Command{name: "view.tab_8", title: "View: Tab 8", keys: "alt+8", scope: APP, run: tab_pick, arg: 7},
-    Command{name: "view.tab_9", title: "View: Tab 9", keys: "alt+9", scope: APP, run: tab_pick, arg: 8}
+    Command{name: "view.tab_1", title: "View: Tab 1", keys: "alt+1", scope: ALWAYS, run: tab_pick, arg: 0},
+    Command{name: "view.tab_2", title: "View: Tab 2", keys: "alt+2", scope: ALWAYS, run: tab_pick, arg: 1},
+    Command{name: "view.tab_3", title: "View: Tab 3", keys: "alt+3", scope: ALWAYS, run: tab_pick, arg: 2},
+    Command{name: "view.tab_4", title: "View: Tab 4", keys: "alt+4", scope: ALWAYS, run: tab_pick, arg: 3},
+    Command{name: "view.tab_5", title: "View: Tab 5", keys: "alt+5", scope: ALWAYS, run: tab_pick, arg: 4},
+    Command{name: "view.tab_6", title: "View: Tab 6", keys: "alt+6", scope: ALWAYS, run: tab_pick, arg: 5},
+    Command{name: "view.tab_7", title: "View: Tab 7", keys: "alt+7", scope: ALWAYS, run: tab_pick, arg: 6},
+    Command{name: "view.tab_8", title: "View: Tab 8", keys: "alt+8", scope: ALWAYS, run: tab_pick, arg: 7},
+    Command{name: "view.tab_9", title: "View: Tab 9", keys: "alt+9", scope: ALWAYS, run: tab_pick, arg: 8}
 };
 
 # the command with a name, or keymap.NONE
@@ -255,10 +275,7 @@ pub fun reload(a: *App) {
 
 # the project's settings file, owned by the caller, or nil with no folder to hold one
 fun project_settings(a: *App) str {
-    var base: str = a.project;
-    if (base == nil) { base = a.root; }
-    if (base == nil) { ret nil; }
-    ret paths.absolute(base, ".mide.toml");
+    ret paths.absolute(app.base(a), ".mide.toml");
 }
 
 # run one command, when it applies here
@@ -324,8 +341,9 @@ pub fun dispatch(a: *App) {
             ui.take_at(u, i - 1);
             a.note.len = 0;
             run(a, at);
-            # a command that moved the keyboard leaves the keys after it to whatever took it
-            if (a.prompt.open || a.ask || a.refocus && a.want != a.zone) { brk; }
+            # a command that moved the keyboard off a document leaves the keys after it to whatever took it
+            val on: bool = a.zone == app.EDITOR && !a.to_find && app.zone_of(a, a.lay.focus) == app.EDITOR;
+            if (a.prompt.open || a.ask || a.refocus && !on) { brk; }
             cnt;
         }
         if (editing && io.is_text(@k)) {
@@ -360,10 +378,6 @@ fun file_open(a: *App, arg: i64) {
 }
 
 fun file_find(a: *App, arg: i64) {
-    if (a.root == nil) {
-        file_open(a, 0);
-        ret;
-    }
     prompt.ask(?a.prompt, app.Q_FILE, "Open File", nil, false);
     var found: Vector[str] = mem.list[str]();
     files.walk(?a.tree, a.cfg.skip, ?found, 50000);
@@ -388,7 +402,7 @@ fun saved(a: *App, d: *Doc) {
         reload(a);
         if (a.note.len == 0 || a.level == app.INFO) { app.say(a, app.INFO, "settings applied", nil); }
     }
-    if (a.root != nil) { files.refresh(?a.tree); }
+    files.refresh(?a.tree);
 }
 
 fun file_save(a: *App, arg: i64) {
@@ -453,18 +467,134 @@ fun file_save_as(a: *App, arg: i64) {
     if (d.path == nil) { a.prompt.text.len = 0; }
 }
 
+# what follows a tab's closing: an editor opened on a file ends with its last one
+fun closed(a: *App) {
+    if (!a.folder && a.docs.len == 0 && panes.shown(?a.lay, a.lay.root) == nil && panes.leaf(?a.lay, a.lay.root)) { a.quit = true; }
+}
+
+# close a tab, asking first when that would lose something
+# ---
+# a:    the app
+# leaf: its pane
+# tab:  its index
+pub fun shut(a: *App, leaf: usize, tab: usize) {
+    val p: *panes.Node = panes.at(?a.lay, leaf);
+    if (tab >= p.tabs.len) { ret; }
+    val t: *panes.Tab = ?p.tabs.data[tab];
+    if (arrange.loses(t)) {
+        a.shut_leaf = leaf;
+        a.shut_tab  = tab;
+        if (t.kind == app.DOC) { app.question(a, app.ASK_CLOSE, "Discard the changes to ", app.name(a, app.doc_of(t).path)); }
+        or                     { app.question(a, app.ASK_CLOSE, "End the shell running in this terminal", nil); }
+        ret;
+    }
+    app.close_tab(a, leaf, tab);
+    closed(a);
+}
+
 fun file_close(a: *App, arg: i64) {
-    val d: *Doc = app.shown(a);
-    if (d == nil) {
+    val leaf: usize       = a.lay.focus;
+    val p:    *panes.Node = panes.at(?a.lay, leaf);
+    if (p.tabs.len > 0) {
+        shut(a, leaf, p.tab);
+        ret;
+    }
+    # an empty pane goes itself, and the last one takes the editor with it
+    if (leaf == a.lay.root) {
         quit(a, 0);
         ret;
     }
-    if (doc.dirty(d)) {
-        app.question(a, app.ASK_CLOSE, "Discard the changes to ", app.name(a, d.path));
+    arrange.drop(a, leaf);
+}
+
+fun pane_close(a: *App, arg: i64) {
+    val leaf: usize       = a.lay.focus;
+    val p:    *panes.Node = panes.at(?a.lay, leaf);
+    var i:    usize       = 0;
+    for (i < p.tabs.len) {
+        if (arrange.loses(?p.tabs.data[i])) {
+            a.shut_leaf = leaf;
+            app.question(a, app.ASK_PANE, "Close this pane, discarding its unsaved changes and ending its shells", nil);
+            ret;
+        }
+        i = i + 1;
+    }
+    arrange.clear(a, leaf);
+    closed(a);
+}
+
+# what a pane can be given to show: the document being worked on again, a file, a new
+# file, then every kind of view
+pub val PICK_AGAIN: usize = 0;
+pub val PICK_OPEN:  usize = 1;
+pub val PICK_NEW:   usize = 2;
+pub val PICK_KIND:  usize = 2;  # a kind's pick is this more than the kind
+pub val PICKS:      usize = PICK_KIND + app.KINDS;
+
+# what a pick is called
+# ---
+# a:    the app
+# pick: the pick
+# out:  receives its name
+pub fun pick_name(a: *App, pick: usize, out: *Bytes) {
+    out.len = 0;
+    val d: *Doc = app.shown(a);
+    if (pick == PICK_AGAIN && d != nil) { mem.puts(out, paths.leaf(app.name(a, d.path))); }
+    or (pick == PICK_OPEN)              { mem.puts(out, "Open a File"); }
+    or (pick == PICK_NEW)               { mem.puts(out, "New File"); }
+    or (pick > PICK_KIND)               { mem.puts(out, app.VIEWS[pick - PICK_KIND].title); }
+}
+
+# give a pane what was picked for it
+# ---
+# a:    the app
+# leaf: the pane
+# pick: the pick
+pub fun give(a: *App, leaf: usize, pick: usize) {
+    val d: *Doc = app.shown(a);
+    if (pick == PICK_AGAIN && d != nil) {
+        app.add(a, leaf, app.DOC, doc.view(d));
+        app.focus(a, leaf);
+    }
+    or (pick == PICK_OPEN) {
+        app.focus(a, leaf);
+        file_find(a, 0);
+    }
+    or (pick == PICK_NEW) {
+        app.focus(a, leaf);
+        app.fresh(a);
+    }
+    or (pick > PICK_KIND) {
+        app.put(a, leaf, (pick - PICK_KIND)::u8);
+        app.focus(a, leaf);
+    }
+}
+
+fun pane_add(a: *App, arg: i64) {
+    prompt.ask(?a.prompt, app.Q_VIEW, "Show in This Pane", nil, false);
+    var name: Bytes = mem.list[u8]();
+    var i:    usize = PICK_AGAIN;
+    if (app.shown(a) == nil) { i = PICK_OPEN; }
+    for (i < PICKS) {
+        pick_name(a, i, ?name);
+        prompt.add(?a.prompt, mem.z(?name), nil, i);
+        i = i + 1;
+    }
+    mem.drop[u8](?name);
+}
+
+fun view(a: *App, arg: i64) {
+    if (arg == app.DOC::i64) {
+        app.focus_doc(a);
         ret;
     }
-    app.close(a, a.tab);
-    if (a.docs.len == 0 && a.root == nil) { a.quit = true; }
+    # the key that shows a view gives the keyboard back when the view already has it
+    val t: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
+    if (t != nil && t.kind == arg::u8) {
+        app.focus_doc(a);
+        ret;
+    }
+    app.show(a, arg::u8, true);
 }
 
 fun quit(a: *App, arg: i64) {
@@ -508,138 +638,23 @@ fun settings(a: *App, arg: i64) {
     mem.free(path);
 }
 
-fun tree_toggle(a: *App, arg: i64) {
-    if (a.root == nil) { ret; }
-    a.tree_on = !a.tree_on;
-    if (!a.tree_on && a.zone == app.TREE) { app.focus(a, app.EDITOR); }
-}
-
-fun tree_focus(a: *App, arg: i64) {
-    if (a.root == nil) { ret; }
-    if (a.zone == app.TREE) {
-        app.focus(a, app.EDITOR);
-        ret;
-    }
-    a.tree_on = true;
-    app.focus(a, app.TREE);
-}
-
 fun tree_refresh(a: *App, arg: i64) {
-    if (a.root != nil) { files.refresh(?a.tree); }
+    files.refresh(?a.tree);
 }
 
 fun tab_step(a: *App, arg: i64) {
-    if (a.docs.len == 0) { ret; }
-    a.tab = ((a.tab + a.docs.len)::i64 + arg)::usize % a.docs.len;
-    app.focus(a, app.EDITOR);
+    val p: *panes.Node = panes.at(?a.lay, a.lay.focus);
+    if (p.tabs.len == 0) { ret; }
+    p.tab = ((p.tab + p.tabs.len)::i64 + arg)::usize % p.tabs.len;
+    app.focus(a, a.lay.focus);
 }
 
 fun tab_pick(a: *App, arg: i64) {
-    if (arg::usize < a.docs.len) {
-        a.tab = arg::usize;
-        app.focus(a, app.EDITOR);
+    val p: *panes.Node = panes.at(?a.lay, a.lay.focus);
+    if (arg::usize < p.tabs.len) {
+        p.tab = arg::usize;
+        app.focus(a, a.lay.focus);
     }
-}
-
-# whether text holds no capital, so a search for it ignores case
-fun folds(s: *u8, n: usize) bool {
-    var i: usize = 0;
-    for (i < n) {
-        if (s[i] >= 'A' && s[i] <= 'Z') { ret false; }
-        i = i + 1;
-    }
-    ret true;
-}
-
-fun pick(d: *Doc, s: Sel) {
-    d.v.sels.len     = 1;
-    d.v.main         = 0;
-    d.v.sels.data[0] = s;
-    doc.settle(d);
-}
-
-fun find_open(a: *App, arg: i64) {
-    val d: *Doc = app.shown(a);
-    if (d == nil) { ret; }
-    a.find.open      = true;
-    a.find.replacing = arg != 0;
-
-    # a selection inside one line is what to look for
-    val s: *Sel = doc.primary(d);
-    if (!doc.empty(s) && s.anchor.line == s.head.line) {
-        var text: Bytes = mem.list[u8]();
-        tb.copy(?d.buf, doc.lo(s), doc.hi(s), ?text);
-        a.find.needle = field.text(?a.find.needle_data[0], app.FIND_CAP, mem.z(?text));
-        mem.drop[u8](?text);
-    }
-    # what was looked for last stays, selected so typing replaces it
-    field.select_all(?a.find.needle);
-    app.focus(a, app.FIND);
-}
-
-# select the next place the find bar's text occurs
-# ---
-# a:    the app
-# from: where to look from
-# back: look toward the start
-# ret:  whether it occurs at all
-pub fun seek(a: *App, from: Pos, back: bool) bool {
-    val d: *Doc = app.shown(a);
-    if (d == nil || a.find.needle.len == 0) { ret false; }
-    var hit: Sel;
-    val n:   usize = a.find.needle.len;
-    if (!edit.find(d, a.find.needle.data, n, from, back, folds(a.find.needle.data, n), ?hit)) {
-        app.say(a, app.WARNING, "not found: ", a.find.needle.data);
-        ret false;
-    }
-    pick(d, hit);
-    ret true;
-}
-
-fun find_step(a: *App, arg: i64) {
-    val d: *Doc = app.shown(a);
-    if (d == nil) { ret; }
-    if (a.find.needle.len == 0) {
-        find_open(a, 0);
-        ret;
-    }
-    if (arg != 0) { seek(a, doc.lo(doc.primary(d)), true); }
-    or            { seek(a, doc.hi(doc.primary(d)), false); }
-}
-
-# replace the selected match and move to the next
-# ---
-# a: the app
-pub fun replace_one(a: *App) {
-    val d: *Doc = app.shown(a);
-    if (d == nil || a.find.needle.len == 0) { ret; }
-    val s:   *Sel  = doc.primary(d);
-    var now: Bytes = mem.list[u8]();
-    tb.copy(?d.buf, doc.lo(s), doc.hi(s), ?now);
-    var hit:  Sel;
-    val n:    usize = a.find.needle.len;
-    val fold: bool  = folds(a.find.needle.data, n);
-    # only a selection that is a match is replaced: the first press finds one
-    if (now.len == n && edit.find(d, a.find.needle.data, n, doc.lo(s), false, fold, ?hit) && tb.same(hit.anchor, doc.lo(s))) {
-        doc.group(d, doc.OTHER);
-        val stop: Pos = doc.edit(d, doc.lo(s), doc.hi(s), a.find.with.data, a.find.with.len);
-        doc.settle(d);
-        doc.place(d, stop);
-    }
-    mem.drop[u8](?now);
-    seek(a, doc.hi(doc.primary(d)), false);
-}
-
-fun replace_all(a: *App, arg: i64) {
-    val d: *Doc = app.shown(a);
-    if (d == nil || !a.find.open || a.find.needle.len == 0) { ret; }
-    val n:     usize = a.find.needle.len;
-    val count: usize = edit.replace_all(d, a.find.needle.data, n, a.find.with.data, a.find.with.len, folds(a.find.needle.data, n));
-    var note:  Bytes = mem.list[u8]();
-    mem.puti(?note, count::i64);
-    mem.puts(?note, " replaced");
-    app.say(a, app.INFO, mem.z(?note), nil);
-    mem.drop[u8](?note);
 }
 
 fun build(a: *App, arg: i64) {
@@ -677,26 +692,6 @@ fun debug_do(a: *App, arg: i64) {
     or (arg == 3) { debug.step(a, dap.STEP_OUT); }
     or (arg == 4) { debug.pause(a); }
     or (d != nil) { debug.toggle(a, d, doc.primary(d).head.line); }
-}
-
-fun panel(a: *App, arg: i64) {
-    if (arg < 0) {
-        a.panel_on = !a.panel_on;
-        if (!a.panel_on && (a.zone == app.PANEL || a.zone == app.TERM)) { app.focus(a, app.EDITOR); }
-        ret;
-    }
-    # the key that shows a view gives the keyboard back when the view already has it
-    val there: bool = a.panel_on && a.panel == arg::u8 && (a.zone == app.PANEL || a.zone == app.TERM);
-    if (there) {
-        app.focus(a, app.EDITOR);
-        ret;
-    }
-    if (arg == 1 && !tasks.shell(a)) { ret; }
-    tasks.show(a, arg::u8);
-}
-
-fun editor_focus(a: *App, arg: i64) {
-    app.focus(a, app.EDITOR);
 }
 
 fun goto_line(a: *App, arg: i64) {
@@ -802,6 +797,7 @@ pub fun answer(a: *App, ans: prompt.Answer) {
             run(a, tag);
         }
         or (kind == app.Q_PLACE) { code.visit(a, tag); }
+        or (kind == app.Q_VIEW)  { give(a, a.lay.focus, tag); }
         or (kind == app.Q_FILE) {
             val rel: str = prompt.label(?a.prompt, tag);
             if (rel != nil) {
@@ -839,14 +835,20 @@ pub fun answer(a: *App, ans: prompt.Answer) {
 # a: the app
 pub fun agreed(a: *App) {
     if (a.asking == app.ASK_QUIT) { a.quit = true; }
-    or {
-        app.close(a, a.tab);
-        if (a.docs.len == 0 && a.root == nil) { a.quit = true; }
+    or (a.asking == app.ASK_PANE && panes.leaf(?a.lay, a.shut_leaf)) {
+        arrange.clear(a, a.shut_leaf);
+        closed(a);
+    }
+    or (a.asking == app.ASK_CLOSE && panes.leaf(?a.lay, a.shut_leaf)) {
+        app.close_tab(a, a.shut_leaf, a.shut_tab);
+        closed(a);
     }
 }
 
 test table__names_are_unique_and_every_default_chord_parses {
-    var i: usize = 0;
+    var seen:  [COUNT * 2]io.Key;
+    var nseen: usize = 0;
+    var i:     usize = 0;
     for (i < COUNT) {
         if (find(TABLE[i].name) != i) { ret 1; }
         val s: str   = TABLE[i].keys;
@@ -863,6 +865,14 @@ test table__names_are_unique_and_every_default_chord_parses {
             for (s[j] == ' ') { j = j + 1; }
             var k: io.Key;
             if (!keymap.parse(?one[0], ?k)) { ret 2; }
+            # no chord starts two commands
+            var e: usize = 0;
+            for (e < nseen) {
+                if (seen[e].code == k.code && seen[e].mods == k.mods) { ret 3; }
+                e = e + 1;
+            }
+            seen[nseen] = k;
+            nseen       = nseen + 1;
         }
         i = i + 1;
     }

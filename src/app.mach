@@ -1,8 +1,11 @@
 # the editor's state and the operations on it that every part shares
 #
-# an App is the open documents, the tree, the prompt and what has the focus. the commands
-# act on it, the shell draws it, and neither is known here, so this module is the one
-# both may import.
+# an App is the open documents, the panes they and every other view are shown in, the
+# prompt and what has the focus. the commands act on it, the shell draws it, and neither is
+# known here, so this module is the one both may import.
+#
+# a view is a tab of a pane. its kind is a row of VIEWS, which says where one opens when it
+# is asked for and is not on screen, and any pane takes any kind.
 
 use loom.core.geom;
 use loom.core.session;
@@ -16,6 +19,7 @@ use mide.keymap;
 use mide.lsp;
 use mide.mem;
 use mide.mem.Bytes;
+use mide.panes;
 use mide.paths;
 use mide.problems;
 use mide.prompt;
@@ -43,17 +47,53 @@ use std.types.string.str_equals;
 
 # what holds the keyboard
 pub def Zone: u8;
-pub val EDITOR: Zone = 0;
-pub val TREE:   Zone = 1;
-pub val FIND:   Zone = 2;
-pub val PANEL:  Zone = 3;  # a list in the bottom panel
-pub val TERM:   Zone = 4;  # a terminal in the bottom panel, which takes nearly every key
+pub val EDITOR: Zone = 0;  # a document
+pub val LIST:   Zone = 1;  # a list or a tree
+pub val FIND:   Zone = 2;  # the find bar
+pub val TERM:   Zone = 3;  # a terminal, which takes nearly every key
 
-# what the bottom panel shows
-pub val PANEL_PROBLEMS: u8 = 0;
-pub val PANEL_TERMINAL: u8 = 1;
-pub val PANEL_RUN:      u8 = 2;
-pub val PANEL_DEBUG:    u8 = 3;
+# what a tab shows
+pub def Kind: u8;
+pub val DOC:      Kind  = 0;
+pub val FILES:    Kind  = 1;
+pub val OUTLINE:  Kind  = 2;
+pub val PROBLEMS: Kind  = 3;
+pub val TERMINAL: Kind  = 4;
+pub val OUTPUT:   Kind  = 5;
+pub val DEBUG:    Kind  = 6;
+pub val KINDS:    usize = 7;
+
+# the side of the screen a kind opens at
+pub val DOCK_NONE:   u8 = 0;  # where a document was last
+pub val DOCK_LEFT:   u8 = 1;
+pub val DOCK_BOTTOM: u8 = 2;
+
+# one kind of view: a row here and its function in the shell's table are all a new one takes
+# ---
+# name:   what a settings file calls it
+# title:  what its tab says
+# widget: the id its keyboard goes to, or nil for a kind whose every tab has an item of its own
+# zone:   what holding the keyboard means for it
+# dock:   where one opens
+# group:  views of one group open as tabs of one pane
+pub rec Info {
+    name:   str;
+    title:  str;
+    widget: str;
+    zone:   Zone;
+    dock:   u8;
+    group:  u8;
+}
+
+pub val VIEWS: [KINDS]Info = [KINDS]Info{
+    Info{name: "file", title: "File", zone: EDITOR, dock: DOCK_NONE, group: 0},
+    Info{name: "files", title: "Files", widget: "tree", zone: LIST, dock: DOCK_LEFT, group: 1},
+    Info{name: "outline", title: "Outline", widget: "outline", zone: LIST, dock: DOCK_LEFT, group: 2},
+    Info{name: "problems", title: "Problems", widget: "problems", zone: LIST, dock: DOCK_BOTTOM, group: 3},
+    Info{name: "terminal", title: "Terminal", zone: TERM, dock: DOCK_BOTTOM, group: 3},
+    Info{name: "output", title: "Output", widget: "runner", zone: TERM, dock: DOCK_BOTTOM, group: 3},
+    Info{name: "debug", title: "Debugger", widget: "debug", zone: LIST, dock: DOCK_BOTTOM, group: 4}
+};
 
 # what follows a build that succeeds
 pub val THEN_NOTHING: u8 = 0;
@@ -74,6 +114,7 @@ pub val Q_SAVE_AS: usize = 3;
 pub val Q_OPEN:    usize = 4;
 pub val Q_RENAME:  usize = 5;
 pub val Q_PLACE:   usize = 6;
+pub val Q_VIEW:    usize = 7;
 
 # one thing the completion popup offers
 # ---
@@ -158,8 +199,37 @@ pub rec Debug {
 }
 
 # what a yes to the open question does
+# one symbol of the outline
+# ---
+# name:   what it is called, owned
+# detail: what the server says of it, owned
+# depth:  how many symbols it is inside
+# at:     where its name is
+pub rec Symbol {
+    name:   str;
+    detail: str;
+    depth:  usize;
+    at:     Pos;
+}
+
+# the outline view: the symbols of the document being worked on
+# ---
+# rows:    the symbols, in the order of the file
+# path:    the file they are of, owned, or nil
+# version: the version of it they were asked of
+# wait:    the request not answered yet, or 0
+# row:     the row picked
+pub rec Outline {
+    rows:    Vector[Symbol];
+    path:    str;
+    version: i64;
+    wait:    i64;
+    row:     usize;
+}
+
 pub val ASK_CLOSE: u8 = 0;
 pub val ASK_QUIT:  u8 = 1;
+pub val ASK_PANE:  u8 = 2;
 
 pub val FIND_CAP: usize = 256;
 
@@ -180,111 +250,114 @@ pub rec Find {
 
 # everything the editor is
 # ---
-# u:        the ui
-# s:        the terminal session
-# cfg:      the settings
-# keys:     chord to command
-# root:     the folder opened, or nil when a lone file was
-# project:  the mach project around it, the nearest folder up holding a mach.toml, or nil
-# cwd:      the working directory, which paths outside the folder are named under
-# docs:     the open documents, one a tab
-# tab:      the tab shown
-# tree:     the folder's files
-# picked:   the tree's selected entry
-# tree_on:  the tree is shown
-# zone:     what holds the keyboard this frame
-# want:     what should take it, when refocus is set
-# refocus:  move the focus to want on the next frame
-# prompt:   the popup every question is asked in
-# find:     the find bar
-# clip:     the text last copied or cut
-# note:     the status bar's message
-# level:    how much the note matters
-# ask:      a yes or no question is open
-# asking:   what a yes to it does, an ASK_ value
-# question: its text
-# quit:     the loop should end
-# page:     lines the editor shows, which a page motion moves by
-# panel_on: the bottom panel is shown
-# panel:    what it shows, a PANEL_ value
-# problems: what the compiler and the language server found
-# problem:  the problem selected in the panel
-# build:    the compiler, when it runs
-# then:     what follows the build under way, a THEN_ value
-# shell:    the terminal a shell runs in
-# runner:   the terminal the project's program and its tests run in
-# lsp:      the language server
-# comp:     the completion popup
-# hover:    what the hover popup says, shown while hover_on
-# hover_on: the hover popup is shown
-# places:   the places the prompt lists: references, or a file's symbols
-# trail:    where the cursor was before each jump, for going back
-# shaping:  the file a format was asked for, owned, or nil
-# dbg:      the debugger
-# cx:       the column of the screen the cursor was drawn at, -1 when it was not
-# cy:       its row
+# u:         the ui
+# s:         the terminal session
+# cfg:       the settings
+# keys:      chord to command
+# root:      the folder the tree shows: the one opened, or the one around the file that was
+# folder:    a folder was opened, so the editor stays when its last document closes
+# project:   the mach project around it, the nearest folder up holding a mach.toml, or nil
+# docs:      the open documents
+# lay:       the panes, and which holds the keyboard
+# editor:    the pane a document was last used in, where shown looks, or panes.NONE
+# tree:      the folder's files
+# picked:    the tree's selected entry
+# choice:    the row picked in an empty pane's list
+# zone:      what holds the keyboard this frame
+# refocus:   give the keyboard to the focused pane on the next frame
+# to_find:   or to the find bar
+# prompt:    the popup every question is asked in
+# find:      the find bar
+# clip:      the text last copied or cut
+# note:      the status bar's message
+# level:     how much the note matters
+# ask:       a yes or no question is open
+# asking:    what a yes to it does, an ASK_ value
+# shut_leaf: the pane the question is about closing, or a tab of
+# shut_tab:  the tab
+# question:  its text
+# quit:      the loop should end
+# page:      lines the editor shows, which a page motion moves by
+# problems:  what the compiler and the language server found
+# problem:   the problem selected in the panel
+# build:     the compiler, when it runs
+# then:      what follows the build under way, a THEN_ value
+# runner:    the terminal the project's program and its tests run in
+# lsp:       the language server
+# comp:      the completion popup
+# hover:     what the hover popup says, shown while hover_on
+# hover_on:  the hover popup is shown
+# places:    the places the prompt lists: references, or a file's symbols
+# trail:     where the cursor was before each jump, for going back
+# shaping:   the file a format was asked for, owned, or nil
+# dbg:       the debugger
+# outline:   the outline view's symbols
+# cx:        the column of the screen the cursor was drawn at, -1 when it was not
+# cy:        its row
 pub rec App {
-    u:        *ui.Ui;
-    s:        *session.Session;
-    cfg:      config.Config;
-    keys:     keymap.Map;
-    root:     str;
-    project:  str;
-    cwd:      str;
-    docs:     Vector[*Doc];
-    tab:      usize;
-    tree:     files.Tree;
-    picked:   u64;
-    tree_on:  bool;
-    zone:     Zone;
-    want:     Zone;
-    refocus:  bool;
-    prompt:   prompt.Prompt;
-    find:     Find;
-    clip:     Bytes;
-    note:     Bytes;
-    level:    u8;
-    ask:      bool;
-    asking:   u8;
-    question: Bytes;
-    quit:     bool;
-    page:     usize;
-    panel_on: bool;
-    panel:    u8;
-    problems: problems.List;
-    problem:  usize;
-    build:    build.Build;
-    then:     u8;
-    shell:    terminal.Terminal;
-    runner:   terminal.Terminal;
-    lsp:      lsp.Server;
-    comp:     Completion;
-    hover:    Bytes;
-    hover_on: bool;
-    places:   Vector[lsp.Location];
-    trail:    Vector[lsp.Location];
-    shaping:  str;
-    dbg:      Debug;
-    cx:       i32;
-    cy:       i32;
+    u:         *ui.Ui;
+    s:         *session.Session;
+    cfg:       config.Config;
+    keys:      keymap.Map;
+    root:      str;
+    folder:    bool;
+    project:   str;
+    docs:      Vector[*Doc];
+    lay:       panes.Layout;
+    editor:    usize;
+    tree:      files.Tree;
+    picked:    u64;
+    choice:    usize;
+    zone:      Zone;
+    refocus:   bool;
+    to_find:   bool;
+    prompt:    prompt.Prompt;
+    find:      Find;
+    clip:      Bytes;
+    note:      Bytes;
+    level:     u8;
+    ask:       bool;
+    asking:    u8;
+    shut_leaf: usize;
+    shut_tab:  usize;
+    question:  Bytes;
+    quit:      bool;
+    page:      usize;
+    problems:  problems.List;
+    problem:   usize;
+    build:     build.Build;
+    then:      u8;
+    runner:    terminal.Terminal;
+    lsp:       lsp.Server;
+    comp:      Completion;
+    hover:     Bytes;
+    hover_on:  bool;
+    places:    Vector[lsp.Location];
+    trail:     Vector[lsp.Location];
+    shaping:   str;
+    dbg:       Debug;
+    outline:   Outline;
+    cx:        i32;
+    cy:        i32;
 }
 
 # set up an app with no document and no folder
 pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
-    a.u        = u;
-    a.s        = s;
-    a.keys     = mem.list[keymap.Bind]();
-    a.root     = nil;
-    a.project  = nil;
-    a.cwd      = paths.absolute(nil, ".");
-    a.page     = 20;
-    a.docs     = mem.list[*Doc]();
-    a.tab      = 0;
+    a.u       = u;
+    a.s       = s;
+    a.keys    = mem.list[keymap.Bind]();
+    a.root    = nil;
+    a.folder  = false;
+    a.project = nil;
+    a.page    = 20;
+    a.docs    = mem.list[*Doc]();
+    panes.init(?a.lay);
+    a.editor   = a.lay.root;
     a.picked   = 0;
-    a.tree_on  = false;
+    a.choice   = 0;
     a.zone     = EDITOR;
-    a.want     = EDITOR;
     a.refocus  = true;
+    a.to_find  = false;
     a.clip     = mem.list[u8]();
     a.note     = mem.list[u8]();
     a.level    = INFO;
@@ -292,13 +365,10 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.question = mem.list[u8]();
     a.quit     = false;
     prompt.init(?a.prompt);
-    a.panel_on = false;
-    a.panel    = PANEL_PROBLEMS;
     a.problems = mem.list[problems.Problem]();
     a.problem  = 0;
     a.then     = THEN_NOTHING;
     build.init(?a.build);
-    terminal.init(?a.shell);
     terminal.init(?a.runner);
     lsp.init(?a.lsp);
     a.comp.open  = false;
@@ -309,6 +379,7 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.places     = mem.list[lsp.Location]();
     a.trail      = mem.list[lsp.Location]();
     a.shaping    = nil;
+    a.outline    = Outline{rows: mem.list[Symbol]()};
     dap.init(?a.dbg.dap);
     a.dbg.state      = DEBUG_OFF;
     a.dbg.frames     = mem.list[dap.Frame]();
@@ -324,10 +395,18 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.find.with      = field.text(?a.find.with_data[0], FIND_CAP, nil);
 }
 
-# the document shown, or nil when no tab is open
+# the document a tab shows, with the tab's view made the one acting on it
+pub fun doc_of(t: *panes.Tab) *Doc {
+    if (t == nil || t.kind != DOC) { ret nil; }
+    val v: *doc.View = t.item;
+    v.doc.v = v;
+    ret v.doc;
+}
+
+# the document being worked on: what the pane a document was last used in shows, or nil
 pub fun shown(a: *App) *Doc {
-    if (a.tab >= a.docs.len) { ret nil; }
-    ret a.docs.data[a.tab];
+    if (!panes.leaf(?a.lay, a.editor)) { ret nil; }
+    ret doc_of(panes.shown(?a.lay, a.editor));
 }
 
 # how a document's text is laid out, from the settings and its language
@@ -355,10 +434,236 @@ pub fun say(a: *App, level: u8, text: str, more: str) {
     ui.redraw(a.u);
 }
 
-# move the keyboard to a zone
-pub fun focus(a: *App, z: Zone) {
-    a.want    = z;
-    a.refocus = true;
+# the folder tools run in: the project, else the folder opened
+pub fun base(a: *App) str {
+    if (a.project != nil) { ret a.project; }
+    ret a.root;
+}
+
+# the id of the widget that takes a pane's keyboard
+pub fun widget(a: *App, leaf: usize) u64 {
+    val t: *panes.Tab = panes.shown(?a.lay, leaf);
+    if (t == nil)      { ret ui.id_int(a.u, leaf::u64 + 1); }
+    if (t.item != nil) { ret ui.id_int(a.u, t.item::u64); }
+    ret ui.id(a.u, VIEWS[t.kind].widget);
+}
+
+# what holding the keyboard means for a pane
+pub fun zone_of(a: *App, leaf: usize) Zone {
+    val t: *panes.Tab = panes.shown(?a.lay, leaf);
+    if (t == nil) { ret LIST; }
+    ret VIEWS[t.kind].zone;
+}
+
+# whether a pane holds a tab of a kind
+pub fun holds(a: *App, leaf: usize, kind: Kind) bool {
+    val p: *panes.Node = panes.at(?a.lay, leaf);
+    var i: usize       = 0;
+    for (i < p.tabs.len) {
+        if (p.tabs.data[i].kind == kind) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# move the keyboard to a pane, unfolding it
+pub fun focus(a: *App, leaf: usize) {
+    if (!panes.leaf(?a.lay, leaf)) { ret; }
+    panes.at(?a.lay, leaf).folded = false;
+    a.lay.focus                   = leaf;
+    a.to_find                     = false;
+    a.refocus                     = true;
+    val t: *panes.Tab = panes.shown(?a.lay, leaf);
+    if (t != nil && t.kind == DOC) { a.editor = leaf; }
+}
+
+# the pane a document opens in: the focused one when it shows a document or nothing, else
+# where one was last used, else any that holds one, else an empty one, else a new one
+pub fun home(a: *App) usize {
+    val t: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
+    if (t == nil || t.kind == DOC)    { ret a.lay.focus; }
+    if (panes.leaf(?a.lay, a.editor)) { ret a.editor; }
+    var spare: usize = panes.NONE;
+    var i:     usize = 0;
+    for (i < a.lay.nodes.len) {
+        if (panes.leaf(?a.lay, i)) {
+            if (holds(a, i, DOC))                  { ret i; }
+            if (panes.at(?a.lay, i).tabs.len == 0) { spare = i; }
+        }
+        i = i + 1;
+    }
+    if (spare != panes.NONE) { ret spare; }
+    ret panes.split(?a.lay, a.lay.root, panes.ROW, false, panes.SHARE, 300);
+}
+
+# move the keyboard to where documents are
+pub fun focus_doc(a: *App) {
+    if (panes.leaf(?a.lay, a.editor)) { focus(a, a.editor); }
+    or                                { focus(a, home(a)); }
+}
+
+# add a tab to a pane and show it
+pub fun add(a: *App, leaf: usize, kind: Kind, item: ptr) {
+    val p: *panes.Node = panes.at(?a.lay, leaf);
+    mem.push[panes.Tab](?p.tabs, panes.Tab{kind: kind, item: item});
+    p.tab = p.tabs.len - 1;
+}
+
+# take a tab out of its pane without ending what it shows
+#
+# a pane goes with its last tab, but for the screen's only one and the last one documents
+# open in, which stay empty.
+# ---
+# a:    the app
+# leaf: the pane
+# tab:  the tab's index
+pub fun take(a: *App, leaf: usize, tab: usize) {
+    val p: *panes.Node = panes.at(?a.lay, leaf);
+    mem.cut[panes.Tab](?p.tabs, tab, 1);
+    if (p.tab > tab || p.tab >= p.tabs.len && p.tab > 0) { p.tab = p.tab - 1; }
+    if (p.tabs.len > 0)                                  { ret; }
+
+    var other: usize = panes.NONE;
+    var i:     usize = 0;
+    for (i < a.lay.nodes.len) {
+        if (i != leaf && panes.leaf(?a.lay, i) && holds(a, i, DOC)) { other = i; }
+        i = i + 1;
+    }
+    if (leaf == a.editor && other == panes.NONE)        { ret; }
+    if (panes.remove(?a.lay, leaf) && a.editor == leaf) { a.editor = other; }
+}
+
+# close a tab, whatever it holds and without asking
+pub fun close_tab(a: *App, leaf: usize, tab: usize) {
+    val p: *panes.Node = panes.at(?a.lay, leaf);
+    if (tab >= p.tabs.len) { ret; }
+    val t: panes.Tab = p.tabs.data[tab];
+    if (t.kind == DOC) {
+        val v: *doc.View = t.item;
+        val d: *Doc      = v.doc;
+        if (d.views.len > 1) { doc.unview(d, v); }
+        or {
+            lsp.closed(?a.lsp, d);
+            var i: usize = 0;
+            for (i < a.docs.len) {
+                if (a.docs.data[i] == d) { mem.cut[*Doc](?a.docs, i, 1); }
+                or                       { i = i + 1; }
+            }
+            doc.free(d);
+            mem.del[Doc](d);
+        }
+    }
+    if (t.kind == TERMINAL) {
+        val sh: *terminal.Terminal = t.item;
+        terminal.close(sh);
+        mem.del[terminal.Terminal](sh);
+    }
+    take(a, leaf, tab);
+    focus(a, a.lay.focus);
+}
+
+# the pane a view opens in when nothing shows its kind: with its group, else beside what
+# shares its side of the screen, in the order of the groups, else a new band along that side
+fun dock(a: *App, kind: Kind) usize {
+    val want:  Info  = VIEWS[kind];
+    var near:  usize = panes.NONE;
+    var left:  usize = panes.NONE;
+    var first: bool  = false;
+    var i:     usize = 0;
+    for (i < a.lay.nodes.len) {
+        var k: usize = 0;
+        for (panes.leaf(?a.lay, i) && k < panes.at(?a.lay, i).tabs.len) {
+            val has: Info = VIEWS[panes.at(?a.lay, i).tabs.data[k].kind];
+            if (has.group == want.group) { ret i; }
+            if (has.dock == want.dock) {
+                near  = i;
+                first = want.group < has.group;
+            }
+            if (has.dock == DOCK_LEFT) { left = i; }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    if (want.dock == DOCK_LEFT) {
+        if (near != panes.NONE) { ret panes.split(?a.lay, near, panes.COL, first, panes.SHARE, 500); }
+        ret panes.split(?a.lay, a.lay.root, panes.ROW, true, panes.FIRST, a.cfg.tree_width::i32);
+    }
+    if (near != panes.NONE) { ret panes.split(?a.lay, near, panes.ROW, first, panes.SHARE, 500); }
+
+    # the band lies under everything but what is docked at the left
+    var n: usize = a.lay.root;
+    for (left != panes.NONE && panes.at(?a.lay, n).axis != panes.LEAF && panes.under(?a.lay, n, left)) {
+        if (panes.under(?a.lay, panes.at(?a.lay, n).a, left)) { n = panes.at(?a.lay, n).b; }
+        or                                                    { n = panes.at(?a.lay, n).a; }
+    }
+    ret panes.split(?a.lay, n, panes.COL, false, panes.SECOND, a.cfg.panel_height::i32);
+}
+
+# start a shell in a new tab of a pane
+# ---
+# a:    the app
+# leaf: the pane
+# ret:  whether one runs
+pub fun terminal_in(a: *App, leaf: usize) bool {
+    var name: Bytes = mem.list[u8]();
+    mem.puts(?name, a.cfg.shell);
+    if (name.len == 0) { config.env_text("SHELL", ?name); }
+    if (name.len == 0) { mem.puts(?name, "/bin/sh"); }
+    var argv: [1]str             = [1]str{mem.z(?name)};
+    val sh:   *terminal.Terminal = mem.new[terminal.Terminal]();
+    terminal.init(sh);
+    val r:  geom.Rect = panes.at(?a.lay, leaf).r;
+    val ok: bool      = terminal.start(sh, ?argv[0], 1, base(a), geom.max(r.h - 1, 4), geom.max(r.w, 20));
+    if (ok) { add(a, leaf, TERMINAL, sh); }
+    or {
+        say(a, ERROR, "cannot start a terminal running ", argv[0]);
+        mem.del[terminal.Terminal](sh);
+    }
+    mem.drop[u8](?name);
+    ret ok;
+}
+
+# put a view in a pane: a new one of a kind with several, the one there is of the others
+# ---
+# a:    the app
+# leaf: the pane
+# kind: what to show, not a document
+pub fun put(a: *App, leaf: usize, kind: Kind) {
+    if (kind == TERMINAL) {
+        terminal_in(a, leaf);
+        ret;
+    }
+    var tab:  usize = 0;
+    val from: usize = panes.find(?a.lay, kind, nil, ?tab);
+    if (from == leaf) {
+        panes.at(?a.lay, leaf).tab = tab;
+        ret;
+    }
+    add(a, leaf, kind, nil);
+    if (from != panes.NONE) { take(a, from, tab); }
+}
+
+# show a view, opening it where its kind docks when it is not on screen
+# ---
+# a:    the app
+# kind: what to show, not a document
+# grab: give it the keyboard
+# ret:  the pane it is in
+pub fun show(a: *App, kind: Kind, grab: bool) usize {
+    var tab:  usize = 0;
+    var leaf: usize = panes.find(?a.lay, kind, nil, ?tab);
+    if (leaf == panes.NONE) {
+        leaf = dock(a, kind);
+        put(a, leaf, kind);
+        if (panes.at(?a.lay, leaf).tabs.len == 0) {
+            panes.remove(?a.lay, leaf);
+            ret panes.NONE;
+        }
+    }
+    or { panes.at(?a.lay, leaf).tab = tab; }
+    panes.at(?a.lay, leaf).folded = false;
+    if (grab) { focus(a, leaf); }
+    ret leaf;
 }
 
 # a path as the interface names it: under the folder when it is, whole otherwise
@@ -367,47 +672,48 @@ pub fun focus(a: *App, z: Zone) {
 # p:   the path, or nil
 # ret: the name, borrowed from p
 pub fun name(a: *App, p: str) str {
-    if (p == nil)      { ret "untitled"; }
-    if (a.root != nil) { ret paths.under(a.root, p); }
-    ret paths.under(a.cwd, p);
+    if (p == nil) { ret "untitled"; }
+    ret paths.under(a.root, p);
 }
 
-# a new empty tab, shown
+# a new empty document in a tab of a pane
+fun blank(a: *App, leaf: usize) *Doc {
+    val d: *Doc = mem.new[Doc]();
+    doc.init(d);
+    mem.push[*Doc](?a.docs, d);
+    add(a, leaf, DOC, d.v);
+    ret d;
+}
+
+# a new empty document, shown
 pub fun fresh(a: *App) *Doc {
-    val got: res[*Doc, A.Error] = A.allocate[Doc](mem.a, 1);
-    if (sel got.err) { ret nil; }
-    doc.init(got.ok);
-    mem.push[*Doc](?a.docs, got.ok);
-    a.tab = a.docs.len - 1;
-    focus(a, EDITOR);
-    ret got.ok;
+    val leaf: usize = home(a);
+    val d:    *Doc  = blank(a, leaf);
+    focus(a, leaf);
+    ret d;
 }
 
-# the tab holding a path, or the number of tabs when none does
-pub fun tab_of(a: *App, path: str) usize {
+# the open document with a path, or nil
+pub fun doc_at(a: *App, path: str) *Doc {
     var i: usize = 0;
     for (i < a.docs.len) {
         val p: str = a.docs.data[i].path;
-        if (p != nil && str_equals(p, path)) { ret i; }
+        if (p != nil && str_equals(p, path)) { ret a.docs.data[i]; }
         i = i + 1;
     }
-    ret a.docs.len;
+    ret nil;
 }
 
-# show a file in a tab, reading it when it is not open yet
+# have a file open in a tab, reading it when it is not, without showing it
 #
 # a path that names no file opens empty, and the file is made when it is saved.
 # ---
 # a:    the app
 # path: the file's absolute path
 # ret:  its document, or nil when it is there and cannot be read
-pub fun open(a: *App, path: str) *Doc {
-    val at: usize = tab_of(a, path);
-    if (at < a.docs.len) {
-        a.tab = at;
-        focus(a, EDITOR);
-        ret a.docs.data[at];
-    }
+pub fun hold(a: *App, path: str) *Doc {
+    val has: *Doc = doc_at(a, path);
+    if (has != nil) { ret has; }
 
     var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
     if (sel got.err) {
@@ -419,16 +725,47 @@ pub fun open(a: *App, path: str) *Doc {
     }
 
     # an untouched empty tab is the one a first file replaces
-    var d: *Doc = shown(a);
-    if (d == nil || d.path != nil || doc.dirty(d) || tb.count(?d.buf) > 1 || tb.line(?d.buf, 0).len > 0) { d = fresh(a); }
-    if (d == nil)                                                                                        { ret nil; }
+    val leaf: usize = home(a);
+    val was:  usize = panes.at(?a.lay, leaf).tab;
+    var d:    *Doc  = doc_of(panes.shown(?a.lay, leaf));
+    if (d == nil || d.path != nil || doc.dirty(d) || d.views.len > 1 || tb.count(?d.buf) > 1 || tb.line(?d.buf, 0).len > 0) {
+        d = blank(a, leaf);
+        if (panes.at(?a.lay, leaf).tabs.len > 1) { panes.at(?a.lay, leaf).tab = was; }
+    }
     d.path = mem.dup(path);
     if (sel got.ok) {
         tb.load(?d.buf, got.ok.data, got.ok.len);
         mem.drop[u8](?got.ok);
     }
-    focus(a, EDITOR);
     ret d;
+}
+
+# show a file and give it the keyboard, reading it when it is not open yet
+# ---
+# a:    the app
+# path: the file's absolute path
+# ret:  its document, or nil when it is there and cannot be read
+pub fun open(a: *App, path: str) *Doc {
+    val d: *Doc = hold(a, path);
+    if (d == nil) { ret nil; }
+
+    # the tab it has where documents open, else any it has
+    val to:   usize = home(a);
+    var leaf: usize = panes.NONE;
+    var tab:  usize = 0;
+    var i:    usize = 0;
+    for (i < d.views.len) {
+        var k:  usize = 0;
+        val in: usize = panes.find(?a.lay, DOC, d.views.data[i], ?k);
+        if (in != panes.NONE && (leaf == panes.NONE || in == to)) {
+            leaf = in;
+            tab  = k;
+        }
+        i = i + 1;
+    }
+    panes.at(?a.lay, leaf).tab = tab;
+    focus(a, leaf);
+    ret doc_of(panes.shown(?a.lay, leaf));
 }
 
 # put the cursor at a place in the shown document, a third of the way down the view
@@ -501,18 +838,6 @@ pub fun save(a: *App, d: *Doc) bool {
     lsp.saved(?a.lsp, d);
     say(a, INFO, "saved ", name(a, d.path));
     ret true;
-}
-
-# close a tab, whatever it holds
-pub fun close(a: *App, at: usize) {
-    if (at >= a.docs.len) { ret; }
-    val d: *Doc = a.docs.data[at];
-    lsp.closed(?a.lsp, d);
-    doc.free(d);
-    val gone: err[A.Error] = A.deallocate[Doc](mem.a, d, 1);
-    mem.cut[*Doc](?a.docs, at, 1);
-    if (a.tab > at || a.tab >= a.docs.len && a.tab > 0) { a.tab = a.tab - 1; }
-    if (a.docs.len == 0 && a.root != nil)               { focus(a, TREE); }
 }
 
 # how many documents hold changes not on disk

@@ -1,7 +1,7 @@
 # mide: a terminal editor for mach
 #
-# `mide <folder>` opens a folder with its tree, `mide <file>` a lone file, and `mide` the
-# working directory.
+# `mide <folder>` opens a folder with its tree, `mide <file>` a file with the tree put away,
+# and `mide` alone an empty document.
 
 use loom.core.io;
 use loom.core.session;
@@ -35,8 +35,8 @@ val VERSION: str = "0.1.0";
 val USAGE:   str =
     \\usage: mide [path]
     \\
-    \\  path  a folder to open with its file tree, or a file to edit alone.
-    \\        with no path the working directory is opened.
+    \\  path  a folder to open with its file tree, or a file to edit.
+    \\        with no path an empty document is opened.
     \\
     \\  --help     show this
     \\  --version  show the version
@@ -75,7 +75,7 @@ fun main(argc: i64, argv: **u8) i64 {
     if (sel made.err) { ret 1; }
     mem.a = ?al;
 
-    var target: str = ".";
+    var target: str = nil;
     var i:      i64 = 1;
     for (i < argc) {
         val arg: str = argv[i];
@@ -103,22 +103,33 @@ fun main(argc: i64, argv: **u8) i64 {
     var a: app.App;
     app.init(?a, ?u, ?s);
 
-    val path:   str                       = paths.absolute(nil, target);
-    val folder: res[bool, io_error.Error] = fs.is_dir(path);
-    if (sel folder.ok && folder.ok) {
-        a.root    = path;
-        a.project = project_of(path);
-        a.tree_on = true;
-        files.init(?a.tree, path);
-        app.focus(?a, app.TREE);
+    # a folder is opened with its tree. a file, or nothing, has the tree of the project it
+    # is in, else of the folder it is in, put away until it is asked for
+    var file: str = nil;
+    a.root = paths.absolute(nil, ".");
+    if (target != nil) {
+        val path:   str                       = paths.absolute(nil, target);
+        val folder: res[bool, io_error.Error] = fs.is_dir(path);
+        mem.free(a.root);
+        if (sel folder.ok && folder.ok) {
+            a.root   = path;
+            a.folder = true;
+        }
+        or {
+            a.root = paths.absolute(path, "..");
+            file   = path;
+        }
     }
-    or {
-        val up: str = paths.absolute(path, "..");
-        a.project = project_of(up);
-        mem.free(up);
+    a.project = project_of(a.root);
+    if (!a.folder && a.project != nil) {
+        mem.free(a.root);
+        a.root = mem.dup(a.project);
     }
+    files.init(?a.tree, a.root);
     commands.reload(?a);
-    if (a.root == nil) { app.open(?a, path); }
+    if (a.folder)    { app.show(?a, app.FILES, true); }
+    or (file != nil) { app.open(?a, file); }
+    or               { app.fresh(?a); }
 
     var track: session.Track = session.Track.off{};
     if (a.cfg.mouse) { track = session.Track.drag{}; }

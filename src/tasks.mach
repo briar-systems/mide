@@ -12,6 +12,7 @@ use mide.dap;
 use mide.debug;
 use mide.mem;
 use mide.mem.Bytes;
+use mide.panes;
 use mide.problems;
 use mide.terminal;
 use mide.text.buffer.Pos;
@@ -23,21 +24,6 @@ use std.types.bool.false;
 use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
-
-# the folder tools run in: the project, else the folder opened, else this one
-pub fun base(a: *App) str {
-    if (a.project != nil) { ret a.project; }
-    if (a.root != nil)    { ret a.root; }
-    ret a.cwd;
-}
-
-# show a view of the bottom panel and give it the keyboard
-pub fun show(a: *App, view: u8) {
-    a.panel_on = true;
-    a.panel    = view;
-    if (view == app.PANEL_PROBLEMS || view == app.PANEL_DEBUG) { app.focus(a, app.PANEL); }
-    or                                                         { app.focus(a, app.TERM); }
-}
 
 # write every changed document that has a file, as a build reads the disk
 fun save_all(a: *App) {
@@ -73,19 +59,15 @@ pub fun compile(a: *App, then: u8) {
     app.say(a, app.INFO, "building...", nil);
 }
 
-# the rows and columns a terminal starts at, until its view sizes it
-fun rows(a: *App) i32 {
-    ret a.cfg.panel_height::i32 - 1;
-}
-
 # run a command line in the run terminal
 fun launch(a: *App, argv: *Vector[str]) {
     debug.stop(a);
-    if (!terminal.start(?a.runner, argv.data, argv.len, base(a), rows(a), a.u.screen.w)) {
+    # the view sizes the terminal once it is drawn
+    if (!terminal.start(?a.runner, argv.data, argv.len, app.base(a), a.cfg.panel_height::i32 - 1, a.u.screen.w)) {
         app.say(a, app.ERROR, "cannot start ", argv.data[0]);
         ret;
     }
-    show(a, app.PANEL_RUN);
+    app.show(a, app.OUTPUT, true);
 }
 
 # run what the last build wrote
@@ -112,23 +94,6 @@ pub fun test(a: *App) {
     build.command(?a.cfg, "test", false, ?argv);
     launch(a, ?argv);
     mem.drop[str](?argv);
-}
-
-# make sure a shell runs in the shell terminal
-# ---
-# a:   the app
-# ret: whether one does
-pub fun shell(a: *App) bool {
-    if (a.shell.live) { ret true; }
-    var name: Bytes = mem.list[u8]();
-    mem.puts(?name, a.cfg.shell);
-    if (name.len == 0) { config.env_text("SHELL", ?name); }
-    if (name.len == 0) { mem.puts(?name, "/bin/sh"); }
-    var argv: [1]str = [1]str{mem.z(?name)};
-    val ok:   bool   = terminal.start(?a.shell, ?argv[0], 1, base(a), rows(a), a.u.screen.w);
-    if (!ok) { app.say(a, app.ERROR, "cannot start a terminal running ", argv[0]); }
-    mem.drop[u8](?name);
-    ret ok;
 }
 
 # build, then run what was built under the debugger, or run on when it has stopped
@@ -162,14 +127,13 @@ fun built(a: *App) {
         }
         app.say(a, app.INFO, mem.z(?note), nil);
         if (a.then == app.THEN_RUN)   { run(a); }
-        if (a.then == app.THEN_DEBUG) { debug.launch(a, base(a)); }
+        if (a.then == app.THEN_DEBUG) { debug.launch(a, app.base(a)); }
     }
     or {
         mem.puts(?note, "build failed: ");
         mem.counted(?note, a.build.errors, "error");
         app.say(a, app.ERROR, mem.z(?note), nil);
-        a.panel_on = true;
-        a.panel    = app.PANEL_PROBLEMS;
+        app.show(a, app.PROBLEMS, false);
     }
     mem.drop[u8](?note);
     a.then = app.THEN_NOTHING;
@@ -181,29 +145,49 @@ fun built(a: *App) {
 pub fun tick(a: *App) {
     if (build.poll(?a.build, ?a.problems, a.project)) { built(a); }
 
-    terminal.poll(?a.shell);
-    if (a.shell.open && !a.shell.live) {
-        # a shell that ended takes its terminal with it
-        terminal.close(?a.shell);
-        if (a.panel == app.PANEL_TERMINAL) {
-            a.panel_on = false;
-            app.focus(a, app.EDITOR);
+    # a shell that ended takes its tab with it
+    var i: usize = 0;
+    for (i < a.lay.nodes.len) {
+        var k: usize = 0;
+        for (panes.leaf(?a.lay, i) && k < panes.at(?a.lay, i).tabs.len) {
+            val t: panes.Tab = panes.at(?a.lay, i).tabs.data[k];
+            k = k + 1;
+            if (t.kind != app.TERMINAL) { cnt; }
+            val sh: *terminal.Terminal = t.item;
+            terminal.poll(sh);
+            if (!sh.live) {
+                app.close_tab(a, i, k - 1);
+                k = 0;
+            }
         }
+        i = i + 1;
     }
 
     val ran: bool = a.runner.live;
     terminal.poll(?a.runner);
     if (ran && !a.runner.live) { terminal.note(?a.runner, "[exited with code ", a.runner.code::i64, "]"); }
 
-    debug.tick(a, base(a));
+    debug.tick(a, app.base(a));
 }
 
 # end every child, as the editor closes
 pub fun close(a: *App) {
     build.stop(?a.build);
     debug.stop(a);
-    terminal.close(?a.shell);
     terminal.close(?a.runner);
+    var i: usize = 0;
+    for (i < a.lay.nodes.len) {
+        var k: usize = 0;
+        for (panes.leaf(?a.lay, i) && k < panes.at(?a.lay, i).tabs.len) {
+            val t: panes.Tab = panes.at(?a.lay, i).tabs.data[k];
+            if (t.kind == app.TERMINAL) {
+                val sh: *terminal.Terminal = t.item;
+                terminal.close(sh);
+            }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
 }
 
 # the place a problem is at, shown: its file opened and the cursor on it

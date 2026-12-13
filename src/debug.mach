@@ -222,8 +222,8 @@ pub fun launch(a: *App, cwd: str) {
     }
     resumed(a);
     a.dbg.state = app.DEBUG_STARTING;
-    a.panel_on  = true;
-    a.panel     = app.PANEL_DEBUG;
+    app.show(a, app.OUTPUT, false);
+    app.show(a, app.DEBUG, false);
     app.say(a, app.INFO, "debugging ", app.name(a, a.build.out));
 }
 
@@ -255,11 +255,11 @@ fun show(a: *App, at: usize) {
     val f: *dap.Frame = ?a.dbg.frames.data[at];
     dap.ask(?a.dbg.dap, dap.SCOPES, "frameId", f.id, 0);
     if (f.path == nil) { ret; }
-    val zone: app.Zone = a.zone;
-    val d:    *Doc     = app.open(a, f.path);
+    val was: usize = a.lay.focus;
+    val d:   *Doc  = app.open(a, f.path);
     if (d != nil) { app.jump(a, d, Pos{line: f.line, col: 0}); }
     # the debug view keeps the keyboard when a frame was picked in it
-    if (zone == app.PANEL) { app.focus(a, app.PANEL); }
+    if (app.holds(a, was, app.DEBUG) && a.zone == app.LIST) { app.focus(a, was); }
 }
 
 # how many rows the debug view lists
@@ -401,8 +401,7 @@ pub fun tick(a: *App, cwd: str) {
         or (ev.kind == dap.STOPPED) {
             a.dbg.state  = app.DEBUG_STOPPED;
             a.dbg.thread = js.int(js.get(ev.body, "threadId"));
-            a.panel_on   = true;
-            a.panel      = app.PANEL_DEBUG;
+            app.show(a, app.DEBUG, false);
             dap.ask(?a.dbg.dap, dap.STACK, "threadId", a.dbg.thread, 0);
             var why: Bytes = mem.list[u8]();
             js.text(js.get(ev.body, "reason"), ?why);

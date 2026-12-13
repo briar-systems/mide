@@ -1,0 +1,100 @@
+# arranging the panes: what the keys that move, cut, fold and close them do
+#
+# each takes the app and a number, a side or an axis where one is meant, as a command's
+# function does, so the command table names them directly.
+
+use mide.app;
+use mide.app.App;
+use mide.panes;
+use mide.terminal;
+use mide.text.doc;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+
+# whether closing a tab would lose something: the last view of unsaved text, or a shell that runs
+pub fun loses(t: *panes.Tab) bool {
+    if (t.kind == app.DOC) {
+        val v: *doc.View = t.item;
+        ret v.doc.views.len == 1 && doc.dirty(v.doc);
+    }
+    if (t.kind == app.TERMINAL) {
+        val sh: *terminal.Terminal = t.item;
+        ret sh.live;
+    }
+    ret false;
+}
+
+# take an empty pane off the screen
+pub fun drop(a: *App, leaf: usize) {
+    if (!panes.remove(?a.lay, leaf)) { ret; }
+    if (a.editor == leaf) {
+        a.editor = panes.NONE;
+        var i: usize = 0;
+        for (i < a.lay.nodes.len) {
+            if (panes.leaf(?a.lay, i) && app.holds(a, i, app.DOC)) { a.editor = i; }
+            i = i + 1;
+        }
+    }
+    app.focus(a, a.lay.focus);
+}
+
+# close every tab of a pane without asking, then the pane
+pub fun clear(a: *App, leaf: usize) {
+    for (panes.leaf(?a.lay, leaf) && panes.at(?a.lay, leaf).tabs.len > 0) { app.close_tab(a, leaf, panes.at(?a.lay, leaf).tabs.len - 1); }
+    if (panes.leaf(?a.lay, leaf)) { drop(a, leaf); }
+}
+
+# move the keyboard to the pane on a side
+pub fun go(a: *App, arg: i64) {
+    val to: usize = panes.beside(?a.lay, a.lay.focus, arg::u8);
+    if (to != panes.NONE) { app.focus(a, to); }
+}
+
+# push the focused pane's edge toward a side
+pub fun push(a: *App, arg: i64) {
+    var by: i32 = 4;
+    if (arg >= 2) { by = 2; }
+    panes.resize(?a.lay, a.lay.focus, arg::u8, by);
+}
+
+# move the shown tab to the pane on a side
+pub fun move(a: *App, arg: i64) {
+    val from: usize      = a.lay.focus;
+    val t:    *panes.Tab = panes.shown(?a.lay, from);
+    val to:   usize      = panes.beside(?a.lay, from, arg::u8);
+    if (t == nil || to == panes.NONE) {
+        app.say(a, app.INFO, "no pane that way to move the tab to: split first", nil);
+        ret;
+    }
+    val moved: panes.Tab = @t;
+    app.add(a, to, moved.kind, moved.item);
+    app.take(a, from, panes.at(?a.lay, from).tab);
+    app.focus(a, to);
+}
+
+# cut the focused pane in two along an axis, the new half empty and holding the keyboard
+pub fun split(a: *App, arg: i64) {
+    val made: usize = panes.split(?a.lay, a.lay.focus, arg::u8, false, panes.SHARE, 500);
+    a.choice = 0;
+    app.focus(a, made);
+}
+
+# fold the focused pane away
+pub fun fold(a: *App, arg: i64) {
+    # the keyboard goes to where documents are, else to any pane still open
+    val leaf: usize = a.lay.focus;
+    var to:   usize = panes.NONE;
+    var i:    usize = 0;
+    for (i < a.lay.nodes.len) {
+        if (i != leaf && panes.leaf(?a.lay, i) && !panes.at(?a.lay, i).folded && (to == panes.NONE || i == a.editor)) { to = i; }
+        i = i + 1;
+    }
+    if (to == panes.NONE) {
+        app.say(a, app.INFO, "the only open pane stays open", nil);
+        ret;
+    }
+    panes.at(?a.lay, leaf).folded = true;
+    app.focus(a, to);
+}

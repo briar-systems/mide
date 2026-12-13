@@ -58,8 +58,8 @@ pub rec Bind {
 # auto_complete:  offer completions as a word is typed, not only when asked
 # scroll_margin:  lines kept between the cursor and the view's edge
 # mouse:          take the mouse
-# tree_width:     columns of the file tree
-# panel_height:   rows of the bottom panel
+# tree_width:     columns the views docked at the left open with
+# panel_height:   rows the views docked along the bottom open with
 # skip:           folder names the file finder never enters, separated by spaces
 # mach:           the compiler's command
 # lsp:            run the compiler's language server
