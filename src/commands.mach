@@ -69,7 +69,7 @@ pub rec Command {
 
 val EXTEND: i64 = 256;  # added to a motion to move the selection's end alone
 
-pub val COUNT: usize          = 122;
+pub val COUNT: usize          = 123;
 pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.open", title: "File: Open Path", keys: "ctrl+o", scope: APP, run: file_open},
@@ -79,8 +79,8 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "file.close", title: "File: Close Tab", keys: "ctrl+w", scope: APP, run: file_close},
     Command{name: "app.quit", title: "Quit", keys: "ctrl+q", scope: APP, run: quit},
     Command{name: "app.palette", title: "Command Palette", keys: "f1 ctrl+shift+p", scope: ALWAYS, run: palette},
-    Command{name: "app.settings", title: "Settings: Open User Settings", keys: "", scope: APP, run: settings, arg: 0},
-    Command{name: "app.project_settings", title: "Settings: Open Project Settings", keys: "", scope: APP, run: settings, arg: 1},
+    Command{name: "app.settings", title: "Settings: Open Your Settings File", keys: "", scope: APP, run: settings, arg: 0},
+    Command{name: "app.project_settings", title: "Settings: Open This Folder's Settings File", keys: "", scope: APP, run: settings, arg: 1},
     Command{name: "view.refresh", title: "View: Reread the File Tree", keys: "", scope: APP, run: tree_refresh},
     Command{name: "view.next_tab", title: "View: Next Tab", keys: "alt+pagedown ctrl+pagedown", scope: ALWAYS, run: tab_step, arg: 1},
     Command{name: "view.prev_tab", title: "View: Previous Tab", keys: "alt+pageup ctrl+pageup", scope: ALWAYS, run: tab_step, arg: -1},
@@ -103,6 +103,7 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "view.terminal", title: "View: Terminal", keys: "alt+t", scope: APP, run: view, arg: 4},
     Command{name: "view.output", title: "View: Program Output", keys: "alt+o", scope: APP, run: view, arg: 5},
     Command{name: "view.debug", title: "View: Debugger", keys: "alt+d", scope: APP, run: view, arg: 6},
+    Command{name: "view.settings", title: "View: Settings", keys: "alt+,", scope: APP, run: view, arg: 7},
     Command{name: "pane.left", title: "Pane: Go Left", keys: "alt+left", scope: ALWAYS, run: arrange.go, arg: 0},
     Command{name: "pane.right", title: "Pane: Go Right", keys: "alt+right", scope: ALWAYS, run: arrange.go, arg: 1},
     Command{name: "pane.up", title: "Pane: Go Up", keys: "alt+up", scope: ALWAYS, run: arrange.go, arg: 2},
@@ -196,15 +197,20 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
 };
 
 # where a hint on the key bar applies
-pub val AT_EDITOR:  u8 = 0;  # a document
-pub val AT_LIST:    u8 = 1;  # a list: the files, the outline, problems, the debugger
-pub val AT_FIND:    u8 = 2;  # the find bar
-pub val AT_TERM:    u8 = 3;  # a terminal or a running program, which take every key but these
-pub val AT_EMPTY:   u8 = 4;  # a pane with nothing in it
-pub val AT_PAUSED:  u8 = 5;  # a debugged program is stopped
-pub val AT_RUNNING: u8 = 6;  # something is running
-pub val AT_PROMPT:  u8 = 7;  # a prompt is open
-pub val AT_ASK:     u8 = 8;  # a yes or no question is open
+pub val AT_EDITOR:  u8 = 0;   # a document
+pub val AT_LIST:    u8 = 1;   # a list: the files, the outline, problems, the debugger
+pub val AT_FIND:    u8 = 2;   # the find bar
+pub val AT_TERM:    u8 = 3;   # a terminal or a running program, which take every key but these
+pub val AT_EMPTY:   u8 = 4;   # a pane with nothing in it
+pub val AT_PAUSED:  u8 = 5;   # a debugged program is stopped
+pub val AT_RUNNING: u8 = 6;   # something is running
+pub val AT_PROMPT:  u8 = 7;   # a prompt is open
+pub val AT_ASK:     u8 = 8;   # a yes or no question is open
+pub val AT_SET:     u8 = 9;   # the settings view
+pub val AT_TYPE:    u8 = 10;  # a setting's value is being typed
+pub val AT_PICK:    u8 = 11;  # a color is being picked
+pub val AT_STYLE:   u8 = 12;  # a style is being picked
+pub val AT_PRESS:   u8 = 13;  # a key is being pressed for a command
 
 # one hint on the key bar
 # ---
@@ -219,7 +225,7 @@ pub rec Hint {
     label:   str;
 }
 
-pub val HINTS_N: usize         = 46;
+pub val HINTS_N: usize         = 67;
 pub val HINTS:   [HINTS_N]Hint = [HINTS_N]Hint{
     Hint{at: AT_ASK, key: "Y", label: "Yes"},
     Hint{at: AT_ASK, key: "N", label: "No"},
@@ -266,7 +272,28 @@ pub val HINTS:   [HINTS_N]Hint = [HINTS_N]Hint{
     Hint{at: AT_EMPTY, key: "Enter", label: "Show"},
     Hint{at: AT_EMPTY, command: "pane.left", label: "Panes"},
     Hint{at: AT_EMPTY, command: "pane.close", label: "Close Pane"},
-    Hint{at: AT_EMPTY, command: "app.palette", label: "Commands"}
+    Hint{at: AT_EMPTY, command: "app.palette", label: "Commands"},
+    Hint{at: AT_SET, key: "Enter", label: "Change"},
+    Hint{at: AT_SET, key: "Delete", label: "Back to Default"},
+    Hint{at: AT_SET, key: "Letters", label: "Narrow"},
+    Hint{at: AT_SET, key: "Esc", label: "All"},
+    Hint{at: AT_SET, command: "pane.left", label: "Panes"},
+    Hint{at: AT_SET, command: "pane.close_tab", label: "Close"},
+    Hint{at: AT_SET, command: "app.settings", label: "File"},
+    Hint{at: AT_TYPE, key: "Enter", label: "Save"},
+    Hint{at: AT_TYPE, key: "Esc", label: "Cancel"},
+    Hint{at: AT_PICK, key: "Arrows", label: "Choose"},
+    Hint{at: AT_PICK, key: "#", label: "Type a Color"},
+    Hint{at: AT_PICK, key: "Enter", label: "Save"},
+    Hint{at: AT_PICK, key: "Esc", label: "Cancel"},
+    Hint{at: AT_STYLE, key: "Arrows", label: "Choose"},
+    Hint{at: AT_STYLE, key: "#", label: "Type a Color"},
+    Hint{at: AT_STYLE, key: "Tab", label: "Text or Background"},
+    Hint{at: AT_STYLE, key: "B D I U R", label: "Attributes"},
+    Hint{at: AT_STYLE, key: "Enter", label: "Save"},
+    Hint{at: AT_STYLE, key: "Esc", label: "Cancel"},
+    Hint{at: AT_PRESS, key: "Esc", label: "Cancel"},
+    Hint{at: AT_PRESS, key: "Backspace", label: "No Key"}
 };
 
 # append the name of a hint's key as it is read on the bar
@@ -289,14 +316,50 @@ pub fun hint_key(a: *App, h: *Hint, out: *Bytes) bool {
         }
         or { keymap.show(k, out); }
     }
-    # each word of a chord begins with a capital
-    var i: usize = from;
-    for (i < out.len) {
-        val c: u8 = out.data[i];
-        if ((i == from || out.data[i - 1] == '+') && c >= 'a' && c <= 'z') { out.data[i] = c - 32; }
-        i = i + 1;
-    }
+    keymap.pretty(out, from);
     ret true;
+}
+
+# the chords that reach a command now, the one it is shown with first
+# ---
+# a:       the app
+# command: the command's index
+# out:     receives them
+pub fun chords(a: *App, command: usize, out: *Vector[io.Key]) {
+    var i: usize = a.keys.len;
+    for (i > 0) {
+        i = i - 1;
+        val b: keymap.Bind = a.keys.data[i];
+        if (b.command != command || keymap.find(?a.keys, b.key) != command) { cnt; }
+        var seen: bool  = false;
+        var j:    usize = 0;
+        for (j < out.len) {
+            if (out.data[j].code == b.key.code && out.data[j].mods == b.key.mods) { seen = true; }
+            j = j + 1;
+        }
+        if (!seen) { mem.push[io.Key](out, b.key); }
+    }
+}
+
+# the chords a command starts on before any settings, the one it is shown with first
+# ---
+# command: the command's index
+# out:     receives them
+pub fun default_chords(command: usize, out: *Vector[io.Key]) {
+    val s:   str   = TABLE[command].keys;
+    var one: Bytes = mem.list[u8]();
+    var i:   usize = 0;
+    for (s[i] != 0) {
+        one.len = 0;
+        for (s[i] != 0 && s[i] != ' ') {
+            mem.putc(?one, s[i]);
+            i = i + 1;
+        }
+        for (s[i] == ' ') { i = i + 1; }
+        var k: io.Key;
+        if (keymap.parse(mem.z(?one), ?k)) { mem.push[io.Key](out, k); }
+    }
+    mem.drop[u8](?one);
 }
 
 # the command with a name, or keymap.NONE
@@ -373,12 +436,13 @@ pub fun reload(a: *App) {
     }
 
     a.u.theme = a.cfg.theme;
+    a.loaded  = a.loaded + 1;
     if (problems.len > 0) { app.say(a, app.WARNING, "settings: ", mem.z(?problems)); }
     mem.drop[u8](?problems);
 }
 
 # the project's settings file, owned by the caller, or nil with no folder to hold one
-fun project_settings(a: *App) str {
+pub fun project_settings(a: *App) str {
     if (!app.based(a)) { ret nil; }
     ret paths.absolute(app.base(a), ".mide.toml");
 }

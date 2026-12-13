@@ -48,7 +48,7 @@ The keys follow one rule. **Alt arranges the screen**, Ctrl acts on text and fil
 | Add a view to the pane | `Alt+Insert`, `Alt+=` |
 | Close the tab, close the pane | `Alt+Delete`, `Alt+Shift+Delete` |
 | Tab by number, next, previous | `Alt+1..9`, `Alt+PageDown`, `Alt+PageUp` |
-| Editor, Files, Outline (symbols), Problems, Terminal, Output, Debugger | `Alt+E`, `Alt+F`, `Alt+S`, `Alt+P`, `Alt+T`, `Alt+O`, `Alt+D` |
+| Editor, Files, Outline (symbols), Problems, Terminal, Output, Debugger, Settings | `Alt+E`, `Alt+F`, `Alt+S`, `Alt+P`, `Alt+T`, `Alt+O`, `Alt+D`, `Alt+,` |
 
 A terminal takes every key but the ones that arrange panes: Alt with an arrow, Enter, Insert, Delete, a digit, PageUp, PageDown, `\`, `-` or `=`, and the function keys. Alt with a letter and `Alt+Backspace` reach the shell.
 
@@ -82,7 +82,21 @@ Two files in the same format, the project's read over the user's:
 - `~/.config/mide/config.toml` (or under `$XDG_CONFIG_HOME`)
 - `.mide.toml` in the project
 
-The palette's "Settings: Open User Settings" and "Settings: Open Project Settings" open them, writing a file with every setting and its default commented out when there is none yet. Saving either applies it at once.
+### The Settings view
+
+`Alt+,`, or `mide --settings`, opens every setting and every command's keys as a list, in a tab beside the documents. Typing narrows the list, and `Esc` shows all of it again. `Enter` changes the row the selection is on, and `Delete` puts it back to its default.
+
+- A yes or no flips at once. A number, a text and a list are typed, and a value the setting cannot take is refused with what it wants.
+- A color opens a picker: the terminal's own color and its 16 named ones, the 256 palette, and `#` to type one as `#rrggbb`. The arrows or the mouse choose, and the interface behind the picker takes the color on as it is tried. A style (the syntax classes and the line numbers) has `Tab` to switch between its text and its background, and `B`, `D`, `I`, `U`, `R` for bold, dim, italic, underline and reverse.
+- A command asks for a key to be pressed, and adds it to the ones the command has. A key another command has is named with that command before it is taken. `Backspace` alone leaves the command with no key.
+
+The first row says which of the two files changes go to, and `Enter` on it switches. Each value is marked `yours` or `folder` for the file it comes from, so a change in your file that a folder's file overrides does not look like nothing happened. A setting read only as mide starts (`ui.mouse`, `tools.lsp`) says so.
+
+A change is one line of the file, rewritten where it stands, with every other line left as it was written. A file open in a tab is changed through the tab and saved. So the view and a hand edit are the same thing, and either can follow the other.
+
+### The files
+
+The palette's "Settings: Open Your Settings File" and "Settings: Open This Folder's Settings File" open them as text, writing a file with every setting and its default commented out when there is none yet. Saving either applies it at once.
 
 ```toml
 [editor]
@@ -117,6 +131,7 @@ Everything is under `src/`, one module a file, none over about 900 lines.
 | `editor` | the document view: draws a `Doc` and takes the pointer. Keys never reach it |
 | `commands` | the command table. A row is a name, a title, default keys, a scope and a function. The key map, the palette and `[keys]` are all read from it |
 | `keymap`, `config`, `paths`, `mem`, `js` | chords, settings (a table of rows too), path arithmetic, lists and bytes, JSON |
+| `store`, `settings` | one line of a settings file set and the rest left alone, and the Settings view, drawn from `config.rows` and `commands.TABLE` |
 | `app` | the state everything shares: the kinds of view, where each docks, and opening, saving and closing |
 | `panes` | the tree of splits and tabs, which knows nothing of what a tab shows |
 | `shell` | one frame: the panes, each view's drawing, the status bar, the popups |
@@ -128,7 +143,7 @@ Everything is under `src/`, one module a file, none over about 900 lines.
 | `lsp`, `code` | the language server's protocol, and what the editor does with it |
 | `dap`, `debug` | the debug adapter's protocol, and what the editor does with it |
 
-Adding a command is a row in `commands.TABLE` and a function. Adding a setting is a field in `config.Config` and a row in `config.rows`. Adding a kind of view is a row in `app.VIEWS` and its drawing function in `shell.DRAW`. None touches anything else.
+Adding a command is a row in `commands.TABLE` and a function. Adding a setting is a field in `config.Config` and a row in `config.rows`, which the file, the loader and the Settings view all read. Adding a kind of view is a row in `app.VIEWS` and its drawing function in `shell.DRAW`. None touches anything else.
 
 ## Not yet
 

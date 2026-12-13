@@ -197,6 +197,17 @@ pub fun show(k: io.Key, out: *Bytes) {
     mem.put(out, ?enc[0], utf8.encode(k.code, ?enc[0], 4));
 }
 
+# begin each word of the chords appended from an offset on with a capital, as they are shown
+pub fun pretty(out: *Bytes, from: usize) {
+    var i: usize = from;
+    for (i < out.len) {
+        val c:    u8   = out.data[i];
+        val head: bool = i == from || out.data[i - 1] == '+' || out.data[i - 1] == ' ';
+        if (head && c >= 'a' && c <= 'z') { out.data[i] = c - 32; }
+        i = i + 1;
+    }
+}
+
 # bind a chord to a command, over any binding it had
 pub fun bind(m: *Map, key: io.Key, command: usize) {
     mem.push[Bind](m, Bind{key: key, command: command});

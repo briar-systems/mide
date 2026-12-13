@@ -1,0 +1,320 @@
+# a settings file as text: one key set or dropped, every other line left as it was written
+#
+# the file is the user's to edit by hand, so a change made for them touches one line. a key
+# is looked for in its table, live or commented out, and its line is rewritten where it
+# stands. a key the table does not have goes at the table's end, and a table the file does
+# not have goes at the file's end.
+
+use mide.mem;
+use mide.mem.Bytes;
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+#[testing]
+use std.types.error.err;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+
+# one line that sets a key, as offsets into the text
+# ---
+# from:  where the line starts
+# to:    where it ends, before its line break
+# key:   where the key starts
+# key_n: its length
+# val:   where the value starts
+# val_n: its length
+# live:  it is not commented out
+rec Line {
+    from:  usize;
+    to:    usize;
+    key:   usize;
+    key_n: usize;
+    val:   usize;
+    val_n: usize;
+    live:  bool;
+}
+
+fun blank(c: u8) bool {
+    ret c == ' ' || c == '\t' || c == '\r';
+}
+
+fun line_end(t: *Bytes, from: usize) usize {
+    var e: usize = from;
+    for (e < t.len && t.data[e] != '\n') { e = e + 1; }
+    ret e;
+}
+
+fun same(t: *Bytes, at: usize, n: usize, s: str) bool {
+    if (str_len(s) != n) { ret false; }
+    var i: usize = 0;
+    for (i < n) {
+        if (t.data[at + i] != s[i]) { ret false; }
+        i = i + 1;
+    }
+    ret true;
+}
+
+# read the line at an offset as one that sets a key, false for any other line
+fun read(t: *Bytes, at: usize, out: *Line) bool {
+    var l: Line;
+    l.from = at;
+    l.to   = line_end(t, at);
+    l.live = true;
+    var i: usize = at;
+    for (i < l.to && blank(t.data[i])) { i = i + 1; }
+    if (i < l.to && t.data[i] == '#') {
+        l.live = false;
+        i      = i + 1;
+        for (i < l.to && blank(t.data[i])) { i = i + 1; }
+    }
+
+    # the key: a quoted one runs to its closing quote, a bare one to a blank or the sign
+    l.key = i;
+    if (i < l.to && t.data[i] == '"') {
+        i = i + 1;
+        for (i < l.to && t.data[i] != '"') {
+            if (t.data[i] == '\\') { i = i + 1; }
+            i = i + 1;
+        }
+        if (i >= l.to) { ret false; }
+        i = i + 1;
+    }
+    or {
+        for (i < l.to && !blank(t.data[i]) && t.data[i] != '=') {
+            val c:    u8   = t.data[i];
+            val word: bool = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-';
+            if (!word) { ret false; }
+            i = i + 1;
+        }
+    }
+    l.key_n = i - l.key;
+    if (l.key_n == 0) { ret false; }
+    for (i < l.to && blank(t.data[i])) { i = i + 1; }
+    if (i >= l.to || t.data[i] != '=') { ret false; }
+    i = i + 1;
+    for (i < l.to && blank(t.data[i])) { i = i + 1; }
+    l.val = i;
+    var e: usize = l.to;
+    for (e > i && blank(t.data[e - 1])) { e = e - 1; }
+    l.val_n = e - i;
+    @out    = l;
+    ret true;
+}
+
+# whether the line at an offset opens a table, and the one named
+fun opens(t: *Bytes, at: usize, section: str, named: *bool) bool {
+    val end: usize = line_end(t, at);
+    var i:   usize = at;
+    for (i < end && blank(t.data[i])) { i = i + 1; }
+    if (i >= end || t.data[i] != '[') { ret false; }
+    var e: usize = i + 1;
+    for (e < end && t.data[e] != ']') { e = e + 1; }
+    @named = e < end && same(t, i + 1, e - i - 1, section);
+    ret true;
+}
+
+# where a table's lines are: from the line after its header to the next header or the end
+fun span(t: *Bytes, section: str, from: *usize, to: *usize) bool {
+    var at:    usize = 0;
+    var found: bool  = false;
+    for (at < t.len) {
+        var named: bool = false;
+        if (opens(t, at, section, ?named)) {
+            if (found) {
+                @to = at;
+                ret true;
+            }
+            if (named) {
+                found = true;
+                @from = least(line_end(t, at) + 1, t.len);
+            }
+        }
+        at = line_end(t, at) + 1;
+    }
+    @to = t.len;
+    ret found;
+}
+
+fun least(a: usize, b: usize) usize {
+    if (a < b) { ret a; }
+    ret b;
+}
+
+# the line of a table that sets a key: the live one, else the first commented out
+fun find(t: *Bytes, section: str, key: str, out: *Line) bool {
+    var from: usize = 0;
+    var to:   usize = 0;
+    if (!span(t, section, ?from, ?to)) { ret false; }
+    var found: bool  = false;
+    var at:    usize = from;
+    for (at < to) {
+        var l: Line;
+        if (read(t, at, ?l) && same(t, l.key, l.key_n, key) && (l.live || !found)) {
+            @out  = l;
+            found = true;
+            if (l.live) { ret true; }
+        }
+        at = line_end(t, at) + 1;
+    }
+    ret found;
+}
+
+# append a line that sets a key
+fun line(out: *Bytes, key: str, value: str, live: bool) {
+    if (!live) { mem.puts(out, "# "); }
+    mem.puts(out, key);
+    mem.puts(out, " = ");
+    mem.puts(out, value);
+}
+
+# set a key of a table
+#
+# a line that sets it already, live or commented out, is rewritten in place. with none, a
+# live line goes at the table's end, the table made at the file's end when it is missing,
+# and a commented one is not written at all.
+# ---
+# t:       the file's text
+# section: the table
+# key:     the key as the file writes it, its quotes with it when it has them
+# value:   the value as the file writes it
+# live:    the line sets the key, where false leaves it commented out as a default
+pub fun put(t: *Bytes, section: str, key: str, value: str, live: bool) {
+    var text: Bytes = mem.list[u8]();
+    line(?text, key, value, live);
+    var l: Line;
+    if (find(t, section, key, ?l)) {
+        mem.cut[u8](t, l.from, l.to - l.from);
+        mem.splice(t, l.from, text.data, text.len);
+        mem.drop[u8](?text);
+        ret;
+    }
+    if (!live) {
+        mem.drop[u8](?text);
+        ret;
+    }
+    mem.putc(?text, '\n');
+    var from: usize = 0;
+    var to:   usize = 0;
+    if (span(t, section, ?from, ?to)) {
+        # above the blank lines that part the table from the next
+        for (to > from && to >= 2 && t.data[to - 1] == '\n' && t.data[to - 2] == '\n') { to = to - 1; }
+        if (to > 0 && t.data[to - 1] != '\n') {
+            mem.splice(t, to, "\n", 1);
+            to = to + 1;
+        }
+        mem.splice(t, to, text.data, text.len);
+    }
+    or {
+        if (t.len > 0 && t.data[t.len - 1] != '\n') { mem.putc(t, '\n'); }
+        if (t.len > 0)                              { mem.putc(t, '\n'); }
+        mem.putc(t, '[');
+        mem.puts(t, section);
+        mem.puts(t, "]\n");
+        mem.put(t, text.data, text.len);
+    }
+    mem.drop[u8](?text);
+}
+
+# the value a table's live line gives a key
+# ---
+# t:       the file's text
+# section: the table
+# key:     the key as the file writes it
+# out:     receives the value as written
+# ret:     whether a live line sets it
+pub fun get(t: *Bytes, section: str, key: str, out: *Bytes) bool {
+    var l: Line;
+    if (!find(t, section, key, ?l) || !l.live) { ret false; }
+    mem.put(out, ?t.data[l.val], l.val_n);
+    ret true;
+}
+
+# take away the live line that sets a key
+# ---
+# t:       the file's text
+# section: the table
+# key:     the key as the file writes it
+# ret:     whether there was one
+pub fun drop(t: *Bytes, section: str, key: str) bool {
+    var l: Line;
+    if (!find(t, section, key, ?l) || !l.live) { ret false; }
+    var n: usize = l.to - l.from;
+    if (l.to < t.len) { n = n + 1; }
+    mem.cut[u8](t, l.from, n);
+    ret true;
+}
+
+# take away every live line of a table that gives a value, whatever its key
+# ---
+# t:       the file's text
+# section: the table
+# value:   the value as the file writes it
+# ret:     how many there were
+pub fun drop_valued(t: *Bytes, section: str, value: str) usize {
+    var n:    usize = 0;
+    var from: usize = 0;
+    var to:   usize = 0;
+    if (!span(t, section, ?from, ?to)) { ret 0; }
+    var at: usize = from;
+    for (at < to) {
+        var l: Line;
+        if (read(t, at, ?l) && l.live && same(t, l.val, l.val_n, value)) {
+            var cut: usize = l.to - l.from;
+            if (l.to < t.len) { cut = cut + 1; }
+            mem.cut[u8](t, l.from, cut);
+            to = to - cut;
+            n  = n + 1;
+            cnt;
+        }
+        at = line_end(t, at) + 1;
+    }
+    ret n;
+}
+
+#[testing]
+fun is(t: *Bytes, want: str) bool {
+    ret same(t, 0, t.len, want);
+}
+
+test put__rewrites_a_line_in_place_and_adds_what_is_missing {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var t: Bytes = mem.list[u8]();
+    mem.puts(?t, "# notes\n[editor]\n# tab_width = 4\nspaces = true  # mine\n\n[keys]\n\"alt+=\" = \"pane.add\"\n");
+
+    # a commented default becomes live where it stands, and a live line is rewritten
+    put(?t, "editor", "tab_width", "2", true);
+    put(?t, "editor", "spaces", "false", true);
+    if (!is(?t, "# notes\n[editor]\ntab_width = 2\nspaces = false\n\n[keys]\n\"alt+=\" = \"pane.add\"\n")) { ret 2; }
+
+    # a key the table lacks goes at its end, above the blank line, and a table the file lacks at the end
+    put(?t, "editor", "line_numbers", "false", true);
+    put(?t, "theme", "primary", "\"#00ff00\"", true);
+    if (!is(?t, "# notes\n[editor]\ntab_width = 2\nspaces = false\nline_numbers = false\n\n[keys]\n\"alt+=\" = \"pane.add\"\n\n[theme]\nprimary = \"#00ff00\"\n")) { ret 3; }
+
+    # back to a default is the line commented out, and never a new line
+    put(?t, "editor", "tab_width", "4", false);
+    put(?t, "editor", "trim_on_save", "false", false);
+    var got: Bytes = mem.list[u8]();
+    if (get(?t, "editor", "tab_width", ?got) || !get(?t, "editor", "spaces", ?got) || !is(?got, "false")) { ret 4; }
+
+    # a quoted key holding the sign is read whole
+    got.len = 0;
+    if (!get(?t, "keys", "\"alt+=\"", ?got) || !is(?got, "\"pane.add\"")) { ret 5; }
+    put(?t, "keys", "\"ctrl+e\"", "\"pane.add\"", true);
+    if (drop_valued(?t, "keys", "\"pane.add\"") != 2 || drop(?t, "keys", "\"alt+=\""))                                                     { ret 6; }
+    if (!is(?t, "# notes\n[editor]\n# tab_width = 4\nspaces = false\nline_numbers = false\n\n[keys]\n\n[theme]\nprimary = \"#00ff00\"\n")) { ret 7; }
+
+    # an empty file takes a table
+    t.len = 0;
+    put(?t, "ui", "key_bar", "false", true);
+    if (!is(?t, "[ui]\nkey_bar = false\n") || !drop(?t, "ui", "key_bar") || !is(?t, "[ui]\n")) { ret 8; }
+}

@@ -6,7 +6,7 @@
 # app, and nothing about the interface is kept here between frames.
 #
 # a view is one function taking the app, its pane and a rect, listed in DRAW in the order
-# of the app's kinds. a view that takes the keyboard says so with held, which is how a
+# of the app's kinds. a view that takes the keyboard says so with app.holding, which is how a
 # press in a pane makes it the focused one.
 
 use loom.core.buffer;
@@ -38,6 +38,7 @@ use mide.paths;
 use mide.problems;
 use mide.prompt;
 use mide.search;
+use mide.settings;
 use mide.tasks;
 use mide.terminal;
 use tb: mide.text.buffer;
@@ -52,13 +53,6 @@ use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
-
-# a pane's widget holds the keyboard, unless it is already on its way elsewhere
-fun held(a: *App, leaf: usize, z: app.Zone) {
-    if (a.refocus) { ret; }
-    a.zone = z;
-    app.used(a, leaf);
-}
 
 # what a tab is called
 fun label(a: *App, t: *panes.Tab, out: *Bytes) {
@@ -172,7 +166,7 @@ fun files_view(a: *App, leaf: usize, r: geom.Rect) {
     layout.push(u, area, ui.Axis.column{}, 0);
     val rs: ui.Response = tw.view(u, "tree", ?src, ?a.picked, layout.fill());
     layout.pop(u);
-    if (rs.focused) { held(a, leaf, app.LIST); }
+    if (rs.focused) { app.holding(a, leaf, app.LIST); }
 
     if (rs.activated || rs.clicked) {
         val e: *files.Entry = files.find(?a.tree, a.picked);
@@ -260,7 +254,7 @@ fun doc_view(a: *App, leaf: usize, r: geom.Rect) {
     mem.drop[editor.Mark](?found);
     mem.drop[usize](?stops);
     if (out.gutter != editor.NONE) { debug.toggle(a, d, out.gutter); }
-    if (out.rs.focused)            { held(a, leaf, app.EDITOR); }
+    if (out.rs.focused)            { app.holding(a, leaf, app.EDITOR); }
     if (leaf == a.editor) {
         a.cx = out.cx;
         a.cy = out.cy;
@@ -345,7 +339,7 @@ fun status(a: *App, r: geom.Rect) {
 fun hint(a: *App, leaf: usize, r: geom.Rect, text: str, z: app.Zone) {
     ui.print_in(a.u, geom.rect(r.x + 1, r.y, r.w - 1, 1), text, th.muted(?a.u.theme));
     val rs: ui.Response = ui.interact(a.u, app.widget(a, leaf), r);
-    if (rs.focused) { held(a, leaf, z); }
+    if (rs.focused) { app.holding(a, leaf, z); }
 }
 
 # the list of problems, enter or a press going to one
@@ -358,7 +352,7 @@ fun problems_view(a: *App, leaf: usize, r: geom.Rect) {
     var go: usize = a.problems.len;
     layout.push(u, r, ui.Axis.column{}, 0);
     var list: rows.Rows = rows.begin(u, "problems", a.problems.len, layout.fill());
-    if (list.focused) { held(a, leaf, app.LIST); }
+    if (list.focused) { app.holding(a, leaf, app.LIST); }
     for (rows.next(u, ?list)) {
         val p:  *problems.Problem = ?a.problems.data[list.index];
         val rs: ui.Response       = rows.select(u, ?list, ?a.problem);
@@ -397,7 +391,7 @@ fun problems_view(a: *App, leaf: usize, r: geom.Rect) {
 fun terminal_view(a: *App, leaf: usize, r: geom.Rect) {
     val sh: *terminal.Terminal = panes.shown(?a.lay, leaf).item;
     val rs: ui.Response        = terminal.view(a.u, app.widget(a, leaf), r, sh);
-    if (rs.focused) { held(a, leaf, app.TERM); }
+    if (rs.focused) { app.holding(a, leaf, app.TERM); }
 }
 
 # the terminal the project's program and its tests run in
@@ -407,7 +401,7 @@ fun output_view(a: *App, leaf: usize, r: geom.Rect) {
         ret;
     }
     val rs: ui.Response = terminal.view(a.u, app.widget(a, leaf), r, ?a.runner);
-    if (rs.focused) { held(a, leaf, app.TERM); }
+    if (rs.focused) { app.holding(a, leaf, app.TERM); }
 }
 
 # the debugger: the stack, and under it the picked frame's variables
@@ -424,7 +418,7 @@ fun debug_view(a: *App, leaf: usize, r: geom.Rect) {
     var go: usize = n;
     layout.push(u, r, ui.Axis.column{}, 0);
     var list: rows.Rows = rows.begin(u, "debug", n, layout.fill());
-    if (list.focused) { held(a, leaf, app.LIST); }
+    if (list.focused) { app.holding(a, leaf, app.LIST); }
     for (rows.next(u, ?list)) {
         val rs: ui.Response = rows.select(u, ?list, ?a.dbg.row);
         if (rs.activated || rs.clicked) { go = list.index; }
@@ -478,7 +472,7 @@ fun outline_view(a: *App, leaf: usize, r: geom.Rect) {
     var go: usize = n;
     layout.push(u, r, ui.Axis.column{}, 0);
     var list: rows.Rows = rows.begin(u, "outline", n, layout.fill());
-    if (list.focused) { held(a, leaf, app.LIST); }
+    if (list.focused) { app.holding(a, leaf, app.LIST); }
     for (rows.next(u, ?list)) {
         val s:  *app.Symbol = ?a.outline.rows.data[list.index];
         val rs: ui.Response = rows.select(u, ?list, ?a.outline.row);
@@ -517,7 +511,7 @@ fun chooser(a: *App, leaf: usize, r: geom.Rect) {
     var name: Bytes = mem.list[u8]();
     layout.push(u, area, ui.Axis.column{}, 0);
     var list: rows.Rows = rows.begin_id(u, app.widget(a, leaf), n, layout.cells(geom.min(n::i32, area.h)));
-    if (list.focused) { held(a, leaf, app.LIST); }
+    if (list.focused) { app.holding(a, leaf, app.LIST); }
     for (rows.next(u, ?list)) {
         val rs: ui.Response = rows.select(u, ?list, ?a.choice);
         if (rs.activated || rs.clicked) { go = list.index; }
@@ -532,7 +526,7 @@ fun chooser(a: *App, leaf: usize, r: geom.Rect) {
 
 # what draws each kind of view, in the order of the app's kinds
 val DRAW: [app.KINDS]fun(*App, usize, geom.Rect) = [app.KINDS]fun(*App, usize, geom.Rect){
-    doc_view, files_view, outline_view, problems_view, terminal_view, output_view, debug_view
+    doc_view, files_view, outline_view, problems_view, terminal_view, output_view, debug_view, settings.view
 };
 
 # a node of the panes: a leaf's tabs and view, or a split's two sides
@@ -694,12 +688,17 @@ fun keybar(a: *App, r: geom.Rect) {
         hints(a, commands.AT_PROMPT, r, x);
         ret;
     }
+    if (a.set.mode != app.SET_NONE) {
+        hints(a, settings.hints(a), r, x);
+        ret;
+    }
     if (a.dbg.state == app.DEBUG_STOPPED)                { x = hints(a, commands.AT_PAUSED, r, x); }
     or (debug.on(a) || a.runner.live || a.build.running) { x = hints(a, commands.AT_RUNNING, r, x); }
     var at: u8 = commands.AT_EDITOR;
     if (a.zone == app.FIND)                      { at = commands.AT_FIND; }
     or (a.zone == app.TERM)                      { at = commands.AT_TERM; }
     or (panes.shown(?a.lay, a.lay.focus) == nil) { at = commands.AT_EMPTY; }
+    or (app.holds_shown(a, app.SETTINGS))        { at = commands.AT_SET; }
     or (a.zone == app.LIST)                      { at = commands.AT_LIST; }
     hints(a, at, r, x);
 }

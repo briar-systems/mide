@@ -7,7 +7,9 @@
 # a view is a tab of a pane. its kind is a row of VIEWS, which says where one opens when it
 # is asked for and is not on screen, and any pane takes any kind.
 
+use loom.core.cell;
 use loom.core.geom;
+use loom.core.io;
 use loom.core.session;
 use loom.core.ui;
 use loom.widgets.field;
@@ -61,7 +63,8 @@ pub val PROBLEMS: Kind  = 3;
 pub val TERMINAL: Kind  = 4;
 pub val OUTPUT:   Kind  = 5;
 pub val DEBUG:    Kind  = 6;
-pub val KINDS:    usize = 7;
+pub val SETTINGS: Kind  = 7;
+pub val KINDS:    usize = 8;
 
 # the side of the screen a kind opens at
 pub val DOCK_NONE:   u8 = 0;  # where a document was last
@@ -92,7 +95,8 @@ pub val VIEWS: [KINDS]Info = [KINDS]Info{
     Info{name: "problems", title: "Problems", widget: "problems", zone: LIST, dock: DOCK_BOTTOM, group: 3},
     Info{name: "terminal", title: "Terminal", zone: TERM, dock: DOCK_BOTTOM, group: 3},
     Info{name: "output", title: "Output", widget: "runner", zone: TERM, dock: DOCK_BOTTOM, group: 3},
-    Info{name: "debug", title: "Debugger", widget: "debug", zone: LIST, dock: DOCK_BOTTOM, group: 4}
+    Info{name: "debug", title: "Debugger", widget: "debug", zone: LIST, dock: DOCK_BOTTOM, group: 4},
+    Info{name: "settings", title: "Settings", widget: "settings", zone: LIST, dock: DOCK_NONE, group: 0}
 };
 
 # what follows a build that succeeds
@@ -258,6 +262,77 @@ pub rec Find {
     with:        field.Text;
 }
 
+# what a row of the settings view is
+pub val ROW_FILE: u8 = 0;  # which file changes go to
+pub val ROW_HEAD: u8 = 1;  # a table's name over its settings
+pub val ROW_SET:  u8 = 2;  # a setting
+pub val ROW_KEY:  u8 = 3;  # a command and its keys
+
+# one row of the settings view
+# ---
+# what: a ROW_ value
+# i:    the setting's row of the table, or the command's index
+# name: a table's name
+pub rec Entry {
+    what: u8;
+    i:    usize;
+    name: str;
+}
+
+# what is open over the settings view
+pub val SET_NONE:    u8 = 0;
+pub val SET_EDIT:    u8 = 1;  # a number, a text or a list being typed
+pub val SET_PICK:    u8 = 2;  # a color or a style being picked
+pub val SET_CAPTURE: u8 = 3;  # a key being pressed for a command
+pub val SET_TAKE:    u8 = 4;  # a pressed key another command has, waiting for a yes
+
+pub val SET_CAP: usize = 512;
+
+# the settings view
+# ---
+# row:    the row picked
+# local:  changes go to the project's file, not the user's
+# filter: what the rows are narrowed to
+# rows:   the rows shown, made again each frame
+# mode:   what is open over the view, a SET_ value
+# at:     the row being changed
+# data:   the bytes of text
+# text:   the value being typed
+# wrong:  why what was typed is not taken
+# was:    the style a pick started from, put back when it is given up
+# ground: a pick is choosing a style's background, not its text color
+# gx:     the swatch picked, along its row
+# gy:     the swatch's row
+# hex:    the digits typed after a #
+# nhex:   how many
+# typing: digits are being typed
+# key:    the key pressed for a command
+# base:   the settings every run starts from
+# user:   those under the user's file
+# stamp:  the reading of the settings base and user are of, 0 for none
+pub rec Settings {
+    row:    usize;
+    local:  bool;
+    filter: Bytes;
+    rows:   Vector[Entry];
+    mode:   u8;
+    at:     Entry;
+    data:   [SET_CAP]u8;
+    text:   field.Text;
+    wrong:  Bytes;
+    was:    cell.Style;
+    ground: bool;
+    gx:     i32;
+    gy:     i32;
+    hex:    [6]u8;
+    nhex:   usize;
+    typing: bool;
+    key:    io.Key;
+    base:   config.Config;
+    user:   config.Config;
+    stamp:  u64;
+}
+
 # everything the editor is
 # ---
 # u:         the ui
@@ -308,6 +383,8 @@ pub rec Find {
 # shaping:   the file a format was asked for, owned, or nil
 # dbg:       the debugger
 # outline:   the outline view's symbols
+# set:       the settings view
+# loaded:    how many times the settings have been read
 # cx:        the column of the screen the cursor was drawn at, -1 when it was not
 # cy:        its row
 pub rec App {
@@ -359,6 +436,8 @@ pub rec App {
     shaping:   str;
     dbg:       Debug;
     outline:   Outline;
+    set:       Settings;
+    loaded:    u64;
     cx:        i32;
     cy:        i32;
 }
@@ -404,6 +483,13 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.trail      = mem.list[lsp.Location]();
     a.shaping    = nil;
     a.outline    = Outline{rows: mem.list[Symbol]()};
+    a.set.filter = mem.list[u8]();
+    a.set.rows   = mem.list[Entry]();
+    a.set.wrong  = mem.list[u8]();
+    a.set.text   = field.text(?a.set.data[0], SET_CAP, nil);
+    a.set.mode   = SET_NONE;
+    a.set.stamp  = 0;
+    a.loaded     = 0;
     dap.init(?a.dbg.dap);
     a.dbg.state      = DEBUG_OFF;
     a.dbg.frames     = mem.list[dap.Frame]();
@@ -485,6 +571,12 @@ pub fun zone_of(a: *App, leaf: usize) Zone {
     ret VIEWS[t.kind].zone;
 }
 
+# whether the pane with the keyboard shows a view of a kind
+pub fun holds_shown(a: *App, kind: Kind) bool {
+    val t: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
+    ret t != nil && t.kind == kind;
+}
+
 # whether a pane holds a tab of a kind
 pub fun holds(a: *App, leaf: usize, kind: Kind) bool {
     val p: *panes.Node = panes.at(?a.lay, leaf);
@@ -502,6 +594,13 @@ pub fun focus(a: *App, leaf: usize) {
     panes.at(?a.lay, leaf).folded = false;
     a.to_find                     = false;
     a.refocus                     = true;
+    used(a, leaf);
+}
+
+# a pane's widget holds the keyboard, unless it is already on its way elsewhere
+pub fun holding(a: *App, leaf: usize, z: Zone) {
+    if (a.refocus) { ret; }
+    a.zone = z;
     used(a, leaf);
 }
 
@@ -543,8 +642,17 @@ pub fun home(a: *App) usize {
 
 # move the keyboard to where documents are
 pub fun focus_doc(a: *App) {
-    if (panes.leaf(?a.lay, a.editor)) { focus(a, a.editor); }
-    or                                { focus(a, home(a)); }
+    if (!panes.leaf(?a.lay, a.editor)) {
+        focus(a, home(a));
+        ret;
+    }
+    # a view that shares the pane with documents gives way to the nearest of them
+    val p: *panes.Node = panes.at(?a.lay, a.editor);
+    var i: usize       = p.tab;
+    for (i < p.tabs.len && p.tabs.data[i].kind != DOC && i > 0) { i = i - 1; }
+    for (i < p.tabs.len && p.tabs.data[i].kind != DOC) { i = i + 1; }
+    if (i < p.tabs.len) { p.tab = i; }
+    focus(a, a.editor);
 }
 
 # add a tab to a pane and show it
@@ -610,7 +718,8 @@ pub fun close_tab(a: *App, leaf: usize, tab: usize) {
 # the pane a view opens in when nothing shows its kind: with its group, else beside what
 # shares its side of the screen, in the order of the groups, else a new band along that side
 fun dock(a: *App, kind: Kind) usize {
-    val want:  Info  = VIEWS[kind];
+    val want: Info = VIEWS[kind];
+    if (want.dock == DOCK_NONE) { ret home(a); }
     var near:  usize = panes.NONE;
     var left:  usize = panes.NONE;
     var first: bool  = false;

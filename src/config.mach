@@ -111,74 +111,96 @@ pub rec Config {
 }
 
 # what a setting holds
-def Kind: u8;
-val INT:   Kind = 0;
-val BOOL:  Kind = 1;
-val TEXT:  Kind = 2;  # an owned str
-val LIST:  Kind = 3;  # a Vector[str] of owned strs
-val COLOR: Kind = 4;
-val STYLE: Kind = 5;
+pub def Kind: u8;
+pub val INT:   Kind = 0;
+pub val BOOL:  Kind = 1;
+pub val TEXT:  Kind = 2;  # an owned str
+pub val LIST:  Kind = 3;  # a Vector[str] of owned strs
+pub val COLOR: Kind = 4;
+pub val STYLE: Kind = 5;
 
-# one setting: where a file names it and where it lives
+# one setting: where a file names it, what it holds and where it lives
+#
+# the file, the loader and the settings view all walk these rows, so a new setting is a
+# field of Config and one row.
 # ---
-# path: its dotted key
-# kind: what it holds
-# at:   the field
-rec Row {
-    path: str;
-    kind: Kind;
-    at:   ptr;
+# section: the table of the file it is in
+# key:     its name in that table
+# kind:    what it holds
+# at:      the field
+# about:   what it does, in a line, or nil
+# lo:      the least a number may be
+# hi:      the most it may be
+# late:    it is read as mide starts, so a change shows at the next start
+pub rec Row {
+    section: str;
+    key:     str;
+    kind:    Kind;
+    at:      ptr;
+    about:   str;
+    lo:      i64;
+    hi:      i64;
+    late:    bool;
 }
 
-val ROWS_MAX: usize = 64;
+pub val ROWS_MAX: usize = 64;
 
-fun row(out: *[ROWS_MAX]Row, n: *usize, path: str, kind: Kind, at: ptr) {
-    out[0][@n] = Row{path: path, kind: kind, at: at};
+fun row(out: *[ROWS_MAX]Row, n: *usize, r: Row) {
+    out[0][@n] = r;
     @n         = @n + 1;
 }
 
 # the table of settings over one record
-fun rows(c: *Config, out: *[ROWS_MAX]Row) usize {
+# ---
+# c:   the record
+# out: receives a row for each setting, in the order the file lists them
+# ret: how many there are
+pub fun rows(c: *Config, out: *[ROWS_MAX]Row) usize {
     var n: usize = 0;
-    row(out, ?n, "editor.tab_width", INT, (?c.tab)::ptr);
-    row(out, ?n, "editor.spaces", BOOL, (?c.spaces)::ptr);
-    row(out, ?n, "editor.line_numbers", BOOL, (?c.numbers)::ptr);
-    row(out, ?n, "editor.format_on_save", BOOL, (?c.format_on_save)::ptr);
-    row(out, ?n, "editor.trim_on_save", BOOL, (?c.trim_on_save)::ptr);
-    row(out, ?n, "editor.final_newline", BOOL, (?c.final_newline)::ptr);
-    row(out, ?n, "editor.auto_complete", BOOL, (?c.auto_complete)::ptr);
-    row(out, ?n, "editor.scroll_margin", INT, (?c.scroll_margin)::ptr);
-    row(out, ?n, "ui.mouse", BOOL, (?c.mouse)::ptr);
-    row(out, ?n, "ui.mark_open_file", BOOL, (?c.mark_open)::ptr);
-    row(out, ?n, "ui.key_bar", BOOL, (?c.key_bar)::ptr);
-    row(out, ?n, "ui.outline_follows_cursor", BOOL, (?c.outline_follow)::ptr);
-    row(out, ?n, "ui.tree_width", INT, (?c.tree_width)::ptr);
-    row(out, ?n, "ui.panel_height", INT, (?c.panel_height)::ptr);
-    row(out, ?n, "ui.finder_skip", TEXT, (?c.skip)::ptr);
-    row(out, ?n, "tools.mach", TEXT, (?c.mach)::ptr);
-    row(out, ?n, "tools.lsp", BOOL, (?c.lsp)::ptr);
-    row(out, ?n, "tools.shell", TEXT, (?c.shell)::ptr);
-    row(out, ?n, "tools.debugger", LIST, (?c.debugger)::ptr);
-    row(out, ?n, "build.target", TEXT, (?c.target)::ptr);
-    row(out, ?n, "build.profile", TEXT, (?c.profile)::ptr);
-    row(out, ?n, "build.artifact", TEXT, (?c.artifact)::ptr);
-    row(out, ?n, "build.args", LIST, (?c.args)::ptr);
-    row(out, ?n, "theme.background", COLOR, (?c.theme.background)::ptr);
-    row(out, ?n, "theme.overlay", COLOR, (?c.theme.overlay)::ptr);
-    row(out, ?n, "theme.raised", COLOR, (?c.theme.raised)::ptr);
-    row(out, ?n, "theme.primary", COLOR, (?c.theme.primary)::ptr);
-    row(out, ?n, "theme.on_primary", COLOR, (?c.theme.on_primary)::ptr);
-    row(out, ?n, "theme.text", COLOR, (?c.theme.text)::ptr);
-    row(out, ?n, "theme.muted", COLOR, (?c.theme.muted)::ptr);
-    row(out, ?n, "theme.border", COLOR, (?c.theme.border)::ptr);
-    row(out, ?n, "theme.bar", COLOR, (?c.theme.bar)::ptr);
-    row(out, ?n, "theme.on_bar", COLOR, (?c.theme.on_bar)::ptr);
-    row(out, ?n, "theme.success", COLOR, (?c.theme.success)::ptr);
-    row(out, ?n, "theme.warning", COLOR, (?c.theme.warning)::ptr);
-    row(out, ?n, "theme.danger", COLOR, (?c.theme.danger)::ptr);
-    row(out, ?n, "theme.selection", COLOR, (?c.selection)::ptr);
-    row(out, ?n, "theme.line_number", STYLE, (?c.gutter)::ptr);
-    row(out, ?n, "theme.line_number_current", STYLE, (?c.gutter_now)::ptr);
+    row(out, ?n, Row{section: "editor", key: "tab_width", kind: INT, at: (?c.tab)::ptr, about: "cells a tab shows as, and the width of one indent", lo: 1, hi: 16});
+    row(out, ?n, Row{section: "editor", key: "spaces", kind: BOOL, at: (?c.spaces)::ptr, about: "indent with spaces, not tabs"});
+    row(out, ?n, Row{section: "editor", key: "line_numbers", kind: BOOL, at: (?c.numbers)::ptr, about: "show line numbers"});
+    row(out, ?n, Row{section: "editor", key: "format_on_save", kind: BOOL, at: (?c.format_on_save)::ptr, about: "format a mach file with the compiler as it is saved"});
+    row(out, ?n, Row{section: "editor", key: "trim_on_save", kind: BOOL, at: (?c.trim_on_save)::ptr, about: "drop trailing blanks from every line as a file is saved"});
+    row(out, ?n, Row{section: "editor", key: "final_newline", kind: BOOL, at: (?c.final_newline)::ptr, about: "end a file with a newline as it is saved"});
+    row(out, ?n, Row{section: "editor", key: "auto_complete", kind: BOOL, at: (?c.auto_complete)::ptr, about: "offer completions as a word is typed, not only when asked"});
+    row(out, ?n, Row{section: "editor", key: "scroll_margin", kind: INT, at: (?c.scroll_margin)::ptr, about: "lines kept between the cursor and the view's edge", lo: 0, hi: 20});
+    row(out, ?n, Row{section: "ui", key: "mouse", kind: BOOL, at: (?c.mouse)::ptr, about: "take the mouse", late: true});
+    row(out, ?n, Row{section: "ui", key: "mark_open_file", kind: BOOL, at: (?c.mark_open)::ptr, about: "draw the file being worked on in the accent in the file tree"});
+    row(out, ?n, Row{section: "ui", key: "key_bar", kind: BOOL, at: (?c.key_bar)::ptr, about: "a row under the status bar naming the keys for where the keyboard is"});
+    row(out, ?n, Row{section: "ui", key: "outline_follows_cursor", kind: BOOL, at: (?c.outline_follow)::ptr, about: "the outline's row follows the cursor to the symbol it is in"});
+    row(out, ?n, Row{section: "ui", key: "tree_width", kind: INT, at: (?c.tree_width)::ptr, about: "columns the views docked at the left open with", lo: 10, hi: 80});
+    row(out, ?n, Row{section: "ui", key: "panel_height", kind: INT, at: (?c.panel_height)::ptr, about: "rows the views docked along the bottom open with", lo: 3, hi: 40});
+    row(out, ?n, Row{section: "ui", key: "finder_skip", kind: TEXT, at: (?c.skip)::ptr, about: "folder names the file finder never enters, separated by spaces"});
+    row(out, ?n, Row{section: "tools", key: "mach", kind: TEXT, at: (?c.mach)::ptr, about: "the compiler's command"});
+    row(out, ?n, Row{section: "tools", key: "lsp", kind: BOOL, at: (?c.lsp)::ptr, about: "run the compiler's language server", late: true});
+    row(out, ?n, Row{section: "tools", key: "shell", kind: TEXT, at: (?c.shell)::ptr, about: "the terminal's shell, empty for $SHELL"});
+    row(out, ?n, Row{section: "tools", key: "debugger", kind: LIST, at: (?c.debugger)::ptr, about: "the debug adapter's command line, {tty} standing for the program's terminal"});
+    row(out, ?n, Row{section: "build", key: "target", kind: TEXT, at: (?c.target)::ptr, about: "the target built and run, empty for the manifest's default"});
+    row(out, ?n, Row{section: "build", key: "profile", kind: TEXT, at: (?c.profile)::ptr, about: "the profile built and run, empty for the manifest's default"});
+    row(out, ?n, Row{section: "build", key: "artifact", kind: TEXT, at: (?c.artifact)::ptr, about: "the artifact built and run, empty for the manifest's default"});
+    row(out, ?n, Row{section: "build", key: "args", kind: LIST, at: (?c.args)::ptr, about: "arguments the program is run with"});
+    row(out, ?n, Row{section: "theme", key: "background", kind: COLOR, at: (?c.theme.background)::ptr, about: "behind everything"});
+    row(out, ?n, Row{section: "theme", key: "overlay", kind: COLOR, at: (?c.theme.overlay)::ptr, about: "behind popups and dialogs"});
+    row(out, ?n, Row{section: "theme", key: "raised", kind: COLOR, at: (?c.theme.raised)::ptr, about: "behind a field, and a selected row without the keyboard"});
+    row(out, ?n, Row{section: "theme", key: "primary", kind: COLOR, at: (?c.theme.primary)::ptr, about: "the accent: the selection and the lines of what holds the keyboard"});
+    row(out, ?n, Row{section: "theme", key: "on_primary", kind: COLOR, at: (?c.theme.on_primary)::ptr, about: "text drawn over the accent"});
+    row(out, ?n, Row{section: "theme", key: "text", kind: COLOR, at: (?c.theme.text)::ptr, about: "body text"});
+    row(out, ?n, Row{section: "theme", key: "muted", kind: COLOR, at: (?c.theme.muted)::ptr, about: "hints, descriptions and other quiet text"});
+    row(out, ?n, Row{section: "theme", key: "border", kind: COLOR, at: (?c.theme.border)::ptr, about: "box lines of what does not hold the keyboard"});
+    row(out, ?n, Row{section: "theme", key: "bar", kind: COLOR, at: (?c.theme.bar)::ptr, about: "behind pane headers, the rules between panes and the status bar"});
+    row(out, ?n, Row{section: "theme", key: "on_bar", kind: COLOR, at: (?c.theme.on_bar)::ptr, about: "text drawn over the bar"});
+    row(out, ?n, Row{section: "theme", key: "success", kind: COLOR, at: (?c.theme.success)::ptr, about: "good news"});
+    row(out, ?n, Row{section: "theme", key: "warning", kind: COLOR, at: (?c.theme.warning)::ptr, about: "caution, and a program stopped in the debugger"});
+    row(out, ?n, Row{section: "theme", key: "danger", kind: COLOR, at: (?c.theme.danger)::ptr, about: "errors"});
+    row(out, ?n, Row{section: "theme", key: "selection", kind: COLOR, at: (?c.selection)::ptr, about: "behind selected text"});
+    row(out, ?n, Row{section: "theme", key: "line_number", kind: STYLE, at: (?c.gutter)::ptr, about: "line numbers"});
+    row(out, ?n, Row{section: "theme", key: "line_number_current", kind: STYLE, at: (?c.gutter_now)::ptr, about: "the cursor's line number"});
+    var k: usize = 0;
+    for (k < syntax.CLASSES) {
+        row(out, ?n, Row{section: "syntax", key: syntax.CLASS_NAMES[k], kind: STYLE, at: (?c.syntax[k])::ptr});
+        k = k + 1;
+    }
     ret n;
 }
 
@@ -376,7 +398,8 @@ pub fun style_of(s: str, out: *cell.Style) bool {
     ret true;
 }
 
-fun show_color(c: color.Color, out: *Bytes) {
+# append a color as a file names it
+pub fun color_name(c: color.Color, out: *Bytes) {
     if (sel c.ansi)  { mem.puts(out, COLOR_NAMES[c.ansi & 15]); }
     or (sel c.index) { mem.puti(out, c.index::i64); }
     or (sel c.rgb) {
@@ -392,24 +415,40 @@ fun show_color(c: color.Color, out: *Bytes) {
     or { mem.puts(out, "default"); }
 }
 
-fun show_style(st: *cell.Style, out: *Bytes) {
+# append a style as a file names it
+pub fun style_name(st: *cell.Style, out: *Bytes) {
     if ((st.attrs & cell.BOLD) != 0)      { mem.puts(out, "bold "); }
     if ((st.attrs & cell.DIM) != 0)       { mem.puts(out, "dim "); }
     if ((st.attrs & cell.ITALIC) != 0)    { mem.puts(out, "italic "); }
     if ((st.attrs & cell.UNDERLINE) != 0) { mem.puts(out, "underline "); }
     if ((st.attrs & cell.REVERSE) != 0)   { mem.puts(out, "reverse "); }
-    show_color(st.fg, out);
+    color_name(st.fg, out);
     if (!sel st.bg.none) {
         mem.puts(out, " on ");
-        show_color(st.bg, out);
+        color_name(st.bg, out);
     }
 }
 
-# one setting as a line of TOML, commented out
-fun show_row(r: *Row, key: str, out: *Bytes) {
-    mem.puts(out, "# ");
-    mem.puts(out, key);
-    mem.puts(out, " = ");
+# append text as a TOML string, quoted
+# ---
+# s:   the text
+# out: receives it
+pub fun quote(s: str, out: *Bytes) {
+    mem.putc(out, '"');
+    var i: usize = 0;
+    for (s[i] != 0) {
+        if (s[i] == '"' || s[i] == '\\') { mem.putc(out, '\\'); }
+        mem.putc(out, s[i]);
+        i = i + 1;
+    }
+    mem.putc(out, '"');
+}
+
+# append a setting's value as a file holds it
+# ---
+# r:   the setting
+# out: receives the value
+pub fun show(r: *Row, out: *Bytes) {
     if (r.kind == INT) { mem.puti(out, @(r.at::*i64)); }
     or (r.kind == BOOL) {
         if (@(r.at::*bool)) { mem.puts(out, "true"); }
@@ -421,21 +460,18 @@ fun show_row(r: *Row, key: str, out: *Bytes) {
         var i: usize = 0;
         for (i < list.len) {
             if (i > 0) { mem.puts(out, ", "); }
-            mem.putc(out, '"');
-            mem.puts(out, list.data[i]);
-            mem.putc(out, '"');
+            quote(list.data[i], out);
             i = i + 1;
         }
         mem.putc(out, ']');
     }
+    or (r.kind == TEXT) { quote(@(r.at::*str), out); }
     or {
         mem.putc(out, '"');
-        if (r.kind == TEXT)  { mem.puts(out, @(r.at::*str)); }
-        or (r.kind == COLOR) { show_color(@(r.at::*color.Color), out); }
-        or                   { show_style(r.at::*cell.Style, out); }
+        if (r.kind == COLOR) { color_name(@(r.at::*color.Color), out); }
+        or                   { style_name(r.at::*cell.Style, out); }
         mem.putc(out, '"');
     }
-    mem.putc(out, '\n');
 }
 
 # append a settings file that names every setting at its default, commented out
@@ -453,35 +489,19 @@ pub fun template(out: *Bytes) {
 
     var table: [ROWS_MAX]Row;
     val count: usize = rows(?c, ?table);
-    var cut:   usize = 0;
     var i:     usize = 0;
     for (i < count) {
-        # a row's section is its path up to the dot, and a new one gets its header
-        val path: str   = table[i].path;
-        var dot:  usize = 0;
-        for (path[dot] != '.') { dot = dot + 1; }
-        var fresh: bool  = i == 0 || table[i - 1].path[cut] != '.';
-        var k:     usize = 0;
-        for (!fresh && k < dot) {
-            if (table[i - 1].path[k] != path[k]) { fresh = true; }
-            k = k + 1;
-        }
-        if (fresh) {
+        if (i == 0 || !str_equals(table[i - 1].section, table[i].section)) {
             mem.puts(out, "\n[");
-            mem.put(out, path, dot);
+            mem.puts(out, table[i].section);
             mem.puts(out, "]\n");
         }
-        cut = dot;
-        show_row(?table[i], ?path[dot + 1], out);
+        mem.puts(out, "# ");
+        mem.puts(out, table[i].key);
+        mem.puts(out, " = ");
+        show(?table[i], out);
+        mem.putc(out, '\n');
         i = i + 1;
-    }
-
-    mem.puts(out, "\n[syntax]\n");
-    var k: usize = 0;
-    for (k < syntax.CLASSES) {
-        var r: Row = Row{path: nil, kind: STYLE, at: (?c.syntax[k])::ptr};
-        show_row(?r, syntax.CLASS_NAMES[k], out);
-        k = k + 1;
     }
 
     mem.puts(out, "\n# a key chord to a command by name, as the command palette lists them.\n");
@@ -490,44 +510,58 @@ pub fun template(out: *Bytes) {
     free(?c);
 }
 
-# report a setting a file wrote in a shape it cannot take
-fun complain(problems: *Bytes, path: str, want: str) {
+# report a setting given a value it cannot take, saying what it wants
+fun complain(problems: *Bytes, r: *Row) {
     if (problems.len > 0) { mem.puts(problems, ", "); }
-    mem.puts(problems, path);
+    mem.puts(problems, r.section);
+    mem.putc(problems, '.');
+    mem.puts(problems, r.key);
     mem.puts(problems, " wants ");
-    mem.puts(problems, want);
+    if (r.kind == INT) {
+        mem.puts(problems, "a number from ");
+        mem.puti(problems, r.lo);
+        mem.puts(problems, " to ");
+        mem.puti(problems, r.hi);
+    }
+    or (r.kind == BOOL)  { mem.puts(problems, "true or false"); }
+    or (r.kind == TEXT)  { mem.puts(problems, "a string"); }
+    or (r.kind == LIST)  { mem.puts(problems, "a list of strings"); }
+    or (r.kind == COLOR) { mem.puts(problems, "a color"); }
+    or                   { mem.puts(problems, "a style"); }
 }
 
 # read one setting from a table, when the table names it
 fun read_row(t: *value.Table, r: *Row, problems: *Bytes) {
-    val got: opt[*value.Value] = lookup.get(t, r.path);
+    val in: opt[*value.Table] = lookup.get_table(t, r.section);
+    if (sel in.none) { ret; }
+    val got: opt[*value.Value] = lookup.get(in.some, r.key);
     if (sel got.none) { ret; }
     val v: *value.Value = got.some;
 
     if (r.kind == INT) {
-        if (v.tag != value.TYPE_INTEGER) {
-            complain(problems, r.path, "a number");
+        if (v.tag != value.TYPE_INTEGER || v.data.integer < r.lo || v.data.integer > r.hi) {
+            complain(problems, r);
             ret;
         }
         @(r.at::*i64) = v.data.integer;
     }
     or (r.kind == BOOL) {
         if (v.tag != value.TYPE_BOOL) {
-            complain(problems, r.path, "true or false");
+            complain(problems, r);
             ret;
         }
         @(r.at::*bool) = v.data.boolean;
     }
     or (r.kind == TEXT) {
         if (v.tag != value.TYPE_STRING) {
-            complain(problems, r.path, "a string");
+            complain(problems, r);
             ret;
         }
         set_text(r.at::*str, v.data.string);
     }
     or (r.kind == LIST) {
         if (v.tag != value.TYPE_ARRAY) {
-            complain(problems, r.path, "a list of strings");
+            complain(problems, r);
             ret;
         }
         val list: *Vector[str] = r.at::*Vector[str];
@@ -544,11 +578,11 @@ fun read_row(t: *value.Table, r: *Row, problems: *Bytes) {
     }
     or (r.kind == COLOR) {
         if (v.tag != value.TYPE_STRING || !color_of(v.data.string, str_len(v.data.string), r.at::*color.Color)) {
-            complain(problems, r.path, "a color");
+            complain(problems, r);
         }
     }
     or {
-        if (v.tag != value.TYPE_STRING || !style_of(v.data.string, r.at::*cell.Style)) { complain(problems, r.path, "a style"); }
+        if (v.tag != value.TYPE_STRING || !style_of(v.data.string, r.at::*cell.Style)) { complain(problems, r); }
     }
 }
 
@@ -558,11 +592,12 @@ fun read_row(t: *value.Table, r: *Row, problems: *Bytes) {
 # src:      the text
 # n:        its length
 # problems: receives what was wrong with it, left alone when nothing was
-pub fun apply(c: *Config, src: *u8, n: usize, problems: *Bytes) {
+# ret:      whether it is TOML at all
+pub fun apply(c: *Config, src: *u8, n: usize, problems: *Bytes) bool {
     var parsed: res[value.Table, TomlError] = parse.parse_bytes(mem.a, src, n);
     if (sel parsed.err) {
         mem.puts(problems, "not valid TOML");
-        ret;
+        ret false;
     }
     val t: *value.Table = ?parsed.ok;
 
@@ -572,18 +607,6 @@ pub fun apply(c: *Config, src: *u8, n: usize, problems: *Bytes) {
     for (i < count) {
         read_row(t, ?table[i], problems);
         i = i + 1;
-    }
-
-    # [syntax] styles, by class name
-    var k: usize = 0;
-    for (k < syntax.CLASSES) {
-        var path: Bytes = mem.list[u8]();
-        mem.puts(?path, "syntax.");
-        mem.puts(?path, syntax.CLASS_NAMES[k]);
-        var r: Row = Row{path: mem.z(?path), kind: STYLE, at: (?c.syntax[k])::ptr};
-        read_row(t, ?r, problems);
-        mem.drop[u8](?path);
-        k = k + 1;
     }
 
     # [keys], kept as written
@@ -605,6 +628,37 @@ pub fun apply(c: *Config, src: *u8, n: usize, problems: *Bytes) {
         }
     }
     tree.dnit(mem.a, t);
+    ret true;
+}
+
+# whether a setting takes a value
+# ---
+# r:        the setting
+# value:    the value as a file would hold it
+# problems: receives what the setting wants when it does not take it
+# ret:      whether it does
+pub fun fits(r: *Row, value: str, problems: *Bytes) bool {
+    var text: Bytes = mem.list[u8]();
+    mem.putc(?text, '[');
+    mem.puts(?text, r.section);
+    mem.puts(?text, "]\n");
+    mem.puts(?text, r.key);
+    mem.puts(?text, " = ");
+    mem.puts(?text, value);
+    mem.putc(?text, '\n');
+    var c: Config;
+    defaults(?c);
+    var said: Bytes = mem.list[u8]();
+    if (!apply(?c, text.data, text.len, ?said)) {
+        said.len = 0;
+        complain(?said, r);
+    }
+    mem.put(problems, said.data, said.len);
+    free(?c);
+    mem.drop[u8](?text);
+    val fit: bool = said.len == 0;
+    mem.drop[u8](?said);
+    ret fit;
 }
 
 # read a settings file over the settings, a missing file changing nothing
@@ -676,6 +730,12 @@ test apply__layers_settings_styles_and_keys {
     val project: str = "[editor]\ntab_width = \"wide\"\n[build]\nprofile = \"release\"\n[theme]\nprimary = \"teal\"\n";
     apply(?c, project, str_len(project), ?problems);
     if (c.tab != 2 || !str_equals(c.profile, "release") || problems.len == 0) { ret 5; }
+
+    # a value is tried against one setting: its shape, and a number's bounds
+    var table: [ROWS_MAX]Row;
+    rows(?c, ?table);
+    problems.len = 0;
+    if (!fits(?table[0], "8", ?problems) || fits(?table[0], "0", ?problems) || fits(?table[0], "\"x\"", ?problems)) { ret 7; }
     free(?c);
 
     # the template names every setting and, uncommented, is read back without complaint
