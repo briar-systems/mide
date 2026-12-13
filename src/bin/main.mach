@@ -106,13 +106,16 @@ fun main(argc: i64, argv: **u8) i64 {
     # a folder is opened with its tree. a file, or nothing, has the tree of the project it
     # is in, else of the folder it is in, put away until it is asked for
     var file: str = nil;
-    a.root = paths.absolute(nil, ".");
+    a.here = paths.absolute(nil, ".");
+    a.root = mem.dup(a.here);
     if (target != nil) {
         val path:   str                       = paths.absolute(nil, target);
         val folder: res[bool, io_error.Error] = fs.is_dir(path);
         mem.free(a.root);
         if (sel folder.ok && folder.ok) {
+            mem.free(a.here);
             a.root   = path;
+            a.here   = mem.dup(path);
             a.folder = true;
         }
         or {

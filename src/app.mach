@@ -254,8 +254,9 @@ pub rec Find {
 # s:         the terminal session
 # cfg:       the settings
 # keys:      chord to command
-# root:      the folder the tree shows: the one opened, or the one around the file that was
+# root:      the folder the tree shows: the one opened, or the project or folder around the file that was
 # folder:    a folder was opened, so the editor stays when its last document closes
+# here:      the folder paths are named under and typed against: the one opened, else the working directory
 # project:   the mach project around it, the nearest folder up holding a mach.toml, or nil
 # docs:      the open documents
 # lay:       the panes, and which holds the keyboard
@@ -273,8 +274,8 @@ pub rec Find {
 # level:     how much the note matters
 # ask:       a yes or no question is open
 # asking:    what a yes to it does, an ASK_ value
-# shut_leaf: the pane the question is about closing, or a tab of
-# shut_tab:  the tab
+# shut_leaf: the pane the question is about closing
+# shut:      or the tab
 # question:  its text
 # quit:      the loop should end
 # page:      lines the editor shows, which a page motion moves by
@@ -301,6 +302,7 @@ pub rec App {
     keys:      keymap.Map;
     root:      str;
     folder:    bool;
+    here:      str;
     project:   str;
     docs:      Vector[*Doc];
     lay:       panes.Layout;
@@ -319,7 +321,7 @@ pub rec App {
     ask:       bool;
     asking:    u8;
     shut_leaf: usize;
-    shut_tab:  usize;
+    shut:      panes.Tab;
     question:  Bytes;
     quit:      bool;
     page:      usize;
@@ -348,6 +350,7 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.keys    = mem.list[keymap.Bind]();
     a.root    = nil;
     a.folder  = false;
+    a.here    = nil;
     a.project = nil;
     a.page    = 20;
     a.docs    = mem.list[*Doc]();
@@ -434,10 +437,16 @@ pub fun say(a: *App, level: u8, text: str, more: str) {
     ui.redraw(a.u);
 }
 
-# the folder tools run in: the project, else the folder opened
+# the folder tools run in: the project, else the folder opened, else the working directory
 pub fun base(a: *App) str {
     if (a.project != nil) { ret a.project; }
-    ret a.root;
+    ret a.here;
+}
+
+# whether the root is a place to work in, a folder that was opened or a project, and not
+# just whatever folder a lone file happens to lie in
+pub fun based(a: *App) bool {
+    ret a.folder || a.project != nil;
 }
 
 # the id of the widget that takes a pane's keyboard
@@ -673,7 +682,7 @@ pub fun show(a: *App, kind: Kind, grab: bool) usize {
 # ret: the name, borrowed from p
 pub fun name(a: *App, p: str) str {
     if (p == nil) { ret "untitled"; }
-    ret paths.under(a.root, p);
+    ret paths.under(a.here, p);
 }
 
 # a new empty document in a tab of a pane

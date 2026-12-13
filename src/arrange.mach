@@ -59,16 +59,22 @@ pub fun push(a: *App, arg: i64) {
     panes.resize(?a.lay, a.lay.focus, arg::u8, by);
 }
 
-# move the shown tab to the pane on a side
+# move the shown tab to the pane on a side, or to a new one along that edge of the screen
+# when there is none, which is how a view is laid across the whole of a side
 pub fun move(a: *App, arg: i64) {
     val from: usize      = a.lay.focus;
     val t:    *panes.Tab = panes.shown(?a.lay, from);
-    val to:   usize      = panes.beside(?a.lay, from, arg::u8);
-    if (t == nil || to == panes.NONE) {
-        app.say(a, app.INFO, "no pane that way to move the tab to: split first", nil);
-        ret;
-    }
+    if (t == nil || from == a.lay.root) { ret; }
     val moved: panes.Tab = @t;
+    var to:    usize     = panes.beside(?a.lay, from, arg::u8);
+    if (to == panes.NONE) {
+        val first: bool = arg::u8 == panes.LEFT || arg::u8 == panes.UP;
+        var axis:  u8   = panes.COL;
+        var size:  i32  = 700;
+        if (arg::u8 == panes.LEFT || arg::u8 == panes.RIGHT) { axis = panes.ROW; }
+        if (first)                                           { size = 300; }
+        to = panes.split(?a.lay, a.lay.root, axis, first, panes.SHARE, size);
+    }
     app.add(a, to, moved.kind, moved.item);
     app.take(a, from, panes.at(?a.lay, from).tab);
     app.focus(a, to);

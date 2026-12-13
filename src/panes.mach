@@ -357,7 +357,11 @@ pub fun beside(l: *Layout, n: usize, side: Side) usize {
                 if (side == RIGHT) { x = r.x + r.w - 1 + step; }
                 if (side == UP)    { y = r.y - step; }
                 if (side == DOWN)  { y = r.y + r.h - 1 + step; }
-                val to: usize = hit(l, x, y);
+                # only what lies level with this pane's own edge is beside it
+                var level: bool = x >= r.x && x < r.x + r.w;
+                if (flat) { level = y >= r.y && y < r.y + r.h; }
+                var to: usize = NONE;
+                if (level)                 { to = hit(l, x, y); }
                 if (to != NONE && to != n) { ret to; }
                 turn = turn + 1;
             }
@@ -445,11 +449,20 @@ test split__places_finds_neighbors_and_resizes {
     if (beside(?l, tree, LEFT) != NONE)                       { ret 9; }
 
     # a pane whose middle faces the rule between two others still finds one
-    val right: usize = split(?l, editor, ROW, false, SHARE, 500);
+    val split2: usize = split(?l, editor, ROW, false, SHARE, 500);
     place(?l, l.root, geom.rect(0, 0, 100, 40));
     if (at(?l, editor).r.x + at(?l, editor).r.w != at(?l, panel).r.x + at(?l, panel).r.w / 2) { ret 30; }
     if (beside(?l, panel, UP) != editor)                                                      { ret 31; }
-    if (!remove(?l, right))                                                                   { ret 32; }
+    if (!remove(?l, split2))                                                                  { ret 32; }
+    place(?l, l.root, geom.rect(0, 0, 100, 40));
+
+    # a band laid across the whole of a side leaves the panes above it as they were
+    val band: usize = split(?l, l.root, COL, false, SHARE, 700);
+    place(?l, l.root, geom.rect(0, 0, 110, 31));
+    if (at(?l, band).r.w != 110 || at(?l, band).r.y != at(?l, panel).r.y + at(?l, panel).r.h) { ret 40; }
+    if (beside(?l, editor, LEFT) != tree || beside(?l, tree, RIGHT) != editor)                { ret 41; }
+    if (beside(?l, band, UP) != panel || beside(?l, tree, DOWN) != band)                      { ret 42; }
+    if (!remove(?l, band))                                                                    { ret 43; }
     place(?l, l.root, geom.rect(0, 0, 100, 40));
 
     # an edge moves, and a pane at the screen's edge moves its other one
@@ -482,4 +495,17 @@ test split__places_finds_neighbors_and_resizes {
     if (at(?l, editor).r.h != 40 || !under(?l, l.root, editor) || leaf(?l, panel)) { ret 20; }
     if (!remove(?l, tree) || l.root != editor || remove(?l, editor))               { ret 21; }
     free(?l);
+
+    # a band under two panes is beside neither's other neighbor: the look along an edge of
+    # even length stays on the edge
+    var m: Layout;
+    init(?m);
+    val right: usize = m.root;
+    val left:  usize = split(?m, m.root, ROW, true, FIRST, 20);
+    val under: usize = split(?m, m.root, COL, false, SECOND, 10);
+    place(?m, m.root, geom.rect(0, 0, 100, 24));
+    if (at(?m, right).r.h != 14 || at(?m, under).r.w != 100)                  { ret 50; }
+    if (beside(?m, right, LEFT) != left || beside(?m, left, RIGHT) != right)  { ret 51; }
+    if (beside(?m, right, DOWN) != under || beside(?m, right, RIGHT) != NONE) { ret 52; }
+    free(?m);
 }

@@ -36,7 +36,7 @@ The keys follow one rule. **Alt arranges the screen**, Ctrl acts on text and fil
 |---|---|
 | Go to the pane on a side | `Alt+Arrow` |
 | Push the pane's edge | `Alt+Shift+Arrow` |
-| Move the tab to the pane on a side | `Ctrl+Alt+Arrow` |
+| Move the tab to the pane on a side, or to a new one along that edge of the screen | `Ctrl+Alt+Arrow` |
 | Split right, split down | `Alt+\`, `Alt+-` |
 | Fold the pane away (go to it or click it to unfold) | `Alt+Enter` |
 | Add a view to the pane | `Alt+Insert`, `Alt+=` |
@@ -63,7 +63,7 @@ A terminal takes every key but the ones that arrange panes: Alt with an arrow, E
 | Debug or continue, breakpoint | `F5`, `F9` |
 | Step over, into, out | `F10`, `F11`, `Shift+F11` |
 
-Alt with arrows, Enter, Delete and letters reaches a program through any terminal, old or new, and through ssh. `Ctrl+Shift+letter` and `Ctrl+.` need a terminal that tells them from the plain Ctrl key (kitty, foot, ghostty, wezterm, alacritty, or tmux with `extended-keys on`), and each of those has a second key or the palette.
+Alt with arrows, Enter, Delete and letters is in the encoding terminals have always used, so it does not depend on a new one: it was tried under tmux, and with the kitty protocol's sequences. `Ctrl+Shift+letter` and `Ctrl+.` need a terminal that tells them from the plain Ctrl key (kitty, foot, ghostty, wezterm, alacritty, or tmux with `extended-keys on`), and each of those has a second key or the palette.
 
 The mouse does what it does elsewhere: click to place the cursor, drag to select, double click a word, triple click a line, `Alt+click` for another cursor, click the gutter for a breakpoint, click a tab, a tree entry, a problem, a symbol or a stack frame, and the wheel scrolls whatever it is over.
 

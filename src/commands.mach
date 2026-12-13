@@ -275,6 +275,7 @@ pub fun reload(a: *App) {
 
 # the project's settings file, owned by the caller, or nil with no folder to hold one
 fun project_settings(a: *App) str {
+    if (!app.based(a)) { ret nil; }
     ret paths.absolute(app.base(a), ".mide.toml");
 }
 
@@ -378,6 +379,11 @@ fun file_open(a: *App, arg: i64) {
 }
 
 fun file_find(a: *App, arg: i64) {
+    # a lone file's folder is not walked: it may be all of a home
+    if (!app.based(a)) {
+        file_open(a, 0);
+        ret;
+    }
     prompt.ask(?a.prompt, app.Q_FILE, "Open File", nil, false);
     var found: Vector[str] = mem.list[str]();
     files.walk(?a.tree, a.cfg.skip, ?found, 50000);
@@ -482,8 +488,7 @@ pub fun shut(a: *App, leaf: usize, tab: usize) {
     if (tab >= p.tabs.len) { ret; }
     val t: *panes.Tab = ?p.tabs.data[tab];
     if (arrange.loses(t)) {
-        a.shut_leaf = leaf;
-        a.shut_tab  = tab;
+        a.shut = @t;
         if (t.kind == app.DOC) { app.question(a, app.ASK_CLOSE, "Discard the changes to ", app.name(a, app.doc_of(t).path)); }
         or                     { app.question(a, app.ASK_CLOSE, "End the shell running in this terminal", nil); }
         ret;
@@ -815,14 +820,14 @@ pub fun answer(a: *App, ans: prompt.Answer) {
             or                      { app.say(a, app.WARNING, "not a line: ", text); }
         }
         or (kind == app.Q_SAVE_AS && d != nil) {
-            val path: str = paths.absolute(a.root, text);
+            val path: str = paths.absolute(a.here, text);
             mem.free(d.path);
             d.path = path;
             if (app.save(a, d)) { saved(a, d); }
         }
         or (kind == app.Q_RENAME && d != nil) { code.ask(a, lsp.RENAME, text); }
         or (kind == app.Q_OPEN) {
-            val path: str = paths.absolute(a.root, text);
+            val path: str = paths.absolute(a.here, text);
             app.open(a, path);
             mem.free(path);
         }
@@ -839,8 +844,11 @@ pub fun agreed(a: *App) {
         arrange.clear(a, a.shut_leaf);
         closed(a);
     }
-    or (a.asking == app.ASK_CLOSE && panes.leaf(?a.lay, a.shut_leaf)) {
-        app.close_tab(a, a.shut_leaf, a.shut_tab);
+    or (a.asking == app.ASK_CLOSE) {
+        # the tab is found again by what it shows, since others may have closed meanwhile
+        var tab:  usize = 0;
+        val leaf: usize = panes.find(?a.lay, a.shut.kind, a.shut.item, ?tab);
+        if (leaf != panes.NONE) { app.close_tab(a, leaf, tab); }
         closed(a);
     }
 }
