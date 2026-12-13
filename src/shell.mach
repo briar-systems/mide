@@ -584,16 +584,13 @@ fun rules(a: *App) {
         val lit: bool = ui.captured(u, id) || ui.hovered(u, grab);
         var y:   i32  = grab.y;
         for (y < grab.y + grab.h) {
-            # beside a header the rule is part of the bar, so the headers run on as one
-            var beside: usize = panes.hit(?a.lay, grab.x - 1, y);
-            if (beside == panes.NONE || panes.at(?a.lay, beside).r.y != y) { beside = panes.hit(?a.lay, grab.x + 1, y); }
-            val top: bool = beside != panes.NONE && panes.at(?a.lay, beside).r.y == y && (beside != a.lay.root);
-            # the focused pane's edge is drawn in the accent, and the cut under the pointer heavy
-            val ours: bool = panes.hit(?a.lay, grab.x - 1, y) == a.lay.focus || panes.hit(?a.lay, grab.x + 1, y) == a.lay.focus;
-            if (lit)  { buffer.put(?u.buf, grab.x, y, 0x2503, th.tint(?u.theme, u.theme.primary)); }
-            or (top)  { buffer.put(?u.buf, grab.x, y, ' ', th.bar(?u.theme)); }
-            or (ours) { buffer.put(?u.buf, grab.x, y, u.theme.lines.v, th.tint(?u.theme, u.theme.primary)); }
-            or        { buffer.put(?u.buf, grab.x, y, u.theme.lines.v, th.border(?u.theme, false)); }
+            # the rule is a column of the bar the headers are, lit along the focused pane and
+            # filled with the accent under the pointer
+            val ours: bool       = panes.hit(?a.lay, grab.x - 1, y) == a.lay.focus || panes.hit(?a.lay, grab.x + 1, y) == a.lay.focus;
+            val bar:  cell.Style = th.bar(?u.theme);
+            if (lit)  { buffer.put(?u.buf, grab.x, y, ' ', th.selected(?u.theme, true)); }
+            or (ours) { buffer.put(?u.buf, grab.x, y, u.theme.lines.v, cell.style(u.theme.primary, u.theme.bar, 0)); }
+            or        { buffer.put(?u.buf, grab.x, y, ' ', bar); }
             y = y + 1;
         }
     }
