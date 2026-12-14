@@ -42,7 +42,7 @@ pub val COUNT: usize       = 25;
 pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
     Tool{
         name:  "instances",
-        about: "List the running mide editors that have agent access on: each one's id and the folder it has open. Every other tool takes an optional `instance` id. Without one it goes to the editor whose folder holds the working directory, or to the only one running.",
+        about: "List the running mide editors that have MCP on: each one's id and the folder it has open. Every other tool takes an optional `instance` id. Without one it goes to the editor whose folder holds the working directory, or to the only one running.",
         props: "",
         needs: "",
         shows: ask.NEVER,

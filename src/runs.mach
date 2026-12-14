@@ -297,7 +297,7 @@ pub fun tick(a: *App) {
     mem.drop[u8](?got);
 }
 
-# end every run, as the editor closes or agent access is turned off
+# end every run, as the editor closes or mcp is turned off
 pub fun end(a: *App) {
     var i: usize = 0;
     for (i < list.len) {

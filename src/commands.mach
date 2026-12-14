@@ -216,7 +216,7 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "layout.keep", title: "Layout: Keep This Arrangement for This Folder", keys: "", scope: ALWAYS, run: layout_keep, arg: 0},
     Command{name: "layout.keep_mine", title: "Layout: Keep This Arrangement as My Default", keys: "", scope: ALWAYS, run: layout_keep, arg: 1},
     Command{name: "layout.back", title: "Layout: Back to the Kept Arrangement", keys: "", scope: ALWAYS, run: layout_back},
-    Command{name: "agent.toggle", title: "Agent: Turn Agent Access On or Off", keys: "", scope: ALWAYS, run: agent_toggle},
+    Command{name: "mcp.toggle", title: "MCP: Turn On or Off", keys: "", scope: ALWAYS, run: mcp_toggle},
     Command{name: "agent.follow", title: "Agent: Follow the Agent, or Stop", keys: "", scope: ALWAYS, run: agent_follow},
     Command{name: "canvas.again", title: "Canvas: Run Its Program Again", keys: "", scope: CANVAS, run: canvas_program, arg: 0},
     Command{name: "canvas.stop", title: "Canvas: End Its Program", keys: "", scope: CANVAS, run: canvas_program, arg: 1},
@@ -881,20 +881,20 @@ fun layout_keep(a: *App, arg: i64) {
     mem.free(path);
 }
 
-# turn agent access on or off, by saying so in the user's own settings: the settings are
+# turn mcp on or off, by saying so in the user's own settings: the settings are
 # the one thing that opens the door, so what is chosen here holds until it is chosen again
-fun agent_toggle(a: *App, arg: i64) {
+fun mcp_toggle(a: *App, arg: i64) {
     val path: str = config.user_path();
     if (path == nil) {
         app.say(a, app.WARNING, "no settings file of your own to say that in", nil);
         ret;
     }
     var to: str = "true";
-    if (a.cfg.agent) { to = "false"; }
-    if (setfile.put(a, path, "agent", "enabled", to)) {
+    if (a.cfg.mcp) { to = "false"; }
+    if (setfile.put(a, path, "mcp", "enabled", to)) {
         reload(a);
-        if (a.cfg.agent) { app.say(a, app.INFO, "agent access is on: `mide mcp` is how an agent connects", nil); }
-        or               { app.say(a, app.INFO, "agent access is off", nil); }
+        if (a.cfg.mcp) { app.say(a, app.INFO, "MCP is on: `mide mcp` is how an agent connects", nil); }
+        or             { app.say(a, app.INFO, "MCP is off", nil); }
     }
     mem.free(path);
 }

@@ -159,14 +159,14 @@ args = ["--verbose"]
 
 ## Agents
 
-An agent can drive a running mide while you watch it: press its keys, use its pointer, and read its screen. mide speaks the [model context protocol](https://modelcontextprotocol.io) for it, and agent access is off until you turn it on.
+An agent can drive a running mide while you watch it: press its keys, use its pointer, and read its screen. mide speaks the [model context protocol](https://modelcontextprotocol.io) for it, and it is off until you turn it on.
 
 ```toml
-[agent]
+[mcp]
 enabled = true
 ```
 
-"Agent: Turn Agent Access On or Off" in the palette writes that line for you, and takes effect at once, dropping whoever is connected when it turns off. Every editor that is running follows your settings as their files change, this one among them, so the line turns it on or off in all of them. It is only read from your own settings: a folder's `.mide.toml` that names it is passed over and said so, since a folder you opened is not to decide who drives your editor. The status bar says `agent access on` while it is, and how many agents are connected while any is.
+"MCP: Turn On or Off" in the palette writes that line for you, and takes effect at once, dropping whoever is connected when it turns off. Every editor that is running follows your settings as their files change, this one among them, so the line turns it on or off in all of them. It is only read from your own settings: a folder's `.mide.toml` that names it is passed over and said so, since a folder you opened is not to decide who drives your editor. The status bar says `mcp on` while it is, and how many agents are connected while any is.
 
 An agent's client starts `mide mcp` as its server, which is the same binary. For Claude Code that is `claude mcp add --scope user mide -- mide mcp`, or without `--scope user` for the one project. It carries each call to an editor and its answer back, and holds nothing else, so editors can come and go while it runs.
 
@@ -180,7 +180,7 @@ The first tools are the editor's own hands. They act on the pane you are in, as 
 | `paste` | put text in exactly as it is |
 | `mouse` | click, double click, drag or scroll at a cell |
 | `wait` | wait for the screen to show some text or to lose it, for the build or the program that is running to end, or for a time |
-| `instances` | the editors that are running with agent access on |
+| `instances` | the editors that are running with MCP on |
 
 Input is fed a chord a frame, and a call is answered once the frames it caused have run and the screen is still, so an agent neither guesses how long to wait nor reads a screen half way to another. What comes later, as a build's end or a shell's output, is what `wait` is for. Calls that change the editor are taken one at a time, whoever sent them, and a `wait` holds nothing up, so one agent can watch while another works.
 
@@ -238,7 +238,7 @@ The same messages go three ways. The `canvas` tool takes a list of them and `can
 
 You start one yourself from any terminal: `mide canvas -- python3 clock.py` makes a canvas and has the editor run the command as its program, in the directory you typed it in and with that shell's environment, and `mide canvas 3 -- python3 clock.py` gives it canvas 3. The command is the editor's from then on: what it writes that is no message is in the Runs view, and it ends with its canvas.
 
-A canvas has one program at a time, the command or the client that draws on it, and its tab says how that stands: `▸` before its name while the program runs, `■` once it has ended, which the status bar says as it happens. A program ends when its canvas is closed, when another is given the canvas, when you end it, and when agent access is turned off. "Canvas: Run Its Program Again", in the palette and on the tab's menu with "Canvas: End Its Program", starts a command the editor ran over again as it was first started, whether it is running or not, and with agent access on or off. A program joined by `mide canvas` with no command is not the editor's to run again.
+A canvas has one program at a time, the command or the client that draws on it, and its tab says how that stands: `▸` before its name while the program runs, `■` once it has ended, which the status bar says as it happens. A program ends when its canvas is closed, when another is given the canvas, when you end it, and when MCP is turned off. "Canvas: Run Its Program Again", in the palette and on the tab's menu with "Canvas: End Its Program", starts a command the editor ran over again as it was first started, whether it is running or not, and with MCP on or off. A program joined by `mide canvas` with no command is not the editor's to run again.
 
 A canvas opens beside the terminal unless something names a pane, takes the keyboard from nobody (in the pane you are at work in it is a tab behind yours), and is a tab like any other: you move it, fold it and close it, and it lasts until it is closed, whether or not the agent that made it is still there. What you type and click in one is kept for the agent to ask for, so what it draws can be something you work, and every command of the editor keeps its key there. A kept arrangement does not name canvases, and going back to one leaves them open.
 
@@ -290,7 +290,7 @@ Adding a command is a row in `commands.TABLE` and a function. Adding a setting i
 - An agent has one cursor where you can have many.
 - `search` finds text as it is written. It reads no pattern.
 - A command an agent runs with `shell` has no input and writes to no terminal, but it is not cut off from the editor's own: one that opens the terminal itself, as `sudo` and `ssh` do to ask for a password, writes over the editor or waits for ever until it is killed. A child in a session of its own is what std's spawn has no switch for yet.
-- `mide canvas` comes by the agents' socket, so it reaches an editor only while agent access is on.
+- `mide canvas` comes by the socket MCP does, so it reaches an editor only while MCP is on.
 - The terminal view has no selection or copy of its own.
 - Paste from the system clipboard comes through the terminal's own paste. Copy reaches it through OSC 52.
 - No pty outside Linux yet, so no terminal there, and a debugged program's output comes through the adapter.

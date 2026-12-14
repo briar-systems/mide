@@ -254,8 +254,8 @@ fun forget(list: *Vector[Ask]) {
 fun sync(a: *App) {
     if (a.loaded == loaded) { ret; }
     loaded = a.loaded;
-    if (a.cfg.agent == door.on) { ret; }
-    if (!a.cfg.agent) {
+    if (a.cfg.mcp == door.on) { ret; }
+    if (!a.cfg.mcp) {
         forget(?asks);
         forget(?waits);
         begun = false;
@@ -276,10 +276,10 @@ fun sync(a: *App) {
         waits   = mem.list[Ask]();
         streams = mem.list[Stream]();
     }
-    if (!link.open(?door, a.root)) { app.say(a, app.WARNING, "agent access could not be turned on: the socket could not be made", nil); }
+    if (!link.open(?door, a.root)) { app.say(a, app.WARNING, "MCP could not be turned on: the socket could not be made", nil); }
 }
 
-# whether agent access is on
+# whether mcp is on, and agents can connect
 pub fun on() bool {
     ret door.on;
 }
@@ -301,7 +301,7 @@ pub fun count() usize {
 # a: the app
 pub fun before(a: *App) {
     sync(a);
-    # a run is the editor's own child, looked at whether agent access is on or off: the user
+    # a run is the editor's own child, looked at whether mcp is on or off: the user
     # runs the program of a canvas again with the door shut
     runs.tick(a);
     if (!door.on) { ret; }

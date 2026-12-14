@@ -79,6 +79,7 @@ pub rec Bind {
 # theme:           the colors of the interface
 # part:            the look of each part of the interface, as the theme gives it or a file set it
 # own:             which parts a file set, the rest following the theme
+# mcp:             agents may connect to this editor and drive it
 # selection:       the background of selected text
 # agent_selection: the background of text an agent has selected
 # gutter:          line numbers
@@ -115,7 +116,7 @@ pub rec Config {
     theme:           th.Theme;
     part:            [PARTS]cell.Style;
     own:             [PARTS]bool;
-    agent:           bool;
+    mcp:             bool;
     selection:       color.Color;
     agent_selection: color.Color;
     info:            color.Color;
@@ -364,7 +365,7 @@ pub fun rows(c: *Config, out: *[ROWS_MAX]Row) usize {
     row(out, ?n, Row{section: "build", key: "profile", kind: TEXT, at: (?c.profile)::ptr, about: "the profile built and run, empty for the manifest's default"});
     row(out, ?n, Row{section: "build", key: "artifact", kind: TEXT, at: (?c.artifact)::ptr, about: "the artifact built and run, empty for the manifest's default"});
     row(out, ?n, Row{section: "build", key: "args", kind: LIST, at: (?c.args)::ptr, about: "arguments the program is run with"});
-    row(out, ?n, Row{section: "agent", key: "enabled", kind: BOOL, at: (?c.agent)::ptr, about: "let an agent drive this editor through `mide mcp`: its keys, its pointer and its screen", mine: true});
+    row(out, ?n, Row{section: "mcp", key: "enabled", kind: BOOL, at: (?c.mcp)::ptr, about: "let an agent drive this editor over MCP, through `mide mcp`: its keys, its pointer and its screen", mine: true});
     row(out, ?n, Row{section: "theme", key: "background", kind: COLOR, at: (?c.theme.background)::ptr, about: "behind everything"});
     row(out, ?n, Row{section: "theme", key: "overlay", kind: COLOR, at: (?c.theme.overlay)::ptr, about: "behind popups and dialogs"});
     row(out, ?n, Row{section: "theme", key: "raised", kind: COLOR, at: (?c.theme.raised)::ptr, about: "behind a field, and a selected row without the keyboard"});
@@ -431,7 +432,7 @@ pub fun defaults(c: *Config, depth: color.Depth) {
     c.tree_width     = 28;
     c.panel_height   = 12;
     c.views_open     = false;
-    c.agent          = false;
+    c.mcp            = false;
     c.layout         = mem.dup("");
     c.skip           = mem.dup("out dep target build node_modules");
     c.mach           = mem.dup("mach");
@@ -1001,13 +1002,13 @@ test apply__layers_settings_styles_and_keys {
     if (c.tab != 2 || !str_equals(c.profile, "release") || problems.len == 0) { ret 5; }
 
     # what is the user's alone to set is not taken from a folder's file, and is from theirs
-    val door: str = "[agent]\nenabled = true\n";
+    val door: str = "[mcp]\nenabled = true\n";
     problems.len = 0;
     apply(?c, door, str_len(door), FOLDER, ?problems);
-    if (c.agent || problems.len == 0) { ret 7; }
+    if (c.mcp || problems.len == 0) { ret 7; }
     problems.len = 0;
     apply(?c, door, str_len(door), YOURS, ?problems);
-    if (!c.agent || problems.len != 0) { ret 8; }
+    if (!c.mcp || problems.len != 0) { ret 8; }
 
     # a value is tried against one setting: its shape, and a number's bounds
     var table: [ROWS_MAX]Row;
