@@ -54,6 +54,8 @@ The file tree makes, renames, moves and deletes what its selection is on. `Ctrl+
 
 A chord can start one command in one place and another elsewhere: `F2` renames a file in the tree and a symbol in a document. Where two commands share a chord, the one for the narrower place runs there. A chord named in a settings file runs that one command and no other.
 
+A file something else changes is read again as it changes: a build that formats, a checkout, another editor. The cursors stay near where they were and undo takes the change back. A document with unsaved changes of its own is left alone and the status bar says so, saving it then asks before it writes over the file, and "File: Read Again From Disk" takes the disk's side.
+
 No key jumps to a view by name. A view is reached by going to its pane with `Alt+Arrow`, and one not on screen is shown from the palette (`View: Files` and the rest), where a key can be bound to it.
 
 A terminal takes every key but the ones that arrange panes: Alt with an arrow, Enter, Insert, Delete, a digit, PageUp, PageDown, `\`, `-`, `=`, `F` or `N`, and the function keys. Alt with any other letter and `Alt+Backspace` reach the shell.
@@ -147,6 +149,7 @@ Everything is under `src/`, one module a file, most under 900 lines and none muc
 | `panes` | the tree of splits and tabs, which knows nothing of what a tab shows |
 | `shell` | one frame: the panes, each view's drawing, the status bar, the popups |
 | `arrange`, `search` | what the pane keys do, and find and replace |
+| `disk` | a document against its file: whether the file changed, and reading it again |
 | `prompt`, `files`, `filing` | the one popup every question uses, the file tree's model, and making, moving and deleting what is in it |
 | `proc`, `rpc` | a child on pipes with a reader thread, and Content-Length JSON over one |
 | `build`, `problems`, `tasks` | the compiler and its JSON report, the problems list, and what runs when |

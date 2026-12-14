@@ -4,12 +4,14 @@
 # what the children wrote to where it is shown: the compiler's records into the problems,
 # a terminal's bytes onto its screen. what follows a child's end is decided here too.
 
+use loom.core.ui;
 use mide.app;
 use mide.app.App;
 use mide.build;
 use mide.config;
 use mide.dap;
 use mide.debug;
+use mide.disk;
 use mide.mem;
 use mide.mem.Bytes;
 use mide.panes;
@@ -24,6 +26,32 @@ use std.types.bool.false;
 use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
+
+# take in what changed on disk under the open documents
+#
+# a document with nothing unsaved is read again. one with changes of its own is left as it
+# is and marked, so saving it asks first, and it is said once.
+fun watch(a: *App) {
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        val d: *Doc = a.docs.data[i];
+        i = i + 1;
+        if (d.path == nil) { cnt; }
+        val now: doc.Stamp = disk.stamp(d.path);
+        if (disk.same(now, d.disk)) { cnt; }
+        d.disk = now;
+        if (!now.there) { cnt; }
+        if (doc.dirty(d)) {
+            d.stale = true;
+            app.say(a, app.WARNING, "changed on disk, and here too: ", app.name(a, d.path));
+        }
+        or {
+            val was: u64 = d.rev;
+            if (disk.reload(d) && d.rev != was) { app.say(a, app.INFO, "read again, it changed on disk: ", app.name(a, d.path)); }
+        }
+        ui.redraw(a.u);
+    }
+}
 
 # write every changed document that has a file, as a build reads the disk
 fun save_all(a: *App) {
@@ -144,6 +172,7 @@ fun built(a: *App) {
 # a: the app
 pub fun tick(a: *App) {
     if (build.poll(?a.build, ?a.problems, a.project)) { built(a); }
+    watch(a);
 
     # a shell that ended takes its tab with it
     var i: usize = 0;

@@ -17,6 +17,7 @@ use mide.build;
 use mide.colors;
 use mide.config;
 use mide.dap;
+use mide.disk;
 use mide.files;
 use mide.keymap;
 use mide.lsp;
@@ -246,10 +247,12 @@ pub rec Outline {
     fresh:   bool;
 }
 
-pub val ASK_CLOSE:  u8 = 0;
-pub val ASK_QUIT:   u8 = 1;
-pub val ASK_PANE:   u8 = 2;
-pub val ASK_DELETE: u8 = 3;
+pub val ASK_CLOSE:     u8 = 0;
+pub val ASK_QUIT:      u8 = 1;
+pub val ASK_PANE:      u8 = 2;
+pub val ASK_DELETE:    u8 = 3;
+pub val ASK_OVERWRITE: u8 = 4;
+pub val ASK_RELOAD:    u8 = 5;
 
 pub val FIND_CAP: usize = 256;
 
@@ -912,6 +915,10 @@ pub fun repath(a: *App, d: *Doc, path: str) {
     lsp.closed(?a.lsp, d);
     mem.free(d.path);
     d.path = mem.dup(path);
+    # under a new name there is nothing yet that it has to agree with
+    val stale: bool = d.stale;
+    disk.matched(d);
+    d.stale = stale && d.disk.there;
 }
 
 # follow a file or a folder to where it was moved: the documents open from it, and the
@@ -993,6 +1000,7 @@ pub fun hold(a: *App, path: str) *Doc {
         tb.load(?d.buf, got.ok.data, got.ok.len);
         mem.drop[u8](?got.ok);
     }
+    disk.matched(d);
     ret d;
 }
 
@@ -1085,6 +1093,11 @@ fun trim(d: *Doc) {
 # d:   the document, which has a path
 # ret: whether it was written
 pub fun save(a: *App, d: *Doc) bool {
+    # a file something else changed is not written over without a yes, which the save command asks for
+    if (d.stale) {
+        say(a, WARNING, "not saved, it changed on disk: ", name(a, d.path));
+        ret false;
+    }
     if (a.cfg.trim_on_save) { trim(d); }
     val end: Pos = tb.end(?d.buf);
     if (a.cfg.final_newline && end.col > 0) {
@@ -1121,6 +1134,7 @@ pub fun save(a: *App, d: *Doc) bool {
         ret false;
     }
     d.saved = d.rev;
+    disk.matched(d);
     lsp.saved(?a.lsp, d);
     say(a, INFO, "saved ", name(a, d.path));
     ret true;

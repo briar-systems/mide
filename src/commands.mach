@@ -18,6 +18,7 @@ use mide.code;
 use mide.config;
 use mide.dap;
 use mide.debug;
+use mide.disk;
 use mide.files;
 use mide.filing;
 use mide.keymap;
@@ -165,11 +166,12 @@ pub rec Command {
 
 val EXTEND: i64 = 256;  # added to a motion to move the selection's end alone
 
-pub val COUNT: usize          = 127;
+pub val COUNT: usize          = 128;
 pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.save", title: "File: Save", keys: "ctrl+s", scope: APP, run: file_save},
     Command{name: "file.save_as", title: "File: Save As", keys: "", scope: APP, run: file_save_as},
+    Command{name: "file.reload", title: "File: Read Again From Disk", keys: "", scope: APP, run: file_reload},
     Command{name: "file.close", title: "File: Close Tab", keys: "ctrl+w", scope: APP, run: file_close},
     Command{name: "app.quit", title: "Quit", keys: "ctrl+q", scope: APP, run: quit},
     Command{name: "app.palette", title: "Palette: Commands, Files and Paths", keys: "ctrl+p", scope: APP, run: palette},
@@ -589,9 +591,29 @@ fun file_save(a: *App, arg: i64) {
         file_save_as(a, 0);
         ret;
     }
+    if (d.stale) {
+        app.question(a, app.ASK_OVERWRITE, app.name(a, d.path), " changed on disk since it was read. Write over it");
+        ret;
+    }
     # a file the server formats is written once the server has answered
     if (a.cfg.format_on_save && code.format(a, true)) { ret; }
     if (app.save(a, d))                               { saved(a, d); }
+}
+
+# read the shown document's file over it, asking first when that loses changes
+fun file_reload(a: *App, arg: i64) {
+    val d: *Doc = app.shown(a);
+    if (d == nil || d.path == nil) { ret; }
+    if (doc.dirty(d)) {
+        app.question(a, app.ASK_RELOAD, "Discard the changes to ", app.name(a, d.path));
+        ret;
+    }
+    reread(a, d);
+}
+
+fun reread(a: *App, d: *Doc) {
+    if (disk.reload(d)) { app.say(a, app.INFO, "read again from disk: ", app.name(a, d.path)); }
+    or                  { app.say(a, app.ERROR, "cannot read ", app.name(a, d.path)); }
 }
 
 fun file_save_all(a: *App, arg: i64) {
@@ -1046,6 +1068,12 @@ pub fun answer(a: *App, ans: prompt.Answer) {
 pub fun agreed(a: *App) {
     if (a.asking == app.ASK_QUIT)   { a.quit = true; }
     or (a.asking == app.ASK_DELETE) { filing.agreed(a); }
+    or (a.asking == app.ASK_OVERWRITE && app.shown(a) != nil) {
+        val d: *Doc = app.shown(a);
+        d.stale = false;
+        if (app.save(a, d)) { saved(a, d); }
+    }
+    or (a.asking == app.ASK_RELOAD && app.shown(a) != nil) { reread(a, app.shown(a)); }
     or (a.asking == app.ASK_PANE && panes.leaf(?a.lay, a.shut_leaf)) {
         arrange.clear(a, a.shut_leaf);
         closed(a);

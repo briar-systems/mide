@@ -100,6 +100,19 @@ pub rec View {
     jumped: bool;
 }
 
+# a file as it was on disk at some moment
+# ---
+# there: it was there
+# size:  its bytes
+# sec:   when it was last written, in seconds
+# nsec:  and the nanoseconds past them
+pub rec Stamp {
+    there: bool;
+    size:  usize;
+    sec:   i64;
+    nsec:  i64;
+}
+
 # a document
 # ---
 # buf:     the text
@@ -112,6 +125,8 @@ pub rec View {
 # kind:    what the current group does
 # rev:     the revision: which text this is, among those undo and redo reach
 # saved:   the revision on disk
+# disk:    its file as it was when the two last matched, read or written
+# stale:   the file changed since, under changes here that were not saved
 # version: how many edits were ever made, for the language server
 # changes: the edits the language server has not been told of
 # synced:  the language server has the document open
@@ -127,6 +142,8 @@ pub rec Doc {
     kind:    Kind;
     rev:     u64;
     saved:   u64;
+    disk:    Stamp;
+    stale:   bool;
     version: i64;
     changes: Vector[Change];
     synced:  bool;
@@ -177,6 +194,8 @@ pub fun init(d: *Doc) {
     d.kind    = OTHER;
     d.rev     = 0;
     d.saved   = 0;
+    d.disk    = Stamp{};
+    d.stale   = false;
     d.version = 1;
     d.changes = mem.list[Change]();
     d.synced  = false;
