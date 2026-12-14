@@ -194,31 +194,33 @@ pub val P_LIST:          usize = 0;
 pub val P_LIST_TEXT:     usize = 1;
 pub val P_LIST_IDLE:     usize = 2;
 pub val P_HEADER:        usize = 3;
-pub val P_TAB_ACTIVE:    usize = 4;
-pub val P_TAB_SHOWN:     usize = 5;
-pub val P_RULE:          usize = 6;
-pub val P_RULE_HELD:     usize = 7;
-pub val P_DROP:          usize = 8;
-pub val P_TITLE:         usize = 9;
-pub val P_OPEN_FILE:     usize = 10;
-pub val P_POPUP:         usize = 11;
-pub val P_STATUS:        usize = 12;
-pub val P_STATUS_BUSY:   usize = 13;
-pub val P_STATUS_PAUSED: usize = 14;
-pub val P_STATUS_ERROR:  usize = 15;
-pub val P_STATUS_WARN:   usize = 16;
-pub val P_KEY:           usize = 17;
-pub val P_KEY_LABEL:     usize = 18;
-pub val P_MARK_ERROR:    usize = 19;
-pub val P_MARK_WARN:     usize = 20;
-pub val P_MARK_NOTE:     usize = 21;
+pub val P_TAB:           usize = 4;
+pub val P_TAB_ACTIVE:    usize = 5;
+pub val P_TAB_SHOWN:     usize = 6;
+pub val P_RULE:          usize = 7;
+pub val P_RULE_HELD:     usize = 8;
+pub val P_DROP:          usize = 9;
+pub val P_TITLE:         usize = 10;
+pub val P_OPEN_FILE:     usize = 11;
+pub val P_POPUP:         usize = 12;
+pub val P_STATUS:        usize = 13;
+pub val P_STATUS_BUSY:   usize = 14;
+pub val P_STATUS_PAUSED: usize = 15;
+pub val P_STATUS_ERROR:  usize = 16;
+pub val P_STATUS_WARN:   usize = 17;
+pub val P_KEY:           usize = 18;
+pub val P_KEY_LABEL:     usize = 19;
+pub val P_MARK_ERROR:    usize = 20;
+pub val P_MARK_WARN:     usize = 21;
+pub val P_MARK_NOTE:     usize = 22;
 
-pub val PARTS: usize       = 22;
+pub val PARTS: usize       = 23;
 val     PART:  [PARTS]Part = [PARTS]Part{
     Part{key: "list_selected", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "behind the selected row of the list that has the keyboard"},
     Part{key: "list_selected_text", kind: COLOR, fg: R_ON_PRIMARY, bg: R_ON_PRIMARY, attrs: 0, about: "the text of that row"},
     Part{key: "list_selected_idle", kind: COLOR, fg: R_RAISED, bg: R_RAISED, attrs: 0, about: "behind the selected row of a list without the keyboard"},
-    Part{key: "pane_header", kind: STYLE, fg: R_ON_BAR, bg: R_BAR, attrs: 0, about: "the row of tabs over a pane, and the tabs not shown"},
+    Part{key: "pane_header", kind: STYLE, fg: R_ON_BAR, bg: R_BAR, attrs: 0, about: "the row of tabs over a pane, where no tab is"},
+    Part{key: "tab", kind: STYLE, fg: R_ON_BAR, bg: R_BAR, attrs: 0, about: "a tab that is not the one shown"},
     Part{key: "tab_active", kind: STYLE, fg: R_ON_PRIMARY, bg: R_PRIMARY, attrs: cell.BOLD, about: "the shown tab of the pane with the keyboard"},
     Part{key: "tab_shown", kind: STYLE, fg: R_TEXT, bg: R_BACKGROUND, attrs: cell.BOLD, about: "the shown tab of a pane without it"},
     Part{key: "rule", kind: STYLE, fg: R_ON_BAR, bg: R_BAR, attrs: 0, about: "the rule between two panes side by side"},

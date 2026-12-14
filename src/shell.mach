@@ -105,7 +105,7 @@ fun header(a: *App, leaf: usize, r: geom.Rect) {
         label(a, ?p.tabs.data[i], ?name);
         val w:   i32        = ui.text_width(mem.z(?name)) + 2;
         val box: geom.Rect  = geom.intersect(r, geom.rect(x, r.y, w, 1));
-        var st:  cell.Style = bar;
+        var st:  cell.Style = a.cfg.part[config.P_TAB];
         if (i == p.tab && here)      { st = a.cfg.part[config.P_TAB_ACTIVE]; }
         or (i == p.tab && !p.folded) { st = a.cfg.part[config.P_TAB_SHOWN]; }
         ui.fill(u, box, st);
@@ -149,7 +149,7 @@ fun strip(a: *App, leaf: usize, r: geom.Rect) {
     var i:    usize = 0;
     for (i < p.tabs.len) {
         label(a, ?p.tabs.data[i], ?name);
-        var st: cell.Style = bar;
+        var st: cell.Style = a.cfg.part[config.P_TAB];
         if (leaf == a.lay.focus && i == p.tab) { st = a.cfg.part[config.P_TAB_ACTIVE]; }
         var k: usize = 0;
         for (k < name.len && y < r.y + r.h) {
