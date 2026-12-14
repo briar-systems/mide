@@ -14,6 +14,7 @@ use mide.core.commands;
 use mide.core.docs;
 use mide.core.keymap;
 use mide.lang.lsp;
+use mide.lang.servers;
 use mide.mcp.ask;
 use mide.mcp.ask.Ask;
 use mide.mcp.sight;
@@ -128,7 +129,7 @@ fun changed(a: *App, d: *Doc, args: *js.Value, k: *Ask, at: Pos) {
     d.by = nil;
     doc.settle(d);
     app.guest_at(a, app.guest(a, k.who), d, at, at);
-    lsp.sync(?a.lsp, d);
+    servers.sync(a, d);
     ask.did(k);
     # the change stands whether or not the save asked for with it could be made
     val saved: bool = ask.flag(args, "save", false) && store(a, d, k);

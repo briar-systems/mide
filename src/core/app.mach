@@ -441,7 +441,7 @@ pub rec Where {
 # build:     the compiler, when it runs
 # then:      what follows the build under way, a THEN_ value
 # runner:    the terminal the project's program and its tests run in
-# lsp:       the language server
+# servers:   every language server started, each at an address and a place it keeps
 # comp:      the completion popup
 # hover:     what the hover popup says, shown while hover_on
 # hover_on:  the hover popup is shown
@@ -511,7 +511,7 @@ pub rec App {
     build:     build.Build;
     then:      u8;
     runner:    terminal.Terminal;
-    lsp:       lsp.Server;
+    servers:   Vector[*lsp.Server];
     comp:      Completion;
     hover:     Bytes;
     hover_on:  bool;
@@ -573,7 +573,7 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.then     = THEN_NOTHING;
     build.init(?a.build);
     terminal.init(?a.runner);
-    lsp.init(?a.lsp);
+    a.servers      = mem.list[*lsp.Server]();
     a.comp.open    = false;
     a.comp.items   = mem.list[Item]();
     a.comp.shown   = mem.list[usize]();

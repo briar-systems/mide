@@ -92,6 +92,41 @@ pub fun end(b: *Buffer) Pos {
     ret Pos{line: n, col: b.lines.data[n].len};
 }
 
+# a column of a line counted as utf-16 counts it, which is how some language servers do
+# ---
+# s:   the line
+# n:   its length in bytes
+# col: the column, in bytes
+# ret: the units of utf-16 before it
+pub fun units(s: *u8, n: usize, col: usize) usize {
+    var u: usize = 0;
+    var i: usize = 0;
+    for (i < n && i < col) {
+        # a byte that starts a character counts, twice when the character is outside the first plane
+        if ((s[i] & 0xC0) != 0x80) {
+            u = u + 1;
+            if (s[i] >= 0xF0) { u = u + 1; }
+        }
+        i = i + 1;
+    }
+    ret u;
+}
+
+# the column of a line that so many units of utf-16 stand before, in bytes
+pub fun col_of(s: *u8, n: usize, units: usize) usize {
+    var u: usize = 0;
+    var i: usize = 0;
+    for (i < n) {
+        if ((s[i] & 0xC0) != 0x80) {
+            if (u >= units) { ret i; }
+            u = u + 1;
+            if (s[i] >= 0xF0) { u = u + 1; }
+        }
+        i = i + 1;
+    }
+    ret n;
+}
+
 # the nearest position inside the text
 pub fun clamp(b: *Buffer, p: Pos) Pos {
     var r: Pos = p;

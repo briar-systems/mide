@@ -53,6 +53,14 @@ def syntax as {
     calls:     bool      # a word followed by ( is a function
 }
 
+# a language server: a program that knows a language's code and speaks the language
+# server protocol on its input and output
+def server as {
+    run:     []str   # its command line: the program, which the manifest's runs must list, and its arguments
+    id:      str     # what it calls the language. left out, the language's id
+    options: str     # what it is handed as it starts, as json
+}
+
 # a language
 def spec as {
     id:      str        # what settings and other extensions call it
@@ -63,6 +71,8 @@ def spec as {
     tab:     num        # the width of a tab and of one indent, 0 for the editor's own
     indent:  str        # "spaces" or "tabs". left out, as the editor is set
     syntax:  syntax
+    roots:   []str      # files that mark the top folder of a project in it, as "Cargo.toml"
+    server:  server
 }
 
 # add a language, or put one this extension added before back as it is now

@@ -9,7 +9,7 @@ use mide.core.app;
 use mide.core.app.App;
 use mide.core.disk;
 use mide.lang.language;
-use mide.lang.lsp;
+use mide.lang.servers;
 use tb: mide.text.buffer;
 use mide.text.buffer.Pos;
 use mide.text.doc;
@@ -69,7 +69,7 @@ pub fun fresh(a: *App) *Doc {
 # d:    the document
 # path: the new path, copied
 pub fun repath(a: *App, d: *Doc, path: str) {
-    lsp.closed(?a.lsp, d);
+    servers.closed(a, d);
     mem.free(d.path);
     d.path = mem.dup(path);
     # under a new name there is nothing yet that it has to agree with
@@ -318,7 +318,7 @@ pub fun save(a: *App, d: *Doc) bool {
     }
     d.saved = d.rev;
     disk.matched(d);
-    lsp.saved(?a.lsp, d);
+    servers.saved(a, d);
     app.say(a, app.INFO, "saved ", app.name(a, d.path));
     ret true;
 }

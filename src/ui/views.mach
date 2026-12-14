@@ -10,7 +10,7 @@ use mide.base.mem.Bytes;
 use mide.core.app;
 use mide.core.app.App;
 use mide.core.config;
-use mide.lang.lsp;
+use mide.lang.servers;
 use mide.term.tape;
 use mide.term.terminal;
 use mide.text.doc;
@@ -146,7 +146,7 @@ pub fun close_tab(a: *App, leaf: usize, tab: usize) {
         val d: *Doc      = v.doc;
         if (d.views.len > 1) { doc.unview(d, v); }
         or {
-            lsp.closed(?a.lsp, d);
+            servers.closed(a, d);
             var i: usize = 0;
             for (i < a.docs.len) {
                 if (a.docs.data[i] == d) { mem.cut[*Doc](?a.docs, i, 1); }

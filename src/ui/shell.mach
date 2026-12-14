@@ -38,6 +38,7 @@ use mide.lang.debug;
 use mide.lang.language;
 use mide.lang.lsp;
 use mide.lang.problems;
+use mide.lang.servers;
 use mide.mcp.agent;
 use mide.term.tape;
 use mide.term.terminal;
@@ -982,7 +983,7 @@ fun changes(a: *App) {
     var i: usize = 0;
     for (i < a.docs.len) {
         debug.follow(a, a.docs.data[i]);
-        lsp.sync(?a.lsp, a.docs.data[i]);
+        servers.sync(a, a.docs.data[i]);
         doc.changes_clear(a.docs.data[i]);
         i = i + 1;
     }

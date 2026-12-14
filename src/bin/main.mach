@@ -17,7 +17,7 @@ use mide.core.tasks;
 use mide.ext.load;
 use mide.ext.tool;
 use mide.lang.builtin;
-use mide.lang.lsp;
+use mide.lang.servers;
 use mide.mcp.agent;
 use mide.mcp.bridge;
 use mide.sys.proc;
@@ -243,7 +243,7 @@ fun main(argc: i64, argv: **u8) i64 {
     fin {
         looks.end();
         agent.end(?a);
-        lsp.stop(?a.lsp);
+        servers.stop(?a);
         tasks.close(?a);
     }
 

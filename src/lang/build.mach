@@ -152,7 +152,7 @@ pub fun record(b: *Build, list: *problems.List, project: str, line: *u8, n: usiz
             i = i + 1;
         }
         val code: str = js.dup(js.get(?v, "code"));
-        if (!problems.has(list, problems.SERVER, path, from)) { problems.add(list, problems.BUILD, level, path, from, to, mem.z(?text), code); }
+        if (!problems.has(list, problems.SERVER, path, from)) { problems.add(list, problems.BUILD, level, path, from, to, mem.z(?text), code, 0); }
         mem.free(code);
         mem.free(path);
         mem.drop[u8](?file);

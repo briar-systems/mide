@@ -68,13 +68,17 @@ rec Step {
 
 # one replace, as the language server is told of it
 # ---
-# from: where the range started, before the edit
-# to:   where it ended, before the edit
-# text: what replaced it
+# from:  where the range started, before the edit
+# to:    where it ended, before the edit
+# wfrom: the column it started at as utf-16 counts it, for a server that does
+# wto:   the column it ended at, counted so
+# text:  what replaced it
 pub rec Change {
-    from: Pos;
-    to:   Pos;
-    text: Bytes;
+    from:  Pos;
+    to:    Pos;
+    wfrom: usize;
+    wto:   usize;
+    text:  Bytes;
 }
 
 # what kind of edit the last group was, so typing runs together into one undo step
@@ -142,6 +146,8 @@ pub rec Stamp {
 # stale:   the file changed since, under changes here that were not saved
 # look:    the watch on its file, which says when to compare the two again, or nil with no path
 # lang:    the place of its language among the languages, or all ones for plain text
+# respoke: its language or its path changed, and whoever serves its language is to look again
+# served:  the place of the language server that reads it, or all ones for none
 # syn:     how its language is colored, or nil
 # states:  the state the scanner starts each line in, known for the lines before stated
 # stated:  how many lines' states are known, the first always
@@ -167,6 +173,8 @@ pub rec Doc {
     stale:   bool;
     look:    *watch.Look;
     lang:    usize;
+    respoke: bool;
+    served:  usize;
     syn:     *syntax.Syntax;
     states:  Vector[syntax.State];
     stated:  usize;
@@ -257,6 +265,8 @@ pub fun init(d: *Doc) {
     d.stale   = false;
     d.look    = nil;
     d.lang    = 0 - 1;
+    d.respoke = false;
+    d.served  = 0 - 1;
     d.syn     = nil;
     d.states  = mem.list[syntax.State]();
     d.stated  = 0;
@@ -293,9 +303,10 @@ pub fun changes_clear(d: *Doc) {
 # lang: the language's place, or all ones for plain text
 # syn:  how it is colored, or nil
 pub fun speak(d: *Doc, lang: usize, syn: *syntax.Syntax) {
-    d.lang   = lang;
-    d.syn    = syn;
-    d.stated = 0;
+    d.lang    = lang;
+    d.syn     = syn;
+    d.stated  = 0;
+    d.respoke = true;
 }
 
 # the state the scanner starts a line in
@@ -409,7 +420,11 @@ fun follow(d: *Doc, from: Pos, to: Pos, stop: Pos) {
 
 # replace a range without recording an undo step, as undo and redo themselves do
 fun apply(d: *Doc, from: Pos, to: Pos, text: *u8, n: usize) Pos {
-    var c: Change = Change{from: from, to: to, text: mem.list[u8]()};
+    var c:     Change = Change{from: from, to: to, text: mem.list[u8]()};
+    val first: *Bytes = buffer.line(?d.buf, from.line);
+    val last:  *Bytes = buffer.line(?d.buf, to.line);
+    c.wfrom = buffer.units(first.data, first.len, from.col);
+    c.wto   = buffer.units(last.data, last.len, to.col);
     mem.put(?c.text, text, n);
     mem.push[Change](?d.changes, c);
 

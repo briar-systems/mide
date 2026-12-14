@@ -31,6 +31,9 @@ pub fun add() {
     var l: *language.Language = language.make("mach", 0);
     files(l, ".mach");
     language.set(?l.comment, "#");
+    mem.push[str](?l.roots, mem.dup("mach.toml"));
+    mem.push[str](?l.server, mem.dup("mach"));
+    mem.push[str](?l.server, mem.dup("lsp"));
     syntax.words(?l.syntax, "use fwd pub val var def rec uni tag fun ext test if or for brk cnt ret fin sel asm", syntax.KEYWORD);
     syntax.words(?l.syntax, "u1 u8 u16 u32 u64 u128 u256 u512 i8 i16 i32 i64 i128 i256 i512 f16 f32 f64 ptr bool usize isize char str", syntax.TYPE);
     syntax.words(?l.syntax, "nil true false", syntax.CONSTANT);

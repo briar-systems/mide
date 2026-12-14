@@ -1,6 +1,7 @@
 # what a script does with languages: mide.language
-use mide.base.mem;
+use mide.base.js;
 use mevl.vm;
+use mide.base.mem;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.read;
@@ -13,6 +14,7 @@ use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
+use std.types.string.str_len;
 
 # the declarations a script sees as mide.language
 #[embed("api/language.mevl")]
@@ -116,6 +118,17 @@ fun put_texts(m: *vm.Vm, out: *Vector[str], of: vm.Value, key: str) {
     }
 }
 
+# fail a call that would start a program its extension does not list
+fun refuse(c: *vm.Call, program: str) vm.Value {
+    var why: mem.Bytes = mem.list[u8]();
+    mem.puts(?why, "this extension may not start ");
+    mem.puts(?why, program);
+    mem.puts(?why, ": its extension.toml does not list it in runs");
+    val v: vm.Value = vm.fail(c, mem.z(?why));
+    mem.drop[u8](?why);
+    ret v;
+}
+
 fun add(c: *vm.Call) vm.Value {
     val x:  *Ext     = vm.host(c);
     val m:  *vm.Vm   = c.vm;
@@ -134,6 +147,21 @@ fun add(c: *vm.Call) vm.Value {
     if (str_equals(indent, "spaces")) { l.indent = 1; }
     or (str_equals(indent, "tabs"))   { l.indent = 2; }
     or (indent[0] != 0)               { ret vm.fail(c, "a language is indented with \"spaces\" or \"tabs\""); }
+    put_texts(m, ?l.roots, of, "roots");
+    val sv: vm.Value = vm.at(m, of, "server");
+    if (!vm.is_nil(sv)) {
+        put_texts(m, ?l.server, sv, "run");
+        if (l.server.len == 0)                  { ret vm.fail(c, "a language server needs a command line: run"); }
+        if (!host.may_run(x, l.server.data[0])) { ret refuse(c, l.server.data[0]); }
+        language.set(?l.speaks, read.text(m, sv, "id"));
+        val options: str = read.text(m, sv, "options");
+        if (options[0] != 0) {
+            var parsed: js.Value;
+            if (!js.read(options, str_len(options), ?parsed)) { ret vm.fail(c, "a language server's options are json"); }
+            js.free(?parsed);
+            language.set(?l.options, options);
+        }
+    }
     val sx: vm.Value = vm.at(m, of, "syntax");
     if (!vm.is_nil(sx) && !put_syntax(c, ?l.syntax, sx)) { ret vm.NIL; }
     language.seal(l);

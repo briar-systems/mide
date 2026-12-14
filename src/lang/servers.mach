@@ -1,0 +1,137 @@
+# language servers: which one reads which document
+#
+# a language names the command line of its server and the files that mark the top of a
+# project in it. a server is started for each command line and project there is a document
+# of, so two languages with one server share it, and a file of another project gets a
+# server of its own. a document is read by one server at a time.
+
+use mide.base.mem;
+use mide.base.paths;
+use mide.core.app;
+use mide.core.app.App;
+use mide.lang.language;
+use mide.lang.language.Language;
+use mide.lang.lsp;
+use mide.text.doc.Doc;
+use fs:       std.filesystem;
+use io_error: std.io.error;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+
+pub val NONE: usize = 0 - 1;
+
+# the folder a file's project starts at: the nearest at or above it that holds one of its
+# language's root marks, else the folder the editor is on
+# ---
+# a:    the app
+# l:    the file's language
+# path: the file
+# ret:  the folder, owned by the caller
+pub fun root_of(a: *App, l: *Language, path: str) str {
+    var at: str = paths.absolute(path, "..");
+    for (l.roots.len > 0) {
+        var i: usize = 0;
+        for (i < l.roots.len) {
+            val mark:  str                              = paths.absolute(at, l.roots.data[i]);
+            val there: res[fs.Metadata, io_error.Error] = fs.metadata(mark);
+            mem.free(mark);
+            if (sel there.ok) { ret at; }
+            i = i + 1;
+        }
+        if (at[0] == '/' && at[1] == 0) { brk; }
+        val up: str = paths.absolute(at, "..");
+        mem.free(at);
+        at = up;
+    }
+    mem.free(at);
+    ret mem.dup(a.root);
+}
+
+# find the server for a document again, after its language or its path changed
+fun settle(a: *App, d: *Doc) {
+    d.respoke = false;
+    val was: usize     = d.served;
+    var now: usize     = NONE;
+    val l:   *Language = language.at(d.lang);
+    if (a.cfg.lsp && d.path != nil && l != nil && l.server.len > 0) {
+        val root: str   = root_of(a, l, d.path);
+        var i:    usize = 0;
+        for (i < a.servers.len && !lsp.is(a.servers.data[i], ?l.server, root)) { i = i + 1; }
+        if (i == a.servers.len) {
+            val s: *lsp.Server = mem.new[lsp.Server]();
+            lsp.init(s);
+            mem.push[*lsp.Server](?a.servers, s);
+            if (!lsp.start(s, ?l.server, root, l.options)) { app.say(a, app.WARNING, "cannot start the language server: ", l.server.data[0]); }
+        }
+        now = i;
+        mem.free(root);
+    }
+    if (was == now)          { ret; }
+    if (was < a.servers.len) { lsp.closed(a.servers.data[was], d); }
+    d.synced = false;
+    d.served = now;
+}
+
+# the server that reads a document, started when there was none, or nil
+pub fun of(a: *App, d: *Doc) *lsp.Server {
+    if (d.respoke)                 { settle(a, d); }
+    if (d.served >= a.servers.len) { ret nil; }
+    ret a.servers.data[d.served];
+}
+
+# bring a document's server up to date with it
+pub fun sync(a: *App, d: *Doc) {
+    val s: *lsp.Server = of(a, d);
+    if (s == nil) { ret; }
+    val l: *Language = language.at(d.lang);
+    if (l == nil) { ret; }
+    var id: str = l.id;
+    if (l.speaks != nil) { id = l.speaks; }
+    lsp.sync(s, d, id);
+}
+
+# tell a document's server it reached the disk
+pub fun saved(a: *App, d: *Doc) {
+    val s: *lsp.Server = of(a, d);
+    if (s != nil) { lsp.saved(s, d); }
+}
+
+# tell a document's server it was closed, or is about to be another file
+pub fun closed(a: *App, d: *Doc) {
+    if (d.served < a.servers.len) { lsp.closed(a.servers.data[d.served], d); }
+    d.synced  = false;
+    d.served  = NONE;
+    d.respoke = true;
+}
+
+# end every server
+pub fun stop(a: *App) {
+    var i: usize = 0;
+    for (i < a.servers.len) {
+        lsp.stop(a.servers.data[i]);
+        i = i + 1;
+    }
+}
+
+# end every server and start what the open documents need again, as after a change to
+# what the languages say of their servers
+pub fun again(a: *App) {
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        closed(a, a.docs.data[i]);
+        i = i + 1;
+    }
+    i = 0;
+    for (i < a.servers.len) {
+        lsp.stop(a.servers.data[i]);
+        # a server that is stopped matches no command line, so it is never found again
+        if (a.servers.data[i].root != nil) { mem.free(a.servers.data[i].root); }
+        a.servers.data[i].root  = nil;
+        a.servers.data[i].state = lsp.OFF;
+        i                       = i + 1;
+    }
+}

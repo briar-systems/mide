@@ -1,9 +1,11 @@
-# the language server: `mach lsp`, spoken to over its pipes
+# a language server, spoken to over its pipes
 #
-# this is the protocol and nothing else. it starts the server, keeps it told of what the
+# this is the protocol and nothing else. it starts a server, keeps it told of what the
 # open documents hold, sends the requests the editor makes and hands back what comes in as
-# events for the editor to act on. positions are negotiated as utf-8, so a column here is
-# a column there.
+# events for the editor to act on. which server reads which file is not known here.
+#
+# a column is a byte here. a server is asked to count the same way, and one that will not
+# counts in utf-16, so what goes to it and what comes from it is counted again at the door.
 
 use mide.base.js;
 use mide.base.mem;
@@ -25,7 +27,6 @@ use std.types.bool.true;
 use std.types.error.err;
 use std.types.size.usize;
 use std.types.string.str;
-use std.types.string.str_ends_with;
 use std.types.string.str_equals;
 
 # what a request asks for
@@ -65,20 +66,29 @@ rec Wait {
     tag:  i64;
 }
 
-# the server
+# a server
 # ---
 # peer:  the process and its messages
 # state: where it is in its life
-# id:    the id of the last request sent
+# argv:  its command line, owned
+# root:  the folder it was started on, owned
+# wide:  it counts columns in utf-16
+# whole: it takes a changed document as its whole text, and not as what changed
 # waits: requests not answered yet
 # out:   the message being written
 pub rec Server {
     peer:  rpc.Peer;
     state: State;
-    id:    i64;
+    argv:  Vector[str];
+    root:  str;
+    wide:  bool;
+    whole: bool;
     waits: Vector[Wait];
     out:   Bytes;
 }
+
+# the id of the last request sent to any server, so an id names one request among them all
+var last: i64 = 0;
 
 # what came in
 pub def Kind: u8;
@@ -128,14 +138,29 @@ pub rec Edit {
 pub fun init(s: *Server) {
     rpc.init(?s.peer);
     s.state = OFF;
-    s.id    = 0;
+    s.argv  = mem.list[str]();
+    s.root  = nil;
+    s.wide  = false;
+    s.whole = false;
     s.waits = mem.list[Wait]();
     s.out   = mem.list[u8]();
 }
 
-# whether the server reads a file
-pub fun serves(path: str) bool {
-    ret path != nil && str_ends_with(path, ".mach");
+# whether a server is the one a command line on a folder would start
+pub fun is(s: *Server, argv: *Vector[str], root: str) bool {
+    if (s.root == nil || s.argv.len != argv.len || !str_equals(s.root, root)) { ret false; }
+    var i: usize = 0;
+    for (i < argv.len) {
+        if (!str_equals(s.argv.data[i], argv.data[i])) { ret false; }
+        i = i + 1;
+    }
+    ret true;
+}
+
+# a column a server wrote, as a byte of the line it is in
+pub fun narrow(s: *Server, line: *u8, n: usize, col: usize) usize {
+    if (!s.wide) { ret col; }
+    ret tb.col_of(line, n, col);
 }
 
 # append a path as a file uri
@@ -215,22 +240,24 @@ pub fun pos_of(v: *js.Value) Pos {
     ret Pos{line: js.int(js.get(v, "line"))::usize, col: js.int(js.get(v, "character"))::usize};
 }
 
-fun put_pos(b: *Bytes, key: str, p: Pos) {
+fun put_pos(b: *Bytes, key: str, line: usize, col: usize) {
     js.key(b, key);
     js.open(b, '{');
     js.key(b, "line");
-    js.num(b, p.line::i64);
+    js.num(b, line::i64);
     js.key(b, "character");
-    js.num(b, p.col::i64);
+    js.num(b, col::i64);
     js.close(b, '}');
 }
 
-fun put_range(b: *Bytes, from: Pos, to: Pos) {
-    js.key(b, "range");
-    js.open(b, '{');
-    put_pos(b, "start", from);
-    put_pos(b, "end", to);
-    js.close(b, '}');
+# a place in a document as the server counts it
+fun put_at(s: *Server, b: *Bytes, key: str, d: *Doc, p: Pos) {
+    var col: usize = p.col;
+    if (s.wide && p.line < tb.count(?d.buf)) {
+        val ln: *Bytes = tb.line(?d.buf, p.line);
+        col = tb.units(ln.data, ln.len, p.col);
+    }
+    put_pos(b, key, p.line, col);
 }
 
 # begin a message, its params left open
@@ -259,9 +286,9 @@ fun finish(s: *Server) {
 
 # begin a request, remembered until it is answered
 fun request(s: *Server, what: What, tag: i64) *Bytes {
-    s.id = s.id + 1;
-    mem.push[Wait](?s.waits, Wait{id: s.id, what: what, tag: tag});
-    ret begin(s, METHODS[what], s.id);
+    last = last + 1;
+    mem.push[Wait](?s.waits, Wait{id: last, what: what, tag: tag});
+    ret begin(s, METHODS[what], last);
 }
 
 fun put_doc(b: *Bytes, d: *Doc, versioned: bool) {
@@ -278,15 +305,30 @@ fun put_doc(b: *Bytes, d: *Doc, versioned: bool) {
     }
 }
 
-# start the server on a project
+# start a server on a folder
 # ---
-# s:    the server
-# mach: the compiler's command
-# root: the project's folder
-# ret:  whether it started
-pub fun start(s: *Server, mach: str, root: str) bool {
-    var argv: [2]str = [2]str{mach, "lsp"};
-    if (!rpc.start(?s.peer, ?argv[0], 2, root)) {
+# s:       the server, not running
+# argv:    its command line, copied
+# root:    the folder, copied
+# options: what it is handed as it starts, as json, or nil
+# ret:     whether it started
+pub fun start(s: *Server, argv: *Vector[str], root: str, options: str) bool {
+    var i: usize = 0;
+    for (i < s.argv.len) {
+        mem.free(s.argv.data[i]);
+        i = i + 1;
+    }
+    s.argv.len = 0;
+    i          = 0;
+    for (i < argv.len) {
+        mem.push[str](?s.argv, mem.dup(argv.data[i]));
+        i = i + 1;
+    }
+    if (s.root != nil) { mem.free(s.root); }
+    s.root  = mem.dup(root);
+    s.wide  = false;
+    s.whole = false;
+    if (argv.len == 0 || !rpc.start(?s.peer, s.argv.data, s.argv.len, root)) {
         s.state = FAILED;
         ret false;
     }
@@ -294,13 +336,26 @@ pub fun start(s: *Server, mach: str, root: str) bool {
     val b: *Bytes = request(s, INITIALIZE, 0);
     js.key(b, "processId");
     js.raw(b, "null");
-    js.key(b, "rootUri");
     var u: Bytes = mem.list[u8]();
     uri(root, ?u);
+    js.key(b, "rootUri");
     js.str_n(b, u.data, u.len);
+    js.key(b, "workspaceFolders");
+    js.open(b, '[');
+    js.open(b, '{');
+    js.key(b, "uri");
+    js.str_n(b, u.data, u.len);
+    js.key(b, "name");
+    js.string(b, root);
+    js.close(b, '}');
+    js.close(b, ']');
     mem.drop[u8](?u);
+    if (options != nil && options[0] != 0) {
+        js.key(b, "initializationOptions");
+        js.raw(b, options);
+    }
     js.key(b, "capabilities");
-    js.raw(b, "{\"general\":{\"positionEncodings\":[\"utf-8\"]},\"textDocument\":{\"publishDiagnostics\":{},\"synchronization\":{\"didSave\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true}}}");
+    js.raw(b, "{\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"workspace\":{\"workspaceFolders\":true,\"configuration\":true},\"textDocument\":{\"publishDiagnostics\":{},\"synchronization\":{\"didSave\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true}}}");
     finish(s);
     ret true;
 }
@@ -325,15 +380,16 @@ pub fun stop(s: *Server) {
 # the queued changes are read from where the server was last told to, and left queued:
 # whoever owns the queue forgets them once every follower of the document has read them.
 # ---
-# s: the server
-# d: the document
-pub fun sync(s: *Server, d: *Doc) {
-    if (s.state != READY || !serves(d.path)) { ret; }
+# s:  the server
+# d:  the document, which this server and no other reads
+# id: what the server calls the document's language
+pub fun sync(s: *Server, d: *Doc, id: str) {
+    if (s.state != READY || d.path == nil) { ret; }
     if (!d.synced) {
         val b: *Bytes = begin(s, "textDocument/didOpen", 0);
         put_doc(b, d, true);
         js.key(b, "languageId");
-        js.string(b, "mach");
+        js.string(b, id);
         js.key(b, "text");
         var text: Bytes = mem.list[u8]();
         tb.save(?d.buf, ?text);
@@ -351,11 +407,31 @@ pub fun sync(s: *Server, d: *Doc) {
     js.close(b, '}');
     js.key(b, "contentChanges");
     js.open(b, '[');
+    if (s.whole) {
+        js.open(b, '{');
+        js.key(b, "text");
+        var text: Bytes = mem.list[u8]();
+        tb.save(?d.buf, ?text);
+        js.str_n(b, text.data, text.len);
+        mem.drop[u8](?text);
+        js.close(b, '}');
+    }
     var i: usize = d.sent;
-    for (i < d.changes.len) {
+    for (!s.whole && i < d.changes.len) {
         val c: *doc.Change = ?d.changes.data[i];
         js.open(b, '{');
-        put_range(b, c.from, c.to);
+        js.key(b, "range");
+        js.open(b, '{');
+        # a change holds its columns counted both ways, as the text they were in is gone
+        if (s.wide) {
+            put_pos(b, "start", c.from.line, c.wfrom);
+            put_pos(b, "end", c.to.line, c.wto);
+        }
+        or {
+            put_pos(b, "start", c.from.line, c.from.col);
+            put_pos(b, "end", c.to.line, c.to.col);
+        }
+        js.close(b, '}');
         js.key(b, "text");
         js.str_n(b, c.text.data, c.text.len);
         js.close(b, '}');
@@ -369,7 +445,7 @@ pub fun sync(s: *Server, d: *Doc) {
 # tell the server a document reached the disk
 pub fun saved(s: *Server, d: *Doc) {
     if (s.state != READY || !d.synced) { ret; }
-    sync(s, d);
+    sync(s, d, "");
     val b: *Bytes = begin(s, "textDocument/didSave", 0);
     put_doc(b, d, false);
     js.close(b, '}');
@@ -386,31 +462,43 @@ pub fun closed(s: *Server, d: *Doc) {
     d.synced = false;
 }
 
-# ask something about a place in a document
+# ask something about a place in a document the server has been told of
 # ---
-# s:    the server
-# what: what to ask
-# d:    the document
-# at:   the place
-# text: the new name of a rename, else nil
-# tag:  handed back with the answer
-# ret:  the request's id, or 0 when the server cannot be asked
-pub fun ask(s: *Server, what: What, d: *Doc, at: Pos, text: str, tag: i64) i64 {
-    if (s.state != READY || !serves(d.path)) { ret 0; }
-    sync(s, d);
+# s:      the server
+# what:   what to ask
+# d:      the document
+# at:     the place
+# text:   the new name of a rename, else nil
+# tag:    handed back with the answer
+# tab:    for a format, the width of an indent
+# spaces: for a format, whether it indents with spaces
+# ret:    the request's id, or 0 when the server cannot be asked
+pub fun ask(s: *Server, what: What, d: *Doc, at: Pos, text: str, tag: i64, tab: i32, spaces: bool) i64 {
+    if (s.state != READY || !d.synced) { ret 0; }
+    sync(s, d, "");
     val b: *Bytes = request(s, what, tag);
     put_doc(b, d, false);
     js.close(b, '}');
     if (what == FORMAT) {
         js.key(b, "options");
-        js.raw(b, "{\"tabSize\":4,\"insertSpaces\":true}");
+        js.open(b, '{');
+        js.key(b, "tabSize");
+        js.num(b, tab::i64);
+        js.key(b, "insertSpaces");
+        if (spaces) { js.raw(b, "true"); }
+        or          { js.raw(b, "false"); }
+        js.close(b, '}');
     }
     or (what == FIXES) {
-        put_range(b, at, at);
+        js.key(b, "range");
+        js.open(b, '{');
+        put_at(s, b, "start", d, at);
+        put_at(s, b, "end", d, at);
+        js.close(b, '}');
         js.key(b, "context");
         js.raw(b, "{\"diagnostics\":[]}");
     }
-    or (what != SYMBOLS) { put_pos(b, "position", at); }
+    or (what != SYMBOLS) { put_at(s, b, "position", d, at); }
     if (what == REFERENCES) {
         js.key(b, "context");
         js.raw(b, "{\"includeDeclaration\":true}");
@@ -420,7 +508,7 @@ pub fun ask(s: *Server, what: What, d: *Doc, at: Pos, text: str, tag: i64) i64 {
         js.string(b, text);
     }
     finish(s);
-    ret s.id;
+    ret last;
 }
 
 # the next thing that came in
@@ -438,21 +526,37 @@ pub fun next(s: *Server, out: *Event) bool {
         val method: *js.Value = js.get(m, "method");
 
         if (method != nil) {
+            val name: str = js.dup(method);
             if (id != nil) {
-                # the server asks something of the editor: nothing it asks is supported
+                # the server asks something of the editor. it is answered with nothing, which
+                # for its settings is one nothing for each it asked for
                 s.out.len = 0;
                 js.open(?s.out, '{');
                 js.key(?s.out, "jsonrpc");
                 js.string(?s.out, "2.0");
                 js.key(?s.out, "id");
-                js.num(?s.out, js.int(id));
+                if (js.is_text(id)) {
+                    val text: str = js.dup(id);
+                    js.string(?s.out, text);
+                    mem.free(text);
+                }
+                or { js.num(?s.out, js.int(id)); }
                 js.key(?s.out, "result");
-                js.raw(?s.out, "null");
+                if (str_equals(name, "workspace/configuration")) {
+                    js.open(?s.out, '[');
+                    var k: usize = 0;
+                    for (k < js.count(js.get(js.get(m, "params"), "items"))) {
+                        js.raw(?s.out, "null");
+                        k = k + 1;
+                    }
+                    js.close(?s.out, ']');
+                }
+                or { js.raw(?s.out, "null"); }
                 js.close(?s.out, '}');
                 rpc.send(?s.peer, ?s.out);
+                mem.free(name);
                 cnt;
             }
-            val name: str  = js.dup(method);
             val ours: bool = str_equals(name, "textDocument/publishDiagnostics");
             mem.free(name);
             if (ours) {
@@ -469,6 +573,15 @@ pub fun next(s: *Server, out: *Event) bool {
         val w: Wait = s.waits.data[i];
         mem.cut[Wait](?s.waits, i, 1);
         if (w.what == INITIALIZE) {
+            # how the server counts columns and takes changes. one that does not say counts
+            # in utf-16, as the protocol has it
+            val can: *js.Value = js.get(js.get(m, "result"), "capabilities");
+            val enc: str       = js.dup(js.get(can, "positionEncoding"));
+            s.wide = !str_equals(enc, "utf-8");
+            mem.free(enc);
+            var kind: *js.Value = js.get(can, "textDocumentSync");
+            if (js.get(kind, "change") != nil) { kind = js.get(kind, "change"); }
+            s.whole   = kind == nil || js.int(kind) != 2;
             s.out.len = 0;
             mem.puts(?s.out, "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}");
             rpc.send(?s.peer, ?s.out);
@@ -541,6 +654,5 @@ test uri__round_trips_a_path_with_odd_characters {
     var v: js.Value;
     if (!js.read(b.data, b.len, ?v)) { ret 2; }
     val back: str = path_of(js.at(?v, 0));
-    if (!str_equals(back, "/a b/c#d.mach"))      { ret 3; }
-    if (!serves(back) || serves("/x/mach.toml")) { ret 4; }
+    if (!str_equals(back, "/a b/c#d.mach")) { ret 3; }
 }

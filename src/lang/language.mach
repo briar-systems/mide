@@ -28,6 +28,10 @@ pub val NONE: usize = 0 - 1;  # no language: plain text
 # tab:     the width of a tab and of one indent in it, 0 for the editor's own
 # indent:  1 to indent it with spaces, 2 with tabs, 0 as the editor is set
 # syntax:  how it is colored
+# roots:   the files that mark the top folder of a project in it, as "Cargo.toml"
+# server:  the command line of its language server, empty for none
+# speaks:  what its server calls it, or nil for its id
+# options: what its server is handed as it starts, as json, or nil
 # owner:   the extension that added it
 # off:     its owner took it away. its place is kept, for its owner to give it back
 pub rec Language {
@@ -39,6 +43,10 @@ pub rec Language {
     tab:     i32;
     indent:  u8;
     syntax:  syntax.Syntax;
+    roots:   Vector[str];
+    server:  Vector[str];
+    speaks:  str;
+    options: str;
     owner:   u16;
     off:     bool;
 }
@@ -67,7 +75,13 @@ fun empty(l: *Language) {
     mem.free(l.name);
     strings_free(?l.files);
     strings_free(?l.firsts);
+    strings_free(?l.roots);
+    strings_free(?l.server);
     if (l.comment != nil) { mem.free(l.comment); }
+    if (l.speaks != nil)  { mem.free(l.speaks); }
+    if (l.options != nil) { mem.free(l.options); }
+    l.speaks  = nil;
+    l.options = nil;
     syntax.free(?l.syntax);
     l.name    = nil;
     l.comment = nil;
@@ -98,6 +112,10 @@ pub fun make(id: str, owner: u16) *Language {
     l.name    = mem.dup(id);
     l.files   = mem.list[str]();
     l.firsts  = mem.list[str]();
+    l.roots   = mem.list[str]();
+    l.server  = mem.list[str]();
+    l.speaks  = nil;
+    l.options = nil;
     l.comment = nil;
     l.tab     = 0;
     l.indent  = 0;

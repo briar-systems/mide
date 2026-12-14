@@ -13,11 +13,13 @@ use mide.core.app.App;
 use mide.core.docs;
 use mide.lang.lsp;
 use mide.lang.problems;
+use mide.lang.servers;
 use tb: mide.text.buffer;
 use mide.text.buffer.Pos;
 use mide.text.diff;
 use mide.text.doc;
 use mide.text.doc.Doc;
+use mide.text.edit;
 use mide.ui.panes;
 use mide.ui.prompt;
 use std.collections.vector.Vector;
@@ -97,6 +99,81 @@ fun narrow(a: *App) {
     if (a.comp.shown.len == 0)          { a.comp.open = false; }
 }
 
+# the server whose message is being read, which says how its columns are counted
+var from:  *lsp.Server = nil;
+var which: usize       = 0;
+
+# a file not open, read once for a run of places in it
+var seen_path: str = nil;
+var seen:      tb.Buffer;
+
+# a place a server wrote in a file, as the editor counts it
+fun fix(a: *App, path: str, p: Pos) Pos {
+    if (from == nil || !from.wide || p.col == 0 || path == nil) { ret p; }
+    var text: *tb.Buffer = nil;
+    val d:    *Doc       = docs.doc_at(a, path);
+    if (d != nil) { text = ?d.buf; }
+    or {
+        if (seen_path == nil || !str_equals(seen_path, path)) {
+            if (seen_path != nil) {
+                mem.free(seen_path);
+                tb.free(?seen);
+            }
+            seen_path = mem.dup(path);
+            tb.init(?seen);
+            var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
+            if (sel got.ok) {
+                tb.load(?seen, got.ok.data, got.ok.len);
+                mem.drop[u8](?got.ok);
+            }
+        }
+        text = ?seen;
+    }
+    if (p.line >= tb.count(text)) { ret p; }
+    val ln: *Bytes = tb.line(text, p.line);
+    ret Pos{line: p.line, col: lsp.narrow(from, ln.data, ln.len, p.col)};
+}
+
+# a place a server wrote in a file
+fun place(a: *App, path: str, v: *js.Value) Pos {
+    ret fix(a, path, lsp.pos_of(v));
+}
+
+fun fix_places(a: *App, list: *Vector[lsp.Location]) {
+    var i: usize = 0;
+    for (i < list.len) {
+        list.data[i].from = fix(a, list.data[i].path, list.data[i].from);
+        list.data[i].to   = fix(a, list.data[i].path, list.data[i].to);
+        i                 = i + 1;
+    }
+}
+
+fun fix_edits(a: *App, path: str, list: *Vector[lsp.Edit]) {
+    var i: usize = 0;
+    for (i < list.len) {
+        list.data[i].from = fix(a, path, list.data[i].from);
+        list.data[i].to   = fix(a, path, list.data[i].to);
+        i                 = i + 1;
+    }
+}
+
+# whether a document has a server that is up
+fun served(a: *App, d: *Doc) bool {
+    val s: *lsp.Server = servers.of(a, d);
+    ret s != nil && s.state == lsp.READY;
+}
+
+# ask a document's server something about a place in it
+# ---
+# ret: the request's id, or 0 when there is no server to ask
+fun request(a: *App, what: lsp.What, d: *Doc, at: Pos, text: str, tag: i64) i64 {
+    val s: *lsp.Server = servers.of(a, d);
+    if (s == nil) { ret 0; }
+    servers.sync(a, d);
+    val o: edit.Opts = app.opts(a, d);
+    ret lsp.ask(s, what, d, at, text, tag, o.tab, o.spaces);
+}
+
 # ask for completions at the cursor
 # ---
 # a:     the app
@@ -109,7 +186,7 @@ pub fun complete(a: *App, asked: bool) {
     }
     val head: Pos = doc.primary(d).head;
     a.comp.at   = Pos{line: head.line, col: word_start(d, head)};
-    a.comp.wait = lsp.ask(?a.lsp, lsp.COMPLETION, d, head, nil, 0);
+    a.comp.wait = request(a, lsp.COMPLETION, d, head, nil, 0);
     if (a.comp.wait == 0) {
         dismiss(a);
         if (asked) { app.say(a, app.INFO, "no language server for this file", nil); }
@@ -177,7 +254,7 @@ pub fun key(a: *App, k: io.Key) bool {
 pub fun edited(a: *App) {
     a.hover_on = false;
     val d: *Doc = app.shown(a);
-    if (d == nil || d.v.sels.len != 1 || a.lsp.state != lsp.READY || !lsp.serves(d.path)) {
+    if (d == nil || d.v.sels.len != 1 || !served(a, d)) {
         dismiss(a);
         ret;
     }
@@ -209,8 +286,8 @@ pub fun moved(a: *App) {
 # text: the new name of a rename, else nil
 pub fun ask(a: *App, what: lsp.What, text: str) {
     val d: *Doc = app.shown(a);
-    if (d == nil)                                                    { ret; }
-    if (lsp.ask(?a.lsp, what, d, doc.primary(d).head, text, 0) == 0) { app.say(a, app.INFO, "no language server for this file", nil); }
+    if (d == nil)                                               { ret; }
+    if (request(a, what, d, doc.primary(d).head, text, 0) == 0) { app.say(a, app.INFO, "no language server for this file", nil); }
 }
 
 # format the shown document
@@ -222,8 +299,8 @@ pub fun format(a: *App, save: bool) bool {
     val d: *Doc = app.shown(a);
     if (d == nil) { ret false; }
     var tag: i64 = 0;
-    if (save)                                                               { tag = SAVE_AFTER; }
-    if (lsp.ask(?a.lsp, lsp.FORMAT, d, doc.primary(d).head, nil, tag) == 0) { ret false; }
+    if (save)                                                          { tag = SAVE_AFTER; }
+    if (request(a, lsp.FORMAT, d, doc.primary(d).head, nil, tag) == 0) { ret false; }
     mem.free(a.shaping);
     a.shaping = mem.dup(d.path);
     ret true;
@@ -367,6 +444,7 @@ fun apply_all(a: *App, edit: *js.Value) usize {
         var list: Vector[lsp.Edit] = mem.list[lsp.Edit]();
         lsp.edits(js.at(changes, i), ?list);
         val path: str = lsp.member_path(changes, i);
+        fix_edits(a, path, ?list);
         made = made + apply(a, path, ?list);
         mem.free(path);
         mem.drop[lsp.Edit](?list);
@@ -400,7 +478,7 @@ fun diagnostics(a: *App, params: *js.Value) {
             k = k + 1;
         }
         val code: str = js.dup(js.get(one, "code"));
-        problems.add(?a.problems, problems.SERVER, level_of(js.int(js.get(one, "severity"))), path, lsp.pos_of(js.get(r, "start")), lsp.pos_of(js.get(r, "end")), mem.z(?text), code);
+        problems.add(?a.problems, problems.SERVER, level_of(js.int(js.get(one, "severity"))), path, place(a, path, js.get(r, "start")), place(a, path, js.get(r, "end")), mem.z(?text), code, which);
         mem.free(code);
         mem.drop[u8](?text);
         i = i + 1;
@@ -444,7 +522,7 @@ fun symbols(a: *App, path: str, list: *js.Value, depth: usize) {
         }
         js.text(js.get(one, "name"), ?label);
         val detail: str = js.dup(js.get(one, "detail"));
-        val at:     Pos = lsp.pos_of(js.get(js.get(one, "selectionRange"), "start"));
+        val at:     Pos = place(a, path, js.get(js.get(one, "selectionRange"), "start"));
         prompt.add(?a.prompt, mem.z(?label), detail, a.places.len);
         mem.push[lsp.Location](?a.places, lsp.Location{path: mem.dup(path), from: at, to: at});
         mem.free(detail);
@@ -471,15 +549,15 @@ fun outline_fill(a: *App, list: *js.Value, depth: usize) {
     var i: usize = 0;
     for (i < js.count(list)) {
         val one: *js.Value = js.at(list, i);
-        val at:  Pos       = lsp.pos_of(js.get(js.get(one, "selectionRange"), "start"));
+        val at:  Pos       = place(a, a.outline.path, js.get(js.get(one, "selectionRange"), "start"));
         val all: *js.Value = js.get(one, "range");
         mem.push[app.Symbol](?a.outline.rows, app.Symbol{
             name:   js.dup(js.get(one, "name")),
             detail: js.dup(js.get(one, "detail")),
             depth:  depth,
             at:     at,
-            from:   lsp.pos_of(js.get(all, "start")),
-            to:     lsp.pos_of(js.get(all, "end"))
+            from:   place(a, a.outline.path, js.get(all, "start")),
+            to:     place(a, a.outline.path, js.get(all, "end"))
         });
         outline_fill(a, js.get(one, "children"), depth + 1);
         i = i + 1;
@@ -525,7 +603,7 @@ fun outline(a: *App) {
     if (panes.find(?a.lay, app.OUTLINE, nil, ?tab) == panes.NONE) { ret; }
     val o: *app.Outline = ?a.outline;
     val d: *Doc         = app.shown(a);
-    if (d == nil || d.path == nil || !lsp.serves(d.path)) {
+    if (d == nil || d.path == nil || servers.of(a, d) == nil) {
         outline_clear(a);
         mem.free(o.path);
         o.path = nil;
@@ -534,7 +612,7 @@ fun outline(a: *App) {
     val same: bool = o.path != nil && str_equals(o.path, d.path);
     if (same)                                          { follow(a, d); }
     if (o.wait != 0 || same && o.version == d.version) { ret; }
-    val id: i64 = lsp.ask(?a.lsp, lsp.SYMBOLS, d, Pos{line: 0, col: 0}, nil, OUTLINE);
+    val id: i64 = request(a, lsp.SYMBOLS, d, Pos{line: 0, col: 0}, nil, OUTLINE);
     if (id == 0) { ret; }
     if (!same)   { outline_clear(a); }
     mem.free(o.path);
@@ -568,7 +646,7 @@ var tags: i64 = 0;
 # ret:  the number to take the answer by, or 0 when the server cannot be asked
 pub fun ask_for(a: *App, what: lsp.What, d: *Doc, at: Pos) i64 {
     tags = tags + 1;
-    if (lsp.ask(?a.lsp, what, d, at, nil, ASKED + tags) == 0) { ret 0; }
+    if (request(a, what, d, at, nil, ASKED + tags) == 0) { ret 0; }
     ret ASKED + tags;
 }
 
@@ -635,6 +713,7 @@ fun keep(a: *App, ev: *lsp.Event) {
     or {
         var found: Vector[lsp.Location] = mem.list[lsp.Location]();
         lsp.locations(body, ?found);
+        fix_places(a, ?found);
         var file: Bytes = mem.list[u8]();
         var i:    usize = 0;
         for (i < found.len) {
@@ -692,6 +771,7 @@ fun reply(a: *App, ev: *lsp.Event) {
     or (ev.what == lsp.DEFINITION || ev.what == lsp.REFERENCES) {
         places_clear(?a.places);
         lsp.locations(body, ?a.places);
+        fix_places(a, ?a.places);
         if (a.places.len == 0)                              { app.say(a, app.INFO, "nothing found", nil); }
         or (a.places.len == 1 || ev.what == lsp.DEFINITION) { visit(a, 0); }
         or {
@@ -752,6 +832,7 @@ fun reply(a: *App, ev: *lsp.Event) {
     or (ev.what == lsp.FORMAT && a.shaping != nil) {
         var list: Vector[lsp.Edit] = mem.list[lsp.Edit]();
         lsp.edits(body, ?list);
+        fix_edits(a, a.shaping, ?list);
         apply(a, a.shaping, ?list);
         mem.drop[lsp.Edit](?list);
         val shaped: *Doc = docs.doc_at(a, a.shaping);
@@ -761,38 +842,38 @@ fun reply(a: *App, ev: *lsp.Event) {
     }
 }
 
-# keep the server running and current, and act on what it sent
+# keep the servers the open documents need running, and act on what each sent
 # ---
 # a: the app
 pub fun tick(a: *App) {
-    val s: *lsp.Server = ?a.lsp;
-    if (s.state == lsp.OFF && a.cfg.lsp && a.project != nil) {
-        # the server starts with the first file it would read
-        var wanted: bool  = false;
-        var i:      usize = 0;
-        for (i < a.docs.len) {
-            if (lsp.serves(a.docs.data[i].path)) { wanted = true; }
-            i = i + 1;
-        }
-        if (wanted && !lsp.start(s, a.cfg.mach, a.project)) { app.say(a, app.WARNING, "cannot start the language server: ", a.cfg.mach); }
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        if (a.docs.data[i].respoke) { servers.of(a, a.docs.data[i]); }
+        i = i + 1;
     }
 
-    var ev: lsp.Event;
-    for (lsp.next(s, ?ev)) {
-        if (ev.kind == lsp.DIAGNOSTICS) { diagnostics(a, ev.body); }
-        or (ev.kind == lsp.REPLY)       { reply(a, ?ev); }
-        or (ev.kind == lsp.DIED) {
-            problems.clear(?a.problems, problems.SERVER, nil);
-            var i: usize = 0;
-            for (i < a.docs.len) {
-                a.docs.data[i].synced = false;
-                i                     = i + 1;
+    which = 0;
+    for (which < a.servers.len) {
+        from = a.servers.data[which];
+        var ev: lsp.Event;
+        for (lsp.next(from, ?ev)) {
+            if (ev.kind == lsp.DIAGNOSTICS) { diagnostics(a, ev.body); }
+            or (ev.kind == lsp.REPLY)       { reply(a, ?ev); }
+            or (ev.kind == lsp.DIED) {
+                problems.clear_of(?a.problems, which);
+                i = 0;
+                for (i < a.docs.len) {
+                    if (a.docs.data[i].served == which) { a.docs.data[i].synced = false; }
+                    i = i + 1;
+                }
+                a.outline.wait = 0;
+                dismiss(a);
+                app.say(a, app.WARNING, "the language server stopped: ", from.argv.data[0]);
             }
-            a.outline.wait = 0;
-            dismiss(a);
-            app.say(a, app.WARNING, "the language server stopped", nil);
         }
+        which = which + 1;
     }
+    from = nil;
     outline(a);
 }
 
