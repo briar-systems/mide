@@ -45,9 +45,12 @@ def follow as {
 # a field. with class "plain" the word is only kept from being a listed word or a type by
 # its shape, and is still a function before a ( where the language has calls.
 def lead as {
-    mark:   str                # the mark, as "." or "def ". a word mark is not the end of a longer word
+    mark:   str                # the mark, as "." or "def ". a word mark is not the end of a longer word,
+                               # and a mark that is no word is not the end of itself twice, as in a..b
     class:  str = "plain"     # what the word is colored as
     blanks: bool               # blanks may stand between the mark and the word
+    shapes: bool               # a plain one still lets the word be a constant or a type by its shape
+    under:  bool               # a word the language lists stays what the list says
 }
 
 # words colored as one class

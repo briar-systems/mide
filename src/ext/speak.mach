@@ -124,7 +124,7 @@ fun put_syntax(c: *vm.Call, sx: *syntax.Syntax, of: vm.Value) bool {
         val l:  vm.Value = read.item(m, of, "leads", i);
         val cl: usize    = class_of(c, read.text(m, l, "class"));
         if (cl == syntax.CLASSES) { ret false; }
-        syntax.lead(sx, syntax.Lead{mark: read.text(m, l, "mark"), class: cl::syntax.Class, blanks: read.flag(m, l, "blanks")});
+        syntax.lead(sx, syntax.Lead{mark: read.text(m, l, "mark"), class: cl::syntax.Class, blanks: read.flag(m, l, "blanks"), shapes: read.flag(m, l, "shapes"), under: read.flag(m, l, "under")});
         i = i + 1;
     }
     sx.numbers = read.flag(m, of, "numbers");

@@ -128,13 +128,18 @@ pub rec Follow {
 # field. one of class PLAIN says only that the word is no listed word and no type by its
 # shape. it is still a function before a ( where the language has calls.
 # ---
-# mark:   the mark, which a word of it does not end in the middle of
+# mark:   the mark, which a word of it does not end in the middle of. one that is no word
+#         is not the end of itself written twice, as the dot of a range is not a field's
 # class:  what the word is
 # blanks: blanks may stand between the mark and the word
+# shapes: a PLAIN one still lets the word be a constant or a type by its shape
+# under:  a word the language lists stays what the list says
 pub rec Lead {
     mark:   str;
     class:  Class;
     blanks: bool;
+    shapes: bool;
+    under:  bool;
 }
 
 # one word a language colors
@@ -468,8 +473,39 @@ fun before(sx: *Syntax, s: *u8, at: usize, l: *Lead) bool {
         if (s[e - m + k] != l.mark[k]) { ret false; }
         k = k + 1;
     }
+    if (e == m) { ret true; }
     # a mark that starts as a word does is a word, not the end of a longer one
-    ret !is_word(sx, l.mark[0]) || e == m || !is_word(sx, s[e - m - 1]);
+    if (is_word(sx, l.mark[0])) { ret !is_word(sx, s[e - m - 1]); }
+    ret s[e - m - 1] != l.mark[0];
+}
+
+# the class the language's list gives a word, or CLASSES when it lists none such
+fun listed(sx: *Syntax, s: *u8, at: usize, len: usize, lead: bool) usize {
+    var lo: usize = 0;
+    var hi: usize = sx.words.len;
+    for (lo < hi) {
+        val mid: usize = (lo + hi) / 2;
+        if (more(sx.words.data[mid].text, sx.words.data[mid].len, ?s[at], len, sx.fold)) { lo = mid + 1; }
+        or                                                                               { hi = mid; }
+    }
+    if (lo < sx.words.len && sx.words.data[lo].len == len && !less(?s[at], len, sx.words.data[lo].text, len, sx.fold) && (lead || !sx.words.data[lo].first)) { ret sx.words.data[lo].class::usize; }
+    ret CLASSES;
+}
+
+# the class a word has by its shape, or CLASSES: all capitals a constant, a capital first a type
+fun shaped(sx: *Syntax, s: *u8, at: usize, len: usize) usize {
+    val c: u8 = s[at];
+    if (!(c >= 'A' && c <= 'Z') || !(sx.capitals || sx.shouts)) { ret CLASSES; }
+    var low: bool  = false;
+    var k:   usize = 1;
+    for (k < len) {
+        if (s[at + k] >= 'a' && s[at + k] <= 'z') { low = true; }
+        k = k + 1;
+    }
+    if (sx.shouts && !low && len > 1)       { ret CONSTANT::usize; }
+    if (sx.capitals && (low || !sx.shouts)) { ret TYPE::usize; }
+    if (sx.capitals && len == 1)            { ret TYPE::usize; }
+    ret CLASSES;
 }
 
 # what a word is by a mark after it, or CLASSES when no such rule holds
@@ -493,42 +529,33 @@ fun word_class(sx: *Syntax, s: *u8, n: usize, at: usize, len: usize, lead: bool)
     val call: bool  = sx.calls && at + len < n && s[at + len] == '(';
     var l:    usize = 0;
     for (l < sx.leads.len) {
-        if (before(sx, s, at, ?sx.leads.data[l])) {
-            if (sx.leads.data[l].class != PLAIN) { ret sx.leads.data[l].class; }
-            if (call)                            { ret FUNCTION; }
-            ret PLAIN;
-        }
+        val ld: *Lead = ?sx.leads.data[l];
         l = l + 1;
+        if (!before(sx, s, at, ld)) { cnt; }
+        if (ld.under) {
+            val is: usize = listed(sx, s, at, len, lead);
+            if (is != CLASSES) { ret is::Class; }
+        }
+        if (ld.class != PLAIN) { ret ld.class; }
+        if (ld.shapes) {
+            val by_shape: usize = shaped(sx, s, at, len);
+            if (by_shape != CLASSES) { ret by_shape::Class; }
+        }
+        if (call) { ret FUNCTION; }
+        ret PLAIN;
     }
     val over: usize = followed(sx, s, n, at + len, lead, true);
     if (over != CLASSES) { ret over::Class; }
 
-    var lo: usize = 0;
-    var hi: usize = sx.words.len;
-    for (lo < hi) {
-        val mid: usize = (lo + hi) / 2;
-        if (more(sx.words.data[mid].text, sx.words.data[mid].len, ?s[at], len, sx.fold)) { lo = mid + 1; }
-        or                                                                               { hi = mid; }
-    }
-    if (lo < sx.words.len && sx.words.data[lo].len == len && !less(?s[at], len, sx.words.data[lo].text, len, sx.fold) && (lead || !sx.words.data[lo].first)) { ret sx.words.data[lo].class; }
+    val is: usize = listed(sx, s, at, len, lead);
+    if (is != CLASSES) { ret is::Class; }
 
     val by: usize = followed(sx, s, n, at + len, lead, false);
     if (by != CLASSES) { ret by::Class; }
 
-    val c: u8 = s[at];
-    if (c >= 'A' && c <= 'Z' && (sx.capitals || sx.shouts)) {
-        # all capitals is a constant, any lowercase after the first makes it a type
-        var low: bool  = false;
-        var k:   usize = 1;
-        for (k < len) {
-            if (s[at + k] >= 'a' && s[at + k] <= 'z') { low = true; }
-            k = k + 1;
-        }
-        if (sx.shouts && !low && len > 1)       { ret CONSTANT; }
-        if (sx.capitals && (low || !sx.shouts)) { ret TYPE; }
-        if (sx.capitals && len == 1)            { ret TYPE; }
-    }
-    if (call) { ret FUNCTION; }
+    val shape: usize = shaped(sx, s, at, len);
+    if (shape != CLASSES) { ret shape::Class; }
+    if (call)             { ret FUNCTION; }
     ret PLAIN;
 }
 
@@ -677,9 +704,10 @@ pub fun scan(sx: *Syntax, s: *u8, n: usize, state: State, out: *Class) State {
             cnt;
         }
         if (is_word(sx, c)) {
-            # a byte that is one of words only by the language's leave is a sign before a digit
-            val core: bool = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || is_digit(c) || c == '_' || c >= 0x80;
-            if (sx.numbers && !core && i + 1 < n && is_digit(s[i + 1]) && (i == 0 || !is_word(sx, s[i - 1]) || is_digit(s[i - 1]))) {
+            # a byte that is one of words only by the language's leave is a sign before a digit, or before the dot that leads one
+            val core:  bool = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || is_digit(c) || c == '_' || c >= 0x80;
+            val digit: bool = i + 1 < n && (is_digit(s[i + 1]) || s[i + 1] == '.' && i + 2 < n && is_digit(s[i + 2]));
+            if (sx.numbers && !core && c != '.' && digit && (i == 0 || !is_word(sx, s[i - 1]) || is_digit(s[i - 1]))) {
                 paint(out, i, i + 1, PUNCT);
                 i      = i + 1;
                 signed = true;
@@ -902,6 +930,12 @@ test scan__numbers_signs_and_what_a_word_is_by_what_stands_before_it {
     # a mark with blanks before its word, one alone, one whose word is a name, one apart
     if (!shows(?sx, "#  define X", "$$$$$$$$$ t") || !shows(?sx, "a $? b", "  cc  ")) { ret 11; }
     if (!shows(?sx, "[x [1", "aa .n") || !shows(?sx, "&a b&c", "cc  . "))             { ret 12; }
+    # a sign before the dot that leads a number, and a mark written twice is no lead
+    if (!shows(?sx, "x -.5 a..type", "  .nn  ..kkkk")) { ret 14; }
+    # a lead that leaves a listed word what it is, and one that leaves a word its shape
+    lead(?sx, Lead{mark: "fn ", class: FUNCTION, under: true});
+    lead(?sx, Lead{mark: "::", class: PLAIN, shapes: true});
+    if (!shows(?sx, "fn if fn go", "   kk    ff") || !shows(?sx, "a::Name a::type", " ..tttt  ..    ")) { ret 15; }
     # with numbers off a digit starts a word
     sx.numbers = false;
     if (!shows(?sx, "3rd 12", "      ")) { ret 13; }
