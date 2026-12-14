@@ -52,6 +52,8 @@ rec Hit {
 # kind:  the host's own number for the question asked
 # title: shown before the text, borrowed
 # free:  the text itself is an answer
+# typed: what taking the text as it stands does, shown on a row of its own under the
+#        matches so it can be chosen over them, or nil for no such row
 # data:  the text's bytes
 # text:  the text
 # items: what there is to pick from
@@ -63,6 +65,7 @@ pub rec Prompt {
     kind:  usize;
     title: str;
     free:  bool;
+    typed: str;
     data:  [TEXT_CAP]u8;
     text:  field.Text;
     items: Vector[Item];
@@ -123,11 +126,26 @@ pub fun ask(p: *Prompt, kind: usize, title: str, start: str, free: bool) {
     p.kind  = kind;
     p.title = title;
     p.free  = free;
+    p.typed = nil;
     p.text  = field.text(?p.data[0], TEXT_CAP, start);
     # a value it opens on is replaced by the first key typed
     field.select_all(?p.text);
     p.row   = 0;
     p.stale = true;
+}
+
+# offer the text as it stands on a row under the matches
+# ---
+# p:    the prompt, which must be free
+# does: what taking it does, which must outlive the prompt's being open
+pub fun offer(p: *Prompt, does: str) {
+    p.typed = does;
+}
+
+# the rows listed: the matches, and the text as it stands where that is offered
+fun listed(p: *Prompt) usize {
+    if (p.typed != nil && p.text.len > 0) { ret p.hits.len + 1; }
+    ret p.hits.len;
 }
 
 # add an item to pick from
@@ -204,7 +222,7 @@ fun narrow(p: *Prompt) {
         }
         i = i + 1;
     }
-    if (p.row >= p.hits.len) { p.row = 0; }
+    if (p.row >= listed(p)) { p.row = 0; }
     p.stale = false;
 }
 
@@ -217,8 +235,9 @@ pub fun view(u: *ui.Ui, p: *Prompt) Answer {
     if (!p.open) { ret Answer.none{}; }
     if (p.stale) { narrow(p); }
 
-    val w:    i32 = geom.clamp(u.screen.w - 4, 20, 90);
-    var tall: i32 = geom.min(p.hits.len::i32, TALL);
+    val count: usize = listed(p);
+    val w:     i32   = geom.clamp(u.screen.w - 4, 20, 90);
+    var tall:  i32   = geom.min(count::i32, TALL);
     if (tall > u.screen.h - 5) { tall = geom.max(u.screen.h - 5, 0); }
     val box: geom.Rect = geom.Rect{x: (u.screen.w - w) / 2, y: 1, w: w, h: tall + 3};
 
@@ -234,12 +253,12 @@ pub fun view(u: *ui.Ui, p: *Prompt) Answer {
     if (ui.active(u)) {
         if (ui.take(u, io.KEY_ESCAPE)) { ans = Answer.closed{}; }
         for (ui.take(u, io.KEY_UP)) {
-            if (p.row > 0)      { p.row = p.row - 1; }
-            or (p.hits.len > 0) { p.row = p.hits.len - 1; }
+            if (p.row > 0) { p.row = p.row - 1; }
+            or (count > 0) { p.row = count - 1; }
         }
         for (ui.take(u, io.KEY_DOWN) || ui.take(u, io.KEY_TAB)) {
-            if (p.row + 1 < p.hits.len) { p.row = p.row + 1; }
-            or                          { p.row = 0; }
+            if (p.row + 1 < count) { p.row = p.row + 1; }
+            or                     { p.row = 0; }
         }
     }
 
@@ -258,19 +277,29 @@ pub fun view(u: *ui.Ui, p: *Prompt) Answer {
 
     val area: geom.Rect = geom.Rect{x: box.x + 1, y: box.y + 2, w: box.w - 2, h: tall};
     layout.push(u, area, ui.Axis.column{}, 0);
-    var r: rows.Rows = rows.begin(u, "list", p.hits.len, layout.cells(tall));
+    var r: rows.Rows = rows.begin(u, "list", count, layout.cells(tall));
     rows.reveal(u, ?r, p.row);
     for (rows.next(u, ?r)) {
-        val it:   *Item       = ?p.items.data[p.hits.data[r.index].item];
+        # the last row is the text as it stands, where that is offered
+        var label:  str   = p.text.data;
+        var detail: str   = p.typed;
+        var tag:    usize = NONE;
+        if (r.index < p.hits.len) {
+            val it: *Item = ?p.items.data[p.hits.data[r.index].item];
+            label  = it.label;
+            detail = it.detail;
+            tag    = it.tag;
+        }
         val pick: ui.Response = rows.select(u, ?r, ?p.row);
-        if (pick.clicked) { ans = Answer.picked{it.tag}; }
+        if (pick.clicked && tag != NONE) { ans = Answer.picked{tag}; }
+        or (pick.clicked)                { ans = Answer.entered{}; }
         val line: geom.Rect = geom.pad(r.rect, geom.Edges{top: 0, right: 1, bottom: 0, left: 1});
-        val end:  i32       = ui.print_in(u, line, it.label, rows.style(u, ?r, p.row));
-        if (it.detail != nil) {
+        val end:  i32       = ui.print_in(u, line, label, rows.style(u, ?r, p.row));
+        if (detail != nil) {
             var faint: cell.Style = th.muted(?u.theme);
             if (r.index == p.row) { faint = rows.style(u, ?r, p.row); }
-            val dw: i32 = ui.text_width(it.detail);
-            if (line.x + line.w - dw > end + 1) { ui.print(u, line.x + line.w - dw, line.y, it.detail, faint); }
+            val dw: i32 = ui.text_width(detail);
+            if (line.x + line.w - dw > end + 1) { ui.print(u, line.x + line.w - dw, line.y, detail, faint); }
         }
     }
     rows.end(u, ?r);

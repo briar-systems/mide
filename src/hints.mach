@@ -69,8 +69,7 @@ pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_EDITOR, command: "pane.add", label: "Add View"},
     Hint{at: AT_EDITOR, command: "pane.fold", label: "Fold"},
     Hint{at: AT_EDITOR, command: "pane.zoom", label: "Full"},
-    Hint{at: AT_EDITOR, command: "app.palette", label: "Commands"},
-    Hint{at: AT_EDITOR, command: "file.find", label: "Open"},
+    Hint{at: AT_EDITOR, command: "app.palette", label: "Palette"},
     Hint{at: AT_EDITOR, command: "find.open", label: "Find"},
     Hint{at: AT_EDITOR, command: "file.save", label: "Save"},
     Hint{at: AT_EDITOR, command: "build.build", label: "Build"},
@@ -82,7 +81,7 @@ pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_LIST, command: "pane.zoom", label: "Full"},
     Hint{at: AT_LIST, command: "pane.close_tab", label: "Close"},
     Hint{at: AT_LIST, command: "pane.move_left", label: "Move Tab"},
-    Hint{at: AT_LIST, command: "app.palette", label: "Commands"},
+    Hint{at: AT_LIST, command: "app.palette", label: "Palette"},
     Hint{at: AT_TERM, command: "pane.left", label: "Panes"},
     Hint{at: AT_TERM, command: "pane.push_left", label: "Size"},
     Hint{at: AT_TERM, command: "pane.move_left", label: "Move Tab"},
@@ -92,10 +91,11 @@ pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_TERM, command: "pane.add", label: "Add View"},
     Hint{at: AT_TERM, command: "view.next_tab", label: "Next Tab"},
     Hint{at: AT_TERM, command: "pane.close_tab", label: "Close"},
+    Hint{at: AT_TERM, command: "app.palette_anywhere", label: "Palette"},
     Hint{at: AT_EMPTY, key: "Enter", label: "Show"},
     Hint{at: AT_EMPTY, command: "pane.left", label: "Panes"},
     Hint{at: AT_EMPTY, command: "pane.close", label: "Close Pane"},
-    Hint{at: AT_EMPTY, command: "app.palette", label: "Commands"},
+    Hint{at: AT_EMPTY, command: "app.palette", label: "Palette"},
     Hint{at: AT_SET, key: "Enter", label: "Change"},
     Hint{at: AT_SET, key: "Delete", label: "Back to Default"},
     Hint{at: AT_SET, key: "Letters", label: "Narrow"},
@@ -120,7 +120,7 @@ pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_FOLDED, command: "pane.fold", label: "Open"},
     Hint{at: AT_FOLDED, command: "pane.left", label: "Panes"},
     Hint{at: AT_FOLDED, command: "pane.close", label: "Close Pane"},
-    Hint{at: AT_FOLDED, command: "app.palette", label: "Commands"}
+    Hint{at: AT_FOLDED, command: "app.palette", label: "Palette"}
 };
 
 # append the name of a hint's key as it is read on the bar

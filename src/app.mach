@@ -114,13 +114,11 @@ pub val NOTE:    u8 = 3;
 
 # the questions the prompt is opened on
 pub val Q_COMMAND: usize = 0;
-pub val Q_FILE:    usize = 1;
-pub val Q_LINE:    usize = 2;
-pub val Q_SAVE_AS: usize = 3;
-pub val Q_OPEN:    usize = 4;
-pub val Q_RENAME:  usize = 5;
-pub val Q_PLACE:   usize = 6;
-pub val Q_VIEW:    usize = 7;
+pub val Q_LINE:    usize = 1;
+pub val Q_SAVE_AS: usize = 2;
+pub val Q_RENAME:  usize = 3;
+pub val Q_PLACE:   usize = 4;
+pub val Q_VIEW:    usize = 5;
 
 # one thing the completion popup offers
 # ---

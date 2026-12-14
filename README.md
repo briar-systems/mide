@@ -34,7 +34,7 @@ Drag a rule or a header to resize, click a folded pane to open it, middle click 
 
 ## Keys
 
-Nothing is modal and nothing is a chord sequence. Every command is in the palette (`F1`), which shows its key, and every key can be rebound.
+Nothing is modal and nothing is a chord sequence. Every command is in the palette (`Ctrl+P`, and `F1` from a terminal too), which shows its key, and every key can be rebound. The palette lists the folder's files under the commands, so the same box opens a file by a few letters of its name. Whatever is typed is offered as a path on a row of its own, which opens a file outside the folder (`~` is the home folder) and begins one that does not exist yet.
 
 The keys follow one rule. **Alt arranges the screen**, Ctrl acts on text and files, and the function keys build, run and debug.
 
@@ -56,8 +56,9 @@ A terminal takes every key but the ones that arrange panes: Alt with an arrow, E
 
 | | |
 |---|---|
-| Palette, find file, go to line | `F1`, `Ctrl+P`, `Ctrl+G` |
-| New, open path, save, save all, close tab, quit | `Ctrl+N`, `Ctrl+O`, `Ctrl+S`, `Ctrl+Alt+S`, `Ctrl+W`, `Ctrl+Q` |
+| Palette: commands, files and paths | `Ctrl+P`, `F1` |
+| Go to line | `Ctrl+G` |
+| New, save, save all, close tab, quit | `Ctrl+N`, `Ctrl+S`, `Ctrl+Alt+S`, `Ctrl+W`, `Ctrl+Q` |
 | Find, replace, next, previous, replace all | `Ctrl+F`, `Ctrl+R`, `F3`, `Shift+F3`, `Alt+Shift+R` |
 | Undo, redo, cut, copy, paste | `Ctrl+Z`, `Ctrl+Y`, `Ctrl+X`, `Ctrl+C`, `Ctrl+V` |
 | Line: delete, duplicate, move, comment | `Alt+Shift+K`, `Alt+Shift+D`, `Ctrl+Shift+Up/Down`, `Ctrl+/` |

@@ -69,16 +69,15 @@ pub rec Command {
 
 val EXTEND: i64 = 256;  # added to a motion to move the selection's end alone
 
-pub val COUNT: usize          = 124;
+pub val COUNT: usize          = 123;
 pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
-    Command{name: "file.open", title: "File: Open Path", keys: "ctrl+o", scope: APP, run: file_open},
-    Command{name: "file.find", title: "File: Find in Folder", keys: "ctrl+p", scope: APP, run: file_find},
     Command{name: "file.save", title: "File: Save", keys: "ctrl+s", scope: APP, run: file_save},
     Command{name: "file.save_as", title: "File: Save As", keys: "", scope: APP, run: file_save_as},
     Command{name: "file.close", title: "File: Close Tab", keys: "ctrl+w", scope: APP, run: file_close},
     Command{name: "app.quit", title: "Quit", keys: "ctrl+q", scope: APP, run: quit},
-    Command{name: "app.palette", title: "Command Palette", keys: "f1 ctrl+shift+p", scope: ALWAYS, run: palette},
+    Command{name: "app.palette", title: "Palette: Commands, Files and Paths", keys: "ctrl+p", scope: APP, run: palette},
+    Command{name: "app.palette_anywhere", title: "Palette, From a Terminal Too", keys: "f1 ctrl+shift+p", scope: ALWAYS, run: palette},
     Command{name: "app.settings", title: "Settings: Open Your Settings File", keys: "", scope: APP, run: settings, arg: 0},
     Command{name: "app.project_settings", title: "Settings: Open This Folder's Settings File", keys: "", scope: APP, run: settings, arg: 1},
     Command{name: "view.refresh", title: "View: Reread the File Tree", keys: "", scope: APP, run: tree_refresh},
@@ -463,28 +462,6 @@ fun file_new(a: *App, arg: i64) {
     app.fresh(a);
 }
 
-fun file_open(a: *App, arg: i64) {
-    prompt.ask(?a.prompt, app.Q_OPEN, "Open Path", nil, true);
-}
-
-fun file_find(a: *App, arg: i64) {
-    # a lone file's folder is not walked: it may be all of a home
-    if (!app.based(a)) {
-        file_open(a, 0);
-        ret;
-    }
-    prompt.ask(?a.prompt, app.Q_FILE, "Open File", nil, false);
-    var found: Vector[str] = mem.list[str]();
-    files.walk(?a.tree, a.cfg.skip, ?found, 50000);
-    var i: usize = 0;
-    for (i < found.len) {
-        prompt.add(?a.prompt, found.data[i], nil, i);
-        mem.free(found.data[i]);
-        i = i + 1;
-    }
-    mem.drop[str](?found);
-}
-
 # what follows a document's reaching the disk
 fun saved(a: *App, d: *Doc) {
     val user:  str  = config.user_path();
@@ -652,7 +629,7 @@ pub fun give(a: *App, leaf: usize, pick: usize) {
     }
     or (pick == PICK_OPEN) {
         app.focus(a, leaf);
-        file_find(a, 0);
+        palette(a, 0);
     }
     or (pick == PICK_NEW) {
         app.focus(a, leaf);
@@ -699,8 +676,14 @@ fun quit(a: *App, arg: i64) {
     a.quit = true;
 }
 
+# the palette: every command, every file of the folder, and whatever path is typed
+#
+# a command is tagged with its index and a file with one past the commands, so the answer
+# tells them apart. the typed text is offered as a path on a row of its own, which is how a
+# file outside the folder is opened and how one that does not exist yet is begun.
 fun palette(a: *App, arg: i64) {
-    prompt.ask(?a.prompt, app.Q_COMMAND, "Command", nil, false);
+    prompt.ask(?a.prompt, app.Q_COMMAND, "Run a Command or Open a File", nil, true);
+    prompt.offer(?a.prompt, "open this path");
     var keys: Bytes = mem.list[u8]();
     var i:    usize = 0;
     for (i < COUNT) {
@@ -711,6 +694,18 @@ fun palette(a: *App, arg: i64) {
         i = i + 1;
     }
     mem.drop[u8](?keys);
+
+    # a lone file's folder is not walked: it may be all of a home
+    if (!app.based(a)) { ret; }
+    var found: Vector[str] = mem.list[str]();
+    files.walk(?a.tree, a.cfg.skip, ?found, 50000);
+    i = 0;
+    for (i < found.len) {
+        prompt.add(?a.prompt, found.data[i], nil, COUNT + i);
+        mem.free(found.data[i]);
+        i = i + 1;
+    }
+    mem.drop[str](?found);
 }
 
 fun settings(a: *App, arg: i64) {
@@ -876,6 +871,21 @@ fun place_of(s: str, out: *Pos) bool {
     ret true;
 }
 
+# a typed path made whole, owned: ~ is the home folder, and a path that starts nowhere is
+# under the folder being worked in
+fun whole(a: *App, text: str) str {
+    var home: Bytes = mem.list[u8]();
+    var path: str   = nil;
+    if (text[0] == '~' && (text[1] == 0 || text[1] == '/') && config.env_text("HOME", ?home)) {
+        var rest: str = ?text[1];
+        for (rest[0] == '/') { rest = ?rest[1]; }
+        path = paths.absolute(mem.z(?home), rest);
+    }
+    or { path = paths.absolute(a.here, text); }
+    mem.drop[u8](?home);
+    ret path;
+}
+
 # act on what the prompt came to
 # ---
 # a:   the app
@@ -886,13 +896,11 @@ pub fun answer(a: *App, ans: prompt.Answer) {
     val text: str   = a.prompt.text.data;
     if (sel ans.picked) {
         val tag: usize = ans.picked;
-        if (kind == app.Q_COMMAND) {
+        if (kind == app.Q_COMMAND && tag < COUNT) {
             a.note.len = 0;
             run(a, tag);
         }
-        or (kind == app.Q_PLACE) { code.visit(a, tag); }
-        or (kind == app.Q_VIEW)  { give(a, a.lay.focus, tag); }
-        or (kind == app.Q_FILE) {
+        or (kind == app.Q_COMMAND) {
             val rel: str = prompt.label(?a.prompt, tag);
             if (rel != nil) {
                 val path: str = paths.absolute(a.root, rel);
@@ -900,6 +908,8 @@ pub fun answer(a: *App, ans: prompt.Answer) {
                 mem.free(path);
             }
         }
+        or (kind == app.Q_PLACE) { code.visit(a, tag); }
+        or (kind == app.Q_VIEW)  { give(a, a.lay.focus, tag); }
     }
     or (sel ans.entered && text[0] != 0) {
         val d: *Doc = app.shown(a);
@@ -915,8 +925,8 @@ pub fun answer(a: *App, ans: prompt.Answer) {
             if (app.save(a, d)) { saved(a, d); }
         }
         or (kind == app.Q_RENAME && d != nil) { code.ask(a, lsp.RENAME, text); }
-        or (kind == app.Q_OPEN) {
-            val path: str = paths.absolute(a.here, text);
+        or (kind == app.Q_COMMAND) {
+            val path: str = whole(a, text);
             app.open(a, path);
             mem.free(path);
         }
