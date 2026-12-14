@@ -301,3 +301,7 @@ Adding a command is a row in the command table and a function. Adding a setting 
 - Paste from the system clipboard comes through the terminal's own paste. Copy reaches it through OSC 52.
 - No pty outside Linux yet, so no terminal there, and a debugged program's output comes through the adapter.
 - One debugged thread is followed. No watch expressions or conditional breakpoints.
+
+## License
+
+mide is licensed under the [MIT License](LICENSE).
