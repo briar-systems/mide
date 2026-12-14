@@ -1,6 +1,6 @@
 # mide
 
-A terminal IDE for Mach. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger, settings), a build with problems, the language server and a debugger, in one static binary of about 760 KB. Opened on a single file it is a plain text editor with none of that in the way.
+A terminal IDE for Mach. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger, settings), a build with problems, the language server and a debugger, in one static binary of about 825 KB. Opened on a single file it is a plain text editor with none of that in the way.
 
 ```
 mide            an empty document
@@ -157,6 +157,35 @@ args = ["--verbose"]
 
 `{tty}` in the debugger's command line is replaced by a terminal mide opens for the program, so a debugged program reads and writes in the Output view like one that is simply run. An adapter that cannot be told a terminal is used without it, and what it reports of the program's output is shown instead.
 
+## Agents
+
+An agent can drive a running mide while you watch it: press its keys, use its pointer, and read its screen. mide speaks the [model context protocol](https://modelcontextprotocol.io) for it, and nothing is let in until you say so.
+
+```toml
+[agent]
+enabled = true
+```
+
+"Agent: Let Agents In, or Shut Them Out" in the palette does the same for one run. The status bar says `agents let in` while the door is open, and how many are connected while any is.
+
+An agent's client starts `mide mcp` as its server, which is the same binary. For Claude Code that is `claude mcp add mide -- mide mcp`. It carries each call to an editor and its answer back, and holds nothing else, so editors can come and go while it runs.
+
+| Tool | |
+|---|---|
+| `screen` | the screen as text, with its size and the cursor, and with `styles` how each run of it is drawn |
+| `keys` | press chords in order, as `ctrl+p` or `alt+left` |
+| `type` | type text a character at a time, as a keyboard would |
+| `paste` | put text in exactly as it is |
+| `mouse` | click, double click, drag or scroll at a cell |
+| `wait` | wait for the screen to show some text or to lose it, or for a time |
+| `instances` | the editors that are running and let agents in |
+
+These are the editor's own hands: they act on the pane you are in, as your keyboard does, and whatever you can do with the keyboard and the mouse an agent can do with them. Input is fed a chord a frame, and a call is answered once the frames it caused have run and the screen is still, so an agent neither guesses how long to wait nor reads a screen half way to another.
+
+With several editors running, a call goes to the one whose folder holds the folder the agent works in, or to the only one, and `instance` names one outright.
+
+Each editor listens on a socket of its own, in `$XDG_RUNTIME_DIR/mide` (or `~/.local/state/mide/run`, or `%LOCALAPPDATA%\mide\run`), which only you can read, with a card beside it that says which folder it has open. An agent in a terminal pane has a shell, as you have.
+
 ## Source
 
 Everything is under `src/`, one module a file, the longest about 1000 lines.
@@ -180,6 +209,9 @@ Everything is under `src/`, one module a file, the longest about 1000 lines.
 | `disk` | a document against its file: whether the file changed, and reading it again |
 | `prompt`, `files`, `filing` | the one popup every question uses, the file tree's model, and making, moving and deleting what is in it |
 | `proc`, `rpc` | a child on pipes with a reader thread, and Content-Length JSON over one |
+| `link` | the door agents come in by: a local socket, its clients, and the threads that carry their lines |
+| `agent` | what an agent may ask: a table of tools, and the asks taken one at a time and answered when the screen is still |
+| `bridge` | `mide mcp`: the model context protocol on its own input and output, carried to an editor's socket |
 | `build`, `problems`, `tasks` | the compiler and its JSON report, the problems list, and what runs when |
 | `pty`, `vt`, `terminal` | a pseudo terminal, a terminal emulator and the view of one |
 | `lsp`, `code` | the language server's protocol, and what the editor does with it |
@@ -189,6 +221,7 @@ Adding a command is a row in `commands.TABLE` and a function. Adding a setting i
 
 ## Not yet
 
+- An agent has the editor's own hands and no more: no cursor of its own beside yours, no tools that name a document or a pane, and no pane of its own to draw in. Those are what comes next.
 - The terminal view has no selection or copy of its own.
 - Paste from the system clipboard comes through the terminal's own paste. Copy reaches it through OSC 52.
 - No pty outside Linux yet, so no terminal there, and a debugged program's output comes through the adapter.

@@ -21,6 +21,7 @@ use loom.widgets.confirm;
 use loom.widgets.field;
 use loom.widgets.rows;
 use tw: loom.widgets.tree;
+use mide.agent;
 use mide.app;
 use mide.app.App;
 use mide.arrange;
@@ -340,7 +341,13 @@ fun status(a: *App, r: geom.Rect) {
     ui.fill(u, r, bar);
     val d: *Doc = app.shown(a);
 
-    var right:    Bytes = mem.list[u8]();
+    var right: Bytes = mem.list[u8]();
+    # who else has hands on this editor, or could have
+    if (agent.count() > 0) {
+        mem.counted(?right, agent.count(), "agent");
+        mem.puts(?right, "   ");
+    }
+    or (agent.on()) { mem.puts(?right, "agents let in   "); }
     val errors:   usize = problems.count(?a.problems, problems.ERROR);
     val warnings: usize = problems.count(?a.problems, problems.WARNING);
     if (errors > 0) {

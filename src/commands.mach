@@ -11,6 +11,7 @@
 use loom.core.io;
 use loom.core.ui;
 use loom.widgets.field;
+use mide.agent;
 use mide.app;
 use mide.app.App;
 use mide.arrange;
@@ -167,7 +168,7 @@ pub rec Command {
     arg:   i64;
 }
 
-pub val COUNT: usize          = 132;
+pub val COUNT: usize          = 133;
 pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.save", title: "File: Save", keys: "ctrl+s", scope: APP, run: file_save},
@@ -184,6 +185,7 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "layout.keep", title: "Layout: Keep This Arrangement for This Folder", keys: "", scope: ALWAYS, run: layout_keep, arg: 0},
     Command{name: "layout.keep_mine", title: "Layout: Keep This Arrangement as My Default", keys: "", scope: ALWAYS, run: layout_keep, arg: 1},
     Command{name: "layout.back", title: "Layout: Back to the Kept Arrangement", keys: "", scope: ALWAYS, run: layout_back},
+    Command{name: "agent.toggle", title: "Agent: Let Agents In, or Shut Them Out", keys: "", scope: ALWAYS, run: agent_toggle},
     Command{name: "files.new", title: "Files: New File Here", keys: "ctrl+n", scope: TREE, run: filing.create, arg: 0},
     Command{name: "files.new_folder", title: "Files: New Folder Here", keys: "", scope: TREE, run: filing.create, arg: 1},
     Command{name: "files.rename", title: "Files: Rename or Move", keys: "f2", scope: TREE, run: filing.rename},
@@ -429,6 +431,7 @@ pub fun reload(a: *App) {
 
     a.u.theme = a.cfg.theme;
     a.loaded  = a.loaded + 1;
+    agent.sync(a);
     if (problems.len > 0) { app.say(a, app.WARNING, "settings: ", mem.z(?problems)); }
     mem.drop[u8](?problems);
 }
@@ -777,6 +780,15 @@ fun layout_keep(a: *App, arg: i64) {
 }
 
 # arrange the panes as the kept arrangement has them
+# let agents in or shut them out for as long as this run lasts, or until the settings are
+# read again, whatever the settings say
+fun agent_toggle(a: *App, arg: i64) {
+    a.cfg.agent = !a.cfg.agent;
+    agent.sync(a);
+    if (agent.on())   { app.say(a, app.INFO, "agents are let in: `mide mcp` is their way here", nil); }
+    or (!a.cfg.agent) { app.say(a, app.INFO, "agents are shut out", nil); }
+}
+
 fun layout_back(a: *App, arg: i64) {
     if (a.cfg.layout[0] == 0) { app.say(a, app.INFO, "no arrangement is kept yet", nil); }
     or                        { layout.apply(a, a.cfg.layout); }

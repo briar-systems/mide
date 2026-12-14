@@ -35,14 +35,21 @@ val CHUNK: usize = 16384;  # bytes read at a time
 pub var queue: *os.IoQueue = nil;
 
 # one stream being read
+#
+# a stream is whatever its read can read from: a pipe's end by default, or a socket, which
+# not every system reads as it reads a file.
 # ---
 # fd:   the reading end
+# read: reads from it, giving the bytes read, 0 at its end or less on a failure
+# shut: closes it
 # lock: guards data, len and over
 # data: bytes read and not yet taken
 # len:  how many
 # over: the stream ended and the thread is gone
 pub rec Pipe {
     fd:   usize;
+    read: fun(usize, *u8, usize) i64;
+    shut: fun(usize);
     lock: mutex.Mutex;
     data: [ROOM]u8;
     len:  usize;
@@ -70,7 +77,7 @@ fun pump(arg: *u8) {
     val p:     *Pipe = arg::*Pipe;
     var chunk: [CHUNK]u8;
     for {
-        val n: i64 = os.read(p.fd, ?chunk[0], CHUNK);
+        val n: i64 = p.read(p.fd, ?chunk[0], CHUNK);
         if (n <= 0) { brk; }
         var at: usize = 0;
         for (at < n::usize) {
@@ -92,15 +99,40 @@ fun pump(arg: *u8) {
     os.io_queue_wake(queue);
 }
 
-# start reading a stream
+fun read_fd(fd: usize, to: *u8, n: usize) i64 {
+    ret os.read(fd, to, n);
+}
+
+fun shut_fd(fd: usize) {
+    os.close(fd);
+}
+
+# wake the main loop from another thread, which has left it something to find
+pub fun wake() {
+    os.io_queue_wake(queue);
+}
+
+# start reading a pipe's end
 # ---
 # fd:  its reading end, which the pipe owns from here
 # ret: the pipe, or nil when no thread could be started
 pub fun listen(fd: usize) *Pipe {
+    ret listen_to(fd, read_fd, shut_fd);
+}
+
+# start reading a stream
+# ---
+# fd:   what is read from, which the pipe owns from here
+# read: reads from it
+# shut: closes it
+# ret:  the pipe, or nil when no thread could be started
+pub fun listen_to(fd: usize, read: fun(usize, *u8, usize) i64, shut: fun(usize)) *Pipe {
     val got: res[*Pipe, A.Error] = A.allocate[Pipe](mem.a, 1);
     if (sel got.err) { ret nil; }
     val p: *Pipe = got.ok;
     p.fd   = fd;
+    p.read = read;
+    p.shut = shut;
     p.lock = mutex.make();
     p.len  = 0;
     p.over = false;
@@ -108,7 +140,7 @@ pub fun listen(fd: usize) *Pipe {
     var t:       thread.Thread;
     val started: thread.Operation = thread.spawn_with(pump, p::*u8, ?t);
     if (sel started.err) {
-        os.close(fd);
+        shut(fd);
         val gone: err[A.Error] = A.deallocate[Pipe](mem.a, p, 1);
         ret nil;
     }
@@ -152,7 +184,7 @@ pub fun hang_up(p: *Pipe) {
         val done: bool = p.over;
         mutex.unlock(?p.lock);
         if (done) {
-            os.close(p.fd);
+            p.shut(p.fd);
             val gone: err[A.Error] = A.deallocate[Pipe](mem.a, p, 1);
             ret;
         }

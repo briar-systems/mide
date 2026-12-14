@@ -6,7 +6,9 @@
 use loom.core.io;
 use loom.core.session;
 use loom.core.ui;
+use mide.agent;
 use mide.app;
+use mide.bridge;
 use mide.commands;
 use mide.docs;
 use mide.files;
@@ -38,9 +40,13 @@ use std.types.string.str_equals;
 val VERSION: str = "0.1.0";
 val USAGE:   str =
     \\usage: mide [--settings] [path]
+    \\       mide mcp
     \\
     \\  path  a folder to open with its file tree, or a file to edit.
     \\        with no path an empty document is opened.
+    \\
+    \\  mcp   be the server an agent's client starts to drive the editors
+    \\        that are running and let agents in ([agent] enabled)
     \\
     \\  --settings  open on the settings view
     \\  --help      show this
@@ -79,6 +85,9 @@ fun main(argc: i64, argv: **u8) i64 {
     val made: err[A.Error] = page.make(?al);
     if (sel made.err) { ret 1; }
     mem.a = ?al;
+
+    # an agent's client starts this to reach the editors that are running
+    if (argc > 1 && str_equals(argv[1], "mcp")) { ret bridge.run(VERSION); }
 
     var target: str  = nil;
     var tune:   bool = false;
@@ -165,7 +174,9 @@ fun main(argc: i64, argv: **u8) i64 {
     if (sel wake.err) { ret 3; }
     session.watch(?s, wake.ok);
     proc.queue = events.queue(?src);
+    agent.sync(?a);
     fin {
+        agent.end();
         lsp.stop(?a.lsp);
         tasks.close(?a);
     }
@@ -185,7 +196,9 @@ fun main(argc: i64, argv: **u8) i64 {
         }
         if (a.quit) { brk; }
 
-        var in: io.Input = got.ok;
+        # what an agent sends joins what the terminal sent
+        agent.before(?a);
+        var in: io.Input = session.input(?s);
         app.resume(?a, ?in);
         ui.begin(?u, in);
         shell.frame(?a);
@@ -196,7 +209,9 @@ fun main(argc: i64, argv: **u8) i64 {
 
         # a frame that moved state runs again at once, otherwise wait for input or a resize
         wait = 250;
-        if (out.redraw) { wait = 0; }
+        val asked: i64 = agent.after(?a, out);
+        if (asked >= 0 && asked < wait) { wait = asked; }
+        if (out.redraw)                 { wait = 0; }
     }
     ret 0;
 }

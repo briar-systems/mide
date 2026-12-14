@@ -112,6 +112,7 @@ pub rec Config {
     theme:          th.Theme;
     part:           [PARTS]cell.Style;
     own:            [PARTS]bool;
+    agent:          bool;
     selection:      color.Color;
     info:           color.Color;
     gutter:         cell.Style;
@@ -345,6 +346,7 @@ pub fun rows(c: *Config, out: *[ROWS_MAX]Row) usize {
     row(out, ?n, Row{section: "build", key: "profile", kind: TEXT, at: (?c.profile)::ptr, about: "the profile built and run, empty for the manifest's default"});
     row(out, ?n, Row{section: "build", key: "artifact", kind: TEXT, at: (?c.artifact)::ptr, about: "the artifact built and run, empty for the manifest's default"});
     row(out, ?n, Row{section: "build", key: "args", kind: LIST, at: (?c.args)::ptr, about: "arguments the program is run with"});
+    row(out, ?n, Row{section: "agent", key: "enabled", kind: BOOL, at: (?c.agent)::ptr, about: "let an agent drive this editor through `mide mcp`: its keys, its pointer and its screen"});
     row(out, ?n, Row{section: "theme", key: "background", kind: COLOR, at: (?c.theme.background)::ptr, about: "behind everything"});
     row(out, ?n, Row{section: "theme", key: "overlay", kind: COLOR, at: (?c.theme.overlay)::ptr, about: "behind popups and dialogs"});
     row(out, ?n, Row{section: "theme", key: "raised", kind: COLOR, at: (?c.theme.raised)::ptr, about: "behind a field, and a selected row without the keyboard"});
@@ -409,6 +411,7 @@ pub fun defaults(c: *Config, depth: color.Depth) {
     c.tree_width     = 28;
     c.panel_height   = 12;
     c.views_open     = false;
+    c.agent          = false;
     c.layout         = mem.dup("");
     c.skip           = mem.dup("out dep target build node_modules");
     c.mach           = mem.dup("mach");
