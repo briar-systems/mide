@@ -876,6 +876,19 @@ pub fun show(a: *App, kind: Kind, grab: bool) usize {
     ret leaf;
 }
 
+# bring a view forward for something that happened in it and was not asked for
+#
+# it opens only when the settings say views open themselves. otherwise one that is on
+# screen comes to the front of its pane, and the panes stay as they are.
+# ---
+# a:    the app
+# kind: the view, not a document
+# grab: give it the keyboard when it opens
+pub fun raise(a: *App, kind: Kind, grab: bool) {
+    if (a.cfg.views_open) { show(a, kind, grab); }
+    or                    { reveal(a, kind); }
+}
+
 # a path as the interface names it: under the folder when it is, whole otherwise
 # ---
 # a:   the app

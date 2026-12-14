@@ -63,6 +63,7 @@ pub rec Bind {
 # outline_follow: the outline's row follows the cursor to the symbol it is in
 # tree_width:     columns the views docked at the left open with
 # panel_height:   rows the views docked along the bottom open with
+# views_open:     a view opens by itself when something happens in it
 # skip:           folder names the file finder never enters, separated by spaces
 # mach:           the compiler's command
 # lsp:            run the compiler's language server
@@ -95,6 +96,7 @@ pub rec Config {
     outline_follow: bool;
     tree_width:     i64;
     panel_height:   i64;
+    views_open:     bool;
     skip:           str;
     mach:           str;
     lsp:            bool;
@@ -294,6 +296,7 @@ pub fun rows(c: *Config, out: *[ROWS_MAX]Row) usize {
     row(out, ?n, Row{section: "ui", key: "outline_follows_cursor", kind: BOOL, at: (?c.outline_follow)::ptr, about: "the outline's row follows the cursor to the symbol it is in"});
     row(out, ?n, Row{section: "ui", key: "tree_width", kind: INT, at: (?c.tree_width)::ptr, about: "columns the views docked at the left open with", lo: 10, hi: 80});
     row(out, ?n, Row{section: "ui", key: "panel_height", kind: INT, at: (?c.panel_height)::ptr, about: "rows the views docked along the bottom open with", lo: 3, hi: 40});
+    row(out, ?n, Row{section: "ui", key: "views_open_themselves", kind: BOOL, at: (?c.views_open)::ptr, about: "Output opens for a run or the tests, the Debugger where a program stops and Problems for a failed build. off, one already on screen comes forward and the panes stay as they are"});
     row(out, ?n, Row{section: "ui", key: "finder_skip", kind: TEXT, at: (?c.skip)::ptr, about: "folder names the file finder never enters, separated by spaces"});
     row(out, ?n, Row{section: "tools", key: "mach", kind: TEXT, at: (?c.mach)::ptr, about: "the compiler's command"});
     row(out, ?n, Row{section: "tools", key: "lsp", kind: BOOL, at: (?c.lsp)::ptr, about: "run the compiler's language server", late: true});
@@ -365,6 +368,7 @@ pub fun defaults(c: *Config) {
     c.outline_follow = false;
     c.tree_width     = 28;
     c.panel_height   = 12;
+    c.views_open     = false;
     c.skip           = mem.dup("out dep target build node_modules");
     c.mach           = mem.dup("mach");
     c.lsp            = true;

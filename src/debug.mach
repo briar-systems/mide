@@ -234,7 +234,7 @@ pub fun launch(a: *App, cwd: str) {
     resumed(a);
     a.dbg.state = app.DEBUG_STARTING;
     a.dbg.code  = -1;
-    app.reveal(a, app.OUTPUT);
+    app.raise(a, app.OUTPUT, false);
     app.say(a, app.INFO, "debugging ", app.name(a, a.build.out));
 }
 
@@ -412,7 +412,7 @@ pub fun tick(a: *App, cwd: str) {
         or (ev.kind == dap.STOPPED) {
             a.dbg.state  = app.DEBUG_STOPPED;
             a.dbg.thread = js.int(js.get(ev.body, "threadId"));
-            app.reveal(a, app.DEBUG);
+            app.raise(a, app.DEBUG, false);
             dap.ask(?a.dbg.dap, dap.STACK, "threadId", a.dbg.thread, 0);
             var why: Bytes = mem.list[u8]();
             js.text(js.get(ev.body, "reason"), ?why);

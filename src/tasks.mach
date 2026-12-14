@@ -90,14 +90,19 @@ pub fun compile(a: *App, then: u8) {
 }
 
 # run a command line in the run terminal
-fun launch(a: *App, argv: *Vector[str]) {
+# ---
+# a:    the app
+# argv: the command line
+# what: what it is called while it runs
+fun launch(a: *App, argv: *Vector[str], what: str) {
     debug.stop(a);
     # the view sizes the terminal once it is drawn
     if (!terminal.start(?a.runner, argv.data, argv.len, app.base(a), a.cfg.panel_height::i32 - 1, a.u.screen.w)) {
         app.say(a, app.ERROR, "cannot start ", argv.data[0]);
         ret;
     }
-    app.show(a, app.OUTPUT, true);
+    app.raise(a, app.OUTPUT, true);
+    app.say(a, app.INFO, "running ", what);
 }
 
 # run what the last build wrote
@@ -109,7 +114,7 @@ pub fun run(a: *App) {
     var argv: Vector[str] = mem.list[str]();
     mem.push[str](?argv, a.build.out);
     mem.put_all[str](?argv, a.cfg.args.data, a.cfg.args.len);
-    launch(a, ?argv);
+    launch(a, ?argv, app.name(a, a.build.out));
     mem.drop[str](?argv);
 }
 
@@ -122,7 +127,7 @@ pub fun test(a: *App) {
     save_all(a);
     var argv: Vector[str] = mem.list[str]();
     build.command(?a.cfg, "test", false, ?argv);
-    launch(a, ?argv);
+    launch(a, ?argv, "the tests");
     mem.drop[str](?argv);
 }
 
@@ -163,7 +168,7 @@ fun built(a: *App) {
         mem.puts(?note, "build failed: ");
         mem.counted(?note, a.build.errors, "error");
         app.say(a, app.ERROR, mem.z(?note), nil);
-        app.reveal(a, app.PROBLEMS);
+        app.raise(a, app.PROBLEMS, false);
     }
     mem.drop[u8](?note);
     a.then = app.THEN_NOTHING;

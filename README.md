@@ -85,6 +85,8 @@ The mouse does what it does elsewhere: click to place the cursor, drag to select
 
 The file being worked on is drawn in the accent in the file tree, where its folder is open (`ui.mark_open_file`).
 
+Nothing opens a view unasked. A run, the tests, a program stopping in the debugger and a failed build say so in the status bar and bring their view forward when it is already on screen, and the panes stay as they are. `ui.views_open_themselves` has Output, the Debugger and Problems open for them instead.
+
 ## Settings
 
 Two files in the same format, the project's read over the user's:
