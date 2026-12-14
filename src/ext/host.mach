@@ -12,6 +12,8 @@ use mide.base.paths;
 use mide.core.app.App;
 use mide.core.calls;
 use mide.core.config;
+use mide.sys.watch;
+use mide.text.doc;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -52,8 +54,12 @@ pub var user: bool = false;
 # hooks:   those functions, each known to the editor by its place here
 # status:  what it keeps on the status bar
 # said:    what it wrote and why it failed, for a person to read
+# why:     where in that the last failure begins
 # ok:      its program loaded and ran
 # cfg:     the settings as they now are, which its program reads its own from
+# seen:    the watches on its manifest and its program, so it is loaded again when one changes
+# was:     those two files as they were when it was last loaded
+# gone:    it was removed, and only its number is kept
 pub rec Ext {
     id:      str;
     dir:     str;
@@ -68,8 +74,12 @@ pub rec Ext {
     hooks:   Vector[vm.Value];
     status:  Bytes;
     said:    Bytes;
+    why:     usize;
     ok:      bool;
     cfg:     *config.Config;
+    seen:    [2]*watch.Look;
+    was:     [2]doc.Stamp;
+    gone:    bool;
 }
 
 # every extension there is, each at an address it keeps
@@ -83,7 +93,10 @@ pub fun at(dir: str) *Ext {
     if (all.a == nil) { all = mem.list[*Ext](); }
     var i: usize = 0;
     for (i < all.len) {
-        if (str_equals(all.data[i].dir, dir)) { ret all.data[i]; }
+        if (str_equals(all.data[i].dir, dir)) {
+            all.data[i].gone = false;
+            ret all.data[i];
+        }
         i = i + 1;
     }
     val x: *Ext = mem.new[Ext]();
@@ -139,7 +152,7 @@ pub fun mine(x: *Ext, name: str) bool {
 pub fun find(id: str) *Ext {
     var i: usize = 0;
     for (all.a != nil && i < all.len) {
-        if (str_equals(all.data[i].id, id)) { ret all.data[i]; }
+        if (!all.data[i].gone && str_equals(all.data[i].id, id)) { ret all.data[i]; }
         i = i + 1;
     }
     ret nil;

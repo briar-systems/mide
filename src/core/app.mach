@@ -358,11 +358,13 @@ pub def Place: u8;
 # hook:  the function the answer goes to
 # title: what the prompt is headed, which the prompt borrows
 # ids:   what each item of a list is to the extension, in the order of the items' tags
+# then:  what the answer goes to when the editor itself asked, or nil
 pub rec Asked {
     owner: u16;
     hook:  u32;
     title: Bytes;
     ids:   Vector[str];
+    then:  fun(*App, str);
 }
 
 # the menu a press of the right button opened
@@ -621,6 +623,7 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.later        = mem.list[io.Key]();
     a.wanted       = mem.list[usize]();
     a.asked.owner  = 0;
+    a.asked.then   = nil;
     a.asked.hook   = calls.NONE;
     a.asked.title  = mem.list[u8]();
     a.asked.ids    = mem.list[str]();

@@ -71,6 +71,7 @@ pub rec Bind {
 # skip:            folder names the file finder never enters, separated by spaces
 # lsp:             run the compiler's language server
 # shell:           the terminal's shell, empty for $SHELL
+# registry:        the git repository extensions come from
 # debugger:        the debug adapter's command line, {tty} in it standing for the terminal the program is put on
 # args:            arguments the program is run with
 # program:         the program run and debugged when a build does not say what it wrote
@@ -107,6 +108,7 @@ pub rec Config {
     skip:            str;
     lsp:             bool;
     shell:           str;
+    registry:        str;
     debugger:        Vector[str];
     args:            Vector[str];
     program:         str;
@@ -519,6 +521,7 @@ pub fun rows(c: *Config, out: *Rows) usize {
     row(out, ?n, Row{section: "tools", key: "lsp", kind: BOOL, at: (?c.lsp)::ptr, about: "run the language servers the languages name", late: true});
     row(out, ?n, Row{section: "tools", key: "shell", kind: TEXT, at: (?c.shell)::ptr, about: "the terminal's shell, empty for $SHELL", mine: true});
     row(out, ?n, Row{section: "tools", key: "debugger", kind: LIST, at: (?c.debugger)::ptr, about: "the debug adapter's command line, {tty} standing for the program's terminal", mine: true});
+    row(out, ?n, Row{section: "extensions", key: "registry", kind: TEXT, at: (?c.registry)::ptr, about: "the git repository extensions are installed from and brought up to date with", mine: true});
     row(out, ?n, Row{section: "run", key: "args", kind: LIST, at: (?c.args)::ptr, about: "arguments the program is run with"});
     row(out, ?n, Row{section: "run", key: "program", kind: TEXT, at: (?c.program)::ptr, about: "the program run and debugged, for a build that does not say what it wrote. empty for what the build wrote"});
     row(out, ?n, Row{section: "mcp", key: "enabled", kind: BOOL, at: (?c.mcp)::ptr, about: "let an agent drive this editor over MCP, through `mide mcp`: its keys, its pointer and its screen", mine: true});
@@ -607,6 +610,7 @@ pub fun defaults(c: *Config, depth: color.Depth) {
     c.skip           = mem.dup("out dep target build node_modules");
     c.lsp            = true;
     c.shell          = mem.dup("");
+    c.registry       = mem.dup("https://github.com/briar-systems/mevl-ext");
     c.debugger       = mem.list[str]();
     mem.push[str](?c.debugger, mem.dup("gdb"));
     mem.push[str](?c.debugger, mem.dup("-q"));
@@ -666,6 +670,7 @@ pub fun free(c: *Config) {
     mem.free(c.skip);
     mem.free(c.layout);
     mem.free(c.shell);
+    mem.free(c.registry);
     list_clear(?c.debugger);
     list_clear(?c.args);
     mem.drop[str](?c.debugger);

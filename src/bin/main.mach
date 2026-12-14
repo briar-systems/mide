@@ -16,6 +16,7 @@ use mide.core.files;
 use mide.core.tasks;
 use mide.ext.host;
 use mide.ext.load;
+use mide.ext.manage;
 use mide.ext.run;
 use mide.ext.spawn;
 use mide.ext.tool;
@@ -203,6 +204,7 @@ fun main(argc: i64, argv: **u8) i64 {
         a.root = mem.dup(a.project);
     }
     files.init(?a.tree, a.root);
+    manage.begin(?a);
     commands.reload(?a);
     # a folder opens as its kept arrangement has it, the keyboard in the file tree when that is there
     if (a.folder && layout.start(?a)) {}
@@ -237,6 +239,7 @@ fun main(argc: i64, argv: **u8) i64 {
     fin {
         looks.end();
         spawn.drop(0);
+        manage.end();
         agent.end(?a);
         servers.stop(?a);
         tasks.close(?a);

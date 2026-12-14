@@ -71,7 +71,7 @@ val MODULES:   [MODULES_N]Module = [MODULES_N]Module{
 val FLOOR: u64 = 256 << 10;
 
 # whether text of a length is a word
-fun same(text: *u8, n: usize, word: str) bool {
+pub fun same(text: *u8, n: usize, word: str) bool {
     var i: usize = 0;
     for (i < n) {
         if (word[i] == 0 || text[i] != word[i]) { ret false; }
@@ -134,6 +134,7 @@ pub fun stop(x: *Ext) {
 pub fun start(x: *Ext) bool {
     stop(x);
     x.said.len = 0;
+    x.why      = 0;
     if (!manifest.read(x)) { ret false; }
 
     # a program that runs on is cut off, so no extension holds the editor up
@@ -149,6 +150,7 @@ pub fun start(x: *Ext) bool {
     mem.free(main);
     if (!ok) {
         val why: View = vm.failure(x.vm);
+        x.why = x.said.len;
         mem.put(?x.said, why.data, why.len);
         mem.putc(?x.said, '\n');
         stop(x);

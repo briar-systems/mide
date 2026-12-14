@@ -1128,9 +1128,19 @@ fun whole(a: *App, text: str) str {
 
 # hand an answer to the extension that asked for it
 fun told(a: *App, answer: str) {
+    if (a.asked.then != nil) {
+        a.asked.then(a, answer);
+        ret;
+    }
     var to: calls.Call = calls.to(a.asked.owner, a.asked.hook, true);
     calls.word(?to, answer);
     calls.post(to);
+}
+
+# a yes to a question an extension asked, or the editor for one
+fun told_yes(a: *App) {
+    if (a.asked.then != nil) { a.asked.then(a, ""); }
+    or                       { calls.plain(a.asked.owner, a.asked.hook, true); }
 }
 
 # act on what the prompt came to
@@ -1189,7 +1199,7 @@ pub fun answer(a: *App, ans: prompt.Answer) {
 # a: the app
 pub fun agreed(a: *App) {
     if (a.asking == app.ASK_QUIT)   { a.quit = true; }
-    or (a.asking == app.ASK_EXT)    { calls.plain(a.asked.owner, a.asked.hook, true); }
+    or (a.asking == app.ASK_EXT)    { told_yes(a); }
     or (a.asking == app.ASK_DELETE) { filing.agreed(a); }
     or (a.asking == app.ASK_OVERWRITE && app.shown(a) != nil) {
         val d: *Doc = app.shown(a);

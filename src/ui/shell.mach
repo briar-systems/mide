@@ -34,6 +34,7 @@ use mide.core.filing;
 use mide.core.keymap;
 use mide.core.panels;
 use mide.core.tasks;
+use mide.ext.manage;
 use mide.ext.run;
 use mide.lang.code;
 use mide.lang.dap;
@@ -1124,6 +1125,7 @@ pub fun frame(a: *App) {
     tasks.tick(a);
     code.tick(a);
     run.frame(a);
+    manage.tick(a);
     commands.follow(a);
     follow(a);
     a.was = app.where(a);

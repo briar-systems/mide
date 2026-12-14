@@ -217,6 +217,7 @@ fun may_ask(c: *vm.Call) bool {
 # note who asks and what the answer goes to
 fun asking(a: *App, x: *Ext, title: str, then: vm.Value) {
     a.asked.owner     = x.owner;
+    a.asked.then      = nil;
     a.asked.hook      = host.hold(x, then);
     a.asked.title.len = 0;
     mem.puts(?a.asked.title, title);

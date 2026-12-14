@@ -32,6 +32,8 @@ pub fun trim(x: *Ext) {
     for (from < x.said.len && x.said.data[from] != '\n') { from = from + 1; }
     if (from < x.said.len) { from = from + 1; }
     mem.cut[u8](?x.said, 0, from);
+    if (x.why >= from) { x.why = x.why - from; }
+    or                 { x.why = 0; }
 }
 
 # make one call, and say so on the status bar when the function failed or ran on
@@ -62,6 +64,7 @@ fun make(a: *App, c: *calls.Call) {
     if (ok) { ret; }
 
     val why: View = vm.failure(m);
+    x.why = x.said.len;
     mem.put(?x.said, why.data, why.len);
     mem.putc(?x.said, '\n');
     trim(x);

@@ -1,0 +1,760 @@
+# extensions as a person sees them
+#
+# which there are and what each says, loading one again when its files change, and getting
+# them from the registry: a git repository with a folder for each under ext/. the registry
+# is kept as a clone beside the settings, read with git from the PATH, and an extension is
+# installed by copying its folder out of the clone, the commit it came from kept with it.
+
+use loom.core.ui;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.base.paths;
+use mide.core.app;
+use mide.core.app.App;
+use mide.core.commands;
+use mide.core.config;
+use mide.core.disk;
+use mide.core.docs;
+use mide.core.panels;
+use mide.ext.host;
+use mide.ext.host.Ext;
+use mide.ext.load;
+use mide.ext.manifest;
+use mide.ext.read;
+use mide.lang.language;
+use mide.sys.proc;
+use mide.sys.watch;
+use mide.ui.prompt;
+use std.collections.vector.Vector;
+use fs:       std.filesystem;
+use fw:       std.filesystem.watch;
+use io_error: std.io.error;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+
+val MARK: str = ".registry";  # the file that says an extension's folder was copied from the registry
+
+# what a run of git on the registry is for
+def Aim: u8;
+val BROWSE: Aim = 0;  # to offer what can be installed
+val UPDATE: Aim = 1;  # to bring what is installed up to date
+
+# the registry being read: the git commands left to run, one after another
+# ---
+# on:    one is under way
+# aim:   what it is for
+# steps: the command lines, each a list of owned words
+# at:    which is running
+# child: its process
+# out:   what it wrote
+# errs:  what it wrote to its error stream
+rec Sync {
+    on:    bool;
+    aim:   Aim;
+    steps: Vector[Vector[str]];
+    at:    usize;
+    child: proc.Child;
+    out:   Bytes;
+    errs:  Bytes;
+}
+
+var sync:   Sync;
+var chosen: Bytes;  # the id of the extension a question is about
+var commit: Bytes;  # the commit the registry's clone is at
+
+# say what an extension is and what it adds
+# ---
+# x: the extension
+# b: receives the text
+pub fun describe(x: *Ext, b: *Bytes) {
+    mem.puts(b, x.id);
+    mem.putc(b, ' ');
+    mem.puts(b, x.version);
+    mem.puts(b, "\n");
+    var i: usize = 0;
+    for (i < x.runs.len) {
+        mem.puts(b, "  runs      ");
+        mem.puts(b, x.runs.data[i]);
+        mem.putc(b, '\n');
+        i = i + 1;
+    }
+    i = 0;
+    for (i < language.count()) {
+        val l: *language.Language = language.at(i);
+        i = i + 1;
+        if (l == nil || l.owner != x.owner) { cnt; }
+        mem.puts(b, "  language  ");
+        mem.puts(b, l.id);
+        var f: usize = 0;
+        for (f < l.files.len) {
+            mem.putc(b, ' ');
+            mem.puts(b, l.files.data[f]);
+            f = f + 1;
+        }
+        mem.putc(b, '\n');
+    }
+    i = 0;
+    for (panels.all.a != nil && i < panels.all.len) {
+        val p: *panels.Panel = panels.all.data[i];
+        i = i + 1;
+        if (p.owner != x.owner) { cnt; }
+        mem.puts(b, "  view      ");
+        mem.puts(b, p.name);
+        if (p.bottom) { mem.puts(b, " bottom"); }
+        or            { mem.puts(b, " left"); }
+        mem.putc(b, '\n');
+    }
+    i = 0;
+    for (commands.all.a != nil && i < commands.all.len) {
+        val c: *commands.Command = ?commands.all.data[i];
+        i = i + 1;
+        if (c.owner != x.owner || c.off) { cnt; }
+        mem.puts(b, "  command   ");
+        mem.puts(b, c.name);
+        if (c.keys[0] != 0) {
+            mem.puts(b, " [");
+            mem.puts(b, c.keys);
+            mem.putc(b, ']');
+        }
+        if (c.view != nil) {
+            mem.puts(b, " in ");
+            mem.puts(b, c.view.name);
+        }
+        mem.putc(b, '\n');
+    }
+}
+
+# the first line of why an extension last failed, with no folder before its file's name
+fun first_said(x: *Ext, out: *Bytes) {
+    var from: usize = x.why;
+    if (from > x.said.len) { from = 0; }
+    var i: usize = from;
+    for (i < x.said.len && x.said.data[i] != '\n') { i = i + 1; }
+    val n: usize = read.size(x.dir);
+    if (i - from > n + 1 && load.same(?x.said.data[from], n, x.dir) && x.said.data[from + n] == '/') { from = from + n + 1; }
+    mem.put(out, ?x.said.data[from], i - from);
+}
+
+# watch the two files an extension is loaded from, as they are now
+fun watched(x: *Ext) {
+    val names: [2]str = [2]str{"extension.toml", "main.mevl"};
+    var i:     usize  = 0;
+    for (i < 2) {
+        val file: str = paths.absolute(x.dir, names[i]);
+        if (x.seen[i] == nil) { x.seen[i] = watch.look(file, fw.FILE); }
+        x.was[i] = disk.stamp(file);
+        mem.free(file);
+        i = i + 1;
+    }
+}
+
+# load an extension again and say how it went
+fun again(a: *App, x: *Ext) {
+    val ok: bool = load.start(x);
+    watched(x);
+    var said: Bytes = mem.list[u8]();
+    mem.puts(?said, x.id);
+    if (ok) {
+        mem.puts(?said, ": loaded again");
+        app.say(a, app.INFO, mem.z(?said), nil);
+    }
+    or {
+        mem.puts(?said, " did not load: ");
+        first_said(x, ?said);
+        app.say(a, app.ERROR, mem.z(?said), nil);
+    }
+    mem.drop[u8](?said);
+}
+
+# note that the editor asks something, and what its answer goes to
+fun asking(a: *App, title: str, then: fun(*App, str)) {
+    a.asked.owner     = 0;
+    a.asked.then      = then;
+    a.asked.title.len = 0;
+    mem.puts(?a.asked.title, title);
+    var i: usize = 0;
+    for (i < a.asked.ids.len) {
+        mem.free(a.asked.ids.data[i]);
+        i = i + 1;
+    }
+    a.asked.ids.len = 0;
+}
+
+# one row of a list of extensions to pick among
+fun offer(a: *App, x: *Ext, state: str) {
+    var label: Bytes = mem.list[u8]();
+    mem.puts(?label, x.name);
+    if (x.version[0] != 0) {
+        mem.putc(?label, ' ');
+        mem.puts(?label, x.version);
+    }
+    var detail: Bytes = mem.list[u8]();
+    if (state != nil) {
+        mem.puts(?detail, state);
+        if (x.about[0] != 0) { mem.puts(?detail, "  "); }
+    }
+    mem.puts(?detail, x.about);
+    prompt.add(?a.prompt, mem.z(?label), mem.z(?detail), a.asked.ids.len);
+    mem.push[str](?a.asked.ids, mem.dup(x.id));
+    mem.drop[u8](?label);
+    mem.drop[u8](?detail);
+}
+
+# a page that says everything known of one extension
+fun shown(a: *App, id: str) {
+    val x: *Ext = host.find(id);
+    if (x == nil) { ret; }
+    var b: Bytes = mem.list[u8]();
+    mem.puts(?b, x.name);
+    mem.puts(?b, "\n");
+    if (x.about[0] != 0) {
+        mem.puts(?b, x.about);
+        mem.puts(?b, "\n");
+    }
+    mem.puts(?b, "\nfolder  ");
+    mem.puts(?b, x.dir);
+    mem.puts(?b, "\nstate   ");
+    if (!x.ok)       { mem.puts(?b, "did not load"); }
+    or (x.vm != nil) { mem.puts(?b, "loaded, and its program is kept running for what it left to be called"); }
+    or               { mem.puts(?b, "loaded, and its program has ended, having only added things"); }
+    mem.puts(?b, "\n\nwhat it adds\n\n");
+    describe(x, ?b);
+    if (x.said.len > 0) {
+        mem.puts(?b, "\nwhat it said\n\n");
+        mem.put(?b, x.said.data, x.said.len);
+    }
+    docs.page(a, "mide.extension", x.name, nil, b.data, b.len, true);
+    mem.drop[u8](?b);
+}
+
+fun show(a: *App, arg: i64) {
+    asking(a, "Extensions", shown);
+    prompt.ask(?a.prompt, app.Q_EXT_PICK, mem.z(?a.asked.title), nil, false);
+    var i: usize = 0;
+    for (host.all.a != nil && i < host.all.len) {
+        val x: *Ext = host.all.data[i];
+        i = i + 1;
+        if (x.gone) { cnt; }
+        if (x.ok)   { offer(a, x, nil); }
+        or          { offer(a, x, "did not load"); }
+    }
+}
+
+# load every extension there is again, and any new folder of one
+fun reload(a: *App, arg: i64) {
+    val home: str = config.extensions_path();
+    if (home == nil) { ret; }
+    load.all(home);
+    mem.free(home);
+    report(a, "extensions loaded again");
+}
+
+# watch every extension's files, and say which did not load
+fun report(a: *App, good: str) {
+    var bad: Bytes = mem.list[u8]();
+    var i:   usize = 0;
+    for (host.all.a != nil && i < host.all.len) {
+        val x: *Ext = host.all.data[i];
+        i = i + 1;
+        if (x.gone) { cnt; }
+        watched(x);
+        if (x.ok)        { cnt; }
+        if (bad.len > 0) { mem.puts(?bad, ", "); }
+        mem.puts(?bad, x.id);
+    }
+    if (bad.len > 0) { app.say(a, app.ERROR, "these extensions did not load, and Extensions: Show says why: ", mem.z(?bad)); }
+    or (good != nil) { app.say(a, app.INFO, good, nil); }
+    mem.drop[u8](?bad);
+}
+
+# where the registry's clone is kept, owned, or nil when no home is known
+fun cache() str {
+    val file: str = config.user_path();
+    if (file == nil) { ret nil; }
+    val dir: str = paths.absolute(file, "../registry");
+    mem.free(file);
+    ret dir;
+}
+
+# add a command line to the ones left to run, its words copied
+fun step(words: *str, n: usize) {
+    var line: Vector[str] = mem.list[str]();
+    var i:    usize       = 0;
+    for (i < n) {
+        mem.push[str](?line, mem.dup(words[i]));
+        i = i + 1;
+    }
+    mem.push[str](?line, nil);
+    mem.push[Vector[str]](?sync.steps, line);
+}
+
+# let go of the command lines, and of the process when one runs
+fun clear() {
+    if (sync.on && sync.at < sync.steps.len) { proc.stop(?sync.child); }
+    var i: usize = 0;
+    for (i < sync.steps.len) {
+        var k: usize = 0;
+        for (k < sync.steps.data[i].len) {
+            mem.free(sync.steps.data[i].data[k]);
+            k = k + 1;
+        }
+        mem.drop[str](?sync.steps.data[i]);
+        i = i + 1;
+    }
+    sync.steps.len = 0;
+    sync.on        = false;
+}
+
+# start the command line whose turn it is
+fun next(a: *App) bool {
+    val line: *Vector[str] = ?sync.steps.data[sync.at];
+    sync.out.len  = 0;
+    sync.errs.len = 0;
+    if (!proc.start(?sync.child, line.data, line.len - 1, nil, nil, false)) {
+        app.say(a, app.ERROR, "git could not be started: extensions come from the registry through git on the PATH", nil);
+        sync.at = sync.steps.len;
+        clear();
+        ret false;
+    }
+    proc.hush(?sync.child);
+    ret true;
+}
+
+# bring the registry's clone up to date, and then do what it was read for
+fun sync_for(a: *App, aim: Aim) {
+    if (sync.on) {
+        app.say(a, app.INFO, "the registry is being read already", nil);
+        ret;
+    }
+    val dir: str = cache();
+    if (dir == nil || a.cfg.registry[0] == 0) {
+        app.say(a, app.WARNING, "no registry is set: [extensions] registry in your settings names the repository", nil);
+        mem.free(dir);
+        ret;
+    }
+    if (sync.steps.a == nil) {
+        sync.steps = mem.list[Vector[str]]();
+        sync.out   = mem.list[u8]();
+        sync.errs  = mem.list[u8]();
+        chosen     = mem.list[u8]();
+        commit     = mem.list[u8]();
+    }
+    val git:   str                       = paths.absolute(dir, ".git");
+    val there: res[bool, io_error.Error] = fs.exists(git);
+    mem.free(git);
+    if (sel there.ok && there.ok) {
+        var set: [6]str = [6]str{"git", "-C", dir, "remote", "set-url", "origin"};
+        var url: [7]str;
+        var i:   usize  = 0;
+        for (i < 6) {
+            url[i] = set[i];
+            i      = i + 1;
+        }
+        url[6] = a.cfg.registry;
+        step(?url[0], 7);
+        var fetch: [8]str = [8]str{"git", "-C", dir, "fetch", "--quiet", "--depth", "1", "origin"};
+        step(?fetch[0], 8);
+        var reset: [6]str = [6]str{"git", "-C", dir, "reset", "--quiet", "--hard"};
+        var head:  [7]str;
+        i = 0;
+        for (i < 6) {
+            head[i] = reset[i];
+            i       = i + 1;
+        }
+        head[6] = "FETCH_HEAD";
+        step(?head[0], 7);
+    }
+    or {
+        var clone: [7]str = [7]str{"git", "clone", "--quiet", "--depth", "1", a.cfg.registry, dir};
+        step(?clone[0], 7);
+    }
+    var tip: [5]str = [5]str{"git", "-C", dir, "rev-parse", "HEAD"};
+    step(?tip[0], 5);
+    mem.free(dir);
+    sync.aim = aim;
+    sync.at  = 0;
+    sync.on  = true;
+    if (next(a)) { app.say(a, app.INFO, "reading the registry: ", a.cfg.registry); }
+}
+
+# the manifest of a folder, read into an extension that is no one's, or false
+fun peek(dir: str, x: *Ext) bool {
+    x.id      = mem.dup(paths.leaf(dir));
+    x.dir     = mem.dup(dir);
+    x.name    = mem.dup(x.id);
+    x.version = mem.dup("");
+    x.about   = mem.dup("");
+    x.runs    = mem.list[str]();
+    x.said    = mem.list[u8]();
+    ret manifest.read(x);
+}
+
+fun unpeek(x: *Ext) {
+    mem.free(x.id);
+    mem.free(x.dir);
+    mem.free(x.name);
+    mem.free(x.version);
+    mem.free(x.about);
+    var i: usize = 0;
+    for (i < x.runs.len) {
+        mem.free(x.runs.data[i]);
+        i = i + 1;
+    }
+    mem.drop[str](?x.runs);
+    mem.drop[u8](?x.said);
+}
+
+# the folder of an extension in the registry's clone, owned
+fun source(id: str) str {
+    val dir: str   = cache();
+    var rel: Bytes = mem.list[u8]();
+    mem.puts(?rel, "ext/");
+    mem.puts(?rel, id);
+    val out: str = paths.absolute(dir, mem.z(?rel));
+    mem.drop[u8](?rel);
+    mem.free(dir);
+    ret out;
+}
+
+# the folder an extension is installed in, owned
+fun place(id: str) str {
+    val home: str = config.extensions_path();
+    val out:  str = paths.absolute(home, id);
+    mem.free(home);
+    ret out;
+}
+
+# whether an extension's folder was copied from the registry
+fun marked(dir: str) bool {
+    val mark:  str                       = paths.absolute(dir, MARK);
+    val there: res[bool, io_error.Error] = fs.exists(mark);
+    mem.free(mark);
+    ret sel there.ok && there.ok;
+}
+
+# copy a folder and everything in it, but for the samples a registry checks an extension by
+fun copy(from: str, to: str) bool {
+    val made: err[fs.FsError]                    = fs.create_dir_all(mem.a, to, 0o755);
+    var got:  res[Vector[fs.Listed], fs.FsError] = fs.read_dir(mem.a, from);
+    if (sel got.err) { ret false; }
+    var ok: bool  = true;
+    var i:  usize = 0;
+    for (i < got.ok.len) {
+        val item: *fs.Listed = ?got.ok.data[i];
+        i = i + 1;
+        if (!sel item.name)                { cnt; }
+        if (str_equals(item.name, "test")) { cnt; }
+        val a:   str                       = paths.absolute(from, item.name);
+        val b:   str                       = paths.absolute(to, item.name);
+        val dir: res[bool, io_error.Error] = fs.is_dir(a);
+        if (sel dir.ok && dir.ok) { ok = copy(a, b) && ok; }
+        or {
+            var bytes: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, a);
+            if (sel bytes.err) { ok = false; }
+            or {
+                val wrote: err[fs.FsError] = fs.write_bytes(b, bytes.ok.data, bytes.ok.len, 0o644);
+                if (sel wrote.err) { ok = false; }
+                mem.drop[u8](?bytes.ok);
+            }
+        }
+        mem.free(a);
+        mem.free(b);
+    }
+    fs.listed_dnit(?got.ok);
+    ret ok;
+}
+
+# put an extension's folder from the registry in place of the one installed, and load it
+fun fetch(a: *App, id: str) bool {
+    val from: str = source(id);
+    val to:   str = place(id);
+    # only a folder that came from the registry is written over
+    val there: res[bool, io_error.Error] = fs.exists(to);
+    if (sel there.ok && there.ok && !marked(to)) {
+        mem.free(from);
+        mem.free(to);
+        ret false;
+    }
+    val old: *Ext = host.find(id);
+    if (old != nil) { load.stop(old); }
+    if (sel there.ok && there.ok) {
+        val cleared: err[fs.FsError] = fs.remove_all(mem.a, to);
+    }
+    var ok: bool = copy(from, to);
+    if (ok) {
+        var mark: Bytes = mem.list[u8]();
+        mem.puts(?mark, "commit = \"");
+        mem.put(?mark, commit.data, commit.len);
+        mem.puts(?mark, "\"\n");
+        val file:  str             = paths.absolute(to, MARK);
+        val wrote: err[fs.FsError] = fs.write_bytes(file, mark.data, mark.len, 0o644);
+        mem.free(file);
+        mem.drop[u8](?mark);
+        val x: *Ext = host.at(to);
+        ok = load.start(x);
+        watched(x);
+    }
+    mem.free(from);
+    mem.free(to);
+    ret ok;
+}
+
+fun install(a: *App, answer: str) {
+    val id:   str   = mem.dup(mem.z(?chosen));
+    var said: Bytes = mem.list[u8]();
+    if (fetch(a, id)) {
+        mem.puts(?said, "installed ");
+        mem.puts(?said, id);
+        app.say(a, app.INFO, mem.z(?said), nil);
+    }
+    or {
+        mem.puts(?said, id);
+        mem.puts(?said, " was not installed: ");
+        val x: *Ext = host.find(id);
+        if (x != nil) { first_said(x, ?said); }
+        or            { mem.puts(?said, "there is a folder of that name the registry did not put there"); }
+        app.say(a, app.ERROR, mem.z(?said), nil);
+    }
+    mem.drop[u8](?said);
+    mem.free(id);
+}
+
+# ask before installing, saying what the extension may run
+fun picked(a: *App, id: str) {
+    val from: str  = source(id);
+    var x:    Ext;
+    val ok:   bool = peek(from, ?x);
+    mem.free(from);
+    if (!ok) {
+        app.say(a, app.ERROR, "the registry's entry cannot be read: ", id);
+        unpeek(?x);
+        ret;
+    }
+    chosen.len = 0;
+    mem.puts(?chosen, id);
+    var q: Bytes = mem.list[u8]();
+    mem.puts(?q, "install ");
+    mem.puts(?q, x.name);
+    mem.putc(?q, ' ');
+    mem.puts(?q, x.version);
+    if (x.runs.len == 0) { mem.puts(?q, "? it starts no programs"); }
+    or {
+        mem.puts(?q, "? it may start: ");
+        var i: usize = 0;
+        for (i < x.runs.len) {
+            if (i > 0) { mem.puts(?q, ", "); }
+            mem.puts(?q, x.runs.data[i]);
+            i = i + 1;
+        }
+    }
+    asking(a, "", install);
+    app.question(a, app.ASK_EXT, mem.z(?q), nil);
+    mem.drop[u8](?q);
+    unpeek(?x);
+}
+
+# whether one name comes before another
+fun before(a: str, b: str) bool {
+    var i: usize = 0;
+    for (a[i] != 0 && a[i] == b[i]) { i = i + 1; }
+    ret a[i] < b[i];
+}
+
+# offer what the registry has that is not installed
+fun browse(a: *App) {
+    val dir:  str = cache();
+    val exts: str = paths.absolute(dir, "ext");
+    mem.free(dir);
+    var got: res[Vector[fs.Listed], fs.FsError] = fs.read_dir(mem.a, exts);
+    if (sel got.err) {
+        app.say(a, app.ERROR, "the registry has no ext folder: ", a.cfg.registry);
+        mem.free(exts);
+        ret;
+    }
+    asking(a, "Install an Extension", picked);
+    prompt.ask(?a.prompt, app.Q_EXT_PICK, mem.z(?a.asked.title), nil, false);
+    # they are offered by name, in the order of the alphabet
+    var names: Vector[str] = mem.list[str]();
+    var i:     usize       = 0;
+    for (i < got.ok.len) {
+        val item: *fs.Listed = ?got.ok.data[i];
+        i = i + 1;
+        if (!sel item.name)              { cnt; }
+        if (host.find(item.name) != nil) { cnt; }
+        var at: usize = names.len;
+        for (at > 0 && before(item.name, names.data[at - 1])) { at = at - 1; }
+        mem.insert[str](?names, at, item.name);
+    }
+    i = 0;
+    for (i < names.len) {
+        val from: str = paths.absolute(exts, names.data[i]);
+        var x:    Ext;
+        if (peek(from, ?x)) { offer(a, ?x, nil); }
+        unpeek(?x);
+        mem.free(from);
+        i = i + 1;
+    }
+    mem.drop[str](?names);
+    fs.listed_dnit(?got.ok);
+    mem.free(exts);
+    if (a.asked.ids.len == 0) {
+        a.prompt.open = false;
+        app.say(a, app.INFO, "everything the registry has is installed", nil);
+    }
+}
+
+# bring every extension that came from the registry to the version the registry has
+fun update(a: *App) {
+    var done: Bytes = mem.list[u8]();
+    var bad:  Bytes = mem.list[u8]();
+    var i:    usize = 0;
+    for (host.all.a != nil && i < host.all.len) {
+        val x: *Ext = host.all.data[i];
+        i = i + 1;
+        if (x.gone || !marked(x.dir)) { cnt; }
+        val from: str  = source(x.id);
+        var now:  Ext;
+        val has:  bool = peek(from, ?now);
+        val same: bool = has && str_equals(now.version, x.version);
+        unpeek(?now);
+        mem.free(from);
+        if (!has || same) { cnt; }
+        val id: str = mem.dup(x.id);
+        if (fetch(a, id)) {
+            if (done.len > 0) { mem.puts(?done, ", "); }
+            mem.puts(?done, id);
+        }
+        or {
+            if (bad.len > 0) { mem.puts(?bad, ", "); }
+            mem.puts(?bad, id);
+        }
+        mem.free(id);
+    }
+    if (bad.len > 0)  { app.say(a, app.ERROR, "these did not load once brought up to date: ", mem.z(?bad)); }
+    or (done.len > 0) { app.say(a, app.INFO, "brought up to date: ", mem.z(?done)); }
+    or                { app.say(a, app.INFO, "every extension is as the registry has it", nil); }
+    mem.drop[u8](?done);
+    mem.drop[u8](?bad);
+}
+
+fun install_ask(a: *App, arg: i64) {
+    sync_for(a, BROWSE);
+}
+
+fun update_ask(a: *App, arg: i64) {
+    sync_for(a, UPDATE);
+}
+
+fun removed(a: *App, answer: str) {
+    val x: *Ext = host.find(mem.z(?chosen));
+    if (x == nil || !marked(x.dir)) { ret; }
+    load.stop(x);
+    watch.drop(x.seen[0]);
+    watch.drop(x.seen[1]);
+    x.seen[0] = nil;
+    x.seen[1] = nil;
+    val gone: err[fs.FsError] = fs.remove_all(mem.a, x.dir);
+    x.gone = true;
+    app.say(a, app.INFO, "removed ", x.id);
+}
+
+fun remove_which(a: *App, id: str) {
+    val x: *Ext = host.find(id);
+    if (x == nil) { ret; }
+    chosen.len = 0;
+    mem.puts(?chosen, id);
+    asking(a, "", removed);
+    app.question(a, app.ASK_EXT, "remove the extension ", x.name);
+}
+
+fun remove(a: *App, arg: i64) {
+    if (chosen.a == nil) {
+        chosen = mem.list[u8]();
+        commit = mem.list[u8]();
+    }
+    asking(a, "Remove an Extension", remove_which);
+    prompt.ask(?a.prompt, app.Q_EXT_PICK, mem.z(?a.asked.title), nil, false);
+    var i: usize = 0;
+    for (host.all.a != nil && i < host.all.len) {
+        val x: *Ext = host.all.data[i];
+        i = i + 1;
+        if (!x.gone && marked(x.dir)) { offer(a, x, nil); }
+    }
+    if (a.asked.ids.len == 0) {
+        a.prompt.open = false;
+        app.say(a, app.INFO, "no extension here came from the registry: one put in the extensions folder by hand is removed by hand", nil);
+    }
+}
+
+# add the commands, watch what is loaded, and say what did not load
+# ---
+# a: the app
+pub fun begin(a: *App) {
+    commands.add(commands.Command{name: "extensions.show", title: "Extensions: Show", keys: "", scope: commands.APP, run: show});
+    commands.add(commands.Command{name: "extensions.reload", title: "Extensions: Load Again", keys: "", scope: commands.APP, run: reload});
+    commands.add(commands.Command{name: "extensions.install", title: "Extensions: Install From the Registry", keys: "", scope: commands.APP, run: install_ask});
+    commands.add(commands.Command{name: "extensions.update", title: "Extensions: Bring Up to Date", keys: "", scope: commands.APP, run: update_ask});
+    commands.add(commands.Command{name: "extensions.remove", title: "Extensions: Remove", keys: "", scope: commands.APP, run: remove});
+    report(a, nil);
+}
+
+# load again the extensions whose files changed, and go on with the registry
+# ---
+# a: the app
+pub fun tick(a: *App) {
+    var i: usize = 0;
+    for (host.all.a != nil && i < host.all.len) {
+        val x: *Ext = host.all.data[i];
+        i = i + 1;
+        if (x.gone || x.seen[0] == nil) { cnt; }
+        val one: watch.Why = watch.take(x.seen[0]);
+        val two: watch.Why = watch.take(x.seen[1]);
+        if (one == watch.NONE && two == watch.NONE)                                                             { cnt; }
+        if (disk.same(disk.stamp(x.seen[0].path), x.was[0]) && disk.same(disk.stamp(x.seen[1].path), x.was[1])) { cnt; }
+        again(a, x);
+    }
+
+    if (!sync.on) { ret; }
+    proc.take(sync.child.out, ?sync.out);
+    proc.take(sync.child.errs, ?sync.errs);
+    if (!proc.exited(?sync.child) || !proc.over(sync.child.out) || !proc.over(sync.child.errs)) { ret; }
+    proc.take(sync.child.out, ?sync.out);
+    proc.take(sync.child.errs, ?sync.errs);
+    val code: i32 = sync.child.code;
+    proc.stop(?sync.child);
+    sync.at = sync.at + 1;
+    if (code != 0) {
+        var n: usize = 0;
+        for (n < sync.errs.len && sync.errs.data[n] != '\n') { n = n + 1; }
+        sync.errs.len = n;
+        app.say(a, app.ERROR, "the registry could not be read: ", mem.z(?sync.errs));
+        sync.at = sync.steps.len;
+        clear();
+        ret;
+    }
+    if (sync.at < sync.steps.len) {
+        next(a);
+        ret;
+    }
+    # the last command says which commit the clone is at
+    commit.len = 0;
+    var n: usize = 0;
+    for (n < sync.out.len && sync.out.data[n] > ' ') { n = n + 1; }
+    mem.put(?commit, sync.out.data, n);
+    val aim: Aim = sync.aim;
+    clear();
+    if (aim == BROWSE) { browse(a); }
+    or                 { update(a); }
+    ui.redraw(a.u);
+}
+
+# end what is under way as the editor ends
+pub fun end() {
+    if (sync.on) { clear(); }
+}
