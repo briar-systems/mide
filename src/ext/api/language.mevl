@@ -11,6 +11,8 @@ def region as {
     level:  str             # a byte that stands any number of times where open and close
                             # have a %, the close taking as many as the open had
     most:   num             # the most bytes there may be between its marks, 0 for any
+    apart:  bool            # it opens only at the start of a line or after a blank
+    first:  bool            # it opens only as the first thing on its line
 }
 
 # a mark that starts something of another kind: a decorator, a directive, a heading
@@ -19,6 +21,13 @@ def mark as {
     class: str = "attribute"   # what it and what it leads are colored as
     line:  bool                # it leads the rest of its line, and not only the word after it
     first: bool                # only as the first thing on its line
+}
+
+# what a word is when a mark follows it, as a rust macro is a word before !(
+def follow as {
+    mark:   str                # the mark
+    class:  str = "function"  # what the word is colored as
+    blanks: bool               # blanks may stand between the word and the mark
 }
 
 # words colored as one class
@@ -36,6 +45,8 @@ def syntax as {
     others:    []words   # words of any other class
     regions:   []region  # tried in order. of two that open at one place the longer mark wins
     marks:     []mark
+    follows:   []follow  # tried before the shape of a word is
+    fold:      bool      # its words are the same in capitals and small letters. write them small
     extra:     str       # bytes that are part of a word beside letters, digits and _
     capitals:  bool      # a Capitalized word is a type
     shouts:    bool      # an UPPER_CASE word is a constant

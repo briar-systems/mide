@@ -72,7 +72,9 @@ fun put_syntax(c: *vm.Call, sx: *syntax.Syntax, of: vm.Value) bool {
             lines:  read.flag(m, r, "lines"),
             nest:   read.flag(m, r, "nest"),
             level:  read.byte(m, r, "level"),
-            most:   read.count(m, r, "most", 255)::u8
+            most:   read.count(m, r, "most", 255)::u8,
+            apart:  read.flag(m, r, "apart"),
+            first:  read.flag(m, r, "first")
         });
         i = i + 1;
     }
@@ -87,7 +89,17 @@ fun put_syntax(c: *vm.Call, sx: *syntax.Syntax, of: vm.Value) bool {
         syntax.mark(sx, syntax.Mark{lead: read.text(m, k, "lead"), class: cl::syntax.Class, span: span, first: read.flag(m, k, "first")});
         i = i + 1;
     }
+    n = read.len(m, of, "follows");
+    i = 0;
+    for (i < n) {
+        val f:  vm.Value = read.item(m, of, "follows", i);
+        val cl: usize    = class_of(c, read.text(m, f, "class"));
+        if (cl == syntax.CLASSES) { ret false; }
+        syntax.follow(sx, syntax.Follow{mark: read.text(m, f, "mark"), class: cl::syntax.Class, blanks: read.flag(m, f, "blanks")});
+        i = i + 1;
+    }
     syntax.extra(sx, read.text(m, of, "extra"));
+    sx.fold     = read.flag(m, of, "fold");
     sx.capitals = read.flag(m, of, "capitals");
     sx.shouts   = read.flag(m, of, "shouts");
     sx.calls    = read.flag(m, of, "calls");

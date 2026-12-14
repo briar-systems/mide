@@ -61,6 +61,8 @@ pub def State: u16;
 #         taking as many as the open had, as lua's [==[ and rust's r##" do. 0 for none
 # most:   the most bytes there may be between its marks, 0 for any number. text that
 #         starts as one and has no close that near is not one, as rust's 'a is no character
+# apart:  it opens only at the start of a line or after a blank, as a shell's # does
+# first:  it opens only as the first thing on its line
 pub rec Region {
     open:   str;
     close:  str;
@@ -70,6 +72,8 @@ pub rec Region {
     nest:   bool;
     level:  u8;
     most:   u8;
+    apart:  bool;
+    first:  bool;
 }
 
 # how far a mark's class runs
@@ -90,6 +94,17 @@ pub rec Mark {
     first: bool;
 }
 
+# what a word is when a mark follows it, as a rust macro is a word before !(
+# ---
+# mark:   the mark
+# class:  what the word is
+# blanks: blanks may stand between the word and the mark
+pub rec Follow {
+    mark:   str;
+    class:  Class;
+    blanks: bool;
+}
+
 # one word a language colors
 rec Word {
     text:  str;
@@ -102,6 +117,8 @@ rec Word {
 # words:    the words it colors, in byte order once sealed
 # regions:  its comments and strings
 # marks:    its marks
+# follows:  what a word is by the mark after it, tried before the shape of the word
+# fold:     its words are the same in capitals and small letters, and are added in small
 # extra:    bytes that are part of a word beside letters, digits and _, or nil
 # capitals: a Capitalized word is a type
 # shouts:   an UPPER_CASE word is a constant
@@ -111,6 +128,8 @@ pub rec Syntax {
     words:    Vector[Word];
     regions:  Vector[Region];
     marks:    Vector[Mark];
+    follows:  Vector[Follow];
+    fold:     bool;
     extra:    str;
     capitals: bool;
     shouts:   bool;
@@ -123,6 +142,8 @@ pub fun init(sx: *Syntax) {
     sx.words    = mem.list[Word]();
     sx.regions  = mem.list[Region]();
     sx.marks    = mem.list[Mark]();
+    sx.follows  = mem.list[Follow]();
+    sx.fold     = false;
     sx.extra    = nil;
     sx.capitals = false;
     sx.shouts   = false;
@@ -148,17 +169,41 @@ pub fun free(sx: *Syntax) {
         mem.free(sx.marks.data[i].lead);
         i = i + 1;
     }
+    i = 0;
+    for (i < sx.follows.len) {
+        mem.free(sx.follows.data[i].mark);
+        i = i + 1;
+    }
     mem.drop[Word](?sx.words);
     mem.drop[Region](?sx.regions);
     mem.drop[Mark](?sx.marks);
+    mem.drop[Follow](?sx.follows);
     if (sx.extra != nil) { mem.free(sx.extra); }
     sx.extra = nil;
 }
 
-fun less(a: *u8, an: usize, b: *u8, bn: usize) bool {
+fun small(c: u8, fold: bool) u8 {
+    if (fold && c >= 'A' && c <= 'Z') { ret c + 32; }
+    ret c;
+}
+
+# whether one text is before another in byte order, the first read in small letters when folded
+fun less(a: *u8, an: usize, b: *u8, bn: usize, fold: bool) bool {
     var i: usize = 0;
     for (i < an && i < bn) {
-        if (a[i] != b[i]) { ret a[i] < b[i]; }
+        val c: u8 = small(a[i], fold);
+        if (c != b[i]) { ret c < b[i]; }
+        i = i + 1;
+    }
+    ret an < bn;
+}
+
+# the other way round: whether a listed word is before a text read in small letters when folded
+fun more(a: *u8, an: usize, b: *u8, bn: usize, fold: bool) bool {
+    var i: usize = 0;
+    for (i < an && i < bn) {
+        val c: u8 = small(b[i], fold);
+        if (a[i] != c) { ret a[i] < c; }
         i = i + 1;
     }
     ret an < bn;
@@ -172,10 +217,10 @@ pub fun word(sx: *Syntax, text: str, class: Class) {
     var hi: usize = sx.words.len;
     for (lo < hi) {
         val mid: usize = (lo + hi) / 2;
-        if (less(sx.words.data[mid].text, sx.words.data[mid].len, text, n)) { lo = mid + 1; }
-        or                                                                  { hi = mid; }
+        if (less(sx.words.data[mid].text, sx.words.data[mid].len, text, n, false)) { lo = mid + 1; }
+        or                                                                         { hi = mid; }
     }
-    if (lo < sx.words.len && sx.words.data[lo].len == n && !less(text, n, sx.words.data[lo].text, n)) { ret; }
+    if (lo < sx.words.len && sx.words.data[lo].len == n && !less(text, n, sx.words.data[lo].text, n, false)) { ret; }
     mem.insert[Word](?sx.words, lo, Word{text: mem.dup(text), len: n, class: class});
 }
 
@@ -217,6 +262,14 @@ pub fun mark(sx: *Syntax, m: Mark) {
     var own: Mark = m;
     own.lead = mem.dup(m.lead);
     mem.push[Mark](?sx.marks, own);
+}
+
+# add what a word is when a mark follows it, the mark copied
+pub fun follow(sx: *Syntax, f: Follow) {
+    if (f.mark == nil || f.mark[0] == 0) { ret; }
+    var own: Follow = f;
+    own.mark = mem.dup(f.mark);
+    mem.push[Follow](?sx.follows, own);
 }
 
 # the bytes beside letters, digits and _ that are part of a word, copied
@@ -327,10 +380,20 @@ fun word_class(sx: *Syntax, s: *u8, n: usize, at: usize, len: usize) Class {
     var hi: usize = sx.words.len;
     for (lo < hi) {
         val mid: usize = (lo + hi) / 2;
-        if (less(sx.words.data[mid].text, sx.words.data[mid].len, ?s[at], len)) { lo = mid + 1; }
-        or                                                                      { hi = mid; }
+        if (more(sx.words.data[mid].text, sx.words.data[mid].len, ?s[at], len, sx.fold)) { lo = mid + 1; }
+        or                                                                               { hi = mid; }
     }
-    if (lo < sx.words.len && sx.words.data[lo].len == len && !less(?s[at], len, sx.words.data[lo].text, len)) { ret sx.words.data[lo].class; }
+    if (lo < sx.words.len && sx.words.data[lo].len == len && !less(?s[at], len, sx.words.data[lo].text, len, sx.fold)) { ret sx.words.data[lo].class; }
+
+    var f: usize = 0;
+    for (f < sx.follows.len) {
+        val fo:   *Follow = ?sx.follows.data[f];
+        var e:    usize   = at + len;
+        var none: i32     = 0;
+        for (fo.blanks && e < n && (s[e] == ' ' || s[e] == '\t')) { e = e + 1; }
+        if (meets(s, n, e, fo.mark, 0, -1, ?none) > 0) { ret fo.class; }
+        f = f + 1;
+    }
 
     val c: u8 = s[at];
     if (c >= 'A' && c <= 'Z' && (sx.capitals || sx.shouts)) {
@@ -398,7 +461,8 @@ pub fun scan(sx: *Syntax, s: *u8, n: usize, state: State, out: *Class) State {
             var run: i32     = 0;
             val m:   usize   = meets(s, n, i, r.open, r.level, -1, ?run);
             # a mark that starts with a letter is not found in the middle of a word
-            if (m > took && !(inword && is_word(sx, r.open[0]))) {
+            val edge: bool = i == 0 || s[i - 1] == ' ' || s[i - 1] == '\t';
+            if (m > took && !(inword && is_word(sx, r.open[0])) && (!r.apart || edge) && (!r.first || lead)) {
                 var fits: bool = true;
                 if (r.most != 0) {
                     var a:     i32   = run;
@@ -584,4 +648,37 @@ test scan__regions_that_run_past_a_line_nest_and_have_levels {
     val j: [_]u8 = "1.5e-3+x";
     scan(?sx, ?j[0], $length_of(j), 0, ?c[0]);
     if (c[0] != NUMBER || c[5] != NUMBER || c[6] != PUNCT) { ret 12; }
+}
+
+test scan__follows_fold_and_regions_that_open_only_in_some_places {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var sx: Syntax;
+    init(?sx);
+    fin { free(?sx); }
+    words(?sx, "select from", KEYWORD);
+    region(?sx, Region{open: "#", close: "", class: COMMENT, apart: true});
+    region(?sx, Region{open: "=begin", close: "=end", class: COMMENT, lines: true, first: true});
+    follow(?sx, Follow{mark: "!(", class: COMPTIME});
+    follow(?sx, Follow{mark: ":", class: ATTRIBUTE, blanks: true});
+    sx.fold     = true;
+    sx.capitals = true;
+    sx.calls    = true;
+    var c: [64]Class;
+
+    val a: [_]u8 = "SELECT x From a#b #c";
+    scan(?sx, ?a[0], $length_of(a), 0, ?c[0]);
+    if (c[0] != KEYWORD || c[5] != KEYWORD || c[9] != KEYWORD || c[15] != PUNCT || c[18] != COMMENT) { ret 2; }
+
+    # the mark after a word says what it is before its shape does, and a call after
+    val b: [_]u8 = "Vec!(1) key : f(x) g!=h";
+    scan(?sx, ?b[0], $length_of(b), 0, ?c[0]);
+    if (c[0] != COMPTIME || c[8] != ATTRIBUTE || c[14] != FUNCTION || c[19] != PLAIN) { ret 3; }
+
+    val d: [_]u8 = "x =begin";
+    if (scan(?sx, ?d[0], $length_of(d), 0, ?c[0]) != 0 || c[2] != PUNCT) { ret 4; }
+    val e: [_]u8 = "  =begin x";
+    if (scan(?sx, ?e[0], $length_of(e), 0, ?c[0]) == 0 || c[2] != COMMENT) { ret 5; }
 }
