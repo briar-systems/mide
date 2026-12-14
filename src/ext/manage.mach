@@ -682,39 +682,46 @@ fun gained(old: *Ext, new: *Ext, out: *Bytes) bool {
 var owed: Vector[str];
 
 fun agreed(a: *App, answer: str) {
-    val id: str = mem.dup(mem.z(?chosen));
-    if (fetch(a, id)) { app.say(a, app.INFO, "brought up to date: ", id); }
-    or                { app.say(a, app.ERROR, "not brought up to date: ", id); }
-    mem.free(id);
-    ask_owed(a);
-}
-
-# ask about the next extension that would gain programs
-fun ask_owed(a: *App) {
-    for (owed.a != nil && owed.len > 0) {
+    var done: Bytes = mem.list[u8]();
+    var bad:  Bytes = mem.list[u8]();
+    for (owed.len > 0) {
         val id: str = owed.data[0];
         mem.cut[str](?owed, 0, 1);
-        val x:    *Ext = host.find(id);
-        val from: str  = source(id);
+        var into: *Bytes = ?bad;
+        if (fetch(a, id)) { into = ?done; }
+        if (into.len > 0) { mem.puts(into, ", "); }
+        mem.puts(into, id);
+        mem.free(id);
+    }
+    if (bad.len > 0) { app.say(a, app.ERROR, "not brought up to date: ", mem.z(?bad)); }
+    or               { app.say(a, app.INFO, "brought up to date: ", mem.z(?done)); }
+    mem.drop[u8](?done);
+    mem.drop[u8](?bad);
+}
+
+# ask once about every extension that would gain programs, each named with what it gains
+fun ask_owed(a: *App) {
+    if (owed.a == nil || owed.len == 0) { ret; }
+    var q: Bytes = mem.list[u8]();
+    mem.puts(?q, "bring these up to date too? they would start programs they do not now: ");
+    var i: usize = 0;
+    for (i < owed.len) {
+        val x:    *Ext = host.find(owed.data[i]);
+        val from: str  = source(owed.data[i]);
         var now:  Ext;
         val has:  bool = peek(from, ?now);
         mem.free(from);
-        var q: Bytes = mem.list[u8]();
-        mem.puts(?q, "bring ");
-        mem.puts(?q, now.name);
-        mem.puts(?q, " up to date? it would start programs it does not now: ");
-        val asks: bool = x != nil && has && gained(x, ?now, ?q);
+        if (i > 0) { mem.puts(?q, ", "); }
+        mem.puts(?q, owed.data[i]);
+        mem.puts(?q, " (");
+        if (x != nil && has) { gained(x, ?now, ?q); }
+        mem.putc(?q, ')');
         unpeek(?now);
-        if (asks) {
-            chosen.len = 0;
-            mem.puts(?chosen, id);
-            asking(a, "", agreed);
-            app.question(a, app.ASK_EXT, mem.z(?q), nil);
-        }
-        mem.drop[u8](?q);
-        mem.free(id);
-        if (asks) { ret; }
+        i = i + 1;
     }
+    asking(a, "", agreed);
+    app.question(a, app.ASK_EXT, mem.z(?q), nil);
+    mem.drop[u8](?q);
 }
 
 # bring every extension that came from the registry to the version the registry has

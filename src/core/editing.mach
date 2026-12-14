@@ -98,7 +98,7 @@ pub fun code_ask(a: *App, arg: i64) {
         mem.drop[u8](?now);
     }
     or (arg == 6) {
-        if (!code.format(a, false)) { app.say(a, app.INFO, "no language server for this file", nil); }
+        code.format(a, false);
     }
     or { code.ask(a, arg::u8, nil); }
 }

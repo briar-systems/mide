@@ -297,8 +297,8 @@ pub fun ask(a: *App, what: lsp.What, text: str) {
 # format the shown document
 # ---
 # a:    the app
-# save: write it to its file once it is formatted
-# ret:  whether the server was asked
+# save: write it to its file once it is formatted, and say nothing when nothing formats it
+# ret:  whether a formatter or the server was asked
 pub fun format(a: *App, save: bool) bool {
     val d: *Doc = app.shown(a);
     if (d == nil) { ret false; }
@@ -311,15 +311,19 @@ pub fun format(a: *App, save: bool) bool {
         var text: Bytes       = mem.list[u8]();
         tb.copy(?d.buf, Pos{line: 0, col: 0}, tb.end(?d.buf), ?text);
         val on: bool = tools.command(?l.format, ?f, nil, ?argv) && shape.start(?a.shaper, ?argv, root, ?text, d.path, d.rev, save);
-        if (!on && argv.len > 0 && !a.shaper.on) { app.say(a, app.WARNING, "cannot start the formatter: ", argv.data[0]); }
+        if (!on && argv.len > 0 && !a.shaper.on && !save) { app.say(a, app.WARNING, "the formatter is not here to start: ", argv.data[0]); }
+        or (!on && argv.len == 0 && !save)                { app.say(a, app.INFO, "this language's formatter is set to none", nil); }
         mem.drop[u8](?text);
         tools.release(?argv);
         mem.free(root);
         ret on;
     }
     var tag: i64 = 0;
-    if (save)                                                          { tag = SAVE_AFTER; }
-    if (request(a, lsp.FORMAT, d, doc.primary(d).head, nil, tag) == 0) { ret false; }
+    if (save) { tag = SAVE_AFTER; }
+    if (request(a, lsp.FORMAT, d, doc.primary(d).head, nil, tag) == 0) {
+        if (!save) { app.say(a, app.INFO, "nothing formats this file: its language names no formatter and no server", nil); }
+        ret false;
+    }
     mem.free(a.shaping);
     a.shaping = mem.dup(d.path);
     ret true;
@@ -657,6 +661,16 @@ fun name(a: *App) {
     }
 }
 
+# a server says what it told of names holds no longer, as when it has read a project
+# through: every document it reads is asked about again
+fun rename_all(a: *App, which: usize) {
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        if (a.docs.data[i].served == which) { a.docs.data[i].tok_of = 0; }
+        i = i + 1;
+    }
+}
+
 # take a server's answer to what the names in a document are
 fun named(a: *App, ev: *lsp.Event) {
     var i: usize = 0;
@@ -939,6 +953,7 @@ pub fun tick(a: *App) {
         var ev: lsp.Event;
         for (lsp.next(from, ?ev)) {
             if (ev.kind == lsp.DIAGNOSTICS) { diagnostics(a, ev.body); }
+            or (ev.kind == lsp.RENAMED)     { rename_all(a, which); }
             or (ev.kind == lsp.REPLY)       { reply(a, ?ev); }
             or (ev.kind == lsp.DIED) {
                 problems.clear_of(?a.problems, which);

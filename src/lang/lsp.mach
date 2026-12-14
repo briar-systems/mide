@@ -251,6 +251,7 @@ pub val NOTHING:     Kind = 0;
 pub val DIAGNOSTICS: Kind = 1;  # body is the notification's params
 pub val REPLY:       Kind = 2;  # body is the result, nil when the request failed
 pub val DIED:        Kind = 3;
+pub val RENAMED:     Kind = 4;  # what the server told of names holds no longer
 
 # one thing that came in
 # ---
@@ -525,7 +526,7 @@ pub fun start(s: *Server, argv: *Vector[str], root: str, options: str, colors: *
         js.raw(b, options);
     }
     js.key(b, "capabilities");
-    js.raw(b, "{\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"workspace\":{\"workspaceFolders\":true,\"configuration\":true},\"textDocument\":{\"publishDiagnostics\":{},\"synchronization\":{\"didSave\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},\"semanticTokens\":{\"requests\":{\"full\":true},\"tokenTypes\":[\"namespace\",\"type\",\"class\",\"enum\",\"interface\",\"struct\",\"typeParameter\",\"parameter\",\"variable\",\"property\",\"enumMember\",\"event\",\"function\",\"method\",\"macro\",\"keyword\",\"modifier\",\"comment\",\"string\",\"number\",\"regexp\",\"operator\",\"decorator\"],\"tokenModifiers\":[\"declaration\",\"definition\",\"readonly\",\"static\",\"deprecated\",\"abstract\",\"async\",\"modification\",\"documentation\",\"defaultLibrary\"],\"formats\":[\"relative\"],\"overlappingTokenSupport\":false,\"multilineTokenSupport\":false,\"augmentsSyntaxTokens\":true}}}");
+    js.raw(b, "{\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"workspace\":{\"workspaceFolders\":true,\"configuration\":true,\"semanticTokens\":{\"refreshSupport\":true}},\"textDocument\":{\"publishDiagnostics\":{},\"synchronization\":{\"didSave\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},\"semanticTokens\":{\"requests\":{\"full\":true},\"tokenTypes\":[\"namespace\",\"type\",\"class\",\"enum\",\"interface\",\"struct\",\"typeParameter\",\"parameter\",\"variable\",\"property\",\"enumMember\",\"event\",\"function\",\"method\",\"macro\",\"keyword\",\"modifier\",\"comment\",\"string\",\"number\",\"regexp\",\"operator\",\"decorator\"],\"tokenModifiers\":[\"declaration\",\"definition\",\"readonly\",\"static\",\"deprecated\",\"abstract\",\"async\",\"modification\",\"documentation\",\"defaultLibrary\"],\"formats\":[\"relative\"],\"overlappingTokenSupport\":false,\"multilineTokenSupport\":false,\"augmentsSyntaxTokens\":true}}}");
     finish(s);
     ret true;
 }
@@ -724,7 +725,12 @@ pub fun next(s: *Server, out: *Event) bool {
                 or { js.raw(?s.out, "null"); }
                 js.close(?s.out, '}');
                 rpc.send(?s.peer, ?s.out);
+                val again: bool = str_equals(name, "workspace/semanticTokens/refresh");
                 mem.free(name);
+                if (again) {
+                    out.kind = RENAMED;
+                    ret true;
+                }
                 cnt;
             }
             val ours: bool = str_equals(name, "textDocument/publishDiagnostics");
