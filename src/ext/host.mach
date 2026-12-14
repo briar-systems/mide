@@ -22,6 +22,9 @@ use std.types.string.str_equals;
 # written for, and one written for a later version is not loaded
 pub val API: i64 = 1;
 
+# the seconds a program may run each time it is run, before it is cut off
+pub var LIMIT: f64 = 2.0;
+
 # an extension
 # ---
 # id:      what it is called
@@ -33,8 +36,7 @@ pub val API: i64 = 1;
 # runs:    the programs it may start, each as it is found on the path
 # owner:   its number, from 1, which everything it adds carries
 # vm:      the vm its program runs in, or nil when it holds none
-# image:   its compiled program, which the vm reads where it lies
-# size:    the program's length in bytes
+# keeps:   how many functions of its program the editor holds to call
 # said:    what it wrote and why it failed, for a person to read
 # ok:      its program loaded and ran
 # cfg:     the settings as they now are, which its program reads its own from
@@ -48,8 +50,7 @@ pub rec Ext {
     runs:    Vector[str];
     owner:   u16;
     vm:      *vm.Vm;
-    image:   Vector[u64];
-    size:    usize;
+    keeps:   usize;
     said:    Bytes;
     ok:      bool;
     cfg:     *config.Config;
@@ -79,8 +80,7 @@ pub fun at(dir: str) *Ext {
     x.runs    = mem.list[str]();
     x.owner   = (all.len + 1)::u16;
     x.vm      = nil;
-    x.image   = mem.list[u64]();
-    x.size    = 0;
+    x.keeps   = 0;
     x.said    = mem.list[u8]();
     x.ok      = false;
     x.cfg     = settings;

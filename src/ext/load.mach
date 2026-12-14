@@ -3,17 +3,9 @@
 # the program starts at main.mevl in the extension's folder. it is compiled here from its
 # source, never taken as a compiled image, so it can do only what the language allows, and
 # the mide.* modules it uses are the editor's own text, which a file of the extension
-# cannot stand in for.
+# cannot stand in for. a program that only adds data, as a language is, is let go once it
+# has run, and one that left something to call is kept to be called.
 
-use mevl.build;
-use mevl.core.buf;
-use mevl.core.buf.Buf;
-use D: mevl.front.diag;
-use mevl.front.diag.Diags;
-use mevl.front.program.Resolver;
-use mevl.front.program.Source;
-use mevl.opt.passes;
-use mevl.tool.report;
 use mevl.vm;
 use mide.base.mem;
 use mide.base.paths;
@@ -26,12 +18,9 @@ use mide.ext.speak;
 use mide.ext.tune;
 use mide.lang.language;
 use mide.ui.menu;
-use A: std.allocator;
-use std.allocator.arena;
 use std.collections.vector.Vector;
 use fs:       std.filesystem;
 use io_error: std.io.error;
-use std.memory;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
@@ -62,32 +51,23 @@ val MODULES:   [MODULES_N]Module = [MODULES_N]Module{
     Module{name: "setting", text: ?tune.SOURCE[0], len: $length_of(tune.SOURCE), bind: tune.bind}
 };
 
-fun same(v: View, from: usize, s: str) bool {
-    val n: usize = str_len(s);
-    if (v.len - from != n) { ret false; }
+# whether text of a length is a word
+fun same(text: *u8, n: usize, word: str) bool {
     var i: usize = 0;
     for (i < n) {
-        if (v.data[from + i] != s[i]) { ret false; }
+        if (word[i] == 0 || text[i] != word[i]) { ret false; }
         i = i + 1;
     }
-    ret true;
+    ret word[n] == 0;
 }
 
-# the editor's own text for a file under mide/ in the extension's folder. ctx is the Ext
-fun find(ctx: ptr, name: View, out: *Source) bool {
-    val x:    *Ext  = ctx;
-    val root: usize = str_len(x.dir);
-    if (name.len < root + 6 || !same(View{data: name.data, len: root + 6}, root, "/mide/")) { ret false; }
-    var path: mem.Bytes = mem.list[u8]();
-    fin { mem.drop[u8](?path); }
+# the editor's own text for a module a program uses, as mide.language. ctx is the Ext
+fun find(ctx: ptr, name: View, out: *View) bool {
+    if (name.len < 6 || !same(name.data, 5, "mide.")) { ret false; }
     var i: usize = 0;
     for (i < MODULES_N) {
-        path.len = 0;
-        mem.puts(?path, MODULES[i].name);
-        mem.puts(?path, ".mevl");
-        if (same(name, root + 6, mem.z(?path))) {
-            out.file = name;
-            out.text = View{data: MODULES[i].text, len: MODULES[i].len};
+        if (same(?name.data[5], name.len - 5, MODULES[i].name)) {
+            @out = View{data: MODULES[i].text, len: MODULES[i].len};
             ret true;
         }
         i = i + 1;
@@ -101,55 +81,12 @@ fun say(ctx: ptr, text: View) {
     mem.put(?x.said, text.data, text.len);
 }
 
-# compile an extension's program
-# ---
-# x:   the extension, whose image is filled, or what is wrong with it said
-# ret: whether it compiled
-fun compile(x: *Ext) bool {
-    var ar:    arena.Arena;
-    var inner: A.Allocator;
-    arena.init(?ar, mem.a, 1048576);
-    arena.allocator(?inner, ?ar);
-    fin { arena.dnit(?ar); }
-
-    var name: mem.Bytes = mem.list[u8]();
-    fin { mem.drop[u8](?name); }
-    mem.puts(?name, x.dir);
-    mem.puts(?name, "/main.mevl");
-    val file: View = View{data: mem.z(?name), len: name.len};
-
-    var source: Source;
-    if (!build.read(?inner, file, ?source)) {
-        mem.puts(?x.said, "cannot read ");
-        mem.puts(?x.said, mem.z(?name));
-        mem.putc(?x.said, '\n');
-        ret false;
-    }
-    var diags: Diags       = D.init(?inner);
-    var files: build.Files = build.Files{a: ?inner, root: View{data: x.dir, len: str_len(x.dir)}, open: Resolver{ctx: x, find: find}};
-    val image: View        = build.compile(?files, View{data: "main", len: 4}, source, passes.FULL, ?diags);
-    if (diags.items.len > 0 || image.len == 0) {
-        var said: Buf = buf.init(?inner);
-        var i:    u64 = 0;
-        for (i < diags.items.len) {
-            report.render(?said, ?diags.items.items[i]);
-            i = i + 1;
-        }
-        val all: View = buf.view_of(?said);
-        mem.put(?x.said, all.data, all.len);
-        ret false;
-    }
-
-    # the vm reads the image where it lies, so it is kept, on an 8-byte boundary
-    x.image.len = 0;
-    var w: usize = 0;
-    for (w < (image.len + 7) / 8) {
-        mem.push[u64](?x.image, 0);
-        w = w + 1;
-    }
-    memory.raw_copy(x.image.data::*u8, image.data, image.len);
-    x.size = image.len;
-    ret true;
+# end an extension's program, what it added left as it is
+fun rest(x: *Ext) {
+    if (x.vm == nil) { ret; }
+    vm.dnit(x.vm);
+    mem.del[vm.Vm](x.vm);
+    x.vm = nil;
 }
 
 # take away everything an extension added and end its program
@@ -158,11 +95,7 @@ pub fun stop(x: *Ext) {
     config.undeclare(x.owner);
     commands.drop(x.owner);
     menu.drop(x.owner);
-    if (x.vm != nil) {
-        vm.dnit(x.vm);
-        mem.del[vm.Vm](x.vm);
-        x.vm = nil;
-    }
+    rest(x);
     x.ok = false;
 }
 
@@ -173,22 +106,28 @@ pub fun stop(x: *Ext) {
 pub fun start(x: *Ext) bool {
     stop(x);
     x.said.len = 0;
-    if (!manifest.read(x) || !compile(x)) { ret false; }
+    if (!manifest.read(x)) { ret false; }
 
+    # a program that runs on is cut off, so no extension holds the editor up
     x.vm = mem.new[vm.Vm]();
-    vm.init(x.vm, mem.a, vm.Options{threads: 1, out: say, err: say, ctx: x});
+    vm.init(x.vm, mem.a, vm.Options{threads: 1, out: say, err: say, ctx: x, limit: host.LIMIT, find: find});
     var i: usize = 0;
     for (i < MODULES_N) {
         MODULES[i].bind(x.vm);
         i = i + 1;
     }
-    if (!vm.load(x.vm, View{data: x.image.data::*u8, len: x.size})) {
+    val main: str  = paths.absolute(x.dir, "main.mevl");
+    val ok:   bool = vm.load_source(x.vm, main);
+    mem.free(main);
+    if (!ok) {
         val why: View = vm.failure(x.vm);
         mem.put(?x.said, why.data, why.len);
         mem.putc(?x.said, '\n');
         stop(x);
         ret false;
     }
+    # one that left nothing to call has said all it has to, and its program is let go
+    if (x.keeps == 0) { rest(x); }
     x.ok = true;
     ret true;
 }
@@ -218,6 +157,8 @@ pub fun all(home: str) {
 use loom.core.color;
 #[testing]
 use mide.text.syntax;
+#[testing]
+use A: std.allocator;
 #[testing]
 use std.allocator.page;
 #[testing]
@@ -331,23 +272,39 @@ test start__a_program_adds_a_language_and_takes_it_away_and_a_bad_one_says_why {
         \\use std.console
         \\setting.add(setting.spec{key: "path", about: "where lua is", text: "lua"})
         \\setting.add(setting.spec{key: "depth", kind: "number", number: 3, least: 1, most: 9})
-        \\fun show() do
-        \\    console.write("{setting.get("path")} {setting.get("depth")} {setting.get("none")}")
-        \\end
+        \\console.write("{setting.get("path")} {setting.get("depth")} {setting.get("none")}")
         );
-    if (!start(x)) { ret 15; }
     var cfg: config.Config;
     config.defaults(?cfg, color.Depth.truecolor{});
-    x.cfg = ?cfg;
+    host.settings = ?cfg;
+    x.cfg         = ?cfg;
+    if (!start(x)) { ret 15; }
+    # a program that left nothing to call is let go, and before a file is read a setting holds what it starts as
+    mem.putc(?x.said, 0);
+    if (x.vm != nil || !str_equals(x.said.data, "lua 3 nil")) { ret 30; }
+    # the settings are read again once a setting is declared, as the editor does
+    config.free(?cfg);
+    config.defaults(?cfg, color.Depth.truecolor{});
     var said: mem.Bytes = mem.list[u8]();
     val text: str       = "[lua]\npath = \"/opt/lua\"\ndepth = 12\nnope = 1\n";
     config.apply(?cfg, text, str_len(text), config.YOURS, ?said);
     # a number out of its range and a name it never declared are both said
     if (said.len == 0) { ret 16; }
-    x.said.len = 0;
-    if (!vm.call(x.vm, vm.get(x.vm, "main", "show"), nil)) { ret 17; }
+    # loaded again, it finds what the file set
+    if (!start(x)) { ret 17; }
     mem.putc(?x.said, 0);
     if (!str_equals(x.said.data, "/opt/lua 3 nil")) { ret 18; }
+
+    # a program that runs on is cut off, and nothing of it is left
+    write(
+        dir,
+        \\use mide.language
+        \\language.add(language.spec{id: "lua", files: [".lua"]})
+        \\for do end
+        );
+    host.LIMIT = 0.2;
+    if (start(x) || language.find("lua") != language.NONE || x.vm != nil) { ret 31; }
+    host.LIMIT = 2.0;
     stop(x);
     var kind: config.Kind;
     if (config.extra(?cfg, "lua", "path", ?kind) != nil) { ret 19; }

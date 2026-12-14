@@ -26,7 +26,7 @@ use mide.ui.layout;
 use mide.ui.shell;
 use mide.ui.views;
 use A: std.allocator;
-use std.allocator.page;
+use std.allocator.heap;
 use fs:       std.filesystem;
 use io_error: std.io.error;
 use std.print;
@@ -81,11 +81,18 @@ fun restore() {
     if (live != nil) { session.leave(live); }
 }
 
+# where everything the process keeps is kept
+var store: heap.Heap;
+
 #[symbol("main")]
 fun main(argc: i64, argv: **u8) i64 {
-    var al:   A.Allocator;
-    val made: err[A.Error] = page.make(?al);
-    if (sel made.err) { ret 1; }
+    # a heap, since most of what is kept is small: the words of a language, the lines of a file
+    var spans: heap.Source;
+    var al:    A.Allocator;
+    heap.native_source(?spans);
+    val made:  err[A.Error] = heap.init(?store, ?spans, 0);
+    val wired: err[A.Error] = heap.allocator(?al, ?store);
+    if (sel made.err || sel wired.err) { ret 1; }
     mem.a = ?al;
 
     # an agent's client starts this to reach the editors that are running
@@ -185,6 +192,8 @@ fun main(argc: i64, argv: **u8) i64 {
         load.all(home);
         mem.free(home);
     }
+    # what the extensions' programs took while they ran goes back
+    heap.trim(?store);
     docs.place(?a);
     if (!a.folder && a.project != nil) {
         mem.free(a.root);
