@@ -154,14 +154,32 @@ pub rec Row {
     own:     *bool;
 }
 
-# the grays the defaults are drawn from, of the 256 palette's ramp: what text is drawn over a
-# hue in, the bars, what is lifted off the page, the lines, and two inks
-val INK:    u8 = 232;
-val BAR:    u8 = 233;
-val RAISED: u8 = 235;
-val LINE:   u8 = 238;
-val QUIET:  u8 = 242;
-val SOFT:   u8 = 246;
+# a gray of the look mide starts with
+#
+# the look is drawn in the 256 palette's ramp. a terminal with only sixteen colors has two
+# grays and black, and the nearest of them to a dark gray is black, which would lose a bar or
+# a selection in the page. so each gray names the one of the sixteen that stands in for it.
+# what is lifted takes blue there, as quiet text is drawn over it and has the one dark gray.
+# ---
+# index: its place in the 256 palette
+# ansi:  the one of the sixteen colors that stands in for it
+rec Gray {
+    index: u8;
+    ansi:  u8;
+}
+
+val INK:    Gray = Gray{index: 232, ansi: 0};  # text drawn over a hue
+val BAR:    Gray = Gray{index: 233, ansi: 8};  # behind the bars
+val RAISED: Gray = Gray{index: 235, ansi: 4};  # behind what is lifted off the page
+val LINE:   Gray = Gray{index: 238, ansi: 8};  # rules and box lines
+val QUIET:  Gray = Gray{index: 242, ansi: 8};  # quiet text
+val SOFT:   Gray = Gray{index: 246, ansi: 7};  # text on the bars
+
+# a gray as a terminal of a depth is given it
+fun gray(g: Gray, d: color.Depth) color.Color {
+    if (sel d.ansi) { ret color.ansi(g.ansi); }
+    ret color.index(g.index);
+}
 
 # mach's magenta
 val ACCENT: u32 = 0xFF00FF;
@@ -375,7 +393,7 @@ fun list_clear(v: *Vector[str]) {
 }
 
 # the settings every run starts from
-pub fun defaults(c: *Config) {
+pub fun defaults(c: *Config, depth: color.Depth) {
     c.tab            = 4;
     c.spaces         = true;
     c.numbers        = true;
@@ -412,17 +430,17 @@ pub fun defaults(c: *Config) {
     # a dark look. every gray is one of the six named above, the one accent is mach's magenta,
     # and a hue that means something is one of the terminal's sixteen, so it stays that
     # terminal's red or green
-    val quiet: color.Color = color.index(QUIET);
+    val quiet: color.Color = gray(QUIET, depth);
     c.theme                    = th.DEFAULT;
-    c.theme.raised             = color.index(RAISED);
+    c.theme.raised             = gray(RAISED, depth);
     c.theme.primary            = color.hex(ACCENT);
-    c.theme.on_primary         = color.index(INK);
+    c.theme.on_primary         = gray(INK, depth);
     c.theme.muted              = quiet;
-    c.theme.border             = color.index(LINE);
-    c.theme.bar                = color.index(BAR);
-    c.theme.on_bar             = color.index(SOFT);
+    c.theme.border             = gray(LINE, depth);
+    c.theme.bar                = gray(BAR, depth);
+    c.theme.on_bar             = gray(SOFT, depth);
     c.info                     = color.BRIGHT_BLUE;
-    c.selection                = color.index(RAISED);
+    c.selection                = gray(RAISED, depth);
     c.gutter                   = cell.ink(quiet);
     c.gutter_now               = cell.style(color.BRIGHT_WHITE, color.DEFAULT, cell.BOLD);
     c.syntax[syntax.PLAIN]     = cell.Style{};
@@ -655,7 +673,7 @@ pub fun show(r: *Row, out: *Bytes) {
 # out: receives the text
 pub fun template(out: *Bytes) {
     var c: Config;
-    defaults(?c);
+    defaults(?c, color.Depth.truecolor{});
     mem.puts(out, "# mide settings. a line is a default: take its # away and change it.\n");
     mem.puts(out, "# a project's .mide.toml is read over the user's file.\n");
     mem.puts(out, "# a color is a name (red, bright-blue, gray, default), a palette number or \"#rrggbb\".\n");
@@ -828,7 +846,7 @@ pub fun fits(r: *Row, value: str, problems: *Bytes) bool {
     mem.puts(?text, value);
     mem.putc(?text, '\n');
     var c: Config;
-    defaults(?c);
+    defaults(?c, color.Depth.truecolor{});
     var said: Bytes = mem.list[u8]();
     if (!apply(?c, text.data, text.len, ?said)) {
         said.len = 0;
@@ -898,7 +916,7 @@ test defaults__give_every_part_text_that_shows_on_what_is_behind_it {
     mem.a = ?al;
 
     var c: Config;
-    defaults(?c);
+    defaults(?c, color.Depth.truecolor{});
     derive(?c);
     var i: usize = 0;
     for (i < PARTS) {
@@ -907,6 +925,20 @@ test defaults__give_every_part_text_that_shows_on_what_is_behind_it {
         if (PART[i].kind == STYLE && !unset && color.same(c.part[i].fg, c.part[i].bg)) { ret (10 + i)::i32; }
         i = i + 1;
     }
+    # with sixteen colors the grays are still not the black a dark page is
+    var few: Config;
+    defaults(?few, color.Depth.ansi{});
+    derive(?few);
+    i = 0;
+    for (i < PARTS) {
+        val unset: bool = sel few.part[i].fg.none;
+        if (PART[i].kind == STYLE && !unset && color.same(few.part[i].fg, few.part[i].bg)) { ret (50 + i)::i32; }
+        i = i + 1;
+    }
+    if (color.same(few.selection, color.BLACK) || color.same(few.theme.bar, color.BLACK)) { ret 4; }
+    # and quiet text shows over a selection and over a popup
+    if (color.same(few.theme.muted, few.selection) || color.same(few.theme.muted, few.theme.raised)) { ret 5; }
+    free(?few);
     # the note has a hue of its own, apart from the warning's and the error's
     if (color.same(c.part[P_MARK_NOTE].fg, c.part[P_MARK_WARN].fg))  { ret 2; }
     if (color.same(c.part[P_MARK_NOTE].fg, c.part[P_MARK_ERROR].fg)) { ret 3; }
@@ -920,7 +952,7 @@ test apply__layers_settings_styles_and_keys {
     mem.a = ?al;
 
     var c: Config;
-    defaults(?c);
+    defaults(?c, color.Depth.truecolor{});
     var problems: Bytes = mem.list[u8]();
     val user:     str   = "[editor]\ntab_width = 2\nspaces = false\n[tools]\ndebugger = [\"lldb-dap\"]\n[syntax]\nkeyword = \"bold #ff8800 on black\"\n[keys]\n\"ctrl+s\" = \"file.save\"\n";
     apply(?c, user, str_len(user), ?problems);
@@ -963,7 +995,7 @@ test apply__layers_settings_styles_and_keys {
         i = i + 1;
     }
     var d: Config;
-    defaults(?d);
+    defaults(?d, color.Depth.truecolor{});
     problems.len = 0;
     apply(?d, bare.data, bare.len, ?problems);
     if (problems.len != 0 || d.tab != 4 || d.debugger.len != 6) { ret 6; }

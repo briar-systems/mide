@@ -1,6 +1,6 @@
 # mide
 
-A terminal IDE for Mach. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger, settings), a build with problems, the language server and a debugger, in one static binary of about 750 KB. Opened on a single file it is a plain text editor with none of that in the way.
+A terminal IDE for Mach. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger, settings), a build with problems, the language server and a debugger, in one static binary of about 760 KB. Opened on a single file it is a plain text editor with none of that in the way.
 
 ```
 mide            an empty document
@@ -126,7 +126,7 @@ The first row says which of the two files changes go to, and `Enter` on it switc
 
 Colors are in two tables. `[theme]` is the handful the whole interface is drawn from: the background, the text, the accent, the bars. `[interface]` is each part on its own: the pane headers, a tab that is not shown, the shown tab with the keyboard and without, the rules between panes, the selected row of a list with the keyboard and without, the parts of the status bar, the key bar, the popups, the open file in the tree, a view's heading, and the marks of errors, warnings and notes. A part follows the theme until it is set, so changing the accent changes every part that uses it, and one part given a color of its own keeps it. `Delete` on a part sends it back to following.
 
-The look mide starts with is a dark one, for a terminal with a dark background. Its grays are six of the 256 palette's ramp: 232 for text over a hue, 233 for the bars, 235 for what is lifted off the page (popups, a selection, a selected row without the keyboard), 238 for rules and box lines, 242 for quiet text (comments, punctuation, line numbers, what a key does) and 246 for text on the bars. The one accent is magenta and it means here: the tab and the heading with the keyboard, the selected row, the open file, and a keyword. A hue that means something is one of the terminal's sixteen, so it is that terminal's own: green for running and strings, yellow for a warning and numbers, red for an error, bright red for what the compiler acts on, bright blue for a note. On a light terminal set `[theme]` to suit, since the grays are not the terminal's.
+The look mide starts with is a dark one, for a terminal with a dark background. Its grays are six of the 256 palette's ramp: 232 for text over a hue, 233 for the bars, 235 for what is lifted off the page (popups, a selection, a selected row without the keyboard), 238 for rules and box lines, 242 for quiet text (comments, punctuation, line numbers, what a key does) and 246 for text on the bars. The one accent is magenta and it means here: the tab and the heading with the keyboard, the selected row, the open file, and a keyword. A hue that means something is one of the terminal's sixteen, so it is that terminal's own: green for running and strings, yellow for a warning and numbers, red for an error, bright red for what the compiler acts on, bright blue for a note. On a light terminal set `[theme]` to suit, since the grays are not the terminal's. A terminal with only sixteen colors is given the two grays it has in their place, and blue behind a selection and a popup.
 
 A change is one line of the file, rewritten where it stands, with every other line left as it was written. A file open in a tab is changed through the tab and saved. So the view and a hand edit are the same thing, and either can follow the other.
 
@@ -159,7 +159,7 @@ args = ["--verbose"]
 
 ## Source
 
-Everything is under `src/`, one module a file, none much over 900 lines.
+Everything is under `src/`, one module a file, the longest about 1000 lines.
 
 | | |
 |---|---|

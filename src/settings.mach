@@ -62,8 +62,8 @@ fun layers(a: *App) {
         config.free(?s.base);
         config.free(?s.user);
     }
-    config.defaults(?s.base);
-    config.defaults(?s.user);
+    config.defaults(?s.base, a.depth);
+    config.defaults(?s.user, a.depth);
     var problems: Bytes = mem.list[u8]();
     val path:     str   = config.user_path();
     if (path != nil) { config.load(?s.user, path, ?problems); }

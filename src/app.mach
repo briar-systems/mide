@@ -8,6 +8,7 @@
 # is asked for and is not on screen, and any pane takes any kind.
 
 use loom.core.cell;
+use loom.core.color;
 use loom.core.geom;
 use loom.core.io;
 use loom.core.session;
@@ -356,6 +357,7 @@ pub rec Filing {
 # ---
 # u:         the ui
 # s:         the terminal session
+# depth:     how many colors the terminal shows, which the look mide starts with is fit to
 # cfg:       the settings
 # keys:      chord to command
 # root:      the folder the tree shows: the one opened, or the project or folder around the file that was
@@ -413,6 +415,7 @@ pub rec Filing {
 pub rec App {
     u:         *ui.Ui;
     s:         *session.Session;
+    depth:     color.Depth;
     cfg:       config.Config;
     keys:      keymap.Map;
     root:      str;
@@ -473,6 +476,7 @@ pub rec App {
 pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.u       = u;
     a.s       = s;
+    a.depth   = session.capabilities().depth;
     a.keys    = mem.list[keymap.Bind]();
     a.root    = nil;
     a.folder  = false;

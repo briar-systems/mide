@@ -380,7 +380,7 @@ fun bind_all(a: *App, chords: str, command: usize) {
 pub fun reload(a: *App) {
     var problems: Bytes = mem.list[u8]();
     if (a.keys.len > 0 || a.cfg.binds.a != nil) { config.free(?a.cfg); }
-    config.defaults(?a.cfg);
+    config.defaults(?a.cfg, a.depth);
 
     val user: str = config.user_path();
     if (user != nil) {

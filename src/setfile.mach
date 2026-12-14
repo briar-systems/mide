@@ -59,7 +59,7 @@ pub fun read(a: *App, path: str, out: *Bytes) *Doc {
 pub fun write(a: *App, path: str, d: *Doc, t: *Bytes) bool {
     var try:      config.Config;
     var problems: Bytes = mem.list[u8]();
-    config.defaults(?try);
+    config.defaults(?try, a.depth);
     val sound: bool = config.apply(?try, t.data, t.len, ?problems);
     config.free(?try);
     mem.drop[u8](?problems);
