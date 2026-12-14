@@ -70,7 +70,7 @@ fun named(a: *App, args: *js.Value, k: *Ask, leaf: *usize, tab: *usize) *Canvas 
 # ret:  the canvas
 pub fun open(a: *App, leaf: usize) *Canvas {
     val c:  *Canvas   = canvas.make(0, 0);
-    val in: usize     = views.lodge(a, leaf, app.CANVAS, c);
+    val in: usize     = views.lodge(a, leaf, app.CANVAS, c, false);
     val r:  geom.Rect = panes.at(?a.lay, in).r;
     # the size a new one says is its pane's less the row of tabs, until it is drawn
     c.w = geom.max(r.w, 1);
@@ -135,25 +135,31 @@ pub fun pass(a: *App) {
     }
 }
 
-# do what a line says to a canvas, as a program that draws sends it
+# do what a message says to a canvas, as a program that draws sends it
 # ---
-# a:    the app
-# id:   the canvas
-# line: the message, json
-# n:    how long it is
-# out:  receives what it answers, a line each
-# ret:  whether it was a message and all of it was done
-pub fun feed(a: *App, id: u64, line: *u8, n: usize, out: *Bytes) bool {
+# a:   the app
+# id:  the canvas
+# v:   the message, as it was parsed
+# out: receives what it answers, a line each
+# ret: whether all of it was done
+pub fun feed(a: *App, id: u64, v: *js.Value, out: *Bytes) bool {
     var leaf: usize   = 0;
     var tab:  usize   = 0;
     val c:    *Canvas = find(a, id, ?leaf, ?tab);
     if (c == nil) { ret canvas.no(out, "no canvas has that name"); }
-    var v: js.Value;
-    if (!js.read(line, n, ?v)) { ret canvas.no(out, "that is not json"); }
-    val ok: bool = canvas.apply(c, ?v, out);
-    js.free(?v);
+    val ok: bool = canvas.apply(c, v, out);
     ui.redraw(a.u);
     ret ok;
+}
+
+# write the size of a canvas as the message that says it, or nothing for one that is not there
+pub fun size(a: *App, id: u64, out: *Bytes) bool {
+    var leaf: usize   = 0;
+    var tab:  usize   = 0;
+    val c:    *Canvas = find(a, id, ?leaf, ?tab);
+    if (c == nil) { ret false; }
+    canvas.size(c, out);
+    ret true;
 }
 
 # an ask keeps the name of its canvas and never the canvas, which its tab may end first

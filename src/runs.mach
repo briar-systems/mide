@@ -3,6 +3,12 @@
 # a run is nobody's terminal. its output is kept as the bytes they were, to be given back
 # whole whatever the width of a pane, and is written as it comes to a tape the user
 # watches. it has no input: what reads its input finds the end at once.
+#
+# a run given a canvas draws on it. each line it writes that is a message for a canvas is
+# done to that one, and is no part of its output. what the user does in the canvas, and
+# what a message answers, come to its input as messages, a line each, written by a thread
+# so that a program that never reads them holds nothing up. its errors are kept apart from
+# what it writes, and are its output with every line that is not a message.
 
 use loom.core.ui;
 use mide.app;
@@ -35,6 +41,8 @@ val SAID:     usize = 131072;   # the most of them one answer gives
 val KEPT:     usize = 8;        # the runs remembered after they end
 val WAIT:     i64   = 10000;    # how long an ask waits on a run when it does not say
 val WAIT_MAX: i64   = 60000;
+val EXITED:   i64   = 1;        # a run that ended of itself, whose code is said
+val LINE:     usize = 4194304;  # the longest line of a run that draws is looked at as a message
 
 # what a command line is given to
 $if ($mach.build.sys == $mach.sys.windows) {
@@ -46,23 +54,29 @@ $or {
 
 # one run
 # ---
-# id:    its name, never given twice
-# cmd:   the command line, owned
-# child: the process
-# out:   what it wrote, less what was dropped from its start
-# gone:  how many bytes were dropped
-# told:  how many of the bytes it wrote have been given in an answer
-# live:  it has not ended
-# code:  its exit code once it has
+# id:     its name, never given twice
+# cmd:    the command line, owned
+# child:  the process
+# out:    what it wrote, less what was dropped from its start
+# gone:   how many bytes were dropped
+# told:   how many of the bytes it wrote have been given in an answer
+# live:   it has not ended
+# code:   its exit code once it has
+# canvas: the canvas it draws on, or 0
+# raw:    what it wrote that is not a whole line yet, when it draws
+# deaf:   how many messages it was not given, having left too much unread
 rec Run {
-    id:    u64;
-    cmd:   str;
-    child: proc.Child;
-    out:   Bytes;
-    gone:  usize;
-    told:  usize;
-    live:  bool;
-    code:  i32;
+    id:     u64;
+    cmd:    str;
+    child:  proc.Child;
+    out:    Bytes;
+    gone:   usize;
+    told:   usize;
+    live:   bool;
+    code:   i32;
+    canvas: u64;
+    raw:    Bytes;
+    deaf:   usize;
 }
 
 # list: the runs, oldest first
@@ -81,9 +95,45 @@ fun find(id: u64) *Run {
 
 fun free(r: *Run) {
     if (r.live) { proc.stop(?r.child); }
+    paint.deaf(r.id, heard);
     mem.free(r.cmd);
     mem.drop[u8](?r.out);
+    mem.drop[u8](?r.raw);
     mem.del[Run](r);
+}
+
+# give a run that draws a message on its input, counting it when there is no room
+fun tell(r: *Run, p: *u8, n: usize) {
+    if (!r.live || n == 0) { ret; }
+    if (r.deaf > 0) {
+        var lost: Bytes = mem.list[u8]();
+        mem.puts(?lost, "{\"lost\":");
+        mem.puti(?lost, r.deaf::i64);
+        mem.putc(?lost, '}');
+        if (proc.pour(?r.child, lost.data, lost.len)) { r.deaf = 0; }
+        mem.drop[u8](?lost);
+    }
+    if (!proc.pour(?r.child, p, n)) { r.deaf = r.deaf + 1; }
+}
+
+# give a run each of the lines some text is
+fun tell_lines(r: *Run, p: *u8, n: usize) {
+    var from: usize = 0;
+    var i:    usize = 0;
+    for (i < n) {
+        if (p[i] == '\n') {
+            tell(r, ?p[from], i - from);
+            from = i + 1;
+        }
+        i = i + 1;
+    }
+    tell(r, ?p[from], n - from);
+}
+
+# what the user did in the canvas a run draws on, told as it happens
+fun heard(a: *App, who: u64, p: *u8, n: usize) {
+    val r: *Run = find(who);
+    if (r != nil) { tell_lines(r, p, n); }
 }
 
 # the tape the runs are shown on, or nil when its tab was closed
@@ -112,17 +162,80 @@ fun note(a: *App, text: str, n: i64) {
     mem.drop[u8](?line);
 }
 
-# keep what a run wrote, and show it
-fun wrote(a: *App, r: *Run, got: *Bytes) {
-    if (got.len == 0) { ret; }
-    mem.put(?r.out, got.data, got.len);
+# keep what a run wrote as its output, and show it
+fun keep(a: *App, r: *Run, p: *u8, n: usize) {
+    if (n == 0) { ret; }
+    mem.put(?r.out, p, n);
     if (r.out.len > KEEP) {
         val over: usize = r.out.len - KEEP;
         mem.cut[u8](?r.out, 0, over);
         r.gone = r.gone + over;
     }
-    show(a, got.data, got.len);
+    show(a, p, n);
+}
+
+# one line of a run that draws: a message is done to its canvas, and anything else is output
+fun line(a: *App, r: *Run, p: *u8, n: usize) {
+    var len: usize = n;
+    if (len > 0 && p[len - 1] == '\r') { len = len - 1; }
+    var v:   js.Value;
+    val msg: bool = len > 0 && (p[0] == '{' || p[0] == '[') && js.read(p, len, ?v);
+    if (!msg) {
+        keep(a, r, p, n);
+        keep(a, r, "\n", 1);
+        ret;
+    }
+    var back: Bytes = mem.list[u8]();
+    val ok:   bool  = paint.feed(a, r.canvas, ?v, ?back);
+    js.free(?v);
+    # what it answers goes to the program, and why a thing was not done to its output too
+    tell_lines(r, back.data, back.len);
+    if (!ok) {
+        keep(a, r, "canvas: ", 8);
+        keep(a, r, back.data, back.len);
+    }
+    mem.drop[u8](?back);
+}
+
+# take in what a run wrote: all of it output, or for one that draws, line by line
+fun wrote(a: *App, r: *Run, got: *Bytes, last: bool) {
+    if (r.canvas == 0) { keep(a, r, got.data, got.len); }
+    or {
+        mem.put(?r.raw, got.data, got.len);
+        var from: usize = 0;
+        var i:    usize = 0;
+        for (i < r.raw.len) {
+            if (r.raw.data[i] == '\n') {
+                line(a, r, ?r.raw.data[from], i - from);
+                from = i + 1;
+            }
+            i = i + 1;
+        }
+        mem.cut[u8](?r.raw, 0, from);
+        # what never ends, or ends with the run, is no message
+        if (r.raw.len > LINE || last) {
+            keep(a, r, r.raw.data, r.raw.len);
+            r.raw.len = 0;
+        }
+    }
     got.len = 0;
+}
+
+# a run has ended: take in the last of what it wrote, and say how it went
+fun over(a: *App, r: *Run, why: str, code: i64) {
+    var got: Bytes = mem.list[u8]();
+    proc.take(r.child.out, ?got);
+    wrote(a, r, ?got, true);
+    proc.take(r.child.errs, ?got);
+    keep(a, r, got.data, got.len);
+    mem.drop[u8](?got);
+    proc.stop(?r.child);
+    r.code = r.child.code;
+    r.live = false;
+    paint.deaf(r.id, heard);
+    if (r.out.len > 0 && r.out.data[r.out.len - 1] != '\n') { show(a, "\n", 1); }
+    if (code == EXITED)                                     { note(a, why, r.code::i64); }
+    or                                                      { note(a, why, -1); }
 }
 
 # whether any run has not ended
@@ -144,15 +257,19 @@ pub fun tick(a: *App) {
         i = i + 1;
         if (!r.live) { cnt; }
         proc.take(r.child.out, ?got);
-        wrote(a, r, ?got);
-        if (!proc.exited(?r.child) || !proc.over(r.child.out)) { cnt; }
-        proc.take(r.child.out, ?got);
-        wrote(a, r, ?got);
-        r.code = r.child.code;
-        proc.stop(?r.child);
-        r.live = false;
-        if (r.out.len > 0 && r.out.data[r.out.len - 1] != '\n') { show(a, "\n", 1); }
-        note(a, "[exited with code ", r.code::i64);
+        wrote(a, r, ?got, false);
+        proc.take(r.child.errs, ?got);
+        keep(a, r, got.data, got.len);
+        got.len = 0;
+        # a run that draws ends with what it drew on
+        var leaf: usize = 0;
+        var tab:  usize = 0;
+        if (r.canvas != 0 && paint.find(a, r.canvas, ?leaf, ?tab) == nil) {
+            over(a, r, "[ended, as its canvas was closed", 0);
+            cnt;
+        }
+        if (!proc.exited(?r.child) || !proc.over(r.child.out) || !proc.over(r.child.errs)) { cnt; }
+        over(a, r, "[exited with code ", EXITED);
     }
     mem.drop[u8](?got);
 }
@@ -172,20 +289,29 @@ pub fun end() {
 # a:   the app
 # cmd: the command line, which the run takes
 # ret: the run, or nil when the shell cannot be started
-fun start(a: *App, cmd: str) *Run {
+fun start(a: *App, cmd: str, canvas: u64) *Run {
     if (list.a == nil) { list = mem.list[*Run](); }
     val r:    *Run   = mem.new[Run]();
     var argv: [3]str = [3]str{SHELL[0], SHELL[1], cmd};
-    if (!proc.start(?r.child, ?argv[0], 3, a.here, true)) {
+    if (!proc.start(?r.child, ?argv[0], 3, a.here, canvas == 0)) {
         mem.del[Run](r);
         ret nil;
     }
-    proc.hush(?r.child);
-    born   = born + 1;
-    r.id   = born;
-    r.cmd  = cmd;
-    r.out  = mem.list[u8]();
-    r.live = true;
+    born     = born + 1;
+    r.id     = born;
+    r.cmd    = cmd;
+    r.out    = mem.list[u8]();
+    r.raw    = mem.list[u8]();
+    r.live   = true;
+    r.canvas = canvas;
+    # a run that draws is told the size of what it draws on, then what the user does there
+    var first: Bytes = mem.list[u8]();
+    if (canvas != 0 && proc.spout(?r.child) && paint.size(a, canvas, ?first)) {
+        tell(r, first.data, first.len);
+        paint.listen(canvas, r.id, heard);
+    }
+    or { proc.hush(?r.child); }
+    mem.drop[u8](?first);
 
     # the oldest that have ended are forgotten
     var ended: usize = 0;
@@ -208,8 +334,9 @@ fun start(a: *App, cmd: str) *Run {
 
     # shown where the last was, or on a tape made for it when that one was closed
     if (screen(a) == nil) {
-        val t:    *tape.Tape = tape.make();
-        val leaf: usize      = views.lodge(a, panes.NONE, app.RUNS, t);
+        val t: *tape.Tape = tape.make();
+        # a run that draws is watched on its canvas, which its output does not come in front of
+        val leaf: usize = views.lodge(a, panes.NONE, app.RUNS, t, canvas != 0);
         # a pane that was there has a place for it already, less its row of tabs
         if (panes.at(?a.lay, leaf).tabs.len > 1) { tape.size(t, panes.at(?a.lay, leaf).r.w, panes.at(?a.lay, leaf).r.h - 1); }
     }
@@ -326,17 +453,7 @@ pub fun shell(a: *App, args: *js.Value, k: *Ask) {
             ask.refuse(k, "no run has that name, or it ended long enough ago to be forgotten", nil);
             ret;
         }
-        if (ask.flag(args, "kill", false) && r.live) {
-            var got: Bytes = mem.list[u8]();
-            proc.take(r.child.out, ?got);
-            wrote(a, r, ?got);
-            mem.drop[u8](?got);
-            proc.stop(?r.child);
-            r.code = r.child.code;
-            r.live = false;
-            if (r.out.len > 0 && r.out.data[r.out.len - 1] != '\n') { show(a, "\n", 1); }
-            note(a, "[killed", -1);
-        }
+        if (ask.flag(args, "kill", false) && r.live) { over(a, r, "[killed", 0); }
     }
     or {
         val cmd: str = ask.text_of(args, "command");
@@ -345,7 +462,16 @@ pub fun shell(a: *App, args: *js.Value, k: *Ask) {
             ask.refuse(k, "command is the command line to run, or run the name of one to wait on", nil);
             ret;
         }
-        r = start(a, cmd);
+        # a run draws on a canvas that is there
+        val canvas: u64   = js.int(js.get(args, "canvas"))::u64;
+        var leaf:   usize = 0;
+        var tab:    usize = 0;
+        if (js.get(args, "canvas") != nil && paint.find(a, canvas, ?leaf, ?tab) == nil) {
+            ask.refuse(k, "no canvas has that name. make one with `canvas` first, which says its name and its size", nil);
+            mem.free(cmd);
+            ret;
+        }
+        r = start(a, cmd, canvas);
         if (r == nil) {
             ask.refuse(k, "cannot start the shell that runs it: ", SHELL[0]);
             mem.free(cmd);

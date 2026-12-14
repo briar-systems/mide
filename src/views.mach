@@ -78,17 +78,18 @@ pub fun add(a: *App, leaf: usize, kind: app.Kind, item: ptr) {
 # it is shown in its pane, unless the user is at work in that pane: it never takes the
 # keyboard, nor the place of what they are looking at.
 # ---
-# a:    the app
-# leaf: the pane, or panes.NONE for where its kind docks
-# kind: what it is
-# item: the thing, which the tab owns from here
-# ret:  the pane it is in
-pub fun lodge(a: *App, leaf: usize, kind: app.Kind, item: ptr) usize {
+# a:      the app
+# leaf:   the pane, or panes.NONE for where its kind docks
+# kind:   what it is
+# item:   the thing, which the tab owns from here
+# behind: leave the tab its pane shows as it is, for a thing that is not what is to be looked at
+# ret:    the pane it is in
+pub fun lodge(a: *App, leaf: usize, kind: app.Kind, item: ptr, behind: bool) usize {
     var in: usize = leaf;
     if (in == panes.NONE) { in = dock(a, kind); }
     val p:    *panes.Node = panes.at(?a.lay, in);
     val was:  usize       = p.tab;
-    val busy: bool        = in == a.lay.focus && p.tabs.len > 0;
+    val busy: bool        = p.tabs.len > 0 && (behind || in == a.lay.focus);
     add(a, in, kind, item);
     if (busy) { panes.at(?a.lay, in).tab = was; }
     panes.at(?a.lay, in).folded = false;
