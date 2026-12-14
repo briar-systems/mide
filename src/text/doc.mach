@@ -115,6 +115,7 @@ pub rec Stamp {
 
 # a document
 # ---
+# id:      its name for as long as the editor runs, which no other document is given after it
 # buf:     the text
 # path:    the file it is saved to, owned, or nil for one never saved
 # views:   the places it is shown, never none
@@ -132,6 +133,7 @@ pub rec Stamp {
 # synced:  the language server has the document open
 # sent:    how many of the queued changes the language server has been told
 pub rec Doc {
+    id:      u64;
     buf:     Buffer;
     path:    str;
     views:   Vector[*View];
@@ -181,8 +183,13 @@ pub fun unview(d: *Doc, v: *View) {
     mem.del[View](v);
 }
 
+# how many documents were ever made, the last one's name
+var born: u64 = 0;
+
 # an empty document with one cursor at its start
 pub fun init(d: *Doc) {
+    born = born + 1;
+    d.id = born;
     buffer.init(?d.buf);
     d.path    = nil;
     d.views   = mem.list[*View]();

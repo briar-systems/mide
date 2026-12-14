@@ -66,6 +66,7 @@ pub rec Tab {
 # folded: a leaf that gave its room away
 # r:      where it was last laid out
 # used:   the slot holds a node
+# id:     its name, which no node of the tree is given after it, as its index is
 pub rec Node {
     axis:   Axis;
     up:     usize;
@@ -78,6 +79,7 @@ pub rec Node {
     folded: bool;
     r:      geom.Rect;
     used:   bool;
+    id:     usize;
 }
 
 # the tree
@@ -87,12 +89,14 @@ pub rec Node {
 # focus: the leaf that holds the keyboard
 # zoom:  the leaf laid over the whole screen, the rest given no room, or NONE
 # area:  where the tree was last laid out
+# born:  how many nodes were ever made, the last one's name
 pub rec Layout {
     nodes: Vector[Node];
     root:  usize;
     focus: usize;
     zoom:  usize;
     area:  geom.Rect;
+    born:  usize;
 }
 
 fun make(l: *Layout, axis: Axis) usize {
@@ -101,6 +105,8 @@ fun make(l: *Layout, axis: Axis) usize {
     n.up   = NONE;
     n.tabs = mem.list[Tab]();
     n.used = true;
+    l.born = l.born + 1;
+    n.id   = l.born;
     var i: usize = 0;
     for (i < l.nodes.len) {
         if (!l.nodes.data[i].used) {
@@ -129,6 +135,16 @@ pub fun free(l: *Layout) {
         i = i + 1;
     }
     mem.drop[Node](?l.nodes);
+}
+
+# the leaf with a name, or NONE when it is gone
+pub fun named(l: *Layout, id: usize) usize {
+    var i: usize = 0;
+    for (i < l.nodes.len) {
+        if (l.nodes.data[i].used && l.nodes.data[i].axis == LEAF && l.nodes.data[i].id == id) { ret i; }
+        i = i + 1;
+    }
+    ret NONE;
 }
 
 # a node by its index, which is only good until the next split

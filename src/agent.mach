@@ -1,523 +1,80 @@
-# what an agent may ask of a running editor, and the asking
+# the hub agents' asks come to: the door, the asks in the order they came, and their answers
 #
-# a tool is a row of TOOLS: its name, what it is for, its arguments and what runs it. the
-# bridge an agent's client starts reads the same table to say what there is, so a tool added
-# here is one an agent has. a new tool is a row and its function.
+# asks are taken one at a time, in the order they came, whoever sent them. what an ask's
+# tool leaves in it says what is done with it: input is fed to the editor a chord a frame,
+# as a hand would send it, and it is answered once the frames that caused have run and the
+# screen is still. so an agent never waits a guessed while, and never reads a screen half
+# way to another. an ask with a test of its own is set aside until the test says it is
+# done, and holds nothing up while it waits.
 #
-# asks are taken one at a time, in the order they came, whoever sent them. a tool that sends
-# input leaves it in a queue, which is fed to the editor a chord a frame, as a hand would
-# send it, and is answered once the frames it caused have run and the screen is still. so an
-# agent never waits a guessed while, and never reads a screen that is half way to another.
-# an ask that only waits is set aside while it does, and holds nothing up.
-#
-# these tools are the editor's own hands: they press its keys and read its screen, on the
-# pane the user is in.
+# the settings open the door and shut it, and nothing else does.
 
-use loom.core.buffer;
-use loom.core.cell;
 use loom.core.io;
 use loom.core.session;
-use loom.core.ui;
 use mide.app;
 use mide.app.App;
-use mide.config;
+use mide.ask;
+use mide.ask.Ask;
+use mide.ask.Event;
+use mide.hands;
 use mide.js;
-use mide.keymap;
 use mide.link;
 use mide.mem;
 use mide.mem.Bytes;
 use mide.proc;
-#[testing]
-use A: std.allocator;
-#[testing]
-use std.allocator.page;
+use mide.tools;
 use std.collections.vector.Vector;
-use std.system.os;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
-#[testing]
-use std.types.error.err;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
 use std.types.string.str_len;
 
-# one thing an agent can ask
-# ---
-# name:  what it is called by
-# about: what it is for, as the agent is told
-# props: its arguments, as the members of a json schema's properties
-# needs: the names of the ones it cannot do without, as the items of a json array
-# shows: it can answer with the screen, and takes the arguments that say whether and how
-# run:   does it in a running editor, or nil for one the bridge answers itself
-pub rec Tool {
-    name:  str;
-    about: str;
-    props: str;
-    needs: str;
-    shows: bool;
-    run:   fun(*App, *js.Value, *Ask);
-}
+val SETTLE_MS: i64 = 400;   # a screen still drawing this long after it was changed is answered as it is
+val TEST_MS:   i64 = 5000;  # how long a test is given when its tool does not say
 
-# an event waiting to be fed to the editor
-# ---
-# kind:  KEY, MOUSE or PASTE
-# key:   the key
-# mouse: the pointer event
-# text:  the pasted text, owned
-rec Event {
-    kind:  u8;
-    key:   io.Key;
-    mouse: io.Mouse;
-    text:  str;
-}
-
-val KEY:   u8 = 0;
-val MOUSE: u8 = 1;
-val PASTE: u8 = 2;
-
-# what an ask is answered with once it is done
-val SAY:    u8 = 0;  # what its tool wrote
-val SCREEN: u8 = 1;  # the screen as it then is
-
-# an ask being answered
-# ---
-# who:    the client that sent it
-# id:     the number the client gave it, sent back with its answer
-# out:    the answer's text so far
-# failed: the answer is a refusal
-# feed:   input still to be sent
-# then:   what it is answered with
-# styles: the screen is to come with how each run of it is drawn
-# want:   text the screen is waited on to show, or nil
-# gone:   text the screen is waited on to lose, or nil
-# until:  when the wait gives up, on the clock that only runs forward
-# fed:    when the last of its input was sent
-pub rec Ask {
-    who:    usize;
-    id:     i64;
-    out:    Bytes;
-    failed: bool;
-    feed:   Vector[Event];
-    then:   u8;
-    styles: bool;
-    want:   str;
-    gone:   str;
-    until:  i64;
-    fed:    i64;
-}
-
-val SETTLE_MS: i64 = 400;    # a screen still drawing this long after the input is answered as it is
-val WAIT_MS:   i64 = 5000;   # how long a wait lasts when it is not told
-val WAIT_MAX:  i64 = 60000;  # and the longest it may be told
-
-# the editor's side of the door
-# ---
-# door:  the socket and its clients
-# asks:  what was asked and not yet answered, the first being worked on
-# waits: the asks that only wait, each answered when what it waits for is so
-# begun: the first was started
-# left:  what the last frame left, the cursor's place in it
-var door:  link.Link;
-var asks:  Vector[Ask];
-var waits: Vector[Ask];
-var begun: bool;
-var left:  io.Output;
-
-fun now() i64 {
-    var t: os.Timespec;
-    if (os.monotonic(?t) < 0) { ret 0; }
-    ret t.sec * 1000 + t.nsec / 1000000;
-}
-
-# refuse an ask, with why
-fun refuse(k: *Ask, why: str, what: str) {
-    k.failed  = true;
-    k.out.len = 0;
-    mem.puts(?k.out, why);
-    if (what != nil) { mem.puts(?k.out, what); }
-}
-
-# whether an argument is given as true, or is not given and so is as it defaults
-fun flag(args: *js.Value, name: str, unset: bool) bool {
-    val v: *js.Value = js.get(args, name);
-    if (v == nil) { ret unset; }
-    ret js.truth(v);
-}
-
-# an argument's text, owned, or nil when it is not given as one
-fun text_of(args: *js.Value, name: str) str {
-    val v: *js.Value = js.get(args, name);
-    if (!js.is_text(v)) { ret nil; }
-    ret js.dup(v);
-}
-
-fun key_event(k: io.Key) Event {
-    var e: Event;
-    e.kind = KEY;
-    e.key  = k;
-    ret e;
-}
-
-fun mouse_event(act: io.Act, button: u8, mods: u8, x: i32, y: i32) Event {
-    var e: Event;
-    e.kind  = MOUSE;
-    e.mouse = io.Mouse{act: act, button: button, mods: mods, clicks: 0, x: x, y: y};
-    ret e;
-}
-
-# answer with the screen unless the ask says not to
-fun shows(k: *Ask, args: *js.Value) {
-    if (flag(args, "screen", true)) { k.then = SCREEN; }
-    k.styles = flag(args, "styles", false);
-}
-
-fun screen(a: *App, args: *js.Value, k: *Ask) {
-    k.then   = SCREEN;
-    k.styles = flag(args, "styles", false);
-}
-
-fun keys(a: *App, args: *js.Value, k: *Ask) {
-    val list: *js.Value = js.get(args, "keys");
-    val n:    usize     = js.count(list);
-    if (n == 0) {
-        refuse(k, "keys is a list of chords, as [\"ctrl+p\", \"enter\"]", nil);
-        ret;
-    }
-    var name: Bytes = mem.list[u8]();
-    var i:    usize = 0;
-    for (i < n && !k.failed) {
-        name.len = 0;
-        js.text(js.at(list, i), ?name);
-        var key: io.Key;
-        if (keymap.parse(mem.z(?name), ?key)) { mem.push[Event](?k.feed, key_event(key)); }
-        or                                    { refuse(k, "not a chord: ", mem.z(?name)); }
-        i = i + 1;
-    }
-    mem.drop[u8](?name);
-    shows(k, args);
-}
-
-# the code point at the start of some utf-8, and how many bytes it took
-fun rune(s: *u8, n: usize, used: *usize) u32 {
-    val b:   u8    = s[0];
-    var len: usize = 1;
-    var cp:  u32   = b::u32;
-    if (b >= 0xF0) {
-        len = 4;
-        cp  = (b & 0x07)::u32;
-    }
-    or (b >= 0xE0) {
-        len = 3;
-        cp  = (b & 0x0F)::u32;
-    }
-    or (b >= 0xC0) {
-        len = 2;
-        cp  = (b & 0x1F)::u32;
-    }
-    if (len > n) {
-        len = 1;
-        cp  = b::u32;
-    }
-    var i: usize = 1;
-    for (i < len) {
-        cp = (cp << 6) | (s[i] & 0x3F)::u32;
-        i  = i + 1;
-    }
-    @used = len;
-    ret cp;
-}
-
-fun type(a: *App, args: *js.Value, k: *Ask) {
-    val text: str = text_of(args, "text");
-    if (text == nil) {
-        refuse(k, "text is what to type", nil);
-        ret;
-    }
-    val n:  usize = str_len(text);
-    var at: usize = 0;
-    for (at < n) {
-        var used: usize = 1;
-        val cp:   u32   = rune(?text[at], n - at, ?used);
-        at = at + used;
-        if (cp == '\n') { mem.push[Event](?k.feed, key_event(io.Key{code: io.KEY_ENTER, mods: 0})); }
-        or (cp == '\t') { mem.push[Event](?k.feed, key_event(io.Key{code: io.KEY_TAB, mods: 0})); }
-        or (cp >= 0x20) { mem.push[Event](?k.feed, key_event(io.Key{code: cp, mods: 0})); }
-    }
-    mem.free(text);
-    shows(k, args);
-}
-
-fun paste(a: *App, args: *js.Value, k: *Ask) {
-    val text: str = text_of(args, "text");
-    if (text == nil) {
-        refuse(k, "text is what to paste", nil);
-        ret;
-    }
-    var e: Event;
-    e.kind = PASTE;
-    e.text = text;
-    mem.push[Event](?k.feed, e);
-    shows(k, args);
-}
-
-fun mouse(a: *App, args: *js.Value, k: *Ask) {
-    val x:      i32 = js.int(js.get(args, "x"))::i32;
-    val y:      i32 = js.int(js.get(args, "y"))::i32;
-    var button: u8  = io.BUTTON_LEFT;
-    val named:  str = text_of(args, "button");
-    if (named != nil) {
-        if (str_equals(named, "middle")) { button = io.BUTTON_MIDDLE; }
-        or (str_equals(named, "right"))  { button = io.BUTTON_RIGHT; }
-        or (!str_equals(named, "left"))  { refuse(k, "button is left, middle or right, not ", named); }
-        mem.free(named);
-    }
-    var mods: u8        = 0;
-    val held: *js.Value = js.get(args, "mods");
-    var name: Bytes     = mem.list[u8]();
-    var i:    usize     = 0;
-    for (i < js.count(held)) {
-        name.len = 0;
-        js.text(js.at(held, i), ?name);
-        if (str_equals(mem.z(?name), "ctrl"))  { mods = mods | io.MOD_CTRL; }
-        or (str_equals(mem.z(?name), "alt"))   { mods = mods | io.MOD_ALT; }
-        or (str_equals(mem.z(?name), "shift")) { mods = mods | io.MOD_SHIFT; }
-        or                                     { refuse(k, "mods are ctrl, alt and shift, not ", mem.z(?name)); }
-        i = i + 1;
-    }
-    mem.drop[u8](?name);
-    var times: i64 = js.int(js.get(args, "clicks"));
-    if (times < 1) { times = 1; }
-    if (times > 3) { times = 3; }
-
-    val act: str = text_of(args, "action");
-    if (act == nil || str_equals(act, "click")) {
-        var c: i64 = 0;
-        for (c < times) {
-            mem.push[Event](?k.feed, mouse_event(io.PRESS, button, mods, x, y));
-            mem.push[Event](?k.feed, mouse_event(io.RELEASE, button, mods, x, y));
-            c = c + 1;
-        }
-    }
-    or (str_equals(act, "press"))       { mem.push[Event](?k.feed, mouse_event(io.PRESS, button, mods, x, y)); }
-    or (str_equals(act, "release"))     { mem.push[Event](?k.feed, mouse_event(io.RELEASE, button, mods, x, y)); }
-    or (str_equals(act, "move"))        { mem.push[Event](?k.feed, mouse_event(io.MOVE, io.BUTTON_NONE, mods, x, y)); }
-    or (str_equals(act, "scroll_up"))   { mem.push[Event](?k.feed, mouse_event(io.WHEEL_UP, io.BUTTON_NONE, mods, x, y)); }
-    or (str_equals(act, "scroll_down")) { mem.push[Event](?k.feed, mouse_event(io.WHEEL_DOWN, io.BUTTON_NONE, mods, x, y)); }
-    or (str_equals(act, "drag")) {
-        val to_x: *js.Value = js.get(args, "to_x");
-        val to_y: *js.Value = js.get(args, "to_y");
-        if (to_x == nil || to_y == nil) { refuse(k, "a drag goes to to_x and to_y", nil); }
-        or {
-            mem.push[Event](?k.feed, mouse_event(io.PRESS, button, mods, x, y));
-            mem.push[Event](?k.feed, mouse_event(io.MOVE, button, mods, js.int(to_x)::i32, js.int(to_y)::i32));
-            mem.push[Event](?k.feed, mouse_event(io.RELEASE, button, mods, js.int(to_x)::i32, js.int(to_y)::i32));
-        }
-    }
-    or              { refuse(k, "action is click, press, release, move, drag, scroll_up or scroll_down, not ", act); }
-    if (act != nil) { mem.free(act); }
-    shows(k, args);
-}
-
-fun wait(a: *App, args: *js.Value, k: *Ask) {
-    k.want = text_of(args, "text");
-    k.gone = text_of(args, "gone");
-    var ms: i64 = js.int(js.get(args, "ms"));
-    if (ms <= 0)       { ms = WAIT_MS; }
-    if (ms > WAIT_MAX) { ms = WAIT_MAX; }
-    k.until = now() + ms;
-    shows(k, args);
-}
-
-val SHOWS: str = "\"screen\":{\"type\":\"boolean\",\"description\":\"Answer with the screen as it is afterwards. Default true.\"},\"styles\":{\"type\":\"boolean\",\"description\":\"Add how each run of the screen is drawn: colors, bold and the rest. Default false.\"}";
-
-pub val COUNT: usize       = 7;
-pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
-    Tool{
-        name:  "instances",
-        about: "List the running mide editors that let agents in: each one's id and the folder it has open. Every other tool takes an optional `instance` id. Without one it goes to the editor whose folder holds the working directory, or to the only one running.",
-        props: "",
-        needs: "",
-        shows: false,
-        run:   nil
-    },
-    Tool{
-        name:  "screen",
-        about: "Read the editor's screen: its size, where the cursor is, and its rows of text. Columns and rows count from 0 at the top left. This is exactly what the user sees.",
-        props: "\"styles\":{\"type\":\"boolean\",\"description\":\"Add how each run of the screen is drawn: colors, bold and the rest. Default false.\"}",
-        needs: "",
-        shows: false,
-        run:   screen
-    },
-    Tool{
-        name:  "keys",
-        about: "Press keys, in order, as the user's own keyboard would. A chord is modifiers and a key joined by +, as ctrl+p, alt+left, ctrl+shift+k, f5, enter, esc, tab, backspace, delete, up, pageup, home, space, or a single character. Answers once the editor has acted on them and its screen is still, which is before a build, a shell command or the language server has answered: follow with `wait` for what comes later. ctrl+p opens the palette of every command, with the keys each one has.",
-        props: "\"keys\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"The chords to press, in order.\"}",
-        needs: "\"keys\"",
-        shows: true,
-        run:   keys
-    },
-    Tool{
-        name:  "type",
-        about: "Type text a character at a time into whatever has the keyboard, as the user would: a document, a prompt, a terminal. A newline is Enter and a tab is Tab, so an editor indents and completes as it does for typing. Use paste to put text in exactly as it is. In a terminal pane the shell's output comes after this answers: follow with `wait`.",
-        props: "\"text\":{\"type\":\"string\",\"description\":\"What to type.\"}",
-        needs: "\"text\"",
-        shows: true,
-        run:   type
-    },
-    Tool{
-        name:  "paste",
-        about: "Paste text into whatever has the keyboard, exactly as it is, as a paste from the clipboard arrives.",
-        props: "\"text\":{\"type\":\"string\",\"description\":\"What to paste.\"}",
-        needs: "\"text\"",
-        shows: true,
-        run:   paste
-    },
-    Tool{
-        name:  "mouse",
-        about: "Use the pointer at a cell of the screen. click presses and releases there, and clicks: 2 is a double click. drag presses at x, y and releases at to_x, to_y. A right click opens the menu of what it is on. It works whether or not the user has the editor's own mouse on.",
-        props: "\"x\":{\"type\":\"integer\",\"description\":\"The column, from 0.\"},\"y\":{\"type\":\"integer\",\"description\":\"The row, from 0.\"},\"action\":{\"type\":\"string\",\"enum\":[\"click\",\"press\",\"release\",\"move\",\"drag\",\"scroll_up\",\"scroll_down\"],\"description\":\"Default click.\"},\"button\":{\"type\":\"string\",\"enum\":[\"left\",\"middle\",\"right\"],\"description\":\"Default left.\"},\"clicks\":{\"type\":\"integer\",\"description\":\"How many times to click, 1 to 3. Default 1.\"},\"to_x\":{\"type\":\"integer\",\"description\":\"Where a drag ends.\"},\"to_y\":{\"type\":\"integer\",\"description\":\"Where a drag ends.\"},\"mods\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"enum\":[\"ctrl\",\"alt\",\"shift\"]},\"description\":\"Modifiers held.\"}",
-        needs: "\"x\",\"y\"",
-        shows: true,
-        run:   mouse
-    },
-    Tool{
-        name:  "wait",
-        about: "Wait for the screen to show some text, or to stop showing it, as for a build to say it is done. Answers as soon as it does, or when the time is up, saying which.",
-        props: "\"text\":{\"type\":\"string\",\"description\":\"Text to wait for the screen to show.\"},\"gone\":{\"type\":\"string\",\"description\":\"Text to wait for the screen to lose.\"},\"ms\":{\"type\":\"integer\",\"description\":\"The longest to wait, in milliseconds. Default 5000, at most 60000.\"}",
-        needs: "",
-        shows: true,
-        run:   wait
-    }
-};
-
-# a tool's arguments as a json schema, with what every tool also takes
-# ---
-# t:     the tool
-# extra: more properties, as props are written, or nil
-# out:   receives the schema
-pub fun schema(t: *Tool, extra: str, out: *Bytes) {
-    mem.puts(out, "{\"type\":\"object\",\"properties\":{");
-    mem.puts(out, t.props);
-    var some: bool = t.props[0] != 0;
-    if (t.shows) {
-        if (some) { mem.putc(out, ','); }
-        mem.puts(out, SHOWS);
-        some = true;
-    }
-    if (extra != nil && extra[0] != 0) {
-        if (some) { mem.putc(out, ','); }
-        mem.puts(out, extra);
-    }
-    mem.puts(out, "},\"required\":[");
-    mem.puts(out, t.needs);
-    mem.puts(out, "]}");
-}
-
-# the screen as text: its size, the cursor, and each row with its trailing blanks dropped
-fun read_screen(a: *App, styles: bool, out: *Bytes) {
-    val b: *buffer.Buffer = ui.cells(a.u);
-    mem.puts(out, "size ");
-    mem.puti(out, b.w::i64);
-    mem.putc(out, 'x');
-    mem.puti(out, b.h::i64);
-    if (left.cursor.show) {
-        mem.puts(out, "  cursor ");
-        mem.puti(out, left.cursor.x::i64);
-        mem.putc(out, ',');
-        mem.puti(out, left.cursor.y::i64);
-    }
-    or { mem.puts(out, "  cursor hidden"); }
-    mem.putc(out, '\n');
-    var y: i32 = 0;
-    for (y < b.h) {
-        val from: usize = out.len;
-        var x:    i32   = 0;
-        for (x < b.w) {
-            val c: *cell.Cell = buffer.at(b, x, y);
-            x = x + 1;
-            # the second half of a wide character has nothing of its own
-            if (c.width == 0) { cnt; }
-            if (c.len == 0)   { mem.putc(out, ' '); }
-            or                { mem.put(out, ?c.glyph[0], c.len::usize); }
-        }
-        for (out.len > from && out.data[out.len - 1] == ' ') { out.len = out.len - 1; }
-        mem.putc(out, '\n');
-        y = y + 1;
-    }
-    if (!styles) { ret; }
-    # a run is a row, its first and last column, and the style it is drawn in
-    mem.puts(out, "\nstyles, as row first-last style, for every run not in the terminal's own colors:\n");
-    y = 0;
-    for (y < b.h) {
-        var x: i32 = 0;
-        for (x < b.w) {
-            val st:  cell.Style = buffer.at(b, x, y).style;
-            var end: i32        = x + 1;
-            for (end < b.w && cell.same_style(buffer.at(b, end, y).style, st)) { end = end + 1; }
-            if (!sel st.fg.none || !sel st.bg.none || st.attrs != 0) {
-                var look: cell.Style = st;
-                mem.puti(out, y::i64);
-                mem.putc(out, ' ');
-                mem.puti(out, x::i64);
-                mem.putc(out, '-');
-                mem.puti(out, (end - 1)::i64);
-                mem.putc(out, ' ');
-                config.style_name(?look, out);
-                mem.putc(out, '\n');
-            }
-            x = end;
-        }
-        y = y + 1;
-    }
-}
-
-# whether the screen shows some text on one of its rows
-fun on_screen(a: *App, text: str) bool {
-    var all: Bytes = mem.list[u8]();
-    read_screen(a, false, ?all);
-    val n:     usize = str_len(text);
-    var found: bool  = false;
-    var i:     usize = 0;
-    for (!found && n > 0 && i + n <= all.len) {
-        var j: usize = 0;
-        for (j < n && all.data[i + j] == text[j]) { j = j + 1; }
-        found = j == n;
-        i     = i + 1;
-    }
-    mem.drop[u8](?all);
-    ret found;
-}
-
-fun drop(k: *Ask) {
-    var i: usize = 0;
-    for (i < k.feed.len) {
-        if (k.feed.data[i].kind == PASTE) { mem.free(k.feed.data[i].text); }
-        i = i + 1;
-    }
-    mem.drop[Event](?k.feed);
-    mem.drop[u8](?k.out);
-    if (k.want != nil) { mem.free(k.want); }
-    if (k.gone != nil) { mem.free(k.gone); }
-}
+# door:   the socket and its clients
+# asks:   what was asked and not yet answered, the first being worked on
+# waits:  the asks set aside, each answered when its test says it is done
+# begun:  the first was started
+# left:   what the last frame left, the cursor's place in it
+# loaded: the reading of the settings the door was last set by
+var door:   link.Link;
+var asks:   Vector[Ask];
+var waits:  Vector[Ask];
+var begun:  bool;
+var left:   io.Output;
+var loaded: u64;
 
 # send an ask's answer and forget it
 fun answer(a: *App, k: *Ask) {
-    if (!k.failed && k.then == SCREEN) { read_screen(a, k.styles, ?k.out); }
-    if (k.out.len == 0)                { mem.puts(?k.out, "done"); }
+    if (!k.failed && k.then == ask.SCREEN) { hands.read_screen(a, left.cursor, k.styles, ?k.out); }
+    if (k.out.len == 0)                    { mem.puts(?k.out, "done"); }
+    var ok:   bool  = !k.failed;
     var line: Bytes = mem.list[u8]();
-    js.open(?line, '{');
-    js.key(?line, "id");
-    js.num(?line, k.id);
-    js.key(?line, "ok");
-    js.flag(?line, !k.failed);
-    js.key(?line, "text");
-    js.str_n(?line, k.out.data, k.out.len);
-    js.close(?line, '}');
+    var turn: usize = 0;
+    for (turn < 2) {
+        line.len = 0;
+        js.open(?line, '{');
+        js.key(?line, "id");
+        js.num(?line, k.id);
+        js.key(?line, "ok");
+        js.flag(?line, ok);
+        js.key(?line, "text");
+        js.str_n(?line, k.out.data, k.out.len);
+        js.close(?line, '}');
+        if (line.len < link.OUT / 2) { brk; }
+        # an answer the client's line has no room for would drop the client
+        ok        = false;
+        k.out.len = 0;
+        mem.puts(?k.out, "the answer is too long to send. ask for less of it at a time, as a range of lines.");
+        turn = turn + 1;
+    }
     link.send(?door, k.who, ?line);
     mem.drop[u8](?line);
-    drop(k);
+    ask.drop(k);
 }
 
 # take a line a client sent as an ask
@@ -529,7 +86,7 @@ fun take(who: usize, line: *Bytes) {
     var v: js.Value;
     if (!js.read(line.data, line.len, ?v)) {
         k.id = -1;
-        refuse(?k, "that is not json", nil);
+        ask.refuse(?k, "that is not json", nil);
         mem.push[Ask](?asks, k);
         ret;
     }
@@ -553,30 +110,28 @@ fun begin(a: *App, k: *Ask) {
     val name:   str       = js.dup(js.get(params, "name"));
     k.out.len = 0;
     var t: usize = 0;
-    for (t < COUNT && (TOOLS[t].run == nil || !str_equals(TOOLS[t].name, name))) { t = t + 1; }
-    if (t == COUNT) { refuse(k, "this mide has no such tool, and may be older than what asked: ", name); }
-    or              { TOOLS[t].run(a, js.get(params, "arguments"), k); }
+    for (t < tools.COUNT && (tools.TOOLS[t].run == nil || !str_equals(tools.TOOLS[t].name, name))) { t = t + 1; }
+    if (t == tools.COUNT) { ask.refuse(k, "this mide has no such tool, and may be older than what asked: ", name); }
+    or                    { tools.TOOLS[t].run(a, js.get(params, "arguments"), k); }
     mem.free(name);
     js.free(?v);
-    k.fed = now();
 }
 
 # forget every ask in a list, unanswered
 fun forget(list: *Vector[Ask]) {
     var i: usize = 0;
     for (i < list.len) {
-        drop(?list.data[i]);
+        ask.drop(?list.data[i]);
         i = i + 1;
     }
     list.len = 0;
 }
 
-# open the door or shut it, as the settings now say
-# ---
-# a: the app
-pub fun sync(a: *App) {
-    # the door's threads wake the loop, so there is none before there is a loop
-    if (proc.queue == nil || a.cfg.agent == door.on) { ret; }
+# open the door or shut it, when the settings were read again and say otherwise
+fun sync(a: *App) {
+    if (a.loaded == loaded) { ret; }
+    loaded = a.loaded;
+    if (a.cfg.agent == door.on) { ret; }
     if (!a.cfg.agent) {
         forget(?asks);
         forget(?waits);
@@ -591,49 +146,41 @@ pub fun sync(a: *App) {
     if (!link.open(?door, a.root)) { app.say(a, app.WARNING, "agents are not let in: the socket could not be made", nil); }
 }
 
-# whether agents are let in, and how many are connected
+# whether agents are let in
 pub fun on() bool {
     ret door.on;
 }
 
+# how many agents are connected
 pub fun count() usize {
     ret link.count(?door);
 }
 
-# before a frame: take what clients sent, and feed the editor the next of the input the
-# first ask has waiting. a chord goes alone, and a run of typed characters together
-#
-# an ask that only waits sends nothing, so it is set aside to wait and the next is begun:
-# one agent watching for a build to end does not hold another's hands still.
+# before a frame: take what clients sent, begin the first ask, and feed the editor the next
+# of the input it has waiting. a chord goes alone, and a run of typed characters together
 # ---
 # a: the app
 pub fun before(a: *App) {
+    sync(a);
     if (!door.on) { ret; }
     var who:  usize = link.NONE;
     var line: Bytes = mem.list[u8]();
     for (link.next(?door, ?who, ?line)) { take(who, ?line); }
     mem.drop[u8](?line);
-
-    for (!begun && asks.len > 0) {
-        val head: *Ask = ?asks.data[0];
-        begin(a, head);
-        if (head.until > 0 && !head.failed) {
-            mem.push[Ask](?waits, @head);
-            mem.cut[Ask](?asks, 0, 1);
-            cnt;
-        }
-        begun = true;
-    }
     if (asks.len == 0) { ret; }
 
-    val k:    *Ask  = ?asks.data[0];
+    val k: *Ask = ?asks.data[0];
+    if (!begun) {
+        begin(a, k);
+        begun = true;
+    }
     var sent: usize = 0;
     for (k.feed.len > 0) {
         val e:    Event = k.feed.data[0];
-        val text: bool  = e.kind == KEY && io.is_text(e.key);
-        if (sent > 0 && !text) { brk; }
-        if (e.kind == KEY)     { session.push_key(a.s, e.key); }
-        or (e.kind == MOUSE)   { session.push_mouse(a.s, e.mouse); }
+        val text: bool  = e.kind == ask.KEY && io.is_text(e.key);
+        if (sent > 0 && !text)   { brk; }
+        if (e.kind == ask.KEY)   { session.push_key(a.s, e.key); }
+        or (e.kind == ask.MOUSE) { session.push_mouse(a.s, e.mouse); }
         or {
             session.push_paste(a.s, e.text, str_len(e.text));
             mem.free(e.text);
@@ -642,27 +189,12 @@ pub fun before(a: *App) {
         sent = sent + 1;
         if (!text) { brk; }
     }
-    if (sent > 0) { k.fed = now(); }
-}
-
-# whether a wait is over: what it waits for is so, or its time is up
-fun over(a: *App, k: *Ask, t: i64) bool {
-    if (k.want == nil && k.gone == nil) { ret t >= k.until; }
-    var met: bool = true;
-    if (k.want != nil && !on_screen(a, k.want)) { met = false; }
-    if (k.gone != nil && on_screen(a, k.gone))  { met = false; }
-    if (!met && t >= k.until) {
-        mem.puts(?k.out, "the time is up\n");
-        ret true;
-    }
-    ret met;
+    if (sent > 0) { ask.did(k); }
 }
 
 # after a frame: answer what is done
 #
-# the first ask is done when its input is all sent and the screen has gone still, or has
-# gone on drawing for long enough. a wait is done when what it waits for is so, or its time
-# is up. an ask whose client has gone is dropped unanswered.
+# an ask whose client has gone is dropped unanswered.
 # ---
 # a:   the app
 # out: what the frame left
@@ -671,17 +203,17 @@ fun over(a: *App, k: *Ask, t: i64) bool {
 pub fun after(a: *App, out: io.Output) i64 {
     left = out;
     if (!door.on) { ret -1; }
-    val t: i64   = now();
+    val t: i64   = ask.now();
     var i: usize = 0;
     for (i < waits.len) {
         val w:    *Ask = ?waits.data[i];
         val here: bool = link.here(?door, w.who);
-        if (here && !over(a, w, t)) {
+        if (here && !w.done(a, w, t >= w.until)) {
             i = i + 1;
             cnt;
         }
         if (here) { answer(a, w); }
-        or        { drop(w); }
+        or        { ask.drop(w); }
         mem.cut[Ask](?waits, i, 1);
     }
     var nap: i64 = -1;
@@ -690,14 +222,19 @@ pub fun after(a: *App, out: io.Output) i64 {
 
     val k: *Ask = ?asks.data[0];
     if (!link.here(?door, k.who)) {
-        drop(k);
+        ask.drop(k);
         mem.cut[Ask](?asks, 0, 1);
         begun = false;
         ret 0;
     }
-    if (!begun || k.feed.len > 0)                         { ret 0; }
-    if (!k.failed && out.redraw && t - k.fed < SETTLE_MS) { ret 0; }
-    answer(a, k);
+    if (!begun || k.feed.len > 0) { ret 0; }
+    if (k.failed)                 { answer(a, k); }
+    or (k.done != nil) {
+        if (k.until == 0) { k.until = t + TEST_MS; }
+        mem.push[Ask](?waits, @k);
+    }
+    or (k.acted && out.redraw && t - k.fed < SETTLE_MS) { ret 0; }
+    or                                                  { answer(a, k); }
     mem.cut[Ask](?asks, 0, 1);
     begun = false;
     ret 0;
@@ -706,34 +243,4 @@ pub fun after(a: *App, out: io.Output) i64 {
 # shut the door as the editor ends
 pub fun end() {
     link.close(?door);
-}
-
-test tools__have_names_of_their_own_and_arguments_that_are_json {
-    var al:   A.Allocator;
-    val made: err[A.Error] = page.make(?al);
-    if (sel made.err) { ret 1; }
-    mem.a = ?al;
-
-    var shape: Bytes = mem.list[u8]();
-    var i:     usize = 0;
-    for (i < COUNT) {
-        var j: usize = 0;
-        for (j < i) {
-            if (str_equals(TOOLS[i].name, TOOLS[j].name)) { ret 2; }
-            j = j + 1;
-        }
-        shape.len = 0;
-        schema(?TOOLS[i], "\"instance\":{\"type\":\"integer\"}", ?shape);
-        var v: js.Value;
-        if (!js.read(shape.data, shape.len, ?v))                 { ret (10 + i)::i32; }
-        if (js.get(js.get(?v, "properties"), "instance") == nil) { ret (30 + i)::i32; }
-        js.free(?v);
-        i = i + 1;
-    }
-    mem.drop[u8](?shape);
-
-    # a character of more than one byte is one key
-    var used: usize = 0;
-    if (rune("\xc3\xa9x", 3, ?used) != 0xE9 || used != 2) { ret 3; }
-    if (rune("a", 1, ?used) != 'a' || used != 1)          { ret 4; }
 }

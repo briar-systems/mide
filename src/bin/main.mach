@@ -174,7 +174,6 @@ fun main(argc: i64, argv: **u8) i64 {
     if (sel wake.err) { ret 3; }
     session.watch(?s, wake.ok);
     proc.queue = events.queue(?src);
-    agent.sync(?a);
     fin {
         agent.end();
         lsp.stop(?a.lsp);

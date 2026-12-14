@@ -36,7 +36,7 @@ use std.types.string.str;
 pub val WIRE:    i64   = 1;        # the version of what is spoken over the socket
 pub val CLIENTS: usize = 8;        # how many may be connected at once
 pub val NONE:    usize = 0;        # no client: ids count from 1
-val     OUT:     usize = 1048576;  # bytes a client may have waiting to be written to it
+pub val OUT:     usize = 1048576;  # bytes a client may have waiting to be written to it
 val     CHUNK:   usize = 16384;    # bytes written at a time
 
 # a connected client

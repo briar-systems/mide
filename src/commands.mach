@@ -11,7 +11,6 @@
 use loom.core.io;
 use loom.core.ui;
 use loom.widgets.field;
-use mide.agent;
 use mide.app;
 use mide.app.App;
 use mide.arrange;
@@ -432,7 +431,6 @@ pub fun reload(a: *App) {
 
     a.u.theme = a.cfg.theme;
     a.loaded  = a.loaded + 1;
-    agent.sync(a);
     if (problems.len > 0) { app.say(a, app.WARNING, "settings: ", mem.z(?problems)); }
     mem.drop[u8](?problems);
 }
@@ -792,8 +790,8 @@ fun agent_toggle(a: *App, arg: i64) {
     if (a.cfg.agent) { to = "false"; }
     if (setfile.put(a, path, "agent", "enabled", to)) {
         reload(a);
-        if (agent.on())   { app.say(a, app.INFO, "agents are let in: `mide mcp` is their way here", nil); }
-        or (!a.cfg.agent) { app.say(a, app.INFO, "agents are shut out", nil); }
+        if (a.cfg.agent) { app.say(a, app.INFO, "agents are let in: `mide mcp` is their way here", nil); }
+        or               { app.say(a, app.INFO, "agents are shut out", nil); }
     }
     mem.free(path);
 }
