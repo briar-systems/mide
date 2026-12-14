@@ -8,6 +8,7 @@ use mide.base.mem.Bytes;
 use mide.core.app;
 use mide.core.app.App;
 use mide.core.disk;
+use mide.lang.language;
 use mide.lang.lsp;
 use tb: mide.text.buffer;
 use mide.text.buffer.Pos;
@@ -38,6 +39,17 @@ fun blank(a: *App, leaf: usize) *Doc {
     mem.push[*Doc](?a.docs, d);
     views.add(a, leaf, app.DOC, d.v);
     ret d;
+}
+
+# find every document's language again once the languages have changed
+pub fun respeak(a: *App) {
+    if (a.spoken == language.epoch) { ret; }
+    a.spoken = language.epoch;
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        disk.speak(a.docs.data[i]);
+        i = i + 1;
+    }
 }
 
 # a new empty document, shown

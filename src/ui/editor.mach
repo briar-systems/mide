@@ -358,7 +358,7 @@ fun sign(l: usize, look: *Look, marks: *Marks, st: *cell.Style) u32 {
 # fresh: the line is not the one the row before was of, so its classes are to be found
 # si:    the selection the row before ended in, which only moves on
 fun draw_row(
-    u: *ui.Ui, d: *Doc, o: *edit.Opts, look: *Look, lang: *syntax.Lang, at: *Shown, fresh: bool, text: geom.Rect, y: i32, si: *usize) {
+    u: *ui.Ui, d: *Doc, o: *edit.Opts, look: *Look, at: *Shown, fresh: bool, text: geom.Rect, y: i32, si: *usize) {
     val l:   usize  = at.line;
     val ln:  *Bytes = tb.line(?d.buf, l);
     val tab: i32    = o.tab::i32;
@@ -371,7 +371,7 @@ fun draw_row(
             mem.putc(?classes, syntax.PLAIN);
             k = k + 1;
         }
-        syntax.scan(lang, ln.data, n, classes.data);
+        syntax.scan(d.syn, ln.data, n, doc.state_at(d, l), classes.data);
     }
 
     val r:    *wrap.Row = ?at.row;
@@ -573,11 +573,10 @@ pub fun view(u: *ui.Ui, id: u64, area: geom.Rect, d: *Doc, o: *edit.Opts, look: 
 
     lay(d, tab, text.h);
     ui.push_clip(u, area);
-    val lang: *syntax.Lang = syntax.of(d.path);
-    val head: Pos          = doc.primary(d).head;
-    var si:   usize        = 0;
-    var was:  usize        = NONE;
-    var row:  usize        = 0;
+    val head: Pos   = doc.primary(d).head;
+    var si:   usize = 0;
+    var was:  usize = NONE;
+    var row:  usize = 0;
     for (row < shown.len) {
         val at: *Shown = ?shown.data[row];
         val l:  usize  = at.line;
@@ -599,7 +598,7 @@ pub fun view(u: *ui.Ui, id: u64, area: geom.Rect, d: *Doc, o: *edit.Opts, look: 
                 }
             }
         }
-        draw_row(u, d, o, look, lang, at, l != was, text, y, ?si);
+        draw_row(u, d, o, look, at, l != was, text, y, ?si);
         was = l;
         row = row + 1;
     }

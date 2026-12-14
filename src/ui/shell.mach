@@ -35,6 +35,7 @@ use mide.core.tasks;
 use mide.lang.code;
 use mide.lang.dap;
 use mide.lang.debug;
+use mide.lang.language;
 use mide.lang.lsp;
 use mide.lang.problems;
 use mide.mcp.agent;
@@ -43,7 +44,6 @@ use mide.term.terminal;
 use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.text.edit;
-use mide.text.syntax;
 use mide.ui.arrange;
 use mide.ui.canvas;
 use mide.ui.editor;
@@ -399,10 +399,13 @@ fun status(a: *App, r: geom.Rect) {
         mem.puts(?right, ", Col ");
         mem.puti(?right, (s.head.col + 1)::i64);
         mem.puts(?right, "   ");
-        mem.puts(?right, syntax.of(d.path).name);
-        if (a.cfg.spaces) { mem.puts(?right, "   spaces "); }
-        or                { mem.puts(?right, "   tabs "); }
-        mem.puti(?right, a.cfg.tab);
+        val l: *language.Language = language.at(d.lang);
+        if (l != nil) { mem.puts(?right, l.name); }
+        or            { mem.puts(?right, "text"); }
+        val o: edit.Opts = app.opts(a, d);
+        if (o.spaces) { mem.puts(?right, "   spaces "); }
+        or            { mem.puts(?right, "   tabs "); }
+        mem.puti(?right, o.tab::i64);
         if (d.buf.crlf) { mem.puts(?right, "   crlf"); }
     }
     val rw: i32 = ui.text_width(mem.z(?right));
@@ -1013,6 +1016,7 @@ fun follow(a: *App) {
 # a: the app
 pub fun frame(a: *App) {
     val u: *ui.Ui = a.u;
+    docs.respeak(a);
     tasks.tick(a);
     code.tick(a);
     commands.follow(a);

@@ -13,6 +13,7 @@ use mide.core.commands;
 use mide.core.docs;
 use mide.core.files;
 use mide.core.tasks;
+use mide.lang.builtin;
 use mide.lang.lsp;
 use mide.mcp.agent;
 use mide.mcp.bridge;
@@ -175,6 +176,7 @@ fun main(argc: i64, argv: **u8) i64 {
     }
     files.init(?a.tree, a.root);
     commands.begin();
+    builtin.add();
     commands.reload(?a);
     # a folder opens as its kept arrangement has it, the keyboard in the file tree when that is there
     if (a.folder && layout.start(?a)) {}

@@ -1,0 +1,261 @@
+# languages: what the editor knows of each kind of file
+#
+# a language is data: the files that are in it, how its text is colored and indented, the
+# server that knows its code, the commands that build, run and test a project of it, and
+# the adapter that debugs one. the editor itself knows no language. each is added while it
+# runs, by an extension, and everything that treats one file unlike another reads it here.
+
+use mide.base.mem;
+use mide.text.syntax;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.string.str_len;
+
+pub val NONE: usize = 0 - 1;  # no language: plain text
+
+# a language
+# ---
+# id:      what settings and extensions call it
+# name:    what the status bar calls it
+# files:   the files in it: an ending with its dot, as ".rs", or a whole name, as "Makefile"
+# firsts:  text the first line of a file in it holds, as "python" in a line that starts #!
+# comment: what starts a comment that runs to the end of a line, or nil
+# tab:     the width of a tab and of one indent in it, 0 for the editor's own
+# indent:  1 to indent it with spaces, 2 with tabs, 0 as the editor is set
+# syntax:  how it is colored
+# owner:   the extension that added it
+# off:     its owner took it away. its place is kept, for its owner to give it back
+pub rec Language {
+    id:      str;
+    name:    str;
+    files:   Vector[str];
+    firsts:  Vector[str];
+    comment: str;
+    tab:     i32;
+    indent:  u8;
+    syntax:  syntax.Syntax;
+    owner:   u16;
+    off:     bool;
+}
+
+# every language, each at an address it keeps
+var all: Vector[*Language];
+
+# counts every change to the languages, so what was worked out from them is worked out again
+pub var epoch: usize = 0;
+
+fun begin() {
+    if (all.a == nil) { all = mem.list[*Language](); }
+}
+
+fun strings_free(v: *Vector[str]) {
+    var i: usize = 0;
+    for (i < v.len) {
+        mem.free(v.data[i]);
+        i = i + 1;
+    }
+    mem.drop[str](v);
+}
+
+# release what a language holds, leaving its id and its place
+fun empty(l: *Language) {
+    mem.free(l.name);
+    strings_free(?l.files);
+    strings_free(?l.firsts);
+    if (l.comment != nil) { mem.free(l.comment); }
+    syntax.free(?l.syntax);
+    l.name    = nil;
+    l.comment = nil;
+}
+
+# a language to fill in and add, or the one an owner took away given back
+# ---
+# id:    its id, copied
+# owner: the extension adding it
+# ret:   the language, empty, or nil when another owner has one of that id
+pub fun make(id: str, owner: u16) *Language {
+    begin();
+    var l: *Language = nil;
+    var i: usize     = 0;
+    for (i < all.len) {
+        if (str_equals(all.data[i].id, id)) { l = all.data[i]; }
+        i = i + 1;
+    }
+    if (l != nil) {
+        if (l.owner != owner || !l.off) { ret nil; }
+        empty(l);
+    }
+    or {
+        l    = mem.new[Language]();
+        l.id = mem.dup(id);
+        mem.push[*Language](?all, l);
+    }
+    l.name    = mem.dup(id);
+    l.files   = mem.list[str]();
+    l.firsts  = mem.list[str]();
+    l.comment = nil;
+    l.tab     = 0;
+    l.indent  = 0;
+    l.owner   = owner;
+    l.off     = false;
+    syntax.init(?l.syntax);
+    epoch = epoch + 1;
+    ret l;
+}
+
+# set a text of a language, the old one released
+pub fun set(at: *str, text: str) {
+    if (@at != nil) { mem.free(@at); }
+    @at = nil;
+    if (text != nil && text[0] != 0) { @at = mem.dup(text); }
+}
+
+# take away every language an owner added
+pub fun drop(owner: u16) {
+    begin();
+    var i: usize = 0;
+    for (i < all.len) {
+        if (all.data[i].owner == owner && !all.data[i].off) {
+            all.data[i].off = true;
+            epoch           = epoch + 1;
+        }
+        i = i + 1;
+    }
+}
+
+# how many places there are for languages, some of them taken away
+pub fun count() usize {
+    begin();
+    ret all.len;
+}
+
+# a language by its place, or nil for none there now
+pub fun at(i: usize) *Language {
+    begin();
+    if (i >= all.len || all.data[i].off) { ret nil; }
+    ret all.data[i];
+}
+
+# the place of the language with an id, or NONE
+pub fun find(id: str) usize {
+    begin();
+    var i: usize = 0;
+    for (i < all.len) {
+        if (!all.data[i].off && str_equals(all.data[i].id, id)) { ret i; }
+        i = i + 1;
+    }
+    ret NONE;
+}
+
+fun ends_with(s: str, n: usize, tail: str) bool {
+    val t: usize = str_len(tail);
+    if (t > n) { ret false; }
+    var k: usize = 0;
+    for (k < t) {
+        if (s[n - t + k] != tail[k]) { ret false; }
+        k = k + 1;
+    }
+    ret true;
+}
+
+fun holds(s: *u8, n: usize, part: str) bool {
+    val p: usize = str_len(part);
+    var i: usize = 0;
+    for (p > 0 && i + p <= n) {
+        var k: usize = 0;
+        for (k < p && s[i + k] == part[k]) { k = k + 1; }
+        if (k == p) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# the language of a file: by its whole name, then by the longest ending that is some
+# language's, then by its first line
+# ---
+# path:  the file's path, or nil
+# first: its first line, or nil
+# n:     that line's length in bytes
+# ret:   the language's place, or NONE for plain text
+pub fun of(path: str, first: *u8, n: usize) usize {
+    begin();
+    var best: usize = NONE;
+    var long: usize = 0;
+    if (path != nil) {
+        val len:  usize = str_len(path);
+        var base: usize = len;
+        for (base > 0 && path[base - 1] != '/') { base = base - 1; }
+        val name: str   = ?path[base];
+        var i:    usize = 0;
+        for (i < all.len) {
+            val l: *Language = all.data[i];
+            var f: usize     = 0;
+            for (!l.off && f < l.files.len) {
+                val want: str   = l.files.data[f];
+                val w:    usize = str_len(want);
+                f = f + 1;
+                if (str_equals(name, want)) { ret i; }
+                if (want[0] == '.' && w > long && w < len - base && ends_with(name, len - base, want)) {
+                    best = i;
+                    long = w;
+                }
+            }
+            i = i + 1;
+        }
+    }
+    if (best != NONE || first == nil) { ret best; }
+    var i: usize = 0;
+    for (i < all.len) {
+        val l: *Language = all.data[i];
+        var f: usize     = 0;
+        for (!l.off && f < l.firsts.len) {
+            if (holds(first, n, l.firsts.data[f])) { ret i; }
+            f = f + 1;
+        }
+        i = i + 1;
+    }
+    ret NONE;
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+
+test of__names_endings_first_lines_and_owners {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    val c: *Language = make("c", 1);
+    mem.push[str](?c.files, mem.dup(".c"));
+    mem.push[str](?c.files, mem.dup(".h"));
+    val m: *Language = make("make", 1);
+    mem.push[str](?m.files, mem.dup("Makefile"));
+    val p: *Language = make("python", 2);
+    mem.push[str](?p.files, mem.dup(".py"));
+    mem.push[str](?p.firsts, mem.dup("python"));
+    val t: *Language = make("tar", 2);
+    mem.push[str](?t.files, mem.dup(".tar.c"));
+
+    if (of("src/a.c", nil, 0) != 0 || of("a/Makefile", nil, 0) != 1) { ret 2; }
+    # the longest ending wins, and a name that is all ending is that language's
+    if (of("x.tar.c", nil, 0) != 3 || of(".c", nil, 0) != 0)          { ret 3; }
+    if (of("run", "#!/usr/bin/env python3", 22) != 2)                 { ret 4; }
+    if (of("run", "#!/bin/sh", 9) != NONE || of(nil, nil, 0) != NONE) { ret 5; }
+
+    # another owner cannot take an id, and one taken away comes back to its place
+    if (make("c", 2) != nil) { ret 6; }
+    val was: usize = epoch;
+    drop(1);
+    if (of("src/a.c", nil, 0) != NONE || at(0) != nil || epoch == was) { ret 7; }
+    if (make("c", 1) != c || find("c") != 0 || count() != 4)           { ret 8; }
+}

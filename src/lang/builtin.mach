@@ -1,0 +1,73 @@
+# the languages the editor knew before extensions could add any, kept until they do
+use mide.base.mem;
+use mide.lang.language;
+use mide.text.syntax;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+fun files(l: *language.Language, list: str) {
+    var one: mem.Bytes = mem.list[u8]();
+    var i:   usize     = 0;
+    for (list[i] != 0) {
+        one.len = 0;
+        for (list[i] != 0 && list[i] != ' ') {
+            mem.putc(?one, list[i]);
+            i = i + 1;
+        }
+        for (list[i] == ' ') { i = i + 1; }
+        mem.push[str](?l.files, mem.dup(mem.z(?one)));
+    }
+    mem.drop[u8](?one);
+}
+
+fun quotes(l: *language.Language) {
+    syntax.region(?l.syntax, syntax.Region{open: "\"", close: "\"", class: syntax.STRING, escape: '\\'});
+    syntax.region(?l.syntax, syntax.Region{open: "'", close: "'", class: syntax.STRING, escape: '\\'});
+}
+
+# add them
+pub fun add() {
+    var l: *language.Language = language.make("mach", 0);
+    files(l, ".mach");
+    language.set(?l.comment, "#");
+    syntax.words(?l.syntax, "use fwd pub val var def rec uni tag fun ext test if or for brk cnt ret fin sel asm", syntax.KEYWORD);
+    syntax.words(?l.syntax, "u1 u8 u16 u32 u64 u128 u256 u512 i8 i16 i32 i64 i128 i256 i512 f16 f32 f64 ptr bool usize isize char str", syntax.TYPE);
+    syntax.words(?l.syntax, "nil true false", syntax.CONSTANT);
+    syntax.region(?l.syntax, syntax.Region{open: "#[", close: "]", class: syntax.ATTRIBUTE});
+    syntax.region(?l.syntax, syntax.Region{open: "#", close: "", class: syntax.COMMENT});
+    syntax.region(?l.syntax, syntax.Region{open: "\\\\", close: "", class: syntax.STRING});
+    quotes(l);
+    syntax.mark(?l.syntax, syntax.Mark{lead: "$", class: syntax.COMPTIME, span: syntax.WORD});
+    l.syntax.capitals = true;
+    l.syntax.shouts   = true;
+    l.syntax.calls    = true;
+
+    l = language.make("toml", 0);
+    files(l, ".toml");
+    language.set(?l.comment, "#");
+    syntax.words(?l.syntax, "true false", syntax.CONSTANT);
+    syntax.region(?l.syntax, syntax.Region{open: "#", close: "", class: syntax.COMMENT});
+    quotes(l);
+
+    l = language.make("json", 0);
+    files(l, ".json");
+    syntax.words(?l.syntax, "true false null", syntax.CONSTANT);
+    quotes(l);
+
+    l = language.make("config", 0);
+    files(l, ".sh .fish .py .yml .yaml .conf .ini .gitignore");
+    language.set(?l.comment, "#");
+    syntax.region(?l.syntax, syntax.Region{open: "#", close: "", class: syntax.COMMENT});
+    quotes(l);
+
+    l = language.make("code", 0);
+    files(l, ".c .h .cpp .rs .go .js .ts .zig .java");
+    language.set(?l.comment, "//");
+    syntax.region(?l.syntax, syntax.Region{open: "//", close: "", class: syntax.COMMENT});
+    syntax.region(?l.syntax, syntax.Region{open: "/*", close: "*/", class: syntax.COMMENT, lines: true});
+    quotes(l);
+    l.syntax.capitals = true;
+    l.syntax.shouts   = true;
+    l.syntax.calls    = true;
+}

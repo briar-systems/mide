@@ -6,6 +6,7 @@
 
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.lang.language;
 use mide.sys.watch;
 use tb: mide.text.buffer;
 use mide.text.buffer.Pos;
@@ -21,6 +22,7 @@ use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
 use std.types.result.res;
+use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
 
@@ -41,6 +43,15 @@ pub fun same(a: Stamp, b: Stamp) bool {
     ret a.there == b.there && a.size == b.size && a.sec == b.sec && a.nsec == b.nsec;
 }
 
+# find a document's language again, from its name and its first line
+pub fun speak(d: *Doc) {
+    val first: *mem.Bytes         = tb.line(?d.buf, 0);
+    val at:    usize              = language.of(d.path, first.data, first.len);
+    val l:     *language.Language = language.at(at);
+    if (l == nil) { doc.speak(d, language.NONE, nil); }
+    or            { doc.speak(d, at, ?l.syntax); }
+}
+
 # note that a document is what its file holds now, as it is after a read or a write, and
 # watch the file it has now
 pub fun matched(d: *Doc) {
@@ -53,6 +64,7 @@ pub fun matched(d: *Doc) {
     if (d.path == nil) { ret; }
     d.disk = stamp(d.path);
     if (d.look == nil) { d.look = watch.look(d.path, fw.FILE); }
+    speak(d);
 }
 
 # read a document's file over it

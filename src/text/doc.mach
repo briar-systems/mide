@@ -18,6 +18,7 @@ use mide.sys.watch;
 use mide.text.buffer;
 use mide.text.buffer.Buffer;
 use mide.text.buffer.Pos;
+use mide.text.syntax;
 #[testing]
 use A: std.allocator;
 #[testing]
@@ -140,6 +141,10 @@ pub rec Stamp {
 # disk:    its file as it was when the two last matched, read or written
 # stale:   the file changed since, under changes here that were not saved
 # look:    the watch on its file, which says when to compare the two again, or nil with no path
+# lang:    the place of its language among the languages, or all ones for plain text
+# syn:     how its language is colored, or nil
+# states:  the state the scanner starts each line in, known for the lines before stated
+# stated:  how many lines' states are known, the first always
 # version: how many edits were ever made, for the language server
 # changes: the edits the language server has not been told of
 # synced:  the language server has the document open
@@ -161,6 +166,10 @@ pub rec Doc {
     disk:    Stamp;
     stale:   bool;
     look:    *watch.Look;
+    lang:    usize;
+    syn:     *syntax.Syntax;
+    states:  Vector[syntax.State];
+    stated:  usize;
     version: i64;
     changes: Vector[Change];
     synced:  bool;
@@ -247,6 +256,10 @@ pub fun init(d: *Doc) {
     d.disk    = Stamp{};
     d.stale   = false;
     d.look    = nil;
+    d.lang    = 0 - 1;
+    d.syn     = nil;
+    d.states  = mem.list[syntax.State]();
+    d.stated  = 0;
     d.version = 1;
     d.changes = mem.list[Change]();
     d.synced  = false;
@@ -275,9 +288,39 @@ pub fun changes_clear(d: *Doc) {
     d.sent        = 0;
 }
 
+# say what language a document is in
+# ---
+# lang: the language's place, or all ones for plain text
+# syn:  how it is colored, or nil
+pub fun speak(d: *Doc, lang: usize, syn: *syntax.Syntax) {
+    d.lang   = lang;
+    d.syn    = syn;
+    d.stated = 0;
+}
+
+# the state the scanner starts a line in
+pub fun state_at(d: *Doc, line: usize) syntax.State {
+    if (d.syn == nil || !d.syn.spans) { ret 0; }
+    if (d.stated == 0) {
+        d.states.len = 0;
+        mem.push[syntax.State](?d.states, 0);
+        d.stated = 1;
+    }
+    for (d.stated <= line && d.stated < buffer.count(?d.buf)) {
+        val ln:   *Bytes       = buffer.line(?d.buf, d.stated - 1);
+        val next: syntax.State = syntax.scan(d.syn, ln.data, ln.len, d.states.data[d.stated - 1], nil);
+        if (d.states.len > d.stated) { d.states.data[d.stated] = next; }
+        or                           { mem.push[syntax.State](?d.states, next); }
+        d.stated = d.stated + 1;
+    }
+    if (line >= d.stated) { ret 0; }
+    ret d.states.data[line];
+}
+
 # release everything the document holds
 pub fun free(d: *Doc) {
     watch.drop(d.look);
+    mem.drop[syntax.State](?d.states);
     buffer.free(?d.buf);
     mem.free(d.path);
     steps_free(?d.undo);
@@ -371,6 +414,8 @@ fun apply(d: *Doc, from: Pos, to: Pos, text: *u8, n: usize) Pos {
     mem.push[Change](?d.changes, c);
 
     val stop: Pos = buffer.replace(?d.buf, from, to, text, n);
+    # the lines after the first one changed start in a state not known any more
+    if (d.stated > from.line + 1) { d.stated = from.line + 1; }
     follow(d, from, to, stop);
     d.version = d.version + 1;
     ret stop;

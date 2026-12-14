@@ -22,6 +22,7 @@ use mide.core.files;
 use mide.core.keymap;
 use mide.lang.build;
 use mide.lang.dap;
+use mide.lang.language;
 use mide.lang.lsp;
 use mide.lang.problems;
 use mide.sys.watch;
@@ -407,6 +408,7 @@ pub rec Where {
 # here:      the folder paths are named under and typed against: the one opened, else the working directory
 # project:   the mach project around it, the nearest folder up holding a mach.toml, or nil
 # docs:      the open documents
+# spoken:    the count of changes to the languages the documents' languages were found at
 # lay:       the panes, and which holds the keyboard
 # editor:    the pane a document was last used in, where shown looks, or panes.NONE
 # into:      the pane last used that a file opens in, one showing a document or nothing
@@ -476,6 +478,7 @@ pub rec App {
     here:      str;
     project:   str;
     docs:      Vector[*Doc];
+    spoken:    usize;
     lay:       panes.Layout;
     editor:    usize;
     into:      usize;
@@ -549,6 +552,7 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.project  = nil;
     a.page     = 20;
     a.docs     = mem.list[*Doc]();
+    a.spoken   = language.epoch;
     panes.init(?a.lay);
     a.editor   = a.lay.root;
     a.into     = a.lay.root;
@@ -627,8 +631,15 @@ pub fun opts(a: *App, d: *Doc) edit.Opts {
     var o: edit.Opts;
     o.tab     = a.cfg.tab::i32;
     o.spaces  = a.cfg.spaces;
-    o.comment = syntax.of(d.path).comment;
-    o.page    = a.page;
+    o.comment = nil;
+    val l: *language.Language = language.at(d.lang);
+    if (l != nil) {
+        o.comment = l.comment;
+        if (l.tab > 0)     { o.tab = l.tab; }
+        if (l.indent == 1) { o.spaces = true; }
+        if (l.indent == 2) { o.spaces = false; }
+    }
+    o.page = a.page;
     if (o.tab < 1) { o.tab = 1; }
     ret o;
 }
