@@ -42,6 +42,7 @@ pub fun add() {
     l.syntax.capitals = true;
     l.syntax.shouts   = true;
     l.syntax.calls    = true;
+    language.seal(l);
 
     l = language.make("toml", 0);
     files(l, ".toml");
@@ -49,17 +50,20 @@ pub fun add() {
     syntax.words(?l.syntax, "true false", syntax.CONSTANT);
     syntax.region(?l.syntax, syntax.Region{open: "#", close: "", class: syntax.COMMENT});
     quotes(l);
+    language.seal(l);
 
     l = language.make("json", 0);
     files(l, ".json");
     syntax.words(?l.syntax, "true false null", syntax.CONSTANT);
     quotes(l);
+    language.seal(l);
 
     l = language.make("config", 0);
     files(l, ".sh .fish .py .yml .yaml .conf .ini .gitignore");
     language.set(?l.comment, "#");
     syntax.region(?l.syntax, syntax.Region{open: "#", close: "", class: syntax.COMMENT});
     quotes(l);
+    language.seal(l);
 
     l = language.make("code", 0);
     files(l, ".c .h .cpp .rs .go .js .ts .zig .java");
@@ -70,4 +74,5 @@ pub fun add() {
     l.syntax.capitals = true;
     l.syntax.shouts   = true;
     l.syntax.calls    = true;
+    language.seal(l);
 }

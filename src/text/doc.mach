@@ -694,3 +694,41 @@ test guest__keeps_to_its_text_through_an_edit_and_its_undo_and_leaves_no_view_sh
     if (d.guests.len != 0 || d.views.len != 1) { ret 7; }
     free(?d);
 }
+
+test state_at__an_edit_forgets_the_states_from_its_line_on {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var sx: syntax.Syntax;
+    syntax.init(?sx);
+    syntax.region(?sx, syntax.Region{open: "/*", close: "*/", class: syntax.COMMENT, lines: true});
+    var d: Doc;
+    init(?d);
+    fin {
+        free(?d);
+        syntax.free(?sx);
+    }
+    val text: str = "a\n/* b\nc */\nd\ne";
+    buffer.load(?d.buf, text, 15);
+    speak(?d, 0, ?sx);
+    if (state_at(?d, 1) != 0 || state_at(?d, 2) != 1 || state_at(?d, 3) != 0 || state_at(?d, 4) != 0) { ret 2; }
+
+    # the close taken away, the comment runs on over every line after it
+    group(?d, OTHER);
+    edit(?d, Pos{line: 2, col: 2}, Pos{line: 2, col: 4}, nil, 0);
+    if (state_at(?d, 2) != 1 || state_at(?d, 3) != 1 || state_at(?d, 4) != 1) { ret 3; }
+
+    # a line put in above the comment moves every state down one
+    group(?d, OTHER);
+    edit(?d, Pos{line: 0, col: 1}, Pos{line: 0, col: 1}, "\n*/", 3);
+    if (state_at(?d, 1) != 0 || state_at(?d, 2) != 0 || state_at(?d, 3) != 1 || state_at(?d, 5) != 1) { ret 4; }
+
+    # and its undo puts them back
+    if (!undo(?d) || state_at(?d, 2) != 1 || state_at(?d, 4) != 1) { ret 5; }
+    if (!undo(?d) || state_at(?d, 3) != 0 || state_at(?d, 4) != 0) { ret 6; }
+
+    # a language with nothing that runs past a line has no states to keep
+    sx.spans = false;
+    if (state_at(?d, 2) != 0) { ret 7; }
+}

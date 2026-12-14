@@ -77,7 +77,7 @@ fun empty(l: *Language) {
 # ---
 # id:    its id, copied
 # owner: the extension adding it
-# ret:   the language, empty, or nil when another owner has one of that id
+# ret:   the language, empty and not yet in use, or nil when another owner has one of that id
 pub fun make(id: str, owner: u16) *Language {
     begin();
     var l: *Language = nil;
@@ -102,10 +102,15 @@ pub fun make(id: str, owner: u16) *Language {
     l.tab     = 0;
     l.indent  = 0;
     l.owner   = owner;
-    l.off     = false;
+    l.off     = true;
     syntax.init(?l.syntax);
-    epoch = epoch + 1;
     ret l;
+}
+
+# put a language that has been filled in to use
+pub fun seal(l: *Language) {
+    l.off = false;
+    epoch = epoch + 1;
 }
 
 # set a text of a language, the old one released
@@ -245,6 +250,12 @@ test of__names_endings_first_lines_and_owners {
     mem.push[str](?p.firsts, mem.dup("python"));
     val t: *Language = make("tar", 2);
     mem.push[str](?t.files, mem.dup(".tar.c"));
+    # one being filled in is not in use yet
+    if (of("src/a.c", nil, 0) != NONE) { ret 9; }
+    seal(c);
+    seal(m);
+    seal(p);
+    seal(t);
 
     if (of("src/a.c", nil, 0) != 0 || of("a/Makefile", nil, 0) != 1) { ret 2; }
     # the longest ending wins, and a name that is all ending is that language's
@@ -257,5 +268,5 @@ test of__names_endings_first_lines_and_owners {
     val was: usize = epoch;
     drop(1);
     if (of("src/a.c", nil, 0) != NONE || at(0) != nil || epoch == was) { ret 7; }
-    if (make("c", 1) != c || find("c") != 0 || count() != 4)           { ret 8; }
+    if (make("c", 1) != c || find("c") != NONE || count() != 4)        { ret 8; }
 }

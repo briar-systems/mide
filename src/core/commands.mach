@@ -209,6 +209,9 @@ pub rec Command {
 # everywhere by its index here, which it keeps for as long as the editor runs
 pub var all: Vector[Command];
 
+# a command was added or taken away since the key map was built
+pub var stale: bool = false;
+
 # start the table with the editor's own commands
 pub fun begin() {
     if (all.a != nil) { ret; }
@@ -241,6 +244,7 @@ pub fun add(c: Command) usize {
     own.off   = false;
     if (at < all.len) { all.data[at] = own; }
     or                { mem.push[Command](?all, own); }
+    stale = true;
     ret at;
 }
 
@@ -248,7 +252,10 @@ pub fun add(c: Command) usize {
 pub fun drop(owner: u16) {
     var i: usize = 0;
     for (i < all.len) {
-        if (all.data[i].owner == owner && owner != 0) { all.data[i].off = true; }
+        if (all.data[i].owner == owner && owner != 0) {
+            all.data[i].off = true;
+            stale           = true;
+        }
         i = i + 1;
     }
 }
@@ -469,6 +476,7 @@ fun bind_all(a: *App, chords: str, command: usize) {
 # ---
 # a: the app
 pub fun reload(a: *App) {
+    stale = false;
     var problems: Bytes = mem.list[u8]();
     if (a.keys.len > 0 || a.cfg.binds.a != nil) { config.free(?a.cfg); }
     config.defaults(?a.cfg, a.depth);
