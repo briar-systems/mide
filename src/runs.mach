@@ -1,0 +1,379 @@
+# the commands an agent runs: each a child on pipes, what it writes kept and shown as it comes
+#
+# a run is nobody's terminal. its output is kept as the bytes they were, to be given back
+# whole whatever the width of a pane, and is written as it comes to a canvas the user
+# watches. it has no input: what reads its input finds the end at once.
+
+use loom.core.ui;
+use mide.app;
+use mide.app.App;
+use mide.ask;
+use mide.ask.Ask;
+use mide.canvas;
+use mide.canvas.Canvas;
+use mide.js;
+use mide.mem;
+use mide.mem.Bytes;
+use mide.paint;
+use mide.panes;
+use mide.proc;
+use mide.sight;
+use mide.text.doc;
+use mide.text.doc.Doc;
+use A: std.allocator;
+use std.allocator.page;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.size.usize;
+use std.types.string.str;
+
+val KEEP:     usize = 1048576;  # the bytes kept of what a run wrote, the oldest going first
+val SAID:     usize = 131072;   # the most of them one answer gives
+val KEPT:     usize = 8;        # the runs remembered after they end
+val WAIT:     i64   = 10000;    # how long an ask waits on a run when it does not say
+val WAIT_MAX: i64   = 60000;
+
+# what a command line is given to
+$if ($mach.build.sys == $mach.sys.windows) {
+    val SHELL: [2]str = [2]str{"cmd.exe", "/c"};
+}
+$or {
+    val SHELL: [2]str = [2]str{"/bin/sh", "-c"};
+}
+
+# one run
+# ---
+# id:    its name, never given twice
+# cmd:   the command line, owned
+# child: the process
+# out:   what it wrote, less what was dropped from its start
+# gone:  how many bytes were dropped
+# told:  how many of the bytes it wrote have been given in an answer
+# live:  it has not ended
+# code:  its exit code once it has
+rec Run {
+    id:    u64;
+    cmd:   str;
+    child: proc.Child;
+    out:   Bytes;
+    gone:  usize;
+    told:  usize;
+    live:  bool;
+    code:  i32;
+}
+
+# list:   the runs, oldest first
+# born:   how many there have been
+# screen: the canvas they are shown on
+var list:   Vector[*Run];
+var born:   u64;
+var screen: u64;
+
+fun find(id: u64) *Run {
+    var i: usize = 0;
+    for (i < list.len) {
+        if (list.data[i].id == id) { ret list.data[i]; }
+        i = i + 1;
+    }
+    ret nil;
+}
+
+fun free(r: *Run) {
+    if (r.live) { proc.stop(?r.child); }
+    mem.free(r.cmd);
+    mem.drop[u8](?r.out);
+    mem.del[Run](r);
+}
+
+# write on the canvas the runs are shown on, when it is still there
+fun show(a: *App, p: *u8, n: usize) {
+    var leaf: usize   = 0;
+    var tab:  usize   = 0;
+    val c:    *Canvas = paint.find(a, screen, ?leaf, ?tab);
+    if (c == nil || n == 0) { ret; }
+    canvas.write(c, p, n);
+    ui.redraw(a.u);
+}
+
+fun note(a: *App, text: str, n: i64) {
+    var line: Bytes = mem.list[u8]();
+    mem.puts(?line, "\x1b[0;2m");
+    mem.puts(?line, text);
+    if (n >= 0) { mem.puti(?line, n); }
+    mem.puts(?line, "]\x1b[0m\n");
+    show(a, line.data, line.len);
+    mem.drop[u8](?line);
+}
+
+# keep what a run wrote, and show it
+fun wrote(a: *App, r: *Run, got: *Bytes) {
+    if (got.len == 0) { ret; }
+    mem.put(?r.out, got.data, got.len);
+    if (r.out.len > KEEP) {
+        val over: usize = r.out.len - KEEP;
+        mem.cut[u8](?r.out, 0, over);
+        r.gone = r.gone + over;
+    }
+    show(a, got.data, got.len);
+    got.len = 0;
+}
+
+# whether any run has not ended
+pub fun live() bool {
+    var i: usize = 0;
+    for (i < list.len) {
+        if (list.data[i].live) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# take in what the runs wrote since the last frame, and see which have ended
+pub fun tick(a: *App) {
+    var got: Bytes = mem.list[u8]();
+    var i:   usize = 0;
+    for (i < list.len) {
+        val r: *Run = list.data[i];
+        i = i + 1;
+        if (!r.live) { cnt; }
+        proc.take(r.child.out, ?got);
+        wrote(a, r, ?got);
+        if (!proc.exited(?r.child) || !proc.over(r.child.out)) { cnt; }
+        proc.take(r.child.out, ?got);
+        wrote(a, r, ?got);
+        r.code = r.child.code;
+        proc.stop(?r.child);
+        r.live = false;
+        if (r.out.len > 0 && r.out.data[r.out.len - 1] != '\n') { show(a, "\n", 1); }
+        note(a, "[exited with code ", r.code::i64);
+    }
+    mem.drop[u8](?got);
+}
+
+# end every run, as the editor closes or shuts agents out
+pub fun end() {
+    var i: usize = 0;
+    for (i < list.len) {
+        free(list.data[i]);
+        i = i + 1;
+    }
+    if (list.a != nil) { mem.drop[*Run](?list); }
+    list.len = 0;
+}
+
+# start a command line
+# ---
+# a:   the app
+# cmd: the command line, which the run takes
+# ret: the run, or nil when the shell cannot be started
+fun start(a: *App, cmd: str) *Run {
+    if (list.a == nil) { list = mem.list[*Run](); }
+    val r:    *Run   = mem.new[Run]();
+    var argv: [3]str = [3]str{SHELL[0], SHELL[1], cmd};
+    if (!proc.start(?r.child, ?argv[0], 3, a.here, true)) {
+        mem.del[Run](r);
+        ret nil;
+    }
+    proc.hush(?r.child);
+    born   = born + 1;
+    r.id   = born;
+    r.cmd  = cmd;
+    r.out  = mem.list[u8]();
+    r.live = true;
+
+    # the oldest that have ended are forgotten
+    var ended: usize = 0;
+    var i:     usize = 0;
+    for (i < list.len) {
+        if (!list.data[i].live) { ended = ended + 1; }
+        i = i + 1;
+    }
+    i = 0;
+    for (i < list.len && ended >= KEPT) {
+        if (list.data[i].live) {
+            i = i + 1;
+            cnt;
+        }
+        free(list.data[i]);
+        mem.cut[*Run](?list, i, 1);
+        ended = ended - 1;
+    }
+    mem.push[*Run](?list, r);
+
+    # shown where the last was, or on a canvas made for it when that one was closed
+    var leaf: usize = 0;
+    var tab:  usize = 0;
+    if (paint.find(a, screen, ?leaf, ?tab) == nil) {
+        val c: *Canvas = paint.open(a, panes.NONE);
+        mem.puts(?c.title, "Runs");
+        screen = c.id;
+    }
+    var line: Bytes = mem.list[u8]();
+    mem.puts(?line, "\x1b[0;1m$ ");
+    mem.puts(?line, cmd);
+    mem.puts(?line, "\x1b[0m\n");
+    show(a, line.data, line.len);
+    mem.drop[u8](?line);
+    ret r;
+}
+
+# append bytes as text: what is not utf-8 is a question mark, so an answer is always text
+fun clean(out: *Bytes, p: *u8, n: usize) {
+    var i: usize = 0;
+    for (i < n) {
+        val b:    u8    = p[i];
+        var more: usize = 0;
+        if (b >= 0xF0 && b < 0xF8) { more = 3; }
+        or (b >= 0xE0 && b < 0xF0) { more = 2; }
+        or (b >= 0xC2 && b < 0xE0) { more = 1; }
+        var ok: bool  = b < 0x80 || more > 0;
+        var j:  usize = 1;
+        for (ok && j <= more) {
+            if (i + j >= n || (p[i + j] & 0xC0) != 0x80) { ok = false; }
+            j = j + 1;
+        }
+        if (!ok) {
+            mem.putc(out, '?');
+            i = i + 1;
+            cnt;
+        }
+        mem.put(out, ?p[i], more + 1);
+        i = i + more + 1;
+    }
+}
+
+# say how a run stands, with what it wrote that has not been given yet
+fun say(a: *App, r: *Run, out: *Bytes) {
+    mem.puts(out, "run ");
+    mem.puti(out, r.id::i64);
+    if (r.live) { mem.puts(out, "  running\n"); }
+    or {
+        mem.puts(out, "  exited ");
+        mem.puti(out, r.code::i64);
+        mem.putc(out, '\n');
+    }
+    val total: usize = r.gone + r.out.len;
+    var from:  usize = r.told;
+    if (from < r.gone)       { from = r.gone; }
+    if (total - from > SAID) { from = total - SAID; }
+    if (from > r.told) {
+        mem.puts(out, "... ");
+        mem.puti(out, (from - r.told)::i64);
+        mem.puts(out, " bytes before this are left out\n");
+    }
+    if (total > from) {
+        clean(out, ?r.out.data[from - r.gone], total - from);
+        if (out.data[out.len - 1] != '\n') { mem.putc(out, '\n'); }
+    }
+    r.told = total;
+    if (r.live) {
+        mem.puts(out, "still running: `shell` with run ");
+        mem.puti(out, r.id::i64);
+        mem.puts(out, " waits for more of it, and with kill ends it\n");
+    }
+
+    # a command reads files, not the editor
+    var any: bool  = false;
+    var i:   usize = 0;
+    for (i < a.docs.len) {
+        val d: *Doc = a.docs.data[i];
+        i = i + 1;
+        if (d.path == nil || !doc.dirty(d)) { cnt; }
+        if (any)                            { mem.puts(out, ", "); }
+        or                                  { mem.puts(out, "unsaved, so what the command saw of them is what is on disk: "); }
+        mem.puts(out, app.name(a, d.path));
+        any = true;
+    }
+    if (any) { mem.putc(out, '\n'); }
+    var box: Bytes = mem.list[u8]();
+    sight.waiting(a, ?box);
+    if (box.len > 0 && box.data[0] == '{') {
+        mem.puts(out, "waiting: ");
+        mem.put(out, box.data, box.len);
+        mem.putc(out, '\n');
+    }
+    mem.drop[u8](?box);
+}
+
+fun unhold(p: ptr) {
+    val id: *u64 = p;
+    mem.del[u64](id);
+}
+
+# whether the run an ask waits on has ended
+fun ended(a: *App, k: *Ask, late: bool) bool {
+    val id: *u64 = k.hold;
+    val r:  *Run = find(@id);
+    if (r == nil) {
+        mem.puts(?k.out, "that run is forgotten\n");
+        ret true;
+    }
+    if (r.live && !late) { ret false; }
+    say(a, r, ?k.out);
+    ret true;
+}
+
+pub fun shell(a: *App, args: *js.Value, k: *Ask) {
+    var r: *Run = nil;
+    if (js.get(args, "run") != nil) {
+        r = find(js.int(js.get(args, "run"))::u64);
+        if (r == nil) {
+            ask.refuse(k, "no run has that name, or it ended long enough ago to be forgotten", nil);
+            ret;
+        }
+        if (ask.flag(args, "kill", false) && r.live) {
+            var got: Bytes = mem.list[u8]();
+            proc.take(r.child.out, ?got);
+            wrote(a, r, ?got);
+            mem.drop[u8](?got);
+            proc.stop(?r.child);
+            r.code = r.child.code;
+            r.live = false;
+            if (r.out.len > 0 && r.out.data[r.out.len - 1] != '\n') { show(a, "\n", 1); }
+            note(a, "[killed", -1);
+        }
+    }
+    or {
+        val cmd: str = ask.text_of(args, "command");
+        if (cmd == nil || cmd[0] == 0) {
+            if (cmd != nil) { mem.free(cmd); }
+            ask.refuse(k, "command is the command line to run, or run the name of one to wait on", nil);
+            ret;
+        }
+        r = start(a, cmd);
+        if (r == nil) {
+            ask.refuse(k, "cannot start the shell that runs it: ", SHELL[0]);
+            mem.free(cmd);
+            ret;
+        }
+    }
+
+    var ms: i64 = WAIT;
+    if (js.get(args, "wait") != nil) { ms = js.int(js.get(args, "wait")); }
+    if (ms > WAIT_MAX)               { ms = WAIT_MAX; }
+    if (!r.live || ms <= 0) {
+        say(a, r, ?k.out);
+        ret;
+    }
+    val id: *u64 = mem.new[u64]();
+    @id     = r.id;
+    k.hold  = id;
+    k.free  = unhold;
+    k.done  = ended;
+    k.until = ask.now() + ms;
+}
+
+test clean__keeps_text_and_marks_what_is_not {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var out: Bytes = mem.list[u8]();
+    clean(?out, "a\xc3\xa9\xffb\xe2\x82", 7);
+    if (out.len != 7 || out.data[0] != 'a' || out.data[1] != 0xC3 || out.data[3] != '?' || out.data[4] != 'b' || out.data[5] != '?' || out.data[6] != '?') { ret 2; }
+    mem.drop[u8](?out);
+}

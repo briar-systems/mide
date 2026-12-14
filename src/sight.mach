@@ -650,9 +650,10 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
         ret;
     }
 
-    # a file that is not open is read as it is on disk, and stays not open
+    # a file that is not open is read as it is on disk, and stays not open, unless the user
+    # follows the agent and so is to see what it reads
     val path: str = path_of(a, args);
-    if (path != nil && js.get(args, "doc") == nil && docs.doc_at(a, path) == nil) {
+    if (path != nil && js.get(args, "doc") == nil && docs.doc_at(a, path) == nil && !a.follow) {
         var f:   Disk                        = Disk{text: mem.list[u8](), lines: mem.list[usize]()};
         var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
         if (sel got.err) {
@@ -681,11 +682,15 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
     }
     if (path != nil) { mem.free(path); }
 
-    val d: *Doc = doc_for(a, args, k, false);
+    val d: *Doc = doc_for(a, args, k, a.follow);
     if (d == nil) { ret; }
     header(a, d, ?k.out);
     mem.putc(?k.out, '\n');
     numbered(?k.out, tb.count(?d.buf), from, count, doc_line, d);
+    # the agent is where it reads, for whoever watches it
+    var at: Pos = Pos{line: 0, col: 0};
+    if (from > 0) { at.line = (from - 1)::usize; }
+    app.guest_at(a, app.guest(a, k.who), d, at, at);
 }
 
 # write the problems of a file, or of every file, a line each

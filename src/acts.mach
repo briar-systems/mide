@@ -19,6 +19,7 @@ use mide.mem.Bytes;
 use mide.sight;
 use tb: mide.text.buffer;
 use mide.text.buffer.Pos;
+use mide.text.diff;
 use mide.text.doc;
 use mide.text.doc.Doc;
 use std.collections.vector.Vector;
@@ -112,15 +113,29 @@ fun begin(a: *App, d: *Doc, k: *Ask, at: Pos) {
     doc.group(d, doc.OTHER);
 }
 
+# write a document to its file for an ask, refusing when it cannot be
+fun store(a: *App, d: *Doc, k: *Ask) bool {
+    if (d.path == nil) { ask.refuse(k, "it has no file yet: show it and run file.save_as to name one", nil); }
+    or (d.stale)       { ask.refuse(k, "its file changed on disk since it was read. show it and run file.save to write over that, or file.reload to take it", nil); }
+    or (!commands.write(a, d)) {
+        ask.refuse(k, "it could not be written: ", app.name(a, d.path));
+    }
+    ret !k.failed;
+}
+
 # what follows a change an agent made to a document, which leaves the agent at its end
-fun changed(a: *App, d: *Doc, k: *Ask, at: Pos) {
+fun changed(a: *App, d: *Doc, args: *js.Value, k: *Ask, at: Pos) {
     d.by = nil;
     doc.settle(d);
     app.guest_at(a, app.guest(a, k.who), d, at, at);
     lsp.sync(?a.lsp, d);
+    ask.did(k);
+    # the change stands whether or not the save asked for with it could be made
+    val saved: bool = ask.flag(args, "save", false) && store(a, d, k);
+    if (k.failed) { ret; }
     sight.header(a, d, ?k.out);
     mem.putc(?k.out, '\n');
-    ask.did(k);
+    if (saved) { mem.puts(?k.out, "saved\n"); }
 }
 
 pub fun replace(a: *App, args: *js.Value, k: *Ask) {
@@ -187,7 +202,7 @@ pub fun replace(a: *App, args: *js.Value, k: *Ask) {
                 }
                 at = doc.edit(d, from.data[i], to, new, str_len(new));
             }
-            changed(a, d, k, at);
+            changed(a, d, args, k, at);
             mem.puts(?k.out, "changed ");
             mem.counted(?k.out, from.len, "place");
             mem.puts(?k.out, ", the first at line ");
@@ -221,7 +236,7 @@ pub fun edit(a: *App, args: *js.Value, k: *Ask) {
         if (tb.before(to, from)) { ask.refuse(k, "the place it ends is before the place it starts", nil); }
         or {
             begin(a, d, k, from);
-            changed(a, d, k, doc.edit(d, from, to, text, str_len(text)));
+            changed(a, d, args, k, doc.edit(d, from, to, text, str_len(text)));
         }
     }
     mem.free(text);
@@ -251,15 +266,34 @@ pub fun cursor(a: *App, args: *js.Value, k: *Ask) {
 
 pub fun save(a: *App, args: *js.Value, k: *Ask) {
     val d: *Doc = sight.doc_for(a, args, k, false);
-    if (d == nil)      { ret; }
-    if (d.path == nil) { ask.refuse(k, "it has no file yet: show it and run file.save_as to name one", nil); }
-    or (d.stale)       { ask.refuse(k, "its file changed on disk since it was read. show it and run file.save to write over that, or file.reload to take it", nil); }
-    or (!commands.write(a, d)) {
-        ask.refuse(k, "it could not be written: ", app.name(a, d.path));
+    if (d == nil || !store(a, d, k)) { ret; }
+    sight.header(a, d, ?k.out);
+    mem.puts(?k.out, "\nsaved\n");
+    ask.did(k);
+}
+
+pub fun write(a: *App, args: *js.Value, k: *Ask) {
+    val text: str = ask.text_of(args, "text");
+    if (text == nil) {
+        ask.refuse(k, "text is what the file is to hold, all of it", nil);
+        ret;
     }
-    or {
-        sight.header(a, d, ?k.out);
-        mem.puts(?k.out, "\nsaved\n");
-        ask.did(k);
+    # a file there is none of yet is a document with a path, made when it is saved
+    var d:    *Doc = nil;
+    val path: str  = sight.path_of(a, args);
+    if (path != nil && js.get(args, "doc") == nil) {
+        d = docs.hold(a, path);
+        if (d == nil) { ask.refuse(k, "it is there and cannot be read: ", app.name(a, path)); }
     }
+    or               { d = sight.doc_for(a, args, k, true); }
+    if (path != nil) { mem.free(path); }
+
+    val held: bool = d != nil && (tb.count(?d.buf) > 1 || tb.line(?d.buf, 0).len > 0);
+    if (held && js.get(args, "version") == nil) { ask.refuse(k, "it holds text: `read` it, and give the version you read it at, so nothing written since is lost", nil); }
+    or (d != nil && fresh(d, args, k)) {
+        begin(a, d, k, Pos{line: 0, col: 0});
+        diff.replace(d, Pos{line: 0, col: 0}, tb.end(?d.buf), text, str_len(text));
+        changed(a, d, args, k, Pos{line: 0, col: 0});
+    }
+    mem.free(text);
 }

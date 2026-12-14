@@ -81,6 +81,7 @@ pub val SCREEN: u8 = 1;  # that, and the screen as it then is
 # hold:   what its tool keeps for its test, or nil
 # free:   frees that
 # fed:    when it last changed the editor
+# busy:   its test has more to do and is tried again at once, as one that works a little a frame
 pub rec Ask {
     who:    usize;
     id:     i64;
@@ -96,6 +97,7 @@ pub rec Ask {
     hold:   ptr;
     free:   fun(ptr);
     fed:    i64;
+    busy:   bool;
 }
 
 # the time in milliseconds, on the clock that only runs forward

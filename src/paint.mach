@@ -32,7 +32,7 @@ val WAIT_MAX: i64 = 60000;  # the longest an ask waits on the user, in milliseco
 # leaf: receives the pane it is in
 # tab:  receives its tab there
 # ret:  the canvas, or nil when there is none of that name
-fun find(a: *App, id: u64, leaf: *usize, tab: *usize) *Canvas {
+pub fun find(a: *App, id: u64, leaf: *usize, tab: *usize) *Canvas {
     var i: usize = 0;
     for (i < a.lay.nodes.len) {
         var k: usize = 0;
@@ -57,6 +57,28 @@ fun find(a: *App, id: u64, leaf: *usize, tab: *usize) *Canvas {
 fun named(a: *App, args: *js.Value, k: *Ask, leaf: *usize, tab: *usize) *Canvas {
     val c: *Canvas = find(a, js.int(js.get(args, "canvas"))::u64, leaf, tab);
     if (c == nil) { ask.refuse(k, "no canvas has that name. `state` lists the ones there are, and `canvas` without a name makes one", nil); }
+    ret c;
+}
+
+# make a canvas and give it a tab
+#
+# it is shown in its pane, unless the user is at work in that pane: it never takes the keyboard.
+# ---
+# a:    the app
+# leaf: the pane, or NONE for where one opens, beside the terminal
+# ret:  the canvas
+pub fun open(a: *App, leaf: usize) *Canvas {
+    var in: usize = leaf;
+    if (in == panes.NONE) { in = views.dock(a, app.CANVAS); }
+    val r:    geom.Rect   = panes.at(?a.lay, in).r;
+    val c:    *Canvas     = canvas.make(geom.max(r.h - 1, 2), geom.max(r.w, 10));
+    val p:    *panes.Node = panes.at(?a.lay, in);
+    val was:  usize       = p.tab;
+    val busy: bool        = in == a.lay.focus && p.tabs.len > 0;
+    views.add(a, in, app.CANVAS, c);
+    if (busy) { panes.at(?a.lay, in).tab = was; }
+    panes.at(?a.lay, in).folded = false;
+    ui.redraw(a.u);
     ret c;
 }
 
@@ -113,16 +135,7 @@ pub fun draw(a: *App, args: *js.Value, k: *Ask) {
                 ret;
             }
         }
-        if (leaf == panes.NONE) { leaf = views.dock(a, app.CANVAS); }
-        val r: geom.Rect = panes.at(?a.lay, leaf).r;
-        c = canvas.make(geom.max(r.h - 1, 2), geom.max(r.w, 10));
-        # it is shown there, unless the user is at work in that pane: it never takes the keyboard
-        val p:    *panes.Node = panes.at(?a.lay, leaf);
-        val was:  usize       = p.tab;
-        val busy: bool        = leaf == a.lay.focus && p.tabs.len > 0;
-        views.add(a, leaf, app.CANVAS, c);
-        if (busy) { panes.at(?a.lay, leaf).tab = was; }
-        panes.at(?a.lay, leaf).folded = false;
+        c = open(a, leaf);
     }
 
     if (ask.flag(args, "close", false)) {

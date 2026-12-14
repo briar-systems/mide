@@ -8,11 +8,13 @@ use mide.acts;
 use mide.ask;
 use mide.ask.Tool;
 use mide.hands;
+use mide.hunt;
 #[testing]
 use mide.js;
 use mide.mem;
 use mide.mem.Bytes;
 use mide.paint;
+use mide.runs;
 use mide.sight;
 #[testing]
 use A: std.allocator;
@@ -36,7 +38,7 @@ val WHICH_PANE:  str = "\"path\":{\"type\":\"string\",\"description\":\"A file, 
 val WHICH_OLD:   str = "\"path\":{\"type\":\"string\",\"description\":\"A file, by its whole path or from the folder the editor has open.\"},\"doc\":{\"type\":\"integer\",\"description\":\"An open document's name, from `state`. With neither, the document shown.\"},\"old\":{\"type\":\"string\",\"description\":\"The text to find, exactly as it is in the document.\"},\"new\":{\"type\":\"string\",\"description\":\"What goes in its place.\"},\"all\":{\"type\":\"boolean\",\"description\":\"Change every place old is. Default false.\"},\"version\":{\"type\":\"integer\",\"description\":\"The version the document was read at. The change is refused when it has changed since.\"}";
 val WHICH_PLACE: str = "\"path\":{\"type\":\"string\",\"description\":\"A file, by its whole path or from the folder the editor has open.\"},\"doc\":{\"type\":\"integer\",\"description\":\"An open document's name, from `state`. With neither, the document shown.\"},\"text\":{\"type\":\"string\",\"description\":\"The text to put in.\"},\"line\":{\"type\":\"integer\",\"description\":\"The line it goes at, from 1.\"},\"col\":{\"type\":\"integer\",\"description\":\"The column, from 1, in characters. Default 1.\"},\"to_line\":{\"type\":\"integer\",\"description\":\"The line where what it replaces ends. Without it nothing is replaced.\"},\"to_col\":{\"type\":\"integer\",\"description\":\"The column where that ends, which is not itself replaced. Default 1.\"},\"version\":{\"type\":\"integer\",\"description\":\"The version the document was read at. The change is refused when it has changed since.\"}";
 
-pub val COUNT: usize       = 21;
+pub val COUNT: usize       = 25;
 pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
     Tool{
         name:  "instances",
@@ -161,7 +163,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
     Tool{
         name:  "problems",
         about: "The errors and warnings the editor has, from the language server and from the last build, a line each as file:line:col. With path, only that file's.",
-        props: "\"path\":{\"type\":\"string\",\"description\":\"Only this file's problems.\"}",
+        props: "\"path\":{\"type\":\"string\",\"description\":\"Only this file's problems.\"},\"save\":{\"type\":\"boolean\",\"description\":\"Write the document to disk after the change. Default false: it is in the editor, unsaved.\"},\"save\":{\"type\":\"boolean\",\"description\":\"Write the document to disk after the change. Default false: it is in the editor, unsaved.\"}",
         needs: "",
         shows: ask.NEVER,
         run:   sight.problems_list
@@ -205,6 +207,38 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
         needs: "\"canvas\"",
         shows: ask.NEVER,
         run:   paint.input
+    },
+    Tool{
+        name:  "files",
+        about: "The files of the folder the editor has open, as paths from it that `read` and the rest take. With match, the ones it names: `*` is any run of characters and `?` any one, over the whole path, as `src/*.mach`, and a match with neither is found anywhere in a path, as `agent`. Folders whose names start with a dot are not gone into, nor the ones the settings skip (build output and dependencies). At most 500 are named.",
+        props: "\"match\":{\"type\":\"string\",\"description\":\"Which files. Without it, all of them.\"}",
+        needs: "",
+        shows: ask.NEVER,
+        run:   hunt.list
+    },
+    Tool{
+        name:  "search",
+        about: "Find text in the files of the folder, as `path:line: the line`. The text is looked for as it is written: no pattern is read in it. A file that is open is searched as the editor holds it, saved or not. At most 200 lines are shown, so narrow a search that finds more with `in`.",
+        props: "\"text\":{\"type\":\"string\",\"description\":\"What to find.\"},\"in\":{\"type\":\"string\",\"description\":\"Which files to look in, as `files` takes match. Without it, all of them.\"},\"any_case\":{\"type\":\"boolean\",\"description\":\"Letters match whatever their case. Default false.\"}",
+        needs: "\"text\"",
+        shows: ask.NEVER,
+        run:   hunt.search
+    },
+    Tool{
+        name:  "write",
+        about: "Give a file the whole of its text, making it when there is none. Only the lines that differ are changed, as one step the user can undo, so the user's cursor and view stay where they are. A file that already holds text needs the version you read it at. The change is in the editor and not on disk until it is saved: pass save to do both. For a change to part of a file, `replace` says less and is checked against what is there.",
+        props: "\"path\":{\"type\":\"string\",\"description\":\"A file, by its whole path or from the folder the editor has open.\"},\"doc\":{\"type\":\"integer\",\"description\":\"An open document's name, from `state`. With neither, the document shown.\"},\"text\":{\"type\":\"string\",\"description\":\"What the file is to hold.\"},\"version\":{\"type\":\"integer\",\"description\":\"The version it was read at, needed when it holds text.\"},\"save\":{\"type\":\"boolean\",\"description\":\"Write it to disk too. Default false.\"}",
+        needs: "\"text\"",
+        shows: ask.ASKED,
+        run:   acts.write
+    },
+    Tool{
+        name:  "shell",
+        about: "Run a command line with /bin/sh (cmd.exe on Windows) in the folder the editor has open, and answer with what it wrote and its exit code. The user watches it run on a canvas named Runs. It has no terminal and no input, so run what needs neither. It waits up to wait for the command to end. One still running then is left running: ask again with run to wait for more of what it writes, which is given once, or with kill to end it. A command reads files and not the editor, so save what it should see first, and the answer names any document left unsaved. For the project's own build, run and tests, `run` with build.build, build.run and build.test puts the problems where the user and `problems` see them.",
+        props: "\"command\":{\"type\":\"string\",\"description\":\"The command line.\"},\"wait\":{\"type\":\"integer\",\"description\":\"How long to wait for it to end, in milliseconds, at most 60000. Default 10000.\"},\"run\":{\"type\":\"integer\",\"description\":\"A run started before, by its name, in place of a command: wait on it again.\"},\"kill\":{\"type\":\"boolean\",\"description\":\"With run, end it.\"}",
+        needs: "",
+        shows: ask.NEVER,
+        run:   runs.shell
     }
 };
 

@@ -1,6 +1,6 @@
 # mide
 
-A terminal IDE for Mach. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger, settings), a build with problems, the language server and a debugger, in one static binary of about 905 KB. Opened on a single file it is a plain text editor with none of that in the way.
+A terminal IDE for Mach. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger, settings), a build with problems, the language server and a debugger, in one static binary of about 935 KB. Opened on a single file it is a plain text editor with none of that in the way.
 
 ```
 mide            an empty document
@@ -202,6 +202,10 @@ The rest read what the screen is drawn from, and act on it by name.
 | `user` | where you are, what you have selected or the line you are on, and with `wait` the same when you next move |
 | `canvas` | make a pane of its own to draw in, write to it, clear it, name it, close it |
 | `canvas_input` | what you typed and clicked in a canvas, and with `wait` the next thing you do there |
+| `files` | the files of the folder, all of them or the ones a pattern names |
+| `search` | the lines of the folder's files that hold some text, open documents searched as the editor holds them |
+| `write` | give a file the whole of its text, making it when there is none |
+| `shell` | run a command line, answer with what it wrote and its exit code, and leave a long one running to be asked about |
 
 A pane and a document are each named by a number no other is given after it, so a name an agent read means the same thing later or nothing. A document's version rises with every change to its text, and a change that names the version it was read at is refused when the text has moved on. An agent's change is one step that one undo takes back, shows as it is made, moves your cursors only to keep them on the text they were on, and reaches the language server whether the document is shown or not. A file it changes that is not open is opened in a tab, so what it touched is there to see. Lines and columns count from 1, as the status bar counts them.
 
@@ -210,6 +214,10 @@ An agent has a cursor of its own beside yours. It is drawn in `interface.agent`,
 A change an agent makes never moves what you are looking at. Your cursor keeps to its text, and the view keeps showing the lines it showed, as it does for a change made in another pane.
 
 "Agent: Follow the Agent, or Stop" has your view go where an agent's cursor goes: its document is scrolled to it in a pane that shows it, or shown where documents open, with the keyboard left in the pane it is in and your own cursor where it was. The status bar says `following` while it is on. Following ends when you move or type in a document, so nothing you type goes somewhere you were taken to. The other way round is `user` with `wait`, which answers an agent when you next move, select, type or go to another pane, so it can follow you as you work. What an agent changes by name does not count as you moving.
+
+With those an agent needs no tools of its own. It finds files and text with `files` and `search`, changes them with `replace`, `write` and `edit`, and runs what it must with `shell`, and all of it happens in the editor where you see it: a file it reads has its cursor in it, a change is a step you can undo and is unsaved until it saves it, and a command runs on a canvas named Runs with its output kept whole for the agent. While you follow an agent, a file it reads is opened so that you see it. To hold an agent to the editor, start it with its own file and shell tools off and tell it to work in mide. For Claude Code that is `claude --disallowedTools "Read,Edit,Write,Glob,Grep,Bash"`.
+
+A search and a listing are taken a few milliseconds a frame, so a large folder never holds the editor up, and they skip what the file finder skips.
 
 A canvas is a pane an agent draws in for you to look at: a diagram, a table, a plan, a board it keeps up to date. It is a terminal's screen with no program of its own, so what is written to it is read as a terminal reads it, colors and cursor moves and all, and on Linux it has a tty that a program started anywhere draws on directly. It opens beside the terminal unless the agent names a pane, takes the keyboard from nobody (in the pane you are at work in it is a tab behind yours), and is a tab like any other: you move it, fold it and close it, and it lasts until it is closed, whether or not the agent that made it is still there. What you type and click in one is kept for the agent to ask for, so what it draws can be something you work, and every command of the editor keeps its key there. A kept arrangement does not name canvases, and going back to one leaves them open.
 
@@ -246,6 +254,7 @@ Everything is under `src/`, one module a file, the longest about 1000 lines.
 | `hands` | the tools that press keys, use the pointer and read the screen |
 | `sight`, `acts` | the tools that read panes, documents and views as data, and that run commands and change documents by name |
 | `canvas`, `paint` | a pane an agent draws in, a terminal's screen with no program of its own, and the tools that draw in one |
+| `hunt`, `runs` | the tools that list and search the folder's files a little each frame, and that run command lines on pipes |
 | `bridge` | `mide mcp`: the model context protocol on its own input and output, carried to an editor's socket |
 | `build`, `problems`, `tasks` | the compiler and its JSON report, the problems list, and what runs when |
 | `pty`, `vt`, `terminal` | a pseudo terminal, a terminal emulator and the view of one |
@@ -257,6 +266,8 @@ Adding a command is a row in `commands.TABLE` and a function. Adding a setting i
 ## Not yet
 
 - An agent has one cursor where you can have many.
+- `search` finds text as it is written. It reads no pattern.
+- A command an agent runs with `shell` has no terminal and no input.
 - A canvas has a tty for a program to draw on only on Linux, as terminals are only there. Elsewhere it is drawn by `canvas` alone.
 - The terminal view has no selection or copy of its own.
 - Paste from the system clipboard comes through the terminal's own paste. Copy reaches it through OSC 52.

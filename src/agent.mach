@@ -22,6 +22,7 @@ use mide.link;
 use mide.mem;
 use mide.mem.Bytes;
 use mide.proc;
+use mide.runs;
 use mide.tools;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
@@ -146,6 +147,7 @@ fun sync(a: *App) {
         forget(?waits);
         begun = false;
         for (a.guests.len > 0) { app.guest_gone(a, a.guests.data[0].who); }
+        runs.end();
         link.close(?door);
         ret;
     }
@@ -173,6 +175,7 @@ pub fun count() usize {
 pub fun before(a: *App) {
     sync(a);
     if (!door.on) { ret; }
+    runs.tick(a);
     var who:  usize = link.NONE;
     var line: Bytes = mem.list[u8]();
     for (link.next(?door, ?who, ?line)) { take(a, who, ?line); }
@@ -213,8 +216,9 @@ pub fun before(a: *App) {
 pub fun after(a: *App, out: io.Output) i64 {
     left = out;
     if (!door.on) { ret -1; }
-    val t: i64   = ask.now();
-    var i: usize = 0;
+    val t:    i64   = ask.now();
+    var i:    usize = 0;
+    var work: bool  = false;
     # a client that has gone takes its place in the documents with it
     for (i < a.guests.len) {
         if (link.here(?door, a.guests.data[i].who)) { i = i + 1; }
@@ -224,7 +228,9 @@ pub fun after(a: *App, out: io.Output) i64 {
     for (i < waits.len) {
         val w:    *Ask = ?waits.data[i];
         val here: bool = link.here(?door, w.who);
+        w.busy = false;
         if (here && !w.done(a, w, t >= w.until)) {
+            if (w.busy) { work = true; }
             i = i + 1;
             cnt;
         }
@@ -234,7 +240,10 @@ pub fun after(a: *App, out: io.Output) i64 {
     }
     var nap: i64 = -1;
     if (waits.len > 0) { nap = 50; }
-    if (asks.len == 0) { ret nap; }
+    if (work)          { nap = 0; }
+    # a run that ends with nothing more to say is seen only by looking
+    if (nap < 0 && runs.live()) { nap = 100; }
+    if (asks.len == 0)          { ret nap; }
 
     val k: *Ask = ?asks.data[0];
     if (!link.here(?door, k.who)) {
@@ -258,5 +267,6 @@ pub fun after(a: *App, out: io.Output) i64 {
 
 # shut the door as the editor ends
 pub fun end() {
+    runs.end();
     link.close(?door);
 }

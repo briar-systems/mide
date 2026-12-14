@@ -60,6 +60,7 @@ pub rec Pipe {
 # ---
 # run:   its handle
 # stdin: the writing end of its input
+# fed:   its input is still open
 # out:   its output
 # errs:  its error stream, or nil when that goes to out
 # live:  it has not been seen to exit
@@ -67,6 +68,7 @@ pub rec Pipe {
 pub rec Child {
     run:   exec.Child;
     stdin: usize;
+    fed:   bool;
     out:   *Pipe;
     errs:  *Pipe;
     live:  bool;
@@ -264,6 +266,7 @@ pub fun start(c: *Child, argv: *str, n: usize, cwd: str, merged: bool) bool {
 
     c.run   = made.ok;
     c.stdin = in_w;
+    c.fed   = true;
     c.out   = listen(out_r);
     if (!merged) { c.errs = listen(err_r); }
     c.live = true;
@@ -285,6 +288,12 @@ pub fun send(c: *Child, p: *u8, n: usize) bool {
         at = at + w::usize;
     }
     ret true;
+}
+
+# close a child's input, so that what reads it finds its end
+pub fun hush(c: *Child) {
+    if (c.out != nil && c.fed) { os.close(c.stdin); }
+    c.fed = false;
 }
 
 # whether a child has exited, its code kept once it has
@@ -313,7 +322,7 @@ pub fun stop(c: *Child) {
             tries = tries + 1;
         }
     }
-    if (c.out != nil) { os.close(c.stdin); }
+    hush(c);
     hang_up(c.out);
     hang_up(c.errs);
     c.out  = nil;
