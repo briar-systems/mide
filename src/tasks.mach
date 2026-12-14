@@ -38,7 +38,9 @@ fun watch(a: *App) {
         i = i + 1;
         if (d.path == nil) { cnt; }
         val now: doc.Stamp = disk.stamp(d.path);
-        if (disk.same(now, d.disk)) { cnt; }
+        # one whose own changes were undone has only the file's left to take
+        if (d.stale && !doc.dirty(d) && disk.reload(d)) { ui.redraw(a.u); }
+        if (disk.same(now, d.disk))                     { cnt; }
         d.disk = now;
         if (!now.there) { cnt; }
         if (doc.dirty(d)) {

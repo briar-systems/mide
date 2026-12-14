@@ -60,9 +60,11 @@ fun there(path: str) bool {
     ret sel got.ok && got.ok;
 }
 
+# whether a path is a folder of its own, and not a link to one
 fun is_folder(path: str) bool {
-    val got: res[bool, io_error.Error] = fs.is_dir(path);
-    ret sel got.ok && got.ok;
+    val link: res[bool, io_error.Error] = fs.is_symlink(path);
+    val got:  res[bool, io_error.Error] = fs.is_dir(path);
+    ret sel got.ok && got.ok && !(sel link.ok && link.ok);
 }
 
 # remember what the question about to be asked is about
@@ -137,7 +139,7 @@ pub fun delete(a: *App, arg: i64) {
     }
     about(a, e.path, nil, nil);
     var text: Bytes = mem.list[u8]();
-    if (e.dir) {
+    if (is_folder(e.path)) {
         mem.puts(?text, "Delete the folder ");
         mem.puts(?text, paths.under(a.root, e.path));
         mem.puts(?text, " and everything in it, for good");
@@ -236,6 +238,7 @@ fun shut(a: *App, d: *Doc) {
 pub fun agreed(a: *App) {
     val path: str = a.filing.at;
     if (path == nil || !within(path, a.root) || str_equals(path, a.root)) { ret; }
+    # a link is taken away as the one file it is, wherever it leads
     var ok: bool = false;
     if (is_folder(path)) {
         val gone: err[fs.FsError] = fs.remove_all(mem.a, path);

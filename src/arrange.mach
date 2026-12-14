@@ -58,6 +58,8 @@ pub fun go(a: *App, arg: i64) {
 
 # push the focused pane's edge toward a side
 pub fun push(a: *App, arg: i64) {
+    # an edge is pushed among panes lying in their own rooms
+    panes.fill(?a.lay, panes.NONE);
     var by: i32 = 4;
     if (arg >= 2) { by = 2; }
     panes.resize(?a.lay, a.lay.focus, arg::u8, by);
@@ -93,6 +95,7 @@ pub fun move(a: *App, arg: i64) {
     val from: usize      = a.lay.focus;
     val t:    *panes.Tab = panes.shown(?a.lay, from);
     if (t == nil || from == a.lay.root) { ret; }
+    panes.fill(?a.lay, panes.NONE);
     var to: usize = panes.beside(?a.lay, from, arg::u8);
     if (to == panes.NONE) {
         val first: bool = arg::u8 == panes.LEFT || arg::u8 == panes.UP;
