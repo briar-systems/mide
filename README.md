@@ -32,6 +32,8 @@ Enter or a press on a symbol in the Outline puts the cursor there and leaves the
 
 A press of the right button opens a menu of what can be done with what it is on: a tab, an entry of the file tree, a place or a selection in a document, or the pane itself. It first does what a left press would, so the menu is about the thing under the pointer, and every row is a command that also has a name in the palette and, where it has one, a key shown beside it.
 
+A pane that closes gives its room to one pane beside it, the one after it in its row before the one before, and every other pane keeps its size. A pane held at a size, as the file tree is, is never the one that grows while another can. A tab moved away leaves its pane open and empty.
+
 Drag a rule or a header to resize, click a folded pane to open it, middle click a tab or double click the shown one to close it. A file opens where documents were last used.
 
 ### Keeping an arrangement
@@ -59,7 +61,7 @@ The keys follow one rule. **Alt arranges the screen**, Ctrl acts on text and fil
 |---|---|
 | Go to the pane on a side | `Alt+Arrow` |
 | Move the pane's right or lower edge, so one arrow grows it and the other shrinks it | `Alt+Shift+Arrow` |
-| Move the tab into the pane on a side. No pane is made or resized for it: split first, then move | `Ctrl+Alt+Arrow` |
+| Move the tab into the pane on a side. No pane is made, closed or resized for it: split first, then move | `Ctrl+Alt+Arrow` |
 | Split right, split down | `Alt+\`, `Alt+-` |
 | Fold the pane away, or open it again. The keyboard stays on it, and going to a folded pane leaves it folded | `Alt+Enter` |
 | Lay the pane over the whole screen, or put it back. Going to another pane puts it back too | `Alt+F`, `Alt+Shift+Enter` |

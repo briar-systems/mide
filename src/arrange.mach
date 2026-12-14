@@ -87,7 +87,7 @@ pub fun carry(a: *App, t: panes.Tab, to: usize, side: u8) {
         dest = panes.split(?a.lay, to, axis, side == panes.LEFT || side == panes.UP, panes.SHARE, 500);
     }
     views.add(a, dest, t.kind, t.item);
-    views.take(a, from, tab);
+    views.lift(a, from, tab);
     app.focus(a, dest);
 }
 

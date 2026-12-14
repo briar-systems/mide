@@ -70,7 +70,19 @@ pub fun add(a: *App, leaf: usize, kind: app.Kind, item: ptr) {
     p.tab = p.tabs.len - 1;
 }
 
-# take a tab out of its pane without ending what it shows
+# lift a tab out of its pane without ending what it shows, as a move does. the pane stays,
+# empty when the tab was its last
+# ---
+# a:    the app
+# leaf: the pane
+# tab:  the tab's index
+pub fun lift(a: *App, leaf: usize, tab: usize) {
+    val p: *panes.Node = panes.at(?a.lay, leaf);
+    mem.cut[panes.Tab](?p.tabs, tab, 1);
+    if (p.tab > tab || p.tab >= p.tabs.len && p.tab > 0) { p.tab = p.tab - 1; }
+}
+
+# take a tab that is closing out of its pane
 #
 # a pane goes with its last tab, but for the screen's only one and the last one documents
 # open in, which stay empty.
@@ -80,9 +92,8 @@ pub fun add(a: *App, leaf: usize, kind: app.Kind, item: ptr) {
 # tab:  the tab's index
 pub fun take(a: *App, leaf: usize, tab: usize) {
     val p: *panes.Node = panes.at(?a.lay, leaf);
-    mem.cut[panes.Tab](?p.tabs, tab, 1);
-    if (p.tab > tab || p.tab >= p.tabs.len && p.tab > 0) { p.tab = p.tab - 1; }
-    if (p.tabs.len > 0)                                  { ret; }
+    lift(a, leaf, tab);
+    if (p.tabs.len > 0) { ret; }
 
     var other: usize = panes.NONE;
     var i:     usize = 0;
@@ -202,7 +213,7 @@ pub fun put(a: *App, leaf: usize, kind: app.Kind) {
         ret;
     }
     add(a, leaf, kind, nil);
-    if (from != panes.NONE) { take(a, from, tab); }
+    if (from != panes.NONE) { lift(a, from, tab); }
 }
 
 # bring a view that is on screen to the front of its pane, and leave the panes as they are

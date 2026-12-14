@@ -180,7 +180,58 @@ pub fun split(l: *Layout, n: usize, axis: Axis, first: bool, keep: Keep, size: i
     ret made;
 }
 
-# take a leaf out of the tree, the node beside it taking its room
+# every node a row is made of, in the order they lie: what is under the cuts of one kind
+fun members(l: *Layout, n: usize, axis: Axis, out: *Vector[usize]) {
+    val p: *Node = at(l, n);
+    if (p.axis != axis) {
+        mem.push[usize](out, n);
+        ret;
+    }
+    members(l, p.a, axis, out);
+    members(l, p.b, axis, out);
+}
+
+# whether a node is the side its split holds at a size
+fun held(l: *Layout, n: usize) bool {
+    val s: usize = at(l, n).up;
+    if (s == NONE) { ret false; }
+    ret at(l, s).keep == FIRST && at(l, s).a == n || at(l, s).keep == SECOND && at(l, s).b == n;
+}
+
+# the cells a row takes as it was last laid out, its rules counted, with one of its nodes
+# grown
+fun need(l: *Layout, n: usize, axis: Axis, grown: usize, by: i32) i32 {
+    val p: *Node = at(l, n);
+    if (p.axis != axis) {
+        if (n == grown) { ret span(p.r, axis) + by; }
+        ret span(p.r, axis);
+    }
+    var w: i32 = need(l, p.a, axis, grown, by) + need(l, p.b, axis, grown, by);
+    if (ruled(l, n)) { w = w + 1; }
+    ret w;
+}
+
+# put the cuts of a row where each of its nodes has the cells it had, and one of them more
+fun fit(l: *Layout, n: usize, axis: Axis, grown: usize, by: i32) {
+    val p: *Node = at(l, n);
+    if (p.axis != axis) { ret; }
+    val wa: i32 = need(l, p.a, axis, grown, by);
+    val wb: i32 = need(l, p.b, axis, grown, by);
+    # a folded side keeps the size it will open to
+    if (!thin(l, p.a) && !thin(l, p.b)) {
+        if (p.keep == FIRST)  { p.size = wa; }
+        or (p.keep == SECOND) { p.size = wb; }
+        or                    { p.size = share(wa, wa + wb); }
+    }
+    fit(l, p.a, axis, grown, by);
+    fit(l, p.b, axis, grown, by);
+}
+
+# take a leaf out of the tree, one pane beside it taking its room
+#
+# the room goes to the nearest pane of its row that is not held at a size, the one after it
+# before the one before, and every other pane keeps the cells it had. a pane held at a size
+# stays held whichever cut it ends up under.
 # ---
 # l:   the tree
 # n:   the leaf, whose tabs are dropped
@@ -190,7 +241,39 @@ pub fun remove(l: *Layout, n: usize) bool {
     if (s == NONE) { ret false; }
     var kept: usize = at(l, s).a;
     if (kept == n) { kept = at(l, s).b; }
-    val up: usize = at(l, s).up;
+    val up:   usize = at(l, s).up;
+    val axis: Axis  = at(l, s).axis;
+
+    # the panes lie in their own rooms while this is worked out, whatever is over the screen
+    if (l.zoom != NONE) { put(l, l.root, l.area); }
+    var top: usize = s;
+    for (at(l, top).up != NONE && at(l, at(l, top).up).axis == axis) { top = at(l, top).up; }
+    val room: i32           = span(at(l, top).r, axis);
+    var row:  Vector[usize] = mem.list[usize]();
+    members(l, top, axis, ?row);
+    var here: usize = 0;
+    for (here < row.len && row.data[here] != n) { here = here + 1; }
+    # the nearest that can take the room: not held and not folded, else not folded, else any
+    var grown: usize = NONE;
+    var pass:  usize = 0;
+    for (grown == NONE && pass < 3) {
+        var d: usize = 1;
+        for (grown == NONE && d < row.len) {
+            var turn: usize = 0;
+            for (grown == NONE && turn < 2) {
+                var m: usize = NONE;
+                if (turn == 0 && here + d < row.len)                                       { m = row.data[here + d]; }
+                if (turn == 1 && here >= d)                                                { m = row.data[here - d]; }
+                if (m != NONE && (pass == 2 || !thin(l, m) && (pass == 1 || !held(l, m)))) { grown = m; }
+                turn = turn + 1;
+            }
+            d = d + 1;
+        }
+        pass = pass + 1;
+    }
+    mem.drop[usize](?row);
+    val holds: bool = held(l, kept);
+
     at(l, kept).up = up;
     if (up == NONE)       { l.root = kept; }
     or (at(l, up).a == s) { at(l, up).a = kept; }
@@ -200,6 +283,16 @@ pub fun remove(l: *Layout, n: usize) bool {
     at(l, s).used = false;
     if (l.focus == n) { l.focus = first(l, kept); }
     if (l.zoom == n)  { l.zoom = NONE; }
+
+    if (top == s) { top = kept; }
+    if (room > 0 && at(l, top).axis == axis) {
+        if (holds && up != NONE && at(l, up).axis == axis && at(l, up).keep == SHARE) {
+            at(l, up).keep = SECOND;
+            if (at(l, up).a == kept) { at(l, up).keep = FIRST; }
+        }
+        fit(l, top, axis, grown, room - need(l, top, axis, NONE, 0));
+    }
+    if (l.zoom != NONE) { place(l, l.area); }
     ret true;
 }
 
@@ -595,6 +688,53 @@ test resize__moves_one_cut_and_leaves_the_rest {
     if (a != 0) { ret 10 + a; }
     val b: i32 = across(false);
     if (b != 0) { ret 20 + b; }
+}
+
+test remove__gives_the_room_to_one_neighbor_and_leaves_held_panes_held {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    # a tree held at 28 beside one pane, and a third cut from the whole of both
+    var l: Layout;
+    init(?l);
+    val one:  usize = l.root;
+    val tree: usize = split(?l, one, ROW, true, FIRST, 28);
+    val two:  usize = split(?l, l.root, ROW, false, SHARE, 700);
+    place(?l, geom.rect(0, 0, 102, 20));
+    val w2: i32 = at(?l, two).r.w;
+    if (at(?l, tree).r.w != 28 || at(?l, one).r.w + w2 != 72) { ret 2; }
+
+    # the pane between goes: the tree keeps its cells and the other takes the room
+    val w1: i32 = at(?l, one).r.w;
+    if (!remove(?l, one)) { ret 3; }
+    place(?l, geom.rect(0, 0, 102, 20));
+    if (at(?l, tree).r.w != 28 || at(?l, two).r.w != w1 + w2 + 1) { ret 4; }
+    # and the tree is held still, on a wider screen
+    place(?l, geom.rect(0, 0, 202, 20));
+    if (at(?l, tree).r.w != 28) { ret 5; }
+    free(?l);
+
+    # three across: the one after takes a pane's room, or the one before the last's
+    var m: Layout;
+    init(?m);
+    val a: usize = m.root;
+    val b: usize = split(?m, a, ROW, false, SHARE, 333);
+    val c: usize = split(?m, b, ROW, false, SHARE, 500);
+    val d: usize = split(?m, c, ROW, false, SHARE, 500);
+    place(?m, geom.rect(0, 0, 103, 20));
+    val wa: i32 = at(?m, a).r.w;
+    val wb: i32 = at(?m, b).r.w;
+    val wc: i32 = at(?m, c).r.w;
+    val wd: i32 = at(?m, d).r.w;
+    if (!remove(?m, b)) { ret 6; }
+    place(?m, geom.rect(0, 0, 103, 20));
+    if (at(?m, a).r.w != wa || at(?m, c).r.w != wb + wc + 1 || at(?m, d).r.w != wd) { ret 7; }
+    if (!remove(?m, d))                                                             { ret 8; }
+    place(?m, geom.rect(0, 0, 103, 20));
+    if (at(?m, a).r.w != wa || at(?m, c).r.w != wb + wc + wd + 2) { ret 9; }
+    free(?m);
 }
 
 test split__places_finds_neighbors_and_resizes {
