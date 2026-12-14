@@ -4,18 +4,20 @@
 # agent's client starts reads this same table to say what there is, so a tool added here is
 # one an agent has.
 
+use mide.acts;
+use mide.ask;
 use mide.ask.Tool;
 use mide.hands;
 #[testing]
 use mide.js;
 use mide.mem;
 use mide.mem.Bytes;
+use mide.sight;
 #[testing]
 use A: std.allocator;
 #[testing]
 use std.allocator.page;
 use std.types.bool.bool;
-use std.types.bool.false;
 use std.types.bool.true;
 #[testing]
 use std.types.error.err;
@@ -24,16 +26,23 @@ use std.types.string.str;
 #[testing]
 use std.types.string.str_equals;
 
-val SHOWS: str = "\"screen\":{\"type\":\"boolean\",\"description\":\"Answer with the screen as it is afterwards. Default true.\"},\"styles\":{\"type\":\"boolean\",\"description\":\"Add how each run of the screen is drawn: colors, bold and the rest. Default false.\"}";
+val SHOWN: str = "\"screen\":{\"type\":\"boolean\",\"description\":\"Answer with the screen as it is afterwards. Default true.\"},\"styles\":{\"type\":\"boolean\",\"description\":\"Add how each run of the screen is drawn: colors, bold and the rest. Default false.\"}";
+val ASKED: str = "\"screen\":{\"type\":\"boolean\",\"description\":\"Add the screen as it is afterwards. Default false.\"}";
 
-pub val COUNT: usize       = 7;
+# how a tool that reads or changes a document says which
+val WHICH:       str = "\"path\":{\"type\":\"string\",\"description\":\"A file, by its whole path or from the folder the editor has open.\"},\"doc\":{\"type\":\"integer\",\"description\":\"An open document's name, from `state`. With neither, the document shown.\"}";
+val WHICH_PANE:  str = "\"path\":{\"type\":\"string\",\"description\":\"A file, by its whole path or from the folder the editor has open.\"},\"doc\":{\"type\":\"integer\",\"description\":\"An open document's name, from `state`. With neither, the document shown.\"},\"view\":{\"type\":\"string\",\"enum\":[\"output\",\"problems\",\"terminal\"],\"description\":\"Read what a kind of view holds in place of a document, whether a pane shows it or not: the output of the last build or run, the problems, or the first terminal.\"},\"pane\":{\"type\":\"integer\",\"description\":\"A pane's name, from `state`, to read what its tab holds in place of a document.\"},\"tab\":{\"type\":\"integer\",\"description\":\"Which of the pane's tabs, from 0. Default the one shown.\"},\"from\":{\"type\":\"integer\",\"description\":\"The first line to read, from 1.\"},\"count\":{\"type\":\"integer\",\"description\":\"How many lines to read. Default 400.\"}";
+val WHICH_OLD:   str = "\"path\":{\"type\":\"string\",\"description\":\"A file, by its whole path or from the folder the editor has open.\"},\"doc\":{\"type\":\"integer\",\"description\":\"An open document's name, from `state`. With neither, the document shown.\"},\"old\":{\"type\":\"string\",\"description\":\"The text to find, exactly as it is in the document.\"},\"new\":{\"type\":\"string\",\"description\":\"What goes in its place.\"},\"all\":{\"type\":\"boolean\",\"description\":\"Change every place old is. Default false.\"},\"version\":{\"type\":\"integer\",\"description\":\"The version the document was read at. The change is refused when it has changed since.\"}";
+val WHICH_PLACE: str = "\"path\":{\"type\":\"string\",\"description\":\"A file, by its whole path or from the folder the editor has open.\"},\"doc\":{\"type\":\"integer\",\"description\":\"An open document's name, from `state`. With neither, the document shown.\"},\"text\":{\"type\":\"string\",\"description\":\"The text to put in.\"},\"line\":{\"type\":\"integer\",\"description\":\"The line it goes at, from 1.\"},\"col\":{\"type\":\"integer\",\"description\":\"The column, from 1, in characters. Default 1.\"},\"to_line\":{\"type\":\"integer\",\"description\":\"The line where what it replaces ends. Without it nothing is replaced.\"},\"to_col\":{\"type\":\"integer\",\"description\":\"The column where that ends, which is not itself replaced. Default 1.\"},\"version\":{\"type\":\"integer\",\"description\":\"The version the document was read at. The change is refused when it has changed since.\"}";
+
+pub val COUNT: usize       = 17;
 pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
     Tool{
         name:  "instances",
         about: "List the running mide editors that let agents in: each one's id and the folder it has open. Every other tool takes an optional `instance` id. Without one it goes to the editor whose folder holds the working directory, or to the only one running.",
         props: "",
         needs: "",
-        shows: false,
+        shows: ask.NEVER,
         run:   nil
     },
     Tool{
@@ -41,7 +50,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
         about: "Read the editor's screen: its size, where the cursor is, and its rows of text. Columns and rows count from 0 at the top left. This is exactly what the user sees.",
         props: "\"styles\":{\"type\":\"boolean\",\"description\":\"Add how each run of the screen is drawn: colors, bold and the rest. Default false.\"}",
         needs: "",
-        shows: false,
+        shows: ask.NEVER,
         run:   hands.screen
     },
     Tool{
@@ -49,7 +58,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
         about: "Press keys, in order, as the user's own keyboard would. A chord is modifiers and a key joined by +, as ctrl+p, alt+left, ctrl+shift+k, f5, enter, esc, tab, backspace, delete, up, pageup, home, space, or a single character. Answers once the editor has acted on them and its screen is still, which is before a build, a shell command or the language server has answered: follow with `wait` for what comes later. ctrl+p opens the palette of every command, with the keys each one has.",
         props: "\"keys\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"The chords to press, in order.\"}",
         needs: "\"keys\"",
-        shows: true,
+        shows: ask.SHOWN,
         run:   hands.keys
     },
     Tool{
@@ -57,7 +66,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
         about: "Type text a character at a time into whatever has the keyboard, as the user would: a document, a prompt, a terminal. A newline is Enter and a tab is Tab, so an editor indents and completes as it does for typing. Use paste to put text in exactly as it is. In a terminal pane the shell's output comes after this answers: follow with `wait`.",
         props: "\"text\":{\"type\":\"string\",\"description\":\"What to type.\"}",
         needs: "\"text\"",
-        shows: true,
+        shows: ask.SHOWN,
         run:   hands.type
     },
     Tool{
@@ -65,7 +74,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
         about: "Paste text into whatever has the keyboard, exactly as it is, as a paste from the clipboard arrives.",
         props: "\"text\":{\"type\":\"string\",\"description\":\"What to paste.\"}",
         needs: "\"text\"",
-        shows: true,
+        shows: ask.SHOWN,
         run:   hands.paste
     },
     Tool{
@@ -73,7 +82,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
         about: "Use the pointer at a cell of the screen. click presses and releases there, and clicks: 2 is a double click. drag presses at x, y and releases at to_x, to_y. A right click opens the menu of what it is on. It works whether or not the user has the editor's own mouse on.",
         props: "\"x\":{\"type\":\"integer\",\"description\":\"The column, from 0.\"},\"y\":{\"type\":\"integer\",\"description\":\"The row, from 0.\"},\"action\":{\"type\":\"string\",\"enum\":[\"click\",\"press\",\"release\",\"move\",\"drag\",\"scroll_up\",\"scroll_down\"],\"description\":\"Default click.\"},\"button\":{\"type\":\"string\",\"enum\":[\"left\",\"middle\",\"right\"],\"description\":\"Default left.\"},\"clicks\":{\"type\":\"integer\",\"description\":\"How many times to click, 1 to 3. Default 1.\"},\"to_x\":{\"type\":\"integer\",\"description\":\"Where a drag ends.\"},\"to_y\":{\"type\":\"integer\",\"description\":\"Where a drag ends.\"},\"mods\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"enum\":[\"ctrl\",\"alt\",\"shift\"]},\"description\":\"Modifiers held.\"}",
         needs: "\"x\",\"y\"",
-        shows: true,
+        shows: ask.SHOWN,
         run:   hands.mouse
     },
     Tool{
@@ -81,8 +90,88 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
         about: "Wait for the screen to show some text, or to stop showing it, or with idle for the build or the program that is running to end. Answers as soon as it does, or when the time is up, saying which.",
         props: "\"text\":{\"type\":\"string\",\"description\":\"Text to wait for the screen to show.\"},\"gone\":{\"type\":\"string\",\"description\":\"Text to wait for the screen to lose.\"},\"idle\":{\"type\":\"boolean\",\"description\":\"Wait until nothing is building or running.\"},\"ms\":{\"type\":\"integer\",\"description\":\"The longest to wait, in milliseconds. Default 5000, at most 60000.\"}",
         needs: "",
-        shows: true,
+        shows: ask.SHOWN,
         run:   hands.wait
+    },
+    Tool{
+        name:  "state",
+        about: "What the editor holds, as data: its panes with their places on the screen and their tabs, each file tab's cursors and selections, the open documents with their versions, whether a build or a program is running, and what box is open and waiting for an answer. A pane and a document are each named by a number that is never given to another. Lines and columns count from 1, and a column counts characters.",
+        props: "",
+        needs: "",
+        shows: ask.NEVER,
+        run:   sight.state
+    },
+    Tool{
+        name:  "commands",
+        about: "List the editor's commands: each one's name, what it does, the keys it has, and whether it applies where the keyboard is now. Everything the editor does that is not typing is one of these.",
+        props: "\"filter\":{\"type\":\"string\",\"description\":\"Only the commands with this in their name or what they do.\"}",
+        needs: "",
+        shows: ask.NEVER,
+        run:   sight.commands_list
+    },
+    Tool{
+        name:  "run",
+        about: "Run a command by its name, as file.save or build.build, exactly as its key would: where the keyboard is, and only where the command applies. Answers with what the status bar then says and with any box the command opened, which is answered with `keys` and `type`. A build or a program it starts goes on after this answers: follow with `wait` and idle.",
+        props: "\"command\":{\"type\":\"string\",\"description\":\"The command's name, from `commands`.\"}",
+        needs: "\"command\"",
+        shows: ask.ASKED,
+        run:   acts.run
+    },
+    Tool{
+        name:  "open",
+        about: "Show a file to the user: open it where documents open, give it the keyboard, and with line put the cursor there in view. A path that names no file opens empty, and the file is made when it is saved.",
+        props: "\"path\":{\"type\":\"string\",\"description\":\"The file, by its whole path or from the folder the editor has open.\"},\"line\":{\"type\":\"integer\",\"description\":\"The line to go to, from 1.\"},\"col\":{\"type\":\"integer\",\"description\":\"The column there, from 1. Default 1.\"}",
+        needs: "\"path\"",
+        shows: ask.ASKED,
+        run:   acts.open
+    },
+    Tool{
+        name:  "read",
+        about: "Read text the editor holds, each line under its number. A document is read as the editor has it, unsaved changes and all, under a line that gives its name and its version. A file that is not open is read from disk and stays not open. With view, what a kind of view holds is read instead: the output of the last build or run, the problems, or a terminal's lines with what has scrolled away, from the end when not told where. With pane, the same of one pane's tab. At most 400 lines come unless count says otherwise.",
+        props: WHICH_PANE,
+        needs: "",
+        shows: ask.NEVER,
+        run:   sight.read
+    },
+    Tool{
+        name:  "replace",
+        about: "Change a document by replacing text in it: old is found exactly, and must be there once unless all is set. The change shows at once, is one step that one undo takes back, and leaves the file unsaved until `save`. A file that is not open is opened in a tab. Answers with the document's new version.",
+        props: WHICH_OLD,
+        needs: "\"old\",\"new\"",
+        shows: ask.ASKED,
+        run:   acts.replace
+    },
+    Tool{
+        name:  "edit",
+        about: "Change a document at a place: put text at line and col, in place of what runs from there to to_line and to_col when those are given. The version the place was read at must be given, and the edit is refused when the document has changed since, because places move. One undo takes it back. Answers with the document's new version.",
+        props: WHICH_PLACE,
+        needs: "\"text\",\"line\",\"version\"",
+        shows: ask.ASKED,
+        run:   acts.edit
+    },
+    Tool{
+        name:  "save",
+        about: "Write a document to its file.",
+        props: WHICH,
+        needs: "",
+        shows: ask.NEVER,
+        run:   acts.save
+    },
+    Tool{
+        name:  "problems",
+        about: "The errors and warnings the editor has, from the language server and from the last build, a line each as file:line:col. With path, only that file's.",
+        props: "\"path\":{\"type\":\"string\",\"description\":\"Only this file's problems.\"}",
+        needs: "",
+        shows: ask.NEVER,
+        run:   sight.problems_list
+    },
+    Tool{
+        name:  "code",
+        about: "Ask the language server about code, and get the answer as text with nothing shown to the user: hover is what a name is, with its type and its doc, definition is where it is declared, references is every place it is used, and symbols is everything a file declares. Places come back as file:line:col with the line's text.",
+        props: "\"what\":{\"type\":\"string\",\"enum\":[\"hover\",\"definition\",\"references\",\"symbols\"]},\"path\":{\"type\":\"string\",\"description\":\"A file, by its whole path or from the folder the editor has open.\"},\"doc\":{\"type\":\"integer\",\"description\":\"An open document's name, from `state`. With neither, the document shown.\"},\"line\":{\"type\":\"integer\",\"description\":\"The line of the name asked about, from 1.\"},\"col\":{\"type\":\"integer\",\"description\":\"Its column, from 1, anywhere in the name.\"}",
+        needs: "\"what\"",
+        shows: ask.NEVER,
+        run:   sight.code_ask
     }
 };
 
@@ -95,9 +184,10 @@ pub fun schema(t: *Tool, extra: str, out: *Bytes) {
     mem.puts(out, "{\"type\":\"object\",\"properties\":{");
     mem.puts(out, t.props);
     var some: bool = t.props[0] != 0;
-    if (t.shows) {
-        if (some) { mem.putc(out, ','); }
-        mem.puts(out, SHOWS);
+    if (t.shows != ask.NEVER) {
+        if (some)                 { mem.putc(out, ','); }
+        if (t.shows == ask.SHOWN) { mem.puts(out, SHOWN); }
+        or                        { mem.puts(out, ASKED); }
         some = true;
     }
     if (extra != nil && extra[0] != 0) {

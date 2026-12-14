@@ -945,6 +945,7 @@ pub fun frame(a: *App) {
     val u: *ui.Ui = a.u;
     tasks.tick(a);
     code.tick(a);
+    commands.follow(a);
     commands.dispatch(a);
     popup_pointer(a);
     changes(a);

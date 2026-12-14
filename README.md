@@ -1,6 +1,6 @@
 # mide
 
-A terminal IDE for Mach. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger, settings), a build with problems, the language server and a debugger, in one static binary of about 825 KB. Opened on a single file it is a plain text editor with none of that in the way.
+A terminal IDE for Mach. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger, settings), a build with problems, the language server and a debugger, in one static binary of about 875 KB. Opened on a single file it is a plain text editor with none of that in the way.
 
 ```
 mide            an empty document
@@ -132,7 +132,7 @@ A change is one line of the file, rewritten where it stands, with every other li
 
 ### The files
 
-The palette's "Settings: Open Your Settings File" and "Settings: Open This Folder's Settings File" open them as text, writing a file with every setting and its default commented out when there is none yet. Saving either applies it at once.
+The palette's "Settings: Open Your Settings File" and "Settings: Open This Folder's Settings File" open them as text, writing a file with every setting and its default commented out when there is none yet. Saving either applies it at once, and so does a change to either from outside the editor, so several editors that are running stay as one on what the files say.
 
 ```toml
 [editor]
@@ -166,21 +166,40 @@ An agent can drive a running mide while you watch it: press its keys, use its po
 enabled = true
 ```
 
-"Agent: Let Agents In, or Shut Them Out" in the palette writes that line for you, and takes effect at once, dropping whoever is connected when it shuts. It is only read from your own settings: a folder's `.mide.toml` that names it is passed over and said so, since a folder you opened is not to decide who drives your editor. The status bar says `agents let in` while the door is open, and how many are connected while any is.
+"Agent: Let Agents In, or Shut Them Out" in the palette writes that line for you, and takes effect at once, dropping whoever is connected when it shuts. Every editor that is running follows your settings as their files change, this one among them, so the line opens or shuts them all. It is only read from your own settings: a folder's `.mide.toml` that names it is passed over and said so, since a folder you opened is not to decide who drives your editor. The status bar says `agents let in` while the door is open, and how many are connected while any is.
 
 An agent's client starts `mide mcp` as its server, which is the same binary. For Claude Code that is `claude mcp add --scope user mide -- mide mcp`, or without `--scope user` for the one project. It carries each call to an editor and its answer back, and holds nothing else, so editors can come and go while it runs.
 
-| Tool | |
+The first tools are the editor's own hands. They act on the pane you are in, as your keyboard does, and whatever you can do with the keyboard and the mouse an agent can do with them.
+
+| Hands | |
 |---|---|
 | `screen` | the screen as text, with its size and the cursor, and with `styles` how each run of it is drawn |
 | `keys` | press chords in order, as `ctrl+p` or `alt+left` |
 | `type` | type text a character at a time, as a keyboard would |
 | `paste` | put text in exactly as it is |
 | `mouse` | click, double click, drag or scroll at a cell |
-| `wait` | wait for the screen to show some text or to lose it, or for a time |
+| `wait` | wait for the screen to show some text or to lose it, for the build or the program that is running to end, or for a time |
 | `instances` | the editors that are running and let agents in |
 
-These are the editor's own hands: they act on the pane you are in, as your keyboard does, and whatever you can do with the keyboard and the mouse an agent can do with them. Input is fed a chord a frame, and a call is answered once the frames it caused have run and the screen is still, so an agent neither guesses how long to wait nor reads a screen half way to another. What comes later, as a build's end or a shell's output, is what `wait` is for. Calls that send input are taken one at a time, whoever sent them, and a `wait` holds nothing up, so one agent can watch while another works.
+Input is fed a chord a frame, and a call is answered once the frames it caused have run and the screen is still, so an agent neither guesses how long to wait nor reads a screen half way to another. What comes later, as a build's end or a shell's output, is what `wait` is for. Calls that change the editor are taken one at a time, whoever sent them, and a `wait` holds nothing up, so one agent can watch while another works.
+
+The rest read what the screen is drawn from, and act on it by name.
+
+| By name | |
+|---|---|
+| `state` | the panes with their places and tabs, each file tab's cursors and selections, the documents with their versions, what is building or running, and the box that is open and waiting |
+| `commands` | every command: its name, what it does, its keys, and whether it applies where the keyboard is |
+| `run` | run a command by its name, exactly as its key would, and say what the status bar then says and what box it opened |
+| `open` | show a file to you, at a line when one is given |
+| `read` | a document's lines as the editor has them, a file's from disk when it is not open, or what a view holds: a terminal's lines with what scrolled away, the output of the last build or run, the problems |
+| `replace` | change a document by replacing text found in it exactly |
+| `edit` | change a document at a line and a column |
+| `save` | write a document to its file |
+| `problems` | the errors and warnings, a line each |
+| `code` | ask the language server what a name is, where it is declared, where it is used, or what a file declares, with nothing shown to you |
+
+A pane and a document are each named by a number no other is given after it, so a name an agent read means the same thing later or nothing. A document's version rises with every change to its text, and a change that names the version it was read at is refused when the text has moved on. An agent's change is one step that one undo takes back, shows as it is made, moves your cursors only to keep them on the text they were on, and reaches the language server whether the document is shown or not. A file it changes that is not open is opened in a tab, so what it touched is there to see. Lines and columns count from 1, as the status bar counts them.
 
 With several editors running, a call goes to the one whose folder holds the folder the agent works in, or to the only one, and `instance` names one outright.
 
@@ -210,7 +229,10 @@ Everything is under `src/`, one module a file, the longest about 1000 lines.
 | `prompt`, `files`, `filing` | the one popup every question uses, the file tree's model, and making, moving and deleting what is in it |
 | `proc`, `rpc` | a child on pipes with a reader thread, and Content-Length JSON over one |
 | `link` | the door agents come in by: a local socket, its clients, and the threads that carry their lines |
-| `agent` | what an agent may ask: a table of tools, and the asks taken one at a time and answered when the screen is still |
+| `agent` | the hub: the asks taken one at a time, fed to the editor, and answered when the screen is still or their own test says |
+| `ask`, `tools` | what an ask is and what a tool leaves in it, and the table of tools |
+| `hands` | the tools that press keys, use the pointer and read the screen |
+| `sight`, `acts` | the tools that read panes, documents and views as data, and that run commands and change documents by name |
 | `bridge` | `mide mcp`: the model context protocol on its own input and output, carried to an editor's socket |
 | `build`, `problems`, `tasks` | the compiler and its JSON report, the problems list, and what runs when |
 | `pty`, `vt`, `terminal` | a pseudo terminal, a terminal emulator and the view of one |
@@ -221,7 +243,7 @@ Adding a command is a row in `commands.TABLE` and a function. Adding a setting i
 
 ## Not yet
 
-- An agent has the editor's own hands and no more: no cursor of its own beside yours, no tools that name a document or a pane, and no pane of its own to draw in. Those are what comes next.
+- An agent has no cursor of its own beside yours, and no pane of its own to draw in. Those are what comes next.
 - The terminal view has no selection or copy of its own.
 - Paste from the system clipboard comes through the terminal's own paste. Copy reaches it through OSC 52.
 - No pty outside Linux yet, so no terminal there, and a debugged program's output comes through the adapter.

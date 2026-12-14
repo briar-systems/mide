@@ -407,10 +407,13 @@ pub rec Filing {
 # outline:   the outline view's symbols
 # later:     keys of a frame kept for the one after, so a burst is acted on in its order
 # turn:      the keys of this frame, those kept from the last one first
+# wanted:    commands asked for by name, run with the frame's keys and before them
 # set:       the settings view
 # filing:    what the tree's file commands are asking about
 # menu:      the menu a press of the right button opened
 # loaded:    how many times the settings have been read
+# set_at:    the settings files they were read from, the user's and the folder's, owned or nil
+# set_as:    each as it was on disk when it was read
 # cx:        the column of the screen the cursor was drawn at, -1 when it was not
 # cy:        its row
 pub rec App {
@@ -466,10 +469,13 @@ pub rec App {
     outline:   Outline;
     later:     Vector[io.Key];
     turn:      Vector[io.Key];
+    wanted:    Vector[usize];
     set:       Settings;
     filing:    Filing;
     menu:      Menu;
     loaded:    u64;
+    set_at:    [2]str;
+    set_as:    [2]doc.Stamp;
     cx:        i32;
     cy:        i32;
 }
@@ -518,6 +524,7 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.shaping      = nil;
     a.outline      = Outline{rows: mem.list[Symbol]()};
     a.later        = mem.list[io.Key]();
+    a.wanted       = mem.list[usize]();
     a.turn         = mem.list[io.Key]();
     a.set.filter   = mem.list[u8]();
     a.filing.at    = nil;

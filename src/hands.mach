@@ -48,11 +48,6 @@ fun mouse_event(act: io.Act, button: u8, mods: u8, x: i32, y: i32) Event {
     ret e;
 }
 
-# answer with the screen unless the ask says not to
-fun shows(k: *Ask, args: *js.Value) {
-    ask.shows(k, args, true);
-}
-
 pub fun screen(a: *App, args: *js.Value, k: *Ask) {
     k.then   = ask.SCREEN;
     k.styles = flag(args, "styles", false);
@@ -76,7 +71,6 @@ pub fun keys(a: *App, args: *js.Value, k: *Ask) {
         i = i + 1;
     }
     mem.drop[u8](?name);
-    shows(k, args);
 }
 
 # the code point at the start of some utf-8, and how many bytes it took
@@ -126,7 +120,6 @@ pub fun type(a: *App, args: *js.Value, k: *Ask) {
         or (cp >= 0x20) { mem.push[Event](?k.feed, key_event(io.Key{code: cp, mods: 0})); }
     }
     mem.free(text);
-    shows(k, args);
 }
 
 pub fun paste(a: *App, args: *js.Value, k: *Ask) {
@@ -139,7 +132,6 @@ pub fun paste(a: *App, args: *js.Value, k: *Ask) {
     e.kind = PASTE;
     e.text = text;
     mem.push[Event](?k.feed, e);
-    shows(k, args);
 }
 
 pub fun mouse(a: *App, args: *js.Value, k: *Ask) {
@@ -197,7 +189,6 @@ pub fun mouse(a: *App, args: *js.Value, k: *Ask) {
     }
     or              { refuse(k, "action is click, press, release, move, drag, scroll_up or scroll_down, not ", act); }
     if (act != nil) { mem.free(act); }
-    shows(k, args);
 }
 
 # what a wait is waiting for
@@ -245,7 +236,6 @@ pub fun wait(a: *App, args: *js.Value, k: *Ask) {
     if (ms <= 0)       { ms = WAIT_MS; }
     if (ms > WAIT_MAX) { ms = WAIT_MAX; }
     k.until = ask.now() + ms;
-    shows(k, args);
 }
 
 # the screen as text: its size, the cursor, and each row with its trailing blanks dropped

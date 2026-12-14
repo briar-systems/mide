@@ -76,6 +76,25 @@ fun holds(a: *App, s: Scope) bool {
     ret true;
 }
 
+# whether a command can be run by its name now, as a key bound to it would run it
+# ---
+# a:   the app
+# at:  its index in the table
+# why: receives why not
+# ret: whether it can
+pub fun applies(a: *App, at: usize, why: *Bytes) bool {
+    if (!ui.active(a.u) || a.prompt.open || a.ask || a.set.mode != app.SET_NONE) {
+        mem.puts(why, "a box is open and has the keyboard: answer it or close it with esc first");
+        ret false;
+    }
+    val s: Scope = TABLE[at].scope;
+    if (holds(a, s)) { ret true; }
+    if (s == EDITOR) { mem.puts(why, "that command is for a document, and the keyboard is not in one"); }
+    or (s == TREE)   { mem.puts(why, "that command is for the file tree, and the keyboard is not in it"); }
+    or               { mem.puts(why, "that command is not for a terminal, which has the keyboard"); }
+    ret false;
+}
+
 # the command a key runs where the keyboard is now, or keymap.NONE
 #
 # the chord's bindings are read from the last, and the first whose command applies here is
@@ -384,15 +403,23 @@ pub fun reload(a: *App) {
     if (a.keys.len > 0 || a.cfg.binds.a != nil) { config.free(?a.cfg); }
     config.defaults(?a.cfg, a.depth);
 
-    val user: str = config.user_path();
-    if (user != nil) {
-        config.load(?a.cfg, user, config.YOURS, ?problems);
-        mem.free(user);
+    # the files are remembered as they are now, so a change to one from outside is seen
+    var at: usize = 0;
+    for (at < 2) {
+        if (a.set_at[at] != nil) { mem.free(a.set_at[at]); }
+        a.set_at[at] = nil;
+        a.set_as[at] = doc.Stamp{};
+        at           = at + 1;
     }
-    val local: str = project_settings(a);
-    if (local != nil) {
-        config.load(?a.cfg, local, config.FOLDER, ?problems);
-        mem.free(local);
+    a.set_at[0] = config.user_path();
+    a.set_at[1] = project_settings(a);
+    if (a.set_at[0] != nil) {
+        a.set_as[0] = disk.stamp(a.set_at[0]);
+        config.load(?a.cfg, a.set_at[0], config.YOURS, ?problems);
+    }
+    if (a.set_at[1] != nil) {
+        a.set_as[1] = disk.stamp(a.set_at[1]);
+        config.load(?a.cfg, a.set_at[1], config.FOLDER, ?problems);
     }
 
     a.keys.len = 0;
@@ -433,6 +460,23 @@ pub fun reload(a: *App) {
     a.loaded  = a.loaded + 1;
     if (problems.len > 0) { app.say(a, app.WARNING, "settings: ", mem.z(?problems)); }
     mem.drop[u8](?problems);
+}
+
+# read the settings again when one of their files was changed by something else, as by
+# another editor that is running, so every editor goes by what the files say now
+# ---
+# a: the app
+pub fun follow(a: *App) {
+    var moved: bool  = false;
+    var i:     usize = 0;
+    for (i < 2) {
+        if (a.set_at[i] != nil && !disk.same(disk.stamp(a.set_at[i]), a.set_as[i])) { moved = true; }
+        i = i + 1;
+    }
+    if (!moved) { ret; }
+    reload(a);
+    if (a.note.len == 0) { app.say(a, app.INFO, "settings read again, their file changed", nil); }
+    ui.redraw(a.u);
 }
 
 # the project's settings file, owned by the caller, or nil with no folder to hold one
@@ -500,9 +544,26 @@ pub fun dispatch(a: *App) {
         from = doc.primary(before).head;
     }
 
+    # what was asked for by name runs as a key bound to it would, ahead of the keys
+    var w: usize = 0;
+    for (w < a.wanted.len && !a.prompt.open && !a.ask) {
+        if (holds(a, TABLE[a.wanted.data[w]].scope)) {
+            a.note.len = 0;
+            run(a, a.wanted.data[w]);
+            ran = true;
+        }
+        w = w + 1;
+    }
+    a.wanted.len = 0;
+
     var text: Bytes = mem.list[u8]();
     var owed: bool  = false;
     var i:    usize = 0;
+    # a box one of them opened has the keys that came with it
+    if (a.prompt.open || a.ask) {
+        hold(a, 0);
+        i = u.in.nkeys;
+    }
     for (i < u.in.nkeys) {
         val k: *io.Key = ui.key_at(u, i);
         i = i + 1;
@@ -591,6 +652,17 @@ fun saved(a: *App, d: *Doc) {
     files.refresh(?a.tree);
 }
 
+# write a document to its file, and do what follows a save
+# ---
+# a:   the app
+# d:   the document, which has a path
+# ret: whether it was written
+pub fun write(a: *App, d: *Doc) bool {
+    if (!docs.save(a, d)) { ret false; }
+    saved(a, d);
+    ret true;
+}
+
 fun file_save(a: *App, arg: i64) {
     val d: *Doc = app.shown(a);
     if (d == nil) { ret; }
@@ -604,7 +676,7 @@ fun file_save(a: *App, arg: i64) {
     }
     # a file the server formats is written once the server has answered
     if (a.cfg.format_on_save && code.format(a, true)) { ret; }
-    if (docs.save(a, d))                              { saved(a, d); }
+    write(a, d);
 }
 
 # read the shown document's file over it, asking first when that loses changes
@@ -628,10 +700,7 @@ fun file_save_all(a: *App, arg: i64) {
     var i: usize = 0;
     for (i < a.docs.len) {
         val d: *Doc = a.docs.data[i];
-        if (d.path != nil && doc.dirty(d) && docs.save(a, d)) {
-            saved(a, d);
-            n = n + 1;
-        }
+        if (d.path != nil && doc.dirty(d) && write(a, d)) { n = n + 1; }
         i = i + 1;
     }
     var note: Bytes = mem.list[u8]();

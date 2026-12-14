@@ -1,0 +1,231 @@
+# what an agent does to the editor by name: run a command, show a file, change a document
+#
+# a command asked for by name runs as a key bound to it would, under the same rule of
+# where it applies. a change to a document is one step that one undo takes back, moves no
+# cursor but to keep it on the text it was on, and reaches the language server whether
+# the document is shown or not.
+
+use mide.app;
+use mide.app.App;
+use mide.ask;
+use mide.ask.Ask;
+use mide.commands;
+use mide.docs;
+use mide.js;
+use mide.keymap;
+use mide.lsp;
+use mide.mem;
+use mide.mem.Bytes;
+use mide.sight;
+use tb: mide.text.buffer;
+use mide.text.buffer.Pos;
+use mide.text.doc;
+use mide.text.doc.Doc;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+
+# say what a command left: what the status bar says, and what now waits to be answered
+fun told(a: *App, k: *Ask) {
+    if (a.note.len > 0) {
+        mem.puts(?k.out, "note: ");
+        mem.put(?k.out, a.note.data, a.note.len);
+        mem.putc(?k.out, '\n');
+    }
+    var box: Bytes = mem.list[u8]();
+    sight.waiting(a, ?box);
+    if (box.len > 0 && box.data[0] == '{') {
+        mem.puts(?k.out, "waiting: ");
+        mem.put(?k.out, box.data, box.len);
+        mem.putc(?k.out, '\n');
+    }
+    mem.drop[u8](?box);
+}
+
+pub fun run(a: *App, args: *js.Value, k: *Ask) {
+    val name: str = ask.text_of(args, "command");
+    if (name == nil) {
+        ask.refuse(k, "command is a command's name, as file.save: `commands` lists them", nil);
+        ret;
+    }
+    val at:  usize = commands.find(name);
+    var why: Bytes = mem.list[u8]();
+    if (at == keymap.NONE)              { ask.refuse(k, "no command has that name: `commands` lists them: ", name); }
+    or (!commands.applies(a, at, ?why)) { ask.refuse(k, mem.z(?why), nil); }
+    or {
+        mem.push[usize](?a.wanted, at);
+        ask.did(k);
+        k.tell = told;
+    }
+    mem.drop[u8](?why);
+    mem.free(name);
+}
+
+pub fun open(a: *App, args: *js.Value, k: *Ask) {
+    val path: str = sight.path_of(a, args);
+    if (path == nil) {
+        ask.refuse(k, "path is the file to show", nil);
+        ret;
+    }
+    val d: *Doc = docs.open(a, path);
+    if (d == nil) {
+        ask.refuse(k, "cannot read ", app.name(a, path));
+        mem.free(path);
+        ret;
+    }
+    val line: *js.Value = js.get(args, "line");
+    if (line != nil) {
+        var col: i64 = js.int(js.get(args, "col"));
+        if (col < 1) { col = 1; }
+        docs.jump(a, d, sight.place(d, js.int(line), col));
+    }
+    sight.header(a, d, ?k.out);
+    mem.putc(?k.out, '\n');
+    ask.did(k);
+    mem.free(path);
+}
+
+# whether a document is still at the version an ask read it at, the ask refused when not
+fun fresh(d: *Doc, args: *js.Value, k: *Ask) bool {
+    val v: *js.Value = js.get(args, "version");
+    if (v == nil || js.int(v) == d.version) { ret true; }
+    var why: Bytes = mem.list[u8]();
+    mem.puts(?why, "the document has changed since that version, and is at version ");
+    mem.puti(?why, d.version);
+    mem.puts(?why, " now. `read` it again and ask from what it holds");
+    ask.refuse(k, mem.z(?why), nil);
+    mem.drop[u8](?why);
+    ret false;
+}
+
+# what follows a change an agent made to a document
+fun changed(a: *App, d: *Doc, k: *Ask) {
+    doc.settle(d);
+    lsp.sync(?a.lsp, d);
+    sight.header(a, d, ?k.out);
+    mem.putc(?k.out, '\n');
+    ask.did(k);
+}
+
+pub fun replace(a: *App, args: *js.Value, k: *Ask) {
+    val old: str  = ask.text_of(args, "old");
+    val new: str  = ask.text_of(args, "new");
+    var d:   *Doc = nil;
+    if (old == nil || old[0] == 0 || new == nil) { ask.refuse(k, "old is the text to find, which is not empty, and new is what goes in its place", nil); }
+    or                                           { d = sight.doc_for(a, args, k, true); }
+    if (d != nil && fresh(d, args, k)) {
+        # every place old is, found in the text as one run of bytes
+        var text: Bytes = mem.list[u8]();
+        tb.copy(?d.buf, Pos{line: 0, col: 0}, tb.end(?d.buf), ?text);
+        val n:    usize       = str_len(old);
+        var from: Vector[Pos] = mem.list[Pos]();
+        var at:   Pos         = Pos{line: 0, col: 0};
+        var i:    usize       = 0;
+        for (i < text.len) {
+            var j: usize = 0;
+            for (j < n && i + j < text.len && text.data[i + j] == old[j]) { j = j + 1; }
+            var step: usize = 1;
+            if (j == n) {
+                mem.push[Pos](?from, at);
+                step = n;
+            }
+            var s: usize = 0;
+            for (s < step) {
+                if (text.data[i + s] == '\n') { at = Pos{line: at.line + 1, col: 0}; }
+                or                            { at.col = at.col + 1; }
+                s = s + 1;
+            }
+            i = i + step;
+        }
+        mem.drop[u8](?text);
+
+        if (from.len == 0) { ask.refuse(k, "old is not in the document as it was given. `read` what is there and give it exactly", nil); }
+        or (from.len > 1 && !ask.flag(args, "all", false)) {
+            var why: Bytes = mem.list[u8]();
+            mem.puts(?why, "old is there ");
+            mem.puti(?why, from.len::i64);
+            mem.puts(?why, " times, the first at lines");
+            i = 0;
+            for (i < from.len && i < 8) {
+                mem.putc(?why, ' ');
+                mem.puti(?why, from.data[i].line::i64 + 1);
+                i = i + 1;
+            }
+            mem.puts(?why, ". give more of what is around the one meant, or set all to change every one");
+            ask.refuse(k, mem.z(?why), nil);
+            mem.drop[u8](?why);
+        }
+        or {
+            # from the last to the first, so a place found is still where it was
+            doc.group(d, doc.OTHER);
+            i = from.len;
+            for (i > 0) {
+                i = i - 1;
+                var to: Pos   = from.data[i];
+                var s:  usize = 0;
+                for (s < n) {
+                    if (old[s] == '\n') { to = Pos{line: to.line + 1, col: 0}; }
+                    or                  { to.col = to.col + 1; }
+                    s = s + 1;
+                }
+                doc.edit(d, from.data[i], to, new, str_len(new));
+            }
+            changed(a, d, k);
+            mem.puts(?k.out, "changed ");
+            mem.counted(?k.out, from.len, "place");
+            mem.puts(?k.out, ", the first at line ");
+            mem.puti(?k.out, from.data[0].line::i64 + 1);
+            mem.putc(?k.out, '\n');
+        }
+        mem.drop[Pos](?from);
+    }
+    if (old != nil) { mem.free(old); }
+    if (new != nil) { mem.free(new); }
+}
+
+pub fun edit(a: *App, args: *js.Value, k: *Ask) {
+    val text: str = ask.text_of(args, "text");
+    if (text == nil || js.get(args, "version") == nil || js.get(args, "line") == nil) {
+        ask.refuse(k, "an edit by place gives text, line, and the version the place was read at, since places move as a document changes", nil);
+        if (text != nil) { mem.free(text); }
+        ret;
+    }
+    val d: *Doc = sight.doc_for(a, args, k, true);
+    if (d != nil && fresh(d, args, k)) {
+        var col: i64 = js.int(js.get(args, "col"));
+        if (col < 1) { col = 1; }
+        val from: Pos = sight.place(d, js.int(js.get(args, "line")), col);
+        var to:   Pos = from;
+        if (js.get(args, "to_line") != nil) {
+            var to_col: i64 = js.int(js.get(args, "to_col"));
+            if (to_col < 1) { to_col = 1; }
+            to = sight.place(d, js.int(js.get(args, "to_line")), to_col);
+        }
+        if (tb.before(to, from)) { ask.refuse(k, "the place it ends is before the place it starts", nil); }
+        or {
+            doc.group(d, doc.OTHER);
+            doc.edit(d, from, to, text, str_len(text));
+            changed(a, d, k);
+        }
+    }
+    mem.free(text);
+}
+
+pub fun save(a: *App, args: *js.Value, k: *Ask) {
+    val d: *Doc = sight.doc_for(a, args, k, false);
+    if (d == nil)      { ret; }
+    if (d.path == nil) { ask.refuse(k, "it has no file yet: show it and run file.save_as to name one", nil); }
+    or (d.stale)       { ask.refuse(k, "its file changed on disk since it was read. show it and run file.save to write over that, or file.reload to take it", nil); }
+    or (!commands.write(a, d)) {
+        ask.refuse(k, "it could not be written: ", app.name(a, d.path));
+    }
+    or {
+        sight.header(a, d, ?k.out);
+        mem.puts(?k.out, "\nsaved\n");
+        ask.did(k);
+    }
+}

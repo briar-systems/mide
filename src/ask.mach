@@ -24,16 +24,20 @@ use std.types.string.str;
 # about: what it is for, as the agent is told
 # props: its arguments, as the members of a json schema's properties
 # needs: the names of the ones it cannot do without, as the items of a json array
-# shows: it can answer with the screen, and takes the arguments that say whether and how
+# shows: whether it answers with the screen: NEVER, SHOWN unless told not to, or ASKED for
 # run:   does it in a running editor, or nil for one the bridge answers itself
 pub rec Tool {
     name:  str;
     about: str;
     props: str;
     needs: str;
-    shows: bool;
+    shows: u8;
     run:   fun(*App, *js.Value, *Ask);
 }
+
+pub val NEVER: u8 = 0;  # it does not take the arguments that ask for the screen
+pub val SHOWN: u8 = 1;  # the screen comes with its answer unless it is told not to
+pub val ASKED: u8 = 2;  # the screen comes with its answer when it is asked for
 
 # an event waiting to be fed to the editor
 # ---
@@ -70,6 +74,7 @@ pub val SCREEN: u8 = 1;  # that, and the screen as it then is
 # acted:  it changed the editor, by input fed or by what its tool did
 # then:   what it is answered with
 # styles: the screen is to come with how each run of it is drawn
+# tell:   writes what it has to say once it is done, for what is not known until then, or nil
 # done:   its test: whether it is done, called a frame at a time, and with late set once its
 #         time is up, when it says what it has to and is done. nil for an ask with no test
 # until:  when its test's time is up, on the clock that only runs forward
@@ -85,6 +90,7 @@ pub rec Ask {
     acted:  bool;
     then:   u8;
     styles: bool;
+    tell:   fun(*App, *Ask);
     done:   fun(*App, *Ask, bool) bool;
     until:  i64;
     hold:   ptr;

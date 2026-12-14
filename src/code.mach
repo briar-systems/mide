@@ -530,8 +530,127 @@ fun outline(a: *App) {
     o.wait    = id;
 }
 
+# an answer kept for whoever asked from outside the editor's own keys
+# ---
+# tag:  the number their question was given
+# text: the answer, as text
+rec Kept {
+    tag:  i64;
+    text: Bytes;
+}
+
+# tags from here up are questions asked from outside: their answers are kept as text for
+# who asked, and the editor shows nothing of them
+val ASKED: i64 = 1000;
+
+var kept: Vector[Kept];
+var tags: i64 = 0;
+
+# ask the language server about a place for someone other than the user at the keys
+# ---
+# a:    the app
+# what: the question
+# d:    the document
+# at:   the place
+# ret:  the number to take the answer by, or 0 when the server cannot be asked
+pub fun ask_for(a: *App, what: lsp.What, d: *Doc, at: Pos) i64 {
+    tags = tags + 1;
+    if (lsp.ask(?a.lsp, what, d, at, nil, ASKED + tags) == 0) { ret 0; }
+    ret ASKED + tags;
+}
+
+# take the answer to a question asked from outside, once it has come
+# ---
+# tag: the question's number
+# out: receives the answer
+# ret: whether it had come
+pub fun answer_of(tag: i64, out: *Bytes) bool {
+    var i: usize = 0;
+    for (i < kept.len) {
+        if (kept.data[i].tag == tag) {
+            mem.put(out, kept.data[i].text.data, kept.data[i].text.len);
+            mem.drop[u8](?kept.data[i].text);
+            mem.cut[Kept](?kept, i, 1);
+            ret true;
+        }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# write a file's symbols a line each, each deeper than the one that holds it
+fun symbols_out(list: *js.Value, depth: usize, out: *Bytes) {
+    var i: usize = 0;
+    for (i < js.count(list)) {
+        val one: *js.Value = js.at(list, i);
+        val at:  Pos       = lsp.pos_of(js.get(js.get(one, "selectionRange"), "start"));
+        mem.puti(out, at.line::i64 + 1);
+        mem.putc(out, '\t');
+        var k: usize = 0;
+        for (k < depth) {
+            mem.puts(out, "  ");
+            k = k + 1;
+        }
+        js.text(js.get(one, "name"), out);
+        if (js.is_text(js.get(one, "detail"))) {
+            mem.puts(out, "  ");
+            js.text(js.get(one, "detail"), out);
+        }
+        mem.putc(out, '\n');
+        symbols_out(js.get(one, "children"), depth + 1, out);
+        i = i + 1;
+    }
+}
+
+# keep an answer as text for who asked from outside
+fun keep(a: *App, ev: *lsp.Event) {
+    if (kept.a == nil) { kept = mem.list[Kept](); }
+    var k:    Kept      = Kept{tag: ev.tag, text: mem.list[u8]()};
+    val body: *js.Value = ev.body;
+    if (body == nil) { mem.puts(?k.text, "nothing found\n"); }
+    or (ev.what == lsp.HOVER) {
+        val c: *js.Value = js.get(body, "contents");
+        if (js.is_text(c))   { js.text(c, ?k.text); }
+        or                   { js.text(js.get(c, "value"), ?k.text); }
+        if (k.text.len == 0) { mem.puts(?k.text, "nothing to say about this"); }
+        mem.putc(?k.text, '\n');
+    }
+    or (ev.what == lsp.SYMBOLS) {
+        symbols_out(body, 0, ?k.text);
+        if (k.text.len == 0) { mem.puts(?k.text, "no symbols in this file\n"); }
+    }
+    or {
+        var found: Vector[lsp.Location] = mem.list[lsp.Location]();
+        lsp.locations(body, ?found);
+        var file: Bytes = mem.list[u8]();
+        var i:    usize = 0;
+        for (i < found.len) {
+            val l: *lsp.Location = ?found.data[i];
+            if (i == 0 || !str_equals(l.path, found.data[i - 1].path)) { contents(a, l.path, ?file); }
+            mem.puts(?k.text, app.name(a, l.path));
+            mem.putc(?k.text, ':');
+            mem.puti(?k.text, l.from.line::i64 + 1);
+            mem.putc(?k.text, ':');
+            mem.puti(?k.text, l.from.col::i64 + 1);
+            mem.puts(?k.text, ": ");
+            line_of(?file, l.from.line, ?k.text);
+            mem.putc(?k.text, '\n');
+            i = i + 1;
+        }
+        if (found.len == 0) { mem.puts(?k.text, "nothing found\n"); }
+        mem.drop[u8](?file);
+        places_clear(?found);
+        mem.drop[lsp.Location](?found);
+    }
+    mem.push[Kept](?kept, k);
+}
+
 # act on an answer
 fun reply(a: *App, ev: *lsp.Event) {
+    if (ev.tag >= ASKED) {
+        keep(a, ev);
+        ret;
+    }
     val body: *js.Value = ev.body;
     val d:    *Doc      = app.shown(a);
     if (ev.what == lsp.SYMBOLS && ev.tag == OUTLINE) {
