@@ -8,39 +8,55 @@
 use mevl.vm;
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.base.paths;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
+use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
 
+# the version of the mide.* modules this editor supplies. an extension says which it was
+# written for, and one written for a later version is not loaded
+pub val API: i64 = 1;
+
 # an extension
 # ---
-# id:    what it is called, which is its folder's name
-# dir:   its folder
-# owner: its number, from 1, which everything it adds carries
-# vm:    the vm its program runs in, or nil when it holds none
-# image: its compiled program, which the vm reads where it lies
-# size:  the program's length in bytes
-# said:  what it wrote and why it failed, for a person to read
-# ok:    its program loaded and ran
+# id:      what it is called
+# dir:     its folder
+# name:    what a person calls it
+# version: its own version, as it writes it
+# about:   what it does, in a line
+# api:     the version of the mide.* modules it was written for
+# runs:    the programs it may start, each as it is found on the path
+# owner:   its number, from 1, which everything it adds carries
+# vm:      the vm its program runs in, or nil when it holds none
+# image:   its compiled program, which the vm reads where it lies
+# size:    the program's length in bytes
+# said:    what it wrote and why it failed, for a person to read
+# ok:      its program loaded and ran
 pub rec Ext {
-    id:    str;
-    dir:   str;
-    owner: u16;
-    vm:    *vm.Vm;
-    image: Vector[u64];
-    size:  usize;
-    said:  Bytes;
-    ok:    bool;
+    id:      str;
+    dir:     str;
+    name:    str;
+    version: str;
+    about:   str;
+    api:     i64;
+    runs:    Vector[str];
+    owner:   u16;
+    vm:      *vm.Vm;
+    image:   Vector[u64];
+    size:    usize;
+    said:    Bytes;
+    ok:      bool;
 }
 
 # every extension there is, each at an address it keeps
 pub var all: Vector[*Ext];
 
 # the extension in a folder, made when there is none yet
-pub fun at(dir: str, id: str) *Ext {
+pub fun at(dir: str) *Ext {
     if (all.a == nil) { all = mem.list[*Ext](); }
     var i: usize = 0;
     for (i < all.len) {
@@ -48,14 +64,42 @@ pub fun at(dir: str, id: str) *Ext {
         i = i + 1;
     }
     val x: *Ext = mem.new[Ext]();
-    x.id    = mem.dup(id);
-    x.dir   = mem.dup(dir);
-    x.owner = (all.len + 1)::u16;
-    x.vm    = nil;
-    x.image = mem.list[u64]();
-    x.size  = 0;
-    x.said  = mem.list[u8]();
-    x.ok    = false;
+    x.id      = mem.dup(paths.leaf(dir));
+    x.dir     = mem.dup(dir);
+    x.name    = mem.dup(x.id);
+    x.version = mem.dup("");
+    x.about   = mem.dup("");
+    x.api     = API;
+    x.runs    = mem.list[str]();
+    x.owner   = (all.len + 1)::u16;
+    x.vm      = nil;
+    x.image   = mem.list[u64]();
+    x.size    = 0;
+    x.said    = mem.list[u8]();
+    x.ok      = false;
     mem.push[*Ext](?all, x);
     ret x;
+}
+
+# the extension with an id, or nil
+pub fun find(id: str) *Ext {
+    var i: usize = 0;
+    for (all.a != nil && i < all.len) {
+        if (str_equals(all.data[i].id, id)) { ret all.data[i]; }
+        i = i + 1;
+    }
+    ret nil;
+}
+
+# whether an extension may start a program, which it may when it lists it
+# ---
+# x:       the extension
+# program: the first word of the command line
+pub fun may_run(x: *Ext, program: str) bool {
+    var i: usize = 0;
+    for (i < x.runs.len) {
+        if (str_equals(x.runs.data[i], program)) { ret true; }
+        i = i + 1;
+    }
+    ret false;
 }

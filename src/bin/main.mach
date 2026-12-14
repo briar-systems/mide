@@ -15,6 +15,7 @@ use mide.core.docs;
 use mide.core.files;
 use mide.core.tasks;
 use mide.ext.load;
+use mide.ext.tool;
 use mide.lang.builtin;
 use mide.lang.lsp;
 use mide.mcp.agent;
@@ -60,6 +61,13 @@ val USAGE:   str =
     \\          runs it as the program of the canvas, from here and with this
     \\          environment, and `mide canvas -- command` does on a new one.
     \\          editor is an editor's id, when there are several
+    \\
+    \\  mide ext check folder...
+    \\          load each extension in a folder of its own, with no editor, and say
+    \\          what it adds. fails when one does not load
+    \\  mide ext paint folder file
+    \\          show how an extension colors a file: each line, and under it a
+    \\          letter for the class of each byte
     \\
     \\  --settings  open on the settings view
     \\  --help      show this
@@ -117,6 +125,23 @@ fun main(argc: i64, argv: **u8) i64 {
         # what follows the two dashes is the command, which is something or this is misused
         if (at == argc)                                  { ret bridge.canvas(name, which, nil, 0); }
         if (str_equals(argv[at], "--") && at + 1 < argc) { ret bridge.canvas(name, which, ?argv[at + 1], (argc - at - 1)::usize); }
+        print.println(USAGE);
+        ret 2;
+    }
+
+    # an extension checked, or shown coloring a file, with no editor
+    if (argc > 3 && str_equals(argv[1], "ext") && str_equals(argv[2], "check")) {
+        var bad: i64 = 0;
+        var at:  i64 = 3;
+        for (at < argc) {
+            bad = bad + tool.check(argv[at]);
+            at  = at + 1;
+        }
+        if (bad > 0) { ret 1; }
+        ret 0;
+    }
+    if (argc == 5 && str_equals(argv[1], "ext") && str_equals(argv[2], "paint")) { ret tool.paint(argv[3], argv[4]); }
+    if (argc > 1 && str_equals(argv[1], "ext")) {
         print.println(USAGE);
         ret 2;
     }

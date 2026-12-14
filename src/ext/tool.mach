@@ -1,0 +1,132 @@
+# extensions from the command line, with no editor: for whoever writes one, and for a
+# repository of them to check what it is sent
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.base.paths;
+use mide.ext.host;
+use mide.ext.host.Ext;
+use mide.ext.load;
+use mide.lang.language;
+use mide.text.buffer;
+use mide.text.syntax;
+use std.collections.vector.Vector;
+use fs: std.filesystem;
+use std.print;
+use std.types.bool.bool;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+
+# one letter for each class of text, in class order
+val LETTERS: [syntax.CLASSES]u8 = [syntax.CLASSES]u8{' ', 'k', 't', 'f', 'c', 'n', 's', '#', 'a', '$', '.'};
+
+fun out(b: *Bytes) {
+    print.print(mem.z(b));
+    b.len = 0;
+}
+
+# load an extension from a folder, saying what it wrote and why it failed
+fun loaded(dir: str) *Ext {
+    val full: str  = paths.absolute(nil, dir);
+    val x:    *Ext = host.at(full);
+    mem.free(full);
+    val ok: bool = load.start(x);
+    if (x.said.len > 0) { print.eprint(mem.z(?x.said)); }
+    if (!ok) {
+        print.eprintlnf("mide: {} did not load", dir);
+        ret nil;
+    }
+    ret x;
+}
+
+# load an extension and say what it added
+# ---
+# dir: its folder
+# ret: 0 when it loaded, 1 when not
+pub fun check(dir: str) i64 {
+    val x: *Ext = loaded(dir);
+    if (x == nil) { ret 1; }
+    var b: Bytes = mem.list[u8]();
+    mem.puts(?b, x.id);
+    mem.putc(?b, ' ');
+    mem.puts(?b, x.version);
+    mem.puts(?b, "\n");
+    var i: usize = 0;
+    for (i < x.runs.len) {
+        mem.puts(?b, "  runs      ");
+        mem.puts(?b, x.runs.data[i]);
+        mem.putc(?b, '\n');
+        i = i + 1;
+    }
+    i = 0;
+    for (i < language.count()) {
+        val l: *language.Language = language.at(i);
+        i = i + 1;
+        if (l == nil || l.owner != x.owner) { cnt; }
+        mem.puts(?b, "  language  ");
+        mem.puts(?b, l.id);
+        var f: usize = 0;
+        for (f < l.files.len) {
+            mem.putc(?b, ' ');
+            mem.puts(?b, l.files.data[f]);
+            f = f + 1;
+        }
+        mem.putc(?b, '\n');
+    }
+    out(?b);
+    mem.drop[u8](?b);
+    ret 0;
+}
+
+# load an extension and show how it colors a file: each line, and under it a letter for
+# the class of each byte
+# ---
+# dir:  the extension's folder
+# file: the file
+# ret:  0 when the file is in a language of the extension, 1 when not
+pub fun paint(dir: str, file: str) i64 {
+    val x: *Ext = loaded(dir);
+    if (x == nil) { ret 1; }
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, file);
+    if (sel got.err) {
+        print.eprintlnf("mide: cannot read {}", file);
+        ret 1;
+    }
+    var text: buffer.Buffer;
+    buffer.init(?text);
+    buffer.load(?text, got.ok.data, got.ok.len);
+    val first: *Bytes             = buffer.line(?text, 0);
+    val l:     *language.Language = language.at(language.of(file, first.data, first.len));
+    if (l == nil || l.owner != x.owner) {
+        print.eprintlnf("mide: {} is in no language of this extension", file);
+        ret 1;
+    }
+    var b:       Bytes                = mem.list[u8]();
+    var classes: Vector[syntax.Class] = mem.list[syntax.Class]();
+    var state:   syntax.State         = 0;
+    var i:       usize                = 0;
+    for (i < buffer.count(?text)) {
+        val ln: *Bytes = buffer.line(?text, i);
+        classes.len = 0;
+        var k: usize = 0;
+        for (k < ln.len) {
+            mem.push[syntax.Class](?classes, syntax.PLAIN);
+            k = k + 1;
+        }
+        state = syntax.scan(?l.syntax, ln.data, ln.len, state, classes.data);
+        mem.put(?b, ln.data, ln.len);
+        mem.putc(?b, '\n');
+        k = 0;
+        for (k < ln.len) {
+            if (ln.data[k] == '\t') { mem.putc(?b, '\t'); }
+            or                      { mem.putc(?b, LETTERS[classes.data[k]]); }
+            k = k + 1;
+        }
+        # the letters of a line that ends in blanks would be cut by whatever reads them
+        for (b.len > 0 && b.data[b.len - 1] == ' ') { b.len = b.len - 1; }
+        mem.putc(?b, '\n');
+        out(?b);
+        i = i + 1;
+    }
+    ret 0;
+}

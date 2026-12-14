@@ -20,6 +20,7 @@ use mide.base.paths;
 use mide.core.commands;
 use mide.ext.host;
 use mide.ext.host.Ext;
+use mide.ext.manifest;
 use mide.ext.speak;
 use mide.lang.language;
 use mide.ui.menu;
@@ -166,7 +167,7 @@ pub fun stop(x: *Ext) {
 pub fun start(x: *Ext) bool {
     stop(x);
     x.said.len = 0;
-    if (!compile(x)) { ret false; }
+    if (!manifest.read(x) || !compile(x)) { ret false; }
 
     x.vm = mem.new[vm.Vm]();
     vm.init(x.vm, mem.a, vm.Options{threads: 1, out: say, err: say, ctx: x});
@@ -198,9 +199,9 @@ pub fun all(home: str) {
         i = i + 1;
         if (!sel item.name) { cnt; }
         val dir:   str                              = paths.absolute(home, item.name);
-        val main:  str                              = paths.absolute(dir, "main.mevl");
+        val main:  str                              = paths.absolute(dir, "extension.toml");
         val there: res[fs.Metadata, io_error.Error] = fs.metadata(main);
-        if (sel there.ok) { start(host.at(dir, item.name)); }
+        if (sel there.ok) { start(host.at(dir)); }
         mem.free(main);
         mem.free(dir);
     }
@@ -219,10 +220,15 @@ use std.system.os;
 use std.types.error.err;
 
 #[testing]
-fun write(dir: str, text: str) {
-    val file: str = paths.absolute(dir, "main.mevl");
+fun write_as(dir: str, name: str, text: str) {
+    val file: str = paths.absolute(dir, name);
     fs.write_bytes(file, text, str_len(text), 0o644);
     mem.free(file);
+}
+
+#[testing]
+fun write(dir: str, text: str) {
+    write_as(dir, "main.mevl", text);
 }
 
 test start__a_program_adds_a_language_and_takes_it_away_and_a_bad_one_says_why {
@@ -276,8 +282,14 @@ test start__a_program_adds_a_language_and_takes_it_away_and_a_bad_one_says_why {
         \\})
         \\console.print("added")
         );
-    val x: *Ext = host.at(dir, "test");
-    if (!start(x)) { ret 2; }
+    val x: *Ext = host.at(dir);
+    # with no manifest, or one for a later editor, nothing of it runs
+    if (start(x) || x.said.len == 0) { ret 12; }
+    write_as(dir, "extension.toml", "id = \"lua\"\napi = 99\n");
+    if (start(x) || language.of("a/b.lua", nil, 0) != language.NONE) { ret 13; }
+    write_as(dir, "extension.toml", "id = \"lua\"\nname = \"Lua\"\napi = 1\nruns = [\"stylua\"]\n");
+    if (!start(x))                                                                    { ret 2; }
+    if (!host.may_run(x, "stylua") || host.may_run(x, "sh") || host.find("lua") != x) { ret 14; }
     val at: usize = language.of("a/b.lua", nil, 0);
     if (at == language.NONE) { ret 3; }
     val l: *language.Language = language.at(at);
