@@ -321,3 +321,14 @@ test replace__inserts_splits_joins_and_reports_the_end {
     if (count(?b) != 1 || line(?b, 0).len != 0) { ret 9; }
     free(?b);
 }
+
+test units__counts_columns_as_utf_16_does_and_back {
+    # a, e acute (2 bytes, 1 unit), a hiragana (3 bytes, 1 unit), an emoji (4 bytes, 2 units), z
+    val s: [_]u8 = "a\xC3\xA9\xE3\x81\x82\xF0\x9F\x98\x80z";
+    val n: usize = $length_of(s);
+    if (units(?s[0], n, 0) != 0 || units(?s[0], n, 1) != 1 || units(?s[0], n, 3) != 2)    { ret 1; }
+    if (units(?s[0], n, 6) != 3 || units(?s[0], n, 10) != 5 || units(?s[0], n, 11) != 6)  { ret 2; }
+    if (col_of(?s[0], n, 0) != 0 || col_of(?s[0], n, 2) != 3 || col_of(?s[0], n, 3) != 6) { ret 3; }
+    # a unit inside the emoji's pair is the emoji's start, and one past the end is the end
+    if (col_of(?s[0], n, 5) != 10 || col_of(?s[0], n, 6) != 11 || col_of(?s[0], n, 99) != 11) { ret 4; }
+}
