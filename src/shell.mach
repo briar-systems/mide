@@ -588,9 +588,12 @@ fun outline_view(a: *App, leaf: usize, r: geom.Rect) {
         val s:  *app.Symbol = ?a.outline.rows.data[list.index];
         val rs: ui.Response = rows.select(u, ?list, ?a.outline.row);
         if (rs.activated || rs.clicked) { go = list.index; }
-        val st:  cell.Style = rows.style(u, ?list, a.outline.row);
+        var st:  cell.Style = rows.style(u, ?list, a.outline.row);
         var dim: cell.Style = st;
-        if (list.index != a.outline.row || !list.focused) { dim.fg = u.theme.muted; }
+        # where the cursor is shows whichever pane has the keyboard, under the row picked with it
+        val picked: bool = list.index == a.outline.row && list.focused;
+        if (a.cfg.outline_follow && list.index == a.outline.here && !picked) { st.fg = a.cfg.part[config.P_HERE].fg; }
+        if (list.index != a.outline.row || !list.focused)                    { dim.fg = u.theme.muted; }
         val end: i32 = list.rect.x + list.rect.w;
         var x:   i32 = list.rect.x + 1 + (s.depth * 2)::i32;
         x = ui.print_in(u, geom.rect(x, list.rect.y, geom.max(end - x, 0), 1), s.name, st);

@@ -60,7 +60,7 @@ pub rec Bind {
 # mouse:          take the mouse
 # mark_open:      draw the file being worked on in the accent in the file tree
 # key_bar:        a row under the status bar naming the keys that matter where the keyboard is
-# outline_follow: the outline's row follows the cursor to the symbol it is in
+# outline_follow: the outline follows the cursor, the symbol it is in marked and kept in view
 # tree_follow:    the file tree's row follows the file being worked on
 # tree_width:     columns the views docked at the left open with
 # panel_height:   rows the views docked along the bottom open with
@@ -257,8 +257,9 @@ pub val P_MARK_ERROR:    usize = 20;
 pub val P_MARK_WARN:     usize = 21;
 pub val P_MARK_NOTE:     usize = 22;
 pub val P_AGENT:         usize = 23;
+pub val P_HERE:          usize = 24;
 
-pub val PARTS: usize       = 24;
+pub val PARTS: usize       = 25;
 val     PART:  [PARTS]Part = [PARTS]Part{
     Part{key: "list_selected", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "behind the selected row of the list that has the keyboard"},
     Part{key: "list_selected_text", kind: COLOR, fg: R_ON_PRIMARY, bg: R_ON_PRIMARY, attrs: 0, about: "the text of that row"},
@@ -283,7 +284,8 @@ val     PART:  [PARTS]Part = [PARTS]Part{
     Part{key: "problem_error", kind: COLOR, fg: R_DANGER, bg: R_DANGER, attrs: 0, about: "an error: its underline in a document and its word in the list of problems"},
     Part{key: "problem_warning", kind: COLOR, fg: R_WARNING, bg: R_WARNING, attrs: 0, about: "a warning, in the same places"},
     Part{key: "problem_note", kind: COLOR, fg: R_INFO, bg: R_INFO, attrs: 0, about: "a note, in the same places"},
-    Part{key: "agent", kind: COLOR, fg: R_INFO, bg: R_INFO, attrs: 0, about: "an agent at work in a document: its cursor, and under what it has selected"}
+    Part{key: "agent", kind: COLOR, fg: R_INFO, bg: R_INFO, attrs: 0, about: "an agent at work in a document: its cursor, and under what it has selected"},
+    Part{key: "outline_here", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "the symbol the cursor is in, in the outline"}
 };
 
 fun role(c: *Config, r: Role) color.Color {
@@ -345,7 +347,7 @@ pub fun rows(c: *Config, out: *[ROWS_MAX]Row) usize {
     row(out, ?n, Row{section: "ui", key: "mark_open_file", kind: BOOL, at: (?c.mark_open)::ptr, about: "draw the file being worked on in the accent in the file tree"});
     row(out, ?n, Row{section: "ui", key: "key_bar", kind: BOOL, at: (?c.key_bar)::ptr, about: "a row under the status bar naming the keys for where the keyboard is"});
     row(out, ?n, Row{section: "ui", key: "tree_follows_file", kind: BOOL, at: (?c.tree_follow)::ptr, about: "the file tree's row follows the file being worked on, the folders above it opened"});
-    row(out, ?n, Row{section: "ui", key: "outline_follows_cursor", kind: BOOL, at: (?c.outline_follow)::ptr, about: "the outline's row follows the cursor to the symbol it is in"});
+    row(out, ?n, Row{section: "ui", key: "outline_follows_cursor", kind: BOOL, at: (?c.outline_follow)::ptr, about: "the outline follows the cursor: the symbol it is in is drawn in the accent and kept in view"});
     row(out, ?n, Row{section: "ui", key: "tree_width", kind: INT, at: (?c.tree_width)::ptr, about: "columns the views docked at the left open with", lo: 10, hi: 80});
     row(out, ?n, Row{section: "ui", key: "panel_height", kind: INT, at: (?c.panel_height)::ptr, about: "rows the views docked along the bottom open with", lo: 3, hi: 40});
     row(out, ?n, Row{section: "ui", key: "views_open_themselves", kind: BOOL, at: (?c.views_open)::ptr, about: "Output opens for a run or the tests, the Debugger where a program stops and Problems for a failed build. off, one already on screen comes forward and the panes stay as they are"});

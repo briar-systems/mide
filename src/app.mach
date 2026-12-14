@@ -231,7 +231,8 @@ pub rec Symbol {
 # version: the version of it they were asked of
 # wait:    the request not answered yet, or 0
 # row:     the row picked
-# seen:    where the cursor was when the row last followed it
+# here:    the row of the symbol the cursor is in, the count of rows or more for none
+# seen:    where the cursor was when that was last looked for
 # fresh:   the row was moved to follow the cursor, and wants scrolling to
 pub rec Outline {
     rows:    Vector[Symbol];
@@ -239,6 +240,7 @@ pub rec Outline {
     version: i64;
     wait:    i64;
     row:     usize;
+    here:    usize;
     seen:    Pos;
     fresh:   bool;
 }
