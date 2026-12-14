@@ -93,12 +93,18 @@ var ears: Vector[Ear];
 
 # have what the user does in a canvas told as it happens
 # ---
+# a:    the app
 # id:   the canvas
 # who:  the one listening
 # tell: what gives it the news
-pub fun listen(id: u64, who: u64, tell: fun(*App, u64, *u8, usize)) {
+pub fun listen(a: *App, id: u64, who: u64, tell: fun(*App, u64, *u8, usize)) {
     if (ears.a == nil) { ears = mem.list[Ear](); }
     mem.push[Ear](?ears, Ear{canvas: id, who: who, tell: tell});
+    # it is heard from now, and not from the end of this frame, in which its size may change
+    var leaf: usize   = 0;
+    var tab:  usize   = 0;
+    val c:    *Canvas = find(a, id, ?leaf, ?tab);
+    if (c != nil) { c.heard = c.heard + 1; }
 }
 
 # stop telling one that listened, whatever canvases it listened to

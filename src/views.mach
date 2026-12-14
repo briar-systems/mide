@@ -82,7 +82,8 @@ pub fun add(a: *App, leaf: usize, kind: app.Kind, item: ptr) {
 # leaf:   the pane, or panes.NONE for where its kind docks
 # kind:   what it is
 # item:   the thing, which the tab owns from here
-# behind: leave the tab its pane shows as it is, for a thing that is not what is to be looked at
+# behind: leave its pane as it is, the tab it shows and folded or not, for a thing that is not
+#         what is to be looked at
 # ret:    the pane it is in
 pub fun lodge(a: *App, leaf: usize, kind: app.Kind, item: ptr, behind: bool) usize {
     var in: usize = leaf;
@@ -92,7 +93,8 @@ pub fun lodge(a: *App, leaf: usize, kind: app.Kind, item: ptr, behind: bool) usi
     val busy: bool        = p.tabs.len > 0 && (behind || in == a.lay.focus);
     add(a, in, kind, item);
     if (busy) { panes.at(?a.lay, in).tab = was; }
-    panes.at(?a.lay, in).folded = false;
+    # what is not to be looked at opens no pane the user folded away
+    if (!behind) { panes.at(?a.lay, in).folded = false; }
     ui.redraw(a.u);
     ret in;
 }

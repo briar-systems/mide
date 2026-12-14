@@ -87,7 +87,7 @@ fun attach(a: *App, who: usize, id: u64) {
     val there: bool  = paint.size(a, id, ?first);
     if (there) {
         mem.push[Stream](?streams, Stream{who: who, canvas: id});
-        paint.listen(id, who::u64, say);
+        paint.listen(a, id, who::u64, say);
     }
     or { canvas.no(?first, "no canvas has that name"); }
     say(a, who::u64, first.data, first.len);

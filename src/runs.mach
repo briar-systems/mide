@@ -10,6 +10,7 @@
 # so that a program that never reads them holds nothing up. its errors are kept apart from
 # what it writes, and are its output with every line that is not a message.
 
+use loom.core.geom;
 use loom.core.ui;
 use mide.app;
 use mide.app.App;
@@ -308,7 +309,7 @@ fun start(a: *App, cmd: str, canvas: u64) *Run {
     var first: Bytes = mem.list[u8]();
     if (canvas != 0 && proc.spout(?r.child) && paint.size(a, canvas, ?first)) {
         tell(r, first.data, first.len);
-        paint.listen(canvas, r.id, heard);
+        paint.listen(a, canvas, r.id, heard);
     }
     or { proc.hush(?r.child); }
     mem.drop[u8](?first);
@@ -337,8 +338,12 @@ fun start(a: *App, cmd: str, canvas: u64) *Run {
         val t: *tape.Tape = tape.make();
         # a run that draws is watched on its canvas, which its output does not come in front of
         val leaf: usize = views.lodge(a, panes.NONE, app.RUNS, t, canvas != 0);
-        # a pane that was there has a place for it already, less its row of tabs
-        if (panes.at(?a.lay, leaf).tabs.len > 1) { tape.size(t, panes.at(?a.lay, leaf).r.w, panes.at(?a.lay, leaf).r.h - 1); }
+        # a pane that was there has a width for it already, and a row at least when it is folded,
+        # so that what is written to it is read whether or not it has been looked at
+        val r: geom.Rect = panes.at(?a.lay, leaf).r;
+        var h: i32       = r.h - 1;
+        if (h < 1)                               { h = 1; }
+        if (panes.at(?a.lay, leaf).tabs.len > 1) { tape.size(t, r.w, h); }
     }
     var line: Bytes = mem.list[u8]();
     mem.puts(?line, "\x1b[0;1m$ ");
