@@ -1,0 +1,172 @@
+# what an agent does with a canvas: makes one, draws in it, and asks what the user did in it
+#
+# a canvas belongs to the tab that shows it and to no agent, so any agent draws in one by its
+# name, it outlives the agent that made it, and it ends when its tab is closed, by the user
+# as by an agent.
+
+use loom.core.geom;
+use loom.core.ui;
+use mide.app;
+use mide.app.App;
+use mide.ask;
+use mide.ask.Ask;
+use mide.canvas;
+use mide.canvas.Canvas;
+use mide.js;
+use mide.mem;
+use mide.panes;
+use mide.views;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+
+val WAIT_MAX: i64 = 60000;  # the longest an ask waits on the user, in milliseconds
+
+# the canvas of a name
+# ---
+# a:    the app
+# id:   the name
+# leaf: receives the pane it is in
+# tab:  receives its tab there
+# ret:  the canvas, or nil when there is none of that name
+fun find(a: *App, id: u64, leaf: *usize, tab: *usize) *Canvas {
+    var i: usize = 0;
+    for (i < a.lay.nodes.len) {
+        var k: usize = 0;
+        for (panes.leaf(?a.lay, i) && k < panes.at(?a.lay, i).tabs.len) {
+            val t: *panes.Tab = ?panes.at(?a.lay, i).tabs.data[k];
+            if (t.kind == app.CANVAS) {
+                val c: *Canvas = t.item;
+                if (c.id == id) {
+                    @leaf = i;
+                    @tab  = k;
+                    ret c;
+                }
+            }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    ret nil;
+}
+
+# the canvas an ask names, refusing when it names none
+fun named(a: *App, args: *js.Value, k: *Ask, leaf: *usize, tab: *usize) *Canvas {
+    val c: *Canvas = find(a, js.int(js.get(args, "canvas"))::u64, leaf, tab);
+    if (c == nil) { ask.refuse(k, "no canvas has that name. `state` lists the ones there are, and `canvas` without a name makes one", nil); }
+    ret c;
+}
+
+# an ask keeps the name of its canvas and never the canvas, which its tab may end first
+fun hold(k: *Ask, c: *Canvas) {
+    val id: *u64 = mem.new[u64]();
+    @id    = c.id;
+    k.hold = id;
+    k.free = unhold;
+}
+
+fun unhold(p: ptr) {
+    val id: *u64 = p;
+    mem.del[u64](id);
+}
+
+fun held(a: *App, k: *Ask, leaf: *usize) *Canvas {
+    val id:  *u64  = k.hold;
+    var tab: usize = 0;
+    ret find(a, @id, leaf, ?tab);
+}
+
+# say what a canvas is once it has been drawn, so the size is the one it has
+fun told(a: *App, k: *Ask) {
+    var leaf: usize   = 0;
+    val c:    *Canvas = held(a, k, ?leaf);
+    if (c == nil) { ret; }
+    canvas.header(c, ?k.out);
+    mem.puts(?k.out, "  pane ");
+    mem.puti(?k.out, panes.at(?a.lay, leaf).id::i64);
+    mem.putc(?k.out, '\n');
+}
+
+pub fun draw(a: *App, args: *js.Value, k: *Ask) {
+    var leaf: usize   = 0;
+    var tab:  usize   = 0;
+    var c:    *Canvas = nil;
+    if (js.get(args, "canvas") != nil) {
+        c = named(a, args, k, ?leaf, ?tab);
+        if (c == nil) { ret; }
+    }
+    or {
+        # a new one opens beside the terminal, or in the pane asked for, and is shown there
+        leaf = panes.NONE;
+        if (js.get(args, "pane") != nil) {
+            leaf = panes.named(?a.lay, js.int(js.get(args, "pane"))::usize);
+            if (leaf == panes.NONE) {
+                ask.refuse(k, "no pane has that name: `state` lists them", nil);
+                ret;
+            }
+        }
+        if (leaf == panes.NONE) { leaf = views.dock(a, app.CANVAS); }
+        val r: geom.Rect = panes.at(?a.lay, leaf).r;
+        c = canvas.make(geom.max(r.h - 1, 2), geom.max(r.w, 10));
+        views.add(a, leaf, app.CANVAS, c);
+        panes.at(?a.lay, leaf).folded = false;
+    }
+
+    if (ask.flag(args, "close", false)) {
+        views.close_tab(a, leaf, tab);
+        mem.puts(?k.out, "closed\n");
+        ui.redraw(a.u);
+        ask.did(k);
+        ret;
+    }
+    val title: str = ask.text_of(args, "title");
+    if (title != nil) {
+        c.title.len = 0;
+        mem.puts(?c.title, title);
+        mem.free(title);
+    }
+    if (ask.flag(args, "clear", false)) { canvas.clear(c); }
+    val text: str = ask.text_of(args, "write");
+    if (text != nil) {
+        canvas.write(c, text, str_len(text));
+        mem.free(text);
+    }
+    hold(k, c);
+    k.tell = told;
+    ui.redraw(a.u);
+    ask.did(k);
+}
+
+# whether the user has done anything in the canvas an ask waits on
+fun came(a: *App, k: *Ask, late: bool) bool {
+    var leaf: usize   = 0;
+    val c:    *Canvas = held(a, k, ?leaf);
+    if (c == nil) {
+        mem.puts(?k.out, "the canvas was closed\n");
+        ret true;
+    }
+    if (!canvas.any(c) && !late) { ret false; }
+    if (!canvas.any(c))          { mem.puts(?k.out, "nothing\n"); }
+    canvas.take(c, ?k.out);
+    ret true;
+}
+
+pub fun input(a: *App, args: *js.Value, k: *Ask) {
+    var leaf: usize   = 0;
+    var tab:  usize   = 0;
+    val c:    *Canvas = named(a, args, k, ?leaf, ?tab);
+    if (c == nil) { ret; }
+    var ms: i64 = js.int(js.get(args, "wait"));
+    if (ms > WAIT_MAX) { ms = WAIT_MAX; }
+    if (canvas.any(c) || ms <= 0) {
+        if (!canvas.any(c)) { mem.puts(?k.out, "nothing\n"); }
+        canvas.take(c, ?k.out);
+        ret;
+    }
+    hold(k, c);
+    k.done  = came;
+    k.until = ask.now() + ms;
+}

@@ -49,6 +49,7 @@ pub val LIST:   Zone = 1;  # a list or a tree
 pub val FIND:   Zone = 2;  # the find bar
 pub val TERM:   Zone = 3;  # a terminal, which takes nearly every key
 pub val IDLE:   Zone = 4;  # a folded pane, which takes none
+pub val DRAWN:  Zone = 5;  # a canvas, which takes every key no command is bound to
 
 # what a tab shows
 pub def Kind: u8;
@@ -60,7 +61,9 @@ pub val TERMINAL: Kind  = 4;
 pub val OUTPUT:   Kind  = 5;
 pub val DEBUG:    Kind  = 6;
 pub val SETTINGS: Kind  = 7;
-pub val KINDS:    usize = 8;
+pub val CANVAS:   Kind  = 8;
+pub val KINDS:    usize = 9;
+pub val OPENED:   usize = 8;  # the kinds a user opens and an arrangement names: the rest are an agent's
 
 # the side of the screen a kind opens at
 pub val DOCK_NONE:   u8 = 0;  # where a document was last
@@ -92,7 +95,8 @@ pub val VIEWS: [KINDS]Info = [KINDS]Info{
     Info{name: "terminal", title: "Terminal", zone: TERM, dock: DOCK_BOTTOM, group: 3},
     Info{name: "output", title: "Output", widget: "runner", zone: TERM, dock: DOCK_BOTTOM, group: 3},
     Info{name: "debug", title: "Debugger", widget: "debug", zone: LIST, dock: DOCK_BOTTOM, group: 4},
-    Info{name: "settings", title: "Settings", widget: "settings", zone: LIST, dock: DOCK_NONE, group: 0}
+    Info{name: "settings", title: "Settings", widget: "settings", zone: LIST, dock: DOCK_NONE, group: 0},
+    Info{name: "canvas", title: "Canvas", zone: DRAWN, dock: DOCK_BOTTOM, group: 3}
 };
 
 # what follows a build that succeeds
@@ -441,6 +445,7 @@ pub rec Where {
 # later:     keys of a frame kept for the one after, so a burst is acted on in its order
 # turn:      the keys of this frame, those kept from the last one first
 # wanted:    commands asked for by name, run with the frame's keys and before them
+# waited:    the last frame's keys were kept for this one, as a box had just gone
 # guests:    the agents at work in the editor, each with its place
 # follow:    the user's view goes where an agent goes
 # was:       where the user was before the frame's keys and pointer were acted on
@@ -507,6 +512,7 @@ pub rec App {
     later:     Vector[io.Key];
     turn:      Vector[io.Key];
     wanted:    Vector[usize];
+    waited:    bool;
     guests:    Vector[Guest];
     follow:    bool;
     was:       Where;

@@ -12,6 +12,7 @@ use mide.hands;
 use mide.js;
 use mide.mem;
 use mide.mem.Bytes;
+use mide.paint;
 use mide.sight;
 #[testing]
 use A: std.allocator;
@@ -35,7 +36,7 @@ val WHICH_PANE:  str = "\"path\":{\"type\":\"string\",\"description\":\"A file, 
 val WHICH_OLD:   str = "\"path\":{\"type\":\"string\",\"description\":\"A file, by its whole path or from the folder the editor has open.\"},\"doc\":{\"type\":\"integer\",\"description\":\"An open document's name, from `state`. With neither, the document shown.\"},\"old\":{\"type\":\"string\",\"description\":\"The text to find, exactly as it is in the document.\"},\"new\":{\"type\":\"string\",\"description\":\"What goes in its place.\"},\"all\":{\"type\":\"boolean\",\"description\":\"Change every place old is. Default false.\"},\"version\":{\"type\":\"integer\",\"description\":\"The version the document was read at. The change is refused when it has changed since.\"}";
 val WHICH_PLACE: str = "\"path\":{\"type\":\"string\",\"description\":\"A file, by its whole path or from the folder the editor has open.\"},\"doc\":{\"type\":\"integer\",\"description\":\"An open document's name, from `state`. With neither, the document shown.\"},\"text\":{\"type\":\"string\",\"description\":\"The text to put in.\"},\"line\":{\"type\":\"integer\",\"description\":\"The line it goes at, from 1.\"},\"col\":{\"type\":\"integer\",\"description\":\"The column, from 1, in characters. Default 1.\"},\"to_line\":{\"type\":\"integer\",\"description\":\"The line where what it replaces ends. Without it nothing is replaced.\"},\"to_col\":{\"type\":\"integer\",\"description\":\"The column where that ends, which is not itself replaced. Default 1.\"},\"version\":{\"type\":\"integer\",\"description\":\"The version the document was read at. The change is refused when it has changed since.\"}";
 
-pub val COUNT: usize       = 19;
+pub val COUNT: usize       = 21;
 pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
     Tool{
         name:  "instances",
@@ -188,6 +189,22 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
         needs: "",
         shows: ask.NEVER,
         run:   sight.user
+    },
+    Tool{
+        name:  "canvas",
+        about: "A pane of your own to draw in, for the user to look at: a diagram, a table, a plan, a picture of what you found, anything that reads better drawn than said. With no canvas named it makes one, beside the terminal or in the pane you name, and answers with its name, its size in cells, and on Linux a tty. What you write is read as a terminal reads it: plain text, `\\u001b[row;colH` to move (rows and columns from 1), `\\u001b[38;2;r;g;bm` and the other color and style codes, box drawing and block characters, `\\u001b[2J` to wipe. A new line starts at the left. Writes add to what is there, so a picture is built over several calls, and clear starts again. For anything that moves or is large, run a program of your own whose output goes to the tty (as `python3 draw.py > /dev/pts/7`), which draws at full speed with no call each frame. It takes the keyboard from nobody, and what the user types or clicks in it is kept for `canvas_input`. It lasts until its tab is closed.",
+        props: "\"canvas\":{\"type\":\"integer\",\"description\":\"The canvas to draw in, by the name `canvas` or `state` gave. Without it a new one is made.\"},\"write\":{\"type\":\"string\",\"description\":\"What to write, with any escape sequences.\"},\"clear\":{\"type\":\"boolean\",\"description\":\"Empty it first.\"},\"title\":{\"type\":\"string\",\"description\":\"What its tab says.\"},\"pane\":{\"type\":\"integer\",\"description\":\"For a new one, the pane to open it in, by its name from `state`: split one with `run` first to give it a pane of its own.\"},\"close\":{\"type\":\"boolean\",\"description\":\"Close it.\"}",
+        needs: "",
+        shows: ask.ASKED,
+        run:   paint.draw
+    },
+    Tool{
+        name:  "canvas_input",
+        about: "What the user did in a canvas since you last asked, a line each in order: `text abc` for typing, `key enter` and `key ctrl+s` for other keys as `keys` spells them, `paste \\\"...\\\"`, `press left 12,3`, `release left 12,3`, `drag left 14,5` (where the drag has got to), `wheel up 12,3`, with x,y from 0,0 at its top left, and `size 80x24` when it changes size. With wait, waits for the first of them. Keys reach a canvas only while the keyboard is in its pane, which the user puts there by clicking it. Use it to make what you draw something the user can work: buttons to press, rows to pick, a prompt to answer.",
+        props: "\"canvas\":{\"type\":\"integer\",\"description\":\"The canvas, by its name.\"},\"wait\":{\"type\":\"integer\",\"description\":\"Wait up to this many milliseconds for the user to do something, at most 60000. Without it, answers at once.\"}",
+        needs: "\"canvas\"",
+        shows: ask.NEVER,
+        run:   paint.input
     }
 };
 

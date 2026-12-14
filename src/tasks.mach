@@ -183,17 +183,16 @@ pub fun tick(a: *App) {
     if (build.poll(?a.build, ?a.problems, a.project)) { built(a); }
     watch(a);
 
-    # a shell that ended takes its tab with it
+    # what a tab of its own kind took in, and one that is over, as a shell that ended, takes
+    # its tab with it
     var i: usize = 0;
     for (i < a.lay.nodes.len) {
         var k: usize = 0;
         for (panes.leaf(?a.lay, i) && k < panes.at(?a.lay, i).tabs.len) {
             val t: panes.Tab = panes.at(?a.lay, i).tabs.data[k];
             k = k + 1;
-            if (t.kind != app.TERMINAL) { cnt; }
-            val sh: *terminal.Terminal = t.item;
-            terminal.poll(sh);
-            if (!sh.live) {
+            if (views.OWN[t.kind].tick == nil) { cnt; }
+            if (!views.OWN[t.kind].tick(t.item)) {
                 views.close_tab(a, i, k - 1);
                 k = 0;
             }
@@ -220,10 +219,10 @@ pub fun close(a: *App) {
     for (i < a.lay.nodes.len) {
         var k: usize = 0;
         for (panes.leaf(?a.lay, i) && k < panes.at(?a.lay, i).tabs.len) {
-            val t: panes.Tab = panes.at(?a.lay, i).tabs.data[k];
-            if (t.kind == app.TERMINAL) {
-                val sh: *terminal.Terminal = t.item;
-                terminal.close(sh);
+            val t: *panes.Tab = ?panes.at(?a.lay, i).tabs.data[k];
+            if (views.OWN[t.kind].end != nil) {
+                views.OWN[t.kind].end(t.item);
+                t.item = nil;
             }
             k = k + 1;
         }

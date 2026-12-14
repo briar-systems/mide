@@ -529,8 +529,25 @@ fun hold(a: *App, from: usize) {
 pub fun dispatch(a: *App) {
     val u: *ui.Ui = a.u;
     # a box that is up has the keys. one asked for and not up yet has them kept for it
-    if (!ui.active(u)) { ret; }
-    if (a.prompt.open || a.ask || a.set.mode != app.SET_NONE) {
+    val boxed: bool = a.prompt.open || a.ask || a.set.mode != app.SET_NONE;
+    if (!ui.active(u)) {
+        # one that went last frame is over the screen until this frame is drawn, so nothing
+        # under it takes a key yet: what came since waits the one frame, and no more than one
+        val wait: bool = !boxed && !a.menu.open && !a.waited;
+        a.waited = wait;
+        var i: usize = 0;
+        for (wait && i < u.in.nkeys) {
+            if (!u.taken.data[i]) {
+                mem.push[io.Key](?a.later, u.in.keys[i]);
+                ui.take_at(u, i);
+                ui.redraw(u);
+            }
+            i = i + 1;
+        }
+        ret;
+    }
+    a.waited = false;
+    if (boxed) {
         hold(a, 0);
         ret;
     }
@@ -611,9 +628,9 @@ pub fun dispatch(a: *App) {
         or (!editing) {
             # the key is a view's to act on when it is drawn. a list or a field takes one a
             # frame, so what follows finds things as that key left them. a terminal takes
-            # them as they come, and only a command waits its turn behind them
+            # them as they come, as a canvas does, and only a command waits its turn behind them
             owed = true;
-            if (a.zone != app.TERM) {
+            if (a.zone != app.TERM && a.zone != app.DRAWN) {
                 hold(a, i);
                 brk;
             }
@@ -726,7 +743,7 @@ pub val PICK_AGAIN: usize = 0;
 pub val PICK_OPEN:  usize = 1;
 pub val PICK_NEW:   usize = 2;
 pub val PICK_KIND:  usize = 2;  # a kind's pick is this more than the kind
-pub val PICKS:      usize = PICK_KIND + app.KINDS;
+pub val PICKS:      usize = PICK_KIND + app.OPENED;
 
 # what a pick is called
 # ---

@@ -16,6 +16,7 @@ use mide.app;
 use mide.app.App;
 use mide.ask;
 use mide.ask.Ask;
+use mide.canvas;
 use mide.code;
 use mide.commands;
 use mide.docs;
@@ -53,7 +54,7 @@ val ROOM:     usize = 262144;  # the bytes of text one answer holds at most
 val CODE_MS:  i64   = 10000;   # how long the language server is given to answer
 val SELECTED: usize = 4096;    # the bytes of what the user has selected that are said
 
-val ZONES:  [5]str = [5]str{"document", "list", "find", "terminal", "nothing"};
+val ZONES:  [6]str = [6]str{"document", "list", "find", "terminal", "nothing", "canvas"};
 val DEBUGS: [5]str = [5]str{"off", "starting", "loading", "running", "stopped"};
 val LEVELS: [4]str = [4]str{"info", "error", "warning", "note"};
 
@@ -197,6 +198,23 @@ fun tab_out(a: *App, t: *panes.Tab, b: *Bytes) {
             i = i + 1;
         }
         js.close(b, ']');
+    }
+    if (t.kind == app.CANVAS) {
+        val c: *canvas.Canvas = t.item;
+        js.key(b, "canvas");
+        js.num(b, c.id::i64);
+        if (c.title.len > 0) {
+            js.key(b, "title");
+            js.str_n(b, c.title.data, c.title.len);
+        }
+        js.key(b, "w");
+        js.num(b, c.term.vt.cols::i64);
+        js.key(b, "h");
+        js.num(b, c.term.vt.rows::i64);
+        if (c.tty.len > 0) {
+            js.key(b, "tty");
+            js.str_n(b, c.tty.data, c.tty.len);
+        }
     }
     js.close(b, '}');
 }
@@ -502,7 +520,7 @@ fun term_line(ctx: ptr, l: usize, out: *Bytes) {
 }
 
 # a terminal's lines: what has scrolled away, then what it shows, less the blank rows under
-fun term_text(t: *Terminal, from: i64, count: i64, out: *Bytes) {
+fun term_text(t: *Terminal, from: i64, count: i64, runs: bool, out: *Bytes) {
     var rows: usize = t.vt.rows::usize;
     for (rows > 0) {
         var blank: bool = true;
@@ -518,8 +536,10 @@ fun term_text(t: *Terminal, from: i64, count: i64, out: *Bytes) {
     val total: usize = t.vt.history.len + rows;
     mem.puts(out, "lines ");
     mem.puti(out, total::i64);
-    if (t.live) { mem.puts(out, "  running\n"); }
-    or          { mem.puts(out, "  ended\n"); }
+    # a terminal with a program of its own says whether it still runs
+    if (runs && t.live) { mem.puts(out, "  running"); }
+    or (runs)           { mem.puts(out, "  ended"); }
+    mem.putc(out, '\n');
     # with no place to start from, a terminal is read from its end, where what is new is
     var first: i64 = from;
     var n:     i64 = count;
@@ -537,15 +557,22 @@ fun doc_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
 
 fun shell_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
     val sh: *Terminal = t.item;
-    term_text(sh, from, count, out);
+    term_text(sh, from, count, true, out);
 }
 
 fun output_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
-    term_text(?a.runner, from, count, out);
+    term_text(?a.runner, from, count, true, out);
 }
 
 fun problems_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
     problems_out(a, nil, out);
+}
+
+fun canvas_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
+    val c: *canvas.Canvas = t.item;
+    canvas.header(c, out);
+    mem.puts(out, "  ");
+    term_text(?c.term, from, count, false, out);
 }
 
 # what a tab holds as text, by its kind, nil for a kind that is read from the screen
@@ -557,7 +584,8 @@ val TEXT: [app.KINDS]fun(*App, *panes.Tab, i64, i64, *Bytes) = [app.KINDS]fun(*A
     shell_text,
     output_text,
     nil,
-    nil
+    nil,
+    canvas_text
 };
 
 pub fun read(a: *App, args: *js.Value, k: *Ask) {
@@ -571,12 +599,12 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
         for (kind < app.KINDS && !str_equals(app.VIEWS[kind].name, view)) { kind = kind + 1; }
         mem.free(view);
         if (kind == app.KINDS || kind == app.DOC::usize || TEXT[kind] == nil) {
-            ask.refuse(k, "view is output, problems or terminal. a document is read by `path` or `doc`, and the rest from the `screen`", nil);
+            ask.refuse(k, "view is output, problems, terminal or canvas. a document is read by `path` or `doc`, and the rest from the `screen`", nil);
             ret;
         }
         var tab: panes.Tab = panes.Tab{kind: kind::u8, item: nil};
-        if (kind == app.TERMINAL::usize) {
-            # the first terminal there is, as the panes lie
+        if (app.VIEWS[kind].widget == nil) {
+            # a kind there can be several of: the first there is, as the panes lie
             var leaves: Vector[usize] = mem.list[usize]();
             panes.leaves(?a.lay, a.lay.root, ?leaves);
             var i: usize = 0;
@@ -584,14 +612,14 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
                 val p: *panes.Node = panes.at(?a.lay, leaves.data[i]);
                 var j: usize       = 0;
                 for (j < p.tabs.len && tab.item == nil) {
-                    if (p.tabs.data[j].kind == app.TERMINAL) { tab.item = p.tabs.data[j].item; }
+                    if (p.tabs.data[j].kind == kind::u8) { tab.item = p.tabs.data[j].item; }
                     j = j + 1;
                 }
                 i = i + 1;
             }
             mem.drop[usize](?leaves);
             if (tab.item == nil) {
-                ask.refuse(k, "no terminal is open: `commands` with terminal finds the one that opens one", nil);
+                ask.refuse(k, "none is open. `commands` with terminal finds what opens a terminal, and `canvas` makes a canvas: ", app.VIEWS[kind].name);
                 ret;
             }
         }

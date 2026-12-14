@@ -15,17 +15,13 @@ use std.types.bool.false;
 use std.types.bool.true;
 use std.types.size.usize;
 
-# whether closing a tab would lose something: the last view of unsaved text, or a shell that runs
+# whether closing a tab would lose something: the last view of unsaved text, or what still runs
 pub fun loses(t: *panes.Tab) bool {
     if (t.kind == app.DOC) {
         val v: *doc.View = t.item;
         ret v.doc.views.len == 1 && doc.dirty(v.doc);
     }
-    if (t.kind == app.TERMINAL) {
-        val sh: *terminal.Terminal = t.item;
-        ret sh.live;
-    }
-    ret false;
+    ret views.OWN[t.kind].runs != nil && views.OWN[t.kind].runs(t.item);
 }
 
 # take an empty pane off the screen

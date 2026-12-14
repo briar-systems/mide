@@ -25,6 +25,7 @@ use mide.agent;
 use mide.app;
 use mide.app.App;
 use mide.arrange;
+use mide.canvas;
 use mide.code;
 use mide.commands;
 use mide.config;
@@ -70,6 +71,13 @@ fun label(a: *App, t: *panes.Tab, out: *Bytes) {
         ret;
     }
     mem.puts(out, app.VIEWS[t.kind].title);
+    if (t.kind == app.CANVAS) {
+        val c: *canvas.Canvas = t.item;
+        if (c.title.len > 0) {
+            out.len = 0;
+            mem.put(out, c.title.data, c.title.len);
+        }
+    }
     if (t.kind == app.PROBLEMS && a.problems.len > 0) {
         mem.putc(out, ' ');
         mem.puti(out, a.problems.len::i64);
@@ -488,6 +496,13 @@ fun terminal_view(a: *App, leaf: usize, r: geom.Rect) {
     if (rs.focused) { app.holding(a, leaf, app.TERM); }
 }
 
+# a pane an agent draws in
+fun canvas_view(a: *App, leaf: usize, r: geom.Rect) {
+    val c:  *canvas.Canvas = panes.shown(?a.lay, leaf).item;
+    val rs: ui.Response    = canvas.view(a.u, app.widget(a, leaf), r, c);
+    if (rs.focused) { app.holding(a, leaf, app.DRAWN); }
+}
+
 # the terminal the project's program and its tests run in
 fun output_view(a: *App, leaf: usize, r: geom.Rect) {
     if (!a.runner.open) {
@@ -620,7 +635,7 @@ fun chooser(a: *App, leaf: usize, r: geom.Rect) {
 
 # what draws each kind of view, in the order of the app's kinds
 val DRAW: [app.KINDS]fun(*App, usize, geom.Rect) = [app.KINDS]fun(*App, usize, geom.Rect){
-    doc_view, files_view, outline_view, problems_view, terminal_view, output_view, debug_view, settings.view
+    doc_view, files_view, outline_view, problems_view, terminal_view, output_view, debug_view, settings.view, canvas_view
 };
 
 # a node of the panes: a leaf's tabs and view, or a split's two sides
@@ -816,13 +831,13 @@ fun keybar(a: *App, r: geom.Rect) {
     if (a.dbg.state == app.DEBUG_STOPPED)                { x = named(a, hints.AT_PAUSED, r, x); }
     or (debug.on(a) || a.runner.live || a.build.running) { x = named(a, hints.AT_RUNNING, r, x); }
     var at: u8 = hints.AT_EDITOR;
-    if (a.zone == app.IDLE)                      { at = hints.AT_FOLDED; }
-    or (a.zone == app.FIND)                      { at = hints.AT_FIND; }
-    or (a.zone == app.TERM)                      { at = hints.AT_TERM; }
-    or (panes.shown(?a.lay, a.lay.focus) == nil) { at = hints.AT_EMPTY; }
-    or (app.holds_shown(a, app.SETTINGS))        { at = hints.AT_SET; }
-    or (app.holds_shown(a, app.FILES))           { at = hints.AT_FILES; }
-    or (a.zone == app.LIST)                      { at = hints.AT_LIST; }
+    if (a.zone == app.IDLE)                        { at = hints.AT_FOLDED; }
+    or (a.zone == app.FIND)                        { at = hints.AT_FIND; }
+    or (a.zone == app.TERM || a.zone == app.DRAWN) { at = hints.AT_TERM; }
+    or (panes.shown(?a.lay, a.lay.focus) == nil)   { at = hints.AT_EMPTY; }
+    or (app.holds_shown(a, app.SETTINGS))          { at = hints.AT_SET; }
+    or (app.holds_shown(a, app.FILES))             { at = hints.AT_FILES; }
+    or (a.zone == app.LIST)                        { at = hints.AT_LIST; }
     named(a, at, r, x);
 }
 

@@ -1,0 +1,350 @@
+# a canvas: a pane an agent draws in, a terminal's screen with no program of its own
+#
+# what is written to it is read as a terminal reads it, so text, colors and cursor moves all
+# draw. where the system has ptys it has one, and a program started anywhere that opens its
+# path draws on it directly. what the user does in it is kept for whoever asks, the oldest
+# dropped first, and is never sent to the pty: a canvas takes no typing a program might not
+# read.
+
+use loom.core.geom;
+use loom.core.io;
+use loom.core.ui;
+use mide.js;
+use mide.keymap;
+use mide.mem;
+use mide.mem.Bytes;
+use mide.terminal;
+use mide.terminal.Terminal;
+use mide.vt;
+use A: std.allocator;
+use std.allocator.page;
+use std.collections.vector.Vector;
+use std.text.utf8;
+use std.types.bool.bool;
+use std.types.error.err;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.string.str_starts_with;
+
+val EVENTS: usize = 256;     # what is kept of what the user did in one
+val EARLY:  usize = 262144;  # the bytes kept of what is written to one not drawn yet
+
+# what a kept event is, for the ones that run together or replace the last of their kind
+val KEY:  u8 = 0;
+val TEXT: u8 = 1;
+val DRAG: u8 = 2;
+val SIZE: u8 = 3;
+
+# one thing the user did in a canvas
+# ---
+# kind: what it is
+# line: how it is said
+rec Event {
+    kind: u8;
+    line: Bytes;
+}
+
+# one canvas
+# ---
+# id:     its name, never given twice
+# title:  what its tab says after the kind, or empty
+# term:   its screen
+# tty:    the path a program opens to draw on it, empty where there is none
+# early:  what was written before it was first drawn, which is written once it has its size
+# events: what the user did in it that nobody has asked for yet
+# lost:   how many were dropped for want of room
+# w:      the width it was last drawn at, 0 before it is drawn
+# h:      the height
+pub rec Canvas {
+    id:     u64;
+    title:  Bytes;
+    term:   Terminal;
+    tty:    Bytes;
+    early:  Bytes;
+    events: Vector[Event];
+    lost:   usize;
+    w:      i32;
+    h:      i32;
+}
+
+var born: u64;
+
+# a new canvas with an empty screen
+# ---
+# rows: the rows it starts with, which the first draw corrects
+# cols: the columns
+# ret:  the canvas, which whoever shows it owns
+pub fun make(rows: i32, cols: i32) *Canvas {
+    val c: *Canvas = mem.new[Canvas]();
+    born     = born + 1;
+    c.id     = born;
+    c.title  = mem.list[u8]();
+    c.tty    = mem.list[u8]();
+    c.early  = mem.list[u8]();
+    c.events = mem.list[Event]();
+    terminal.init(?c.term);
+    if (!terminal.lend(?c.term, rows, cols, ?c.tty)) {
+        c.tty.len = 0;
+        terminal.blank(?c.term, rows, cols);
+    }
+    ret c;
+}
+
+fun forget(c: *Canvas) {
+    var i: usize = 0;
+    for (i < c.events.len) {
+        mem.drop[u8](?c.events.data[i].line);
+        i = i + 1;
+    }
+    c.events.len = 0;
+    c.lost       = 0;
+}
+
+# end a canvas and free it
+pub fun end(c: *Canvas) {
+    terminal.close(?c.term);
+    forget(c);
+    mem.drop[Event](?c.events);
+    mem.drop[u8](?c.title);
+    mem.drop[u8](?c.tty);
+    mem.drop[u8](?c.early);
+    mem.del[Canvas](c);
+}
+
+# take in what a program wrote to its path
+pub fun tick(c: *Canvas) {
+    terminal.poll(?c.term);
+}
+
+# write to a canvas as a program on a terminal writes, a new line starting at the left
+pub fun write(c: *Canvas, p: *u8, n: usize) {
+    # what is drawn is laid out for the size it has, which it has only once it is on screen
+    if (c.w == 0 && c.early.len < EARLY) {
+        mem.put(?c.early, p, n);
+        ret;
+    }
+    terminal.print(?c.term, p, n);
+    c.term.back = 0;
+}
+
+# empty a canvas: its screen, what scrolled off it, and every mode and color set in it
+pub fun clear(c: *Canvas) {
+    c.early.len = 0;
+    vt.feed(?c.term.vt, "\x1bc", 2);
+    var i: usize = 0;
+    for (i < c.term.vt.history.len) {
+        mem.drop[vt.Glyph](?c.term.vt.history.data[i]);
+        i = i + 1;
+    }
+    c.term.vt.history.len = 0;
+    c.term.back           = 0;
+}
+
+# write what a canvas is: its name, size and path
+pub fun header(c: *Canvas, out: *Bytes) {
+    mem.puts(out, "canvas ");
+    mem.puti(out, c.id::i64);
+    mem.puts(out, "  size ");
+    mem.puti(out, c.term.vt.cols::i64);
+    mem.putc(out, 'x');
+    mem.puti(out, c.term.vt.rows::i64);
+    if (c.tty.len > 0) {
+        mem.puts(out, "  tty ");
+        mem.put(out, c.tty.data, c.tty.len);
+    }
+}
+
+# keep an event, starting its line with a word
+fun keep(c: *Canvas, kind: u8, word: str) *Bytes {
+    if (c.events.len >= EVENTS) {
+        mem.drop[u8](?c.events.data[0].line);
+        mem.cut[Event](?c.events, 0, 1);
+        c.lost = c.lost + 1;
+    }
+    var e: Event = Event{kind: kind, line: mem.list[u8]()};
+    mem.puts(?e.line, word);
+    mem.push[Event](?c.events, e);
+    ret ?c.events.data[c.events.len - 1].line;
+}
+
+# the last event kept, when it is of a kind, to run on or replace
+fun last(c: *Canvas, kind: u8) *Bytes {
+    if (c.events.len == 0 || c.events.data[c.events.len - 1].kind != kind) { ret nil; }
+    ret ?c.events.data[c.events.len - 1].line;
+}
+
+fun key(c: *Canvas, k: io.Key) {
+    if (io.is_text(k)) {
+        # typing runs together as the text it is
+        var line: *Bytes = last(c, TEXT);
+        if (line == nil) { line = keep(c, TEXT, "text "); }
+        var enc: [4]u8;
+        mem.put(line, ?enc[0], utf8.encode(k.code, ?enc[0], 4));
+        ret;
+    }
+    keymap.show(k, keep(c, KEY, "key "));
+}
+
+val BUTTONS: [4]str = [4]str{"left", "middle", "right", "none"};
+
+fun pointer(c: *Canvas, m: *io.Mouse, r: geom.Rect) {
+    var line: *Bytes = nil;
+    if (m.act == io.PRESS)      { line = keep(c, KEY, "press "); }
+    or (m.act == io.RELEASE)    { line = keep(c, KEY, "release "); }
+    or (m.act == io.WHEEL_UP)   { line = keep(c, KEY, "wheel up"); }
+    or (m.act == io.WHEEL_DOWN) { line = keep(c, KEY, "wheel down"); }
+    or (m.button != io.BUTTON_NONE) {
+        # a drag is where it has got to, not every cell on the way
+        line = last(c, DRAG);
+        if (line == nil) { line = keep(c, DRAG, ""); }
+        line.len = 0;
+        mem.puts(line, "drag ");
+    }
+    if (line == nil)                                    { ret; }
+    if (m.act != io.WHEEL_UP && m.act != io.WHEEL_DOWN) { mem.puts(line, BUTTONS[m.button & 3]); }
+    mem.putc(line, ' ');
+    mem.puti(line, (m.x - r.x)::i64);
+    mem.putc(line, ',');
+    mem.puti(line, (m.y - r.y)::i64);
+    if (m.mods != 0) {
+        mem.putc(line, ' ');
+        keymap.held(m.mods, line);
+        line.len = line.len - 1;
+    }
+    if (m.act == io.PRESS && m.clicks > 1) {
+        mem.puts(line, " x");
+        mem.puti(line, m.clicks::i64);
+    }
+}
+
+fun sized(c: *Canvas, w: i32, h: i32) {
+    # only the size it has now matters
+    var i: usize = 0;
+    for (i < c.events.len) {
+        if (c.events.data[i].kind == SIZE) {
+            mem.drop[u8](?c.events.data[i].line);
+            mem.cut[Event](?c.events, i, 1);
+        }
+        or { i = i + 1; }
+    }
+    val line: *Bytes = keep(c, SIZE, "size ");
+    mem.puti(line, w::i64);
+    mem.putc(line, 'x');
+    mem.puti(line, h::i64);
+}
+
+# whether the user did anything in a canvas that has not been asked for
+pub fun any(c: *Canvas) bool {
+    ret c.events.len > 0;
+}
+
+# write what the user did in a canvas, a line each in the order it was done, and forget it
+pub fun take(c: *Canvas, out: *Bytes) {
+    if (c.lost > 0) {
+        mem.puts(out, "lost ");
+        mem.puti(out, c.lost::i64);
+        mem.putc(out, '\n');
+    }
+    var i: usize = 0;
+    for (i < c.events.len) {
+        mem.put(out, c.events.data[i].line.data, c.events.data[i].line.len);
+        mem.putc(out, '\n');
+        i = i + 1;
+    }
+    forget(c);
+}
+
+# draw a canvas in a rect and keep what the user does in it
+# ---
+# u:   the ui to draw into
+# id:  the view's id
+# r:   the rect it takes
+# c:   the canvas
+# ret: the view's response
+pub fun view(u: *ui.Ui, id: u64, r: geom.Rect, c: *Canvas) ui.Response {
+    val rs: ui.Response = ui.interact(u, id, r);
+    if (r.w < 1 || r.h < 1) { ret rs; }
+    if (c.w != r.w || c.h != r.h) {
+        if (c.w != 0) { sized(c, r.w, r.h); }
+        c.w = r.w;
+        c.h = r.h;
+        terminal.fit(?c.term, r.h, r.w);
+        if (c.early.len > 0) {
+            terminal.print(?c.term, c.early.data, c.early.len);
+            c.early.len = 0;
+        }
+    }
+
+    var i: usize = 0;
+    for (i < u.in.nmouse) {
+        val m: *io.Mouse = ui.mouse_at(u, i);
+        if (m != nil && geom.contains(r, m.x, m.y)) { pointer(c, m, r); }
+        i = i + 1;
+    }
+    val turn: i32 = ui.wheel(u, r);
+    ui.pressed(u, r, io.BUTTON_LEFT);
+
+    if (rs.focused && ui.active(u)) {
+        ui.typing(u);
+        i = 0;
+        for (i < u.in.nkeys) {
+            val k: *io.Key = ui.key_at(u, i);
+            if (k != nil) {
+                key(c, @k);
+                ui.take_at(u, i);
+            }
+            i = i + 1;
+        }
+        if (u.in.npaste > 0) {
+            js.str_n(keep(c, KEY, "paste "), u.in.paste, u.in.npaste);
+            u.in.npaste = 0;
+        }
+    }
+    terminal.paint(u, r, ?c.term, turn);
+    ret rs;
+}
+
+test events__run_typing_together_and_keep_only_the_newest_when_full {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    val c: *Canvas = make(4, 20);
+    key(c, io.Key{code: 'h', mods: 0});
+    key(c, io.Key{code: 'i', mods: 0});
+    key(c, io.Key{code: io.KEY_ENTER, mods: 0});
+    key(c, io.Key{code: 's', mods: io.MOD_CTRL});
+    sized(c, 30, 5);
+    sized(c, 40, 6);
+    var out: Bytes = mem.list[u8]();
+    take(c, ?out);
+    if (!str_equals(mem.z(?out), "text hi\nkey enter\nkey ctrl+s\nsize 40x6\n")) { ret 2; }
+    if (any(c))                                                                  { ret 3; }
+
+    # more than it keeps: the oldest go, and it says how many
+    var i: usize = 0;
+    for (i < EVENTS + 3) {
+        key(c, io.Key{code: io.KEY_UP, mods: 0});
+        i = i + 1;
+    }
+    out.len = 0;
+    take(c, ?out);
+    if (c.events.len != 0 || !str_starts_with(mem.z(?out), "lost 3\nkey up\n")) { ret 4; }
+
+    # what is written before it is drawn waits for its size
+    write(c, "early", 5);
+    if (vt.at(?c.term.vt, 0, 0).cp == 'e' || c.early.len != 5) { ret 7; }
+    clear(c);
+    c.w = 20;
+    c.h = 4;
+
+    # what is written draws, and a clear leaves nothing
+    write(c, "ab\ncd", 5);
+    if (vt.at(?c.term.vt, 0, 0).cp != 'a' || vt.at(?c.term.vt, 1, 1).cp != 'd') { ret 5; }
+    clear(c);
+    if (vt.at(?c.term.vt, 0, 0).cp == 'a' || c.term.vt.history.len != 0) { ret 6; }
+    mem.drop[u8](?out);
+    end(c);
+}

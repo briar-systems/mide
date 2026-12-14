@@ -159,9 +159,9 @@ fun leaf(p: *Parse) usize {
         val len: usize = p.i - from;
         if (len == 0) { ret fail(p, "a view's name is missing"); }
         var kind: usize = 0;
-        for (kind < app.KINDS && !named(app.VIEWS[kind].name, ?p.s[from], len)) { kind = kind + 1; }
-        if (kind == app.KINDS && !named("empty", ?p.s[from], len)) { ret fail(p, "it names a view there is none of"); }
-        if (kind < app.KINDS) {
+        for (kind < app.OPENED && !named(app.VIEWS[kind].name, ?p.s[from], len)) { kind = kind + 1; }
+        if (kind == app.OPENED && !named("empty", ?p.s[from], len)) { ret fail(p, "it names a view there is none of"); }
+        if (kind < app.OPENED) {
             if (sp.n == TABS) { ret fail(p, "one pane has too many views"); }
             if (star)         { sp.shown = sp.n; }
             sp.kinds[sp.n] = kind::u8;
@@ -337,7 +337,8 @@ fun put_item(l: *panes.Layout, n: usize, editor: usize, out: *Bytes) {
     i = 0;
     for (i < p.tabs.len) {
         val kind: u8 = p.tabs.data[i].kind;
-        if (kind != app.DOC) {
+        # what an agent opened is not part of an arrangement
+        if (kind != app.DOC && kind::usize < app.OPENED) {
             if (any)               { mem.putc(out, ','); }
             if (i == p.tab && any) { mem.putc(out, '*'); }
             mem.puts(out, app.VIEWS[kind].name);

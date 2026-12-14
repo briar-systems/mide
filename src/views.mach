@@ -6,6 +6,7 @@
 use loom.core.geom;
 use mide.app;
 use mide.app.App;
+use mide.canvas;
 use mide.config;
 use mide.lsp;
 use mide.mem;
@@ -126,18 +127,14 @@ pub fun close_tab(a: *App, leaf: usize, tab: usize) {
             mem.del[Doc](d);
         }
     }
-    if (t.kind == app.TERMINAL) {
-        val sh: *terminal.Terminal = t.item;
-        terminal.close(sh);
-        mem.del[terminal.Terminal](sh);
-    }
+    if (OWN[t.kind].end != nil) { OWN[t.kind].end(t.item); }
     take(a, leaf, tab);
     app.focus(a, a.lay.focus);
 }
 
 # the pane a view opens in when nothing shows its kind: with its group, else beside what
 # shares its side of the screen, in the order of the groups, else a new band along that side
-fun dock(a: *App, kind: app.Kind) usize {
+pub fun dock(a: *App, kind: app.Kind) usize {
     val want: app.Info = app.VIEWS[kind];
     if (want.dock == app.DOCK_NONE) { ret home(a); }
     var near:  usize = panes.NONE;
@@ -197,14 +194,70 @@ pub fun terminal_in(a: *App, leaf: usize) bool {
     ret ok;
 }
 
+fun terminal_end(item: ptr) {
+    val sh: *terminal.Terminal = item;
+    terminal.close(sh);
+    mem.del[terminal.Terminal](sh);
+}
+
+fun terminal_runs(item: ptr) bool {
+    val sh: *terminal.Terminal = item;
+    ret sh.live;
+}
+
+fun terminal_tick(item: ptr) bool {
+    val sh: *terminal.Terminal = item;
+    terminal.poll(sh);
+    ret sh.live;
+}
+
+fun canvas_end(item: ptr) {
+    val c: *canvas.Canvas = item;
+    canvas.end(c);
+}
+
+fun canvas_tick(item: ptr) bool {
+    val c: *canvas.Canvas = item;
+    canvas.tick(c);
+    ret true;
+}
+
+# what a kind does with the item each of its tabs has, nil for what it has none of
+# ---
+# make: start one in a new tab of a pane, for a kind a user makes
+# end:  end one and free it
+# runs: whether ending one would lose something
+# tick: take in what came for one since the last frame, false when it is over and its tab goes
+pub rec Own {
+    make: fun(*App, usize) bool;
+    end:  fun(ptr);
+    runs: fun(ptr) bool;
+    tick: fun(ptr) bool;
+}
+
+# the kinds whose tabs have items of their own that are not documents, in the order of the
+# app's kinds. a row here is what a new one takes
+pub val OWN: [app.KINDS]Own = [app.KINDS]Own{
+    Own{},
+    Own{},
+    Own{},
+    Own{},
+    Own{make: terminal_in, end: terminal_end, runs: terminal_runs, tick: terminal_tick},
+    Own{},
+    Own{},
+    Own{},
+    Own{end: canvas_end, tick: canvas_tick}
+};
+
 # put a view in a pane: a new one of a kind with several, the one there is of the others
 # ---
 # a:    the app
 # leaf: the pane
 # kind: what to show, not a document
 pub fun put(a: *App, leaf: usize, kind: app.Kind) {
-    if (kind == app.TERMINAL) {
-        terminal_in(a, leaf);
+    # a kind whose tabs each have an item is made, when it is one a user makes
+    if (app.VIEWS[kind].widget == nil) {
+        if (OWN[kind].make != nil) { OWN[kind].make(a, leaf); }
         ret;
     }
     var tab:  usize = 0;

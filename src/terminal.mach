@@ -244,12 +244,8 @@ fun type(u: *ui.Ui, t: *Terminal) {
 pub fun view(u: *ui.Ui, id: u64, r: geom.Rect, t: *Terminal) ui.Response {
     val rs: ui.Response = ui.interact(u, id, r);
     if (r.w < 1 || r.h < 1) { ret rs; }
-    if (r.h != t.vt.rows || r.w != t.vt.cols) {
-        vt.resize(?t.vt, r.h, r.w);
-        if (t.live) { pty.resize(?t.pty, t.vt.rows::u16, t.vt.cols::u16); }
-    }
 
-    val turn: i32 = ui.wheel(u, r);
+    var turn: i32 = ui.wheel(u, r);
     if (turn != 0 && t.vt.alt && t.live) {
         # a full-screen program has no history: the wheel is its arrow keys
         var keys: Bytes = mem.list[u8]();
@@ -261,19 +257,41 @@ pub fun view(u: *ui.Ui, id: u64, r: geom.Rect, t: *Terminal) ui.Response {
         }
         send(t, keys.data, keys.len);
         mem.drop[u8](?keys);
+        turn = 0;
     }
-    or (turn < 0) { t.back = t.back + WHEEL; }
-    or (turn > 0) {
-        if (t.back > WHEEL) { t.back = t.back - WHEEL; }
-        or                  { t.back = 0; }
-    }
-    if (t.back > t.vt.history.len) { t.back = t.vt.history.len; }
     ui.pressed(u, r, io.BUTTON_LEFT);
 
     if (rs.focused && ui.active(u)) {
         ui.typing(u);
         if (t.live) { type(u, t); }
     }
+    paint(u, r, t, turn);
+
+    if (rs.focused && t.live && t.vt.show && t.back == 0) { ui.set_cursor(u, r.x + t.vt.x, r.y + t.vt.y); }
+    ret rs;
+}
+
+# give a terminal's screen a size, and tell its pty
+pub fun fit(t: *Terminal, rows: i32, cols: i32) {
+    if (rows == t.vt.rows && cols == t.vt.cols) { ret; }
+    vt.resize(?t.vt, rows, cols);
+    if (t.live) { pty.resize(?t.pty, t.vt.rows::u16, t.vt.cols::u16); }
+}
+
+# fit a terminal's screen to a rect and draw it there, the wheel moving through what scrolled away
+# ---
+# u:    the ui to draw into
+# r:    the rect, not empty
+# t:    the terminal, which has a screen
+# turn: how far the wheel turned over it
+pub fun paint(u: *ui.Ui, r: geom.Rect, t: *Terminal, turn: i32) {
+    fit(t, r.h, r.w);
+    if (turn < 0) { t.back = t.back + WHEEL; }
+    or (turn > 0) {
+        if (t.back > WHEEL) { t.back = t.back - WHEEL; }
+        or                  { t.back = 0; }
+    }
+    if (t.back > t.vt.history.len) { t.back = t.vt.history.len; }
 
     ui.push_clip(u, r);
     var y: i32 = 0;
@@ -295,7 +313,4 @@ pub fun view(u: *ui.Ui, id: u64, r: geom.Rect, t: *Terminal) ui.Response {
         y = y + 1;
     }
     ui.pop_clip(u);
-
-    if (rs.focused && t.live && t.vt.show && t.back == 0) { ui.set_cursor(u, r.x + t.vt.x, r.y + t.vt.y); }
-    ret rs;
 }
