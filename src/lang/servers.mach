@@ -15,7 +15,6 @@ use mide.lang.lsp;
 use mide.text.doc.Doc;
 use fs:       std.filesystem;
 use io_error: std.io.error;
-use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
 use std.types.result.res;

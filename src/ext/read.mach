@@ -3,6 +3,7 @@ use mevl.vm;
 use std.types.bool.bool;
 use std.types.size.usize;
 use std.types.string.str;
+use std.types.string.str_len;
 use std.types.view.View;
 
 # a field that is text, as the vm holds it, good until the next call into the vm. never nil
@@ -10,6 +11,19 @@ pub fun text(m: *vm.Vm, of: vm.Value, key: str) str {
     val v: View = vm.as_str(vm.at(m, of, key));
     if (v.len == 0 || v.data == nil) { ret ""; }
     ret v.data;
+}
+
+# an argument that is text, as the vm holds it. never nil
+pub fun arg_text(c: *vm.Call, i: u32) str {
+    val v: View = vm.as_str(vm.arg(c, i));
+    if (v.len == 0 || v.data == nil) { ret ""; }
+    ret v.data;
+}
+
+# the length of a text in bytes, 0 for nil
+pub fun size(s: str) usize {
+    if (s == nil) { ret 0; }
+    ret str_len(s);
 }
 
 # the first byte of a field that is text, 0 for none

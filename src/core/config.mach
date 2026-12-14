@@ -87,6 +87,7 @@ pub rec Bind {
 # gutter:          line numbers
 # gutter_now:      the cursor's line number
 # binds:           the [keys] tables read so far, later ones winning
+# extra:           what the settings extensions declared hold, one for each of them in order
 pub rec Config {
     tab:             i64;
     spaces:          bool;
@@ -126,6 +127,127 @@ pub rec Config {
     gutter:          cell.Style;
     gutter_now:      cell.Style;
     binds:           Vector[Bind];
+    extra:           Vector[Slot];
+}
+
+# what a setting an extension declared holds, of which the one its kind names is used
+pub rec Slot {
+    n: i64;
+    b: bool;
+    s: str;
+    l: Vector[str];
+}
+
+# a setting an extension declared, in the table of the file named by the extension's id
+# ---
+# section: the extension's id, owned
+# key:     its name in that table, owned
+# kind:    what it holds: INT, BOOL, TEXT or LIST
+# about:   what it does, in a line, owned
+# start:   what it holds until a file sets it
+# lo:      the least a number may be
+# hi:      the most it may be
+# owner:   the extension
+# off:     its owner took it away. its place is kept, for its owner to give it back
+pub rec Extra {
+    section: str;
+    key:     str;
+    kind:    Kind;
+    about:   str;
+    start:   Slot;
+    lo:      i64;
+    hi:      i64;
+    owner:   u16;
+    off:     bool;
+}
+
+# every setting an extension declared. a setting keeps its place here while the editor runs
+pub var extras: Vector[Extra];
+
+# a setting was declared or taken away since the settings were last read
+pub var stale: bool = false;
+
+fun slot_free(s: *Slot) {
+    if (s.s != nil) { mem.free(s.s); }
+    s.s = nil;
+    if (s.l.a != nil) {
+        list_clear(?s.l);
+        mem.drop[str](?s.l);
+    }
+}
+
+fun slot_copy(of: *Slot) Slot {
+    var s: Slot;
+    s.n = of.n;
+    s.b = of.b;
+    s.s = nil;
+    if (of.s != nil) { s.s = mem.dup(of.s); }
+    s.l = mem.list[str]();
+    var i: usize = 0;
+    for (of.l.a != nil && i < of.l.len) {
+        mem.push[str](?s.l, mem.dup(of.l.data[i]));
+        i = i + 1;
+    }
+    ret s;
+}
+
+# declare a setting for an extension, or put one it declared before back as it is now
+# ---
+# e:   the setting, everything it holds copied
+# ret: its place, or all ones when another extension has declared it
+pub fun declare(e: Extra) usize {
+    if (extras.a == nil) { extras = mem.list[Extra](); }
+    var at: usize = 0;
+    for (at < extras.len && !(str_equals(extras.data[at].section, e.section) && str_equals(extras.data[at].key, e.key))) { at = at + 1; }
+    if (at < extras.len) {
+        val was: *Extra = ?extras.data[at];
+        if (was.owner != e.owner || !was.off) { ret 0 - 1; }
+        mem.free(was.section);
+        mem.free(was.key);
+        mem.free(was.about);
+        slot_free(?was.start);
+    }
+    var own: Extra = e;
+    own.section = mem.dup(e.section);
+    own.key     = mem.dup(e.key);
+    own.about   = mem.dup(e.about);
+    own.start   = slot_copy(?e.start);
+    own.off     = false;
+    if (at < extras.len) { extras.data[at] = own; }
+    or                   { mem.push[Extra](?extras, own); }
+    stale = true;
+    ret at;
+}
+
+# take away every setting an extension declared
+pub fun undeclare(owner: u16) {
+    var i: usize = 0;
+    for (extras.a != nil && i < extras.len) {
+        if (extras.data[i].owner == owner && !extras.data[i].off) {
+            extras.data[i].off = true;
+            stale              = true;
+        }
+        i = i + 1;
+    }
+}
+
+# what a setting an extension declared holds now, or nil when there is none of that name
+# ---
+# c:       the settings
+# section: the extension's id
+# key:     the setting's name
+# kind:    receives what it holds
+pub fun extra(c: *Config, section: str, key: str, kind: *Kind) *Slot {
+    var i: usize = 0;
+    for (extras.a != nil && i < extras.len && i < c.extra.len) {
+        val e: *Extra = ?extras.data[i];
+        if (!e.off && str_equals(e.section, section) && str_equals(e.key, key)) {
+            @kind = e.kind;
+            ret ?c.extra.data[i];
+        }
+        i = i + 1;
+    }
+    ret nil;
 }
 
 # what a setting holds
@@ -328,19 +450,21 @@ pub fun derive(c: *Config) {
     c.theme.idle        = c.part[P_LIST_IDLE].fg;
 }
 
-pub val ROWS_MAX: usize = 96;
+pub def Rows: Vector[Row];
 
-fun row(out: *[ROWS_MAX]Row, n: *usize, r: Row) {
-    out[0][@n] = r;
-    @n         = @n + 1;
+fun row(out: *Rows, n: *usize, r: Row) {
+    mem.push[Row](out, r);
+    @n = @n + 1;
 }
 
 # the table of settings over one record
 # ---
 # c:   the record
-# out: receives a row for each setting, in the order the file lists them
+# out: receives a row for each setting, in the order the file lists them, and is dropped
+#      by the caller. a row points into the record, and is good until the record changes
 # ret: how many there are
-pub fun rows(c: *Config, out: *[ROWS_MAX]Row) usize {
+pub fun rows(c: *Config, out: *Rows) usize {
+    @out = mem.list[Row]();
     var n: usize = 0;
     row(out, ?n, Row{section: "editor", key: "tab_width", kind: INT, at: (?c.tab)::ptr, about: "cells a tab shows as, and the width of one indent", lo: 1, hi: 16});
     row(out, ?n, Row{section: "editor", key: "spaces", kind: BOOL, at: (?c.spaces)::ptr, about: "indent with spaces, not tabs"});
@@ -400,6 +524,19 @@ pub fun rows(c: *Config, out: *[ROWS_MAX]Row) usize {
     for (k < syntax.CLASSES) {
         row(out, ?n, Row{section: "syntax", key: syntax.CLASS_NAMES[k], kind: STYLE, at: (?c.syntax[k])::ptr});
         k = k + 1;
+    }
+    # what extensions declared, each in the table named by its extension
+    k = 0;
+    for (extras.a != nil && k < extras.len && k < c.extra.len) {
+        val e: *Extra = ?extras.data[k];
+        val s: *Slot  = ?c.extra.data[k];
+        k = k + 1;
+        if (e.off) { cnt; }
+        var at: ptr = (?s.n)::ptr;
+        if (e.kind == BOOL) { at = (?s.b)::ptr; }
+        if (e.kind == TEXT) { at = (?s.s)::ptr; }
+        if (e.kind == LIST) { at = (?s.l)::ptr; }
+        row(out, ?n, Row{section: e.section, key: e.key, kind: e.kind, at: at, about: e.about, lo: e.lo, hi: e.hi});
     }
     ret n;
 }
@@ -490,6 +627,12 @@ pub fun defaults(c: *Config, depth: color.Depth) {
         i        = i + 1;
     }
     derive(c);
+    c.extra = mem.list[Slot]();
+    var x: usize = 0;
+    for (extras.a != nil && x < extras.len) {
+        mem.push[Slot](?c.extra, slot_copy(?extras.data[x].start));
+        x = x + 1;
+    }
 }
 
 # release everything the record owns
@@ -512,6 +655,12 @@ pub fun free(c: *Config) {
         i = i + 1;
     }
     mem.drop[Bind](?c.binds);
+    i = 0;
+    for (i < c.extra.len) {
+        slot_free(?c.extra.data[i]);
+        i = i + 1;
+    }
+    mem.drop[Slot](?c.extra);
 }
 
 val COLOR_NAMES: [16]str = [16]str{
@@ -710,19 +859,20 @@ pub fun template(out: *Bytes) {
     mem.puts(out, "# a style is a color with bold, dim, italic, underline or reverse, and \"on\" a background.\n");
     mem.puts(out, "# a line of [interface] follows [theme] until it is set, so most looks change there.\n");
 
-    var table: [ROWS_MAX]Row;
+    var table: Rows;
     val count: usize = rows(?c, ?table);
-    var i:     usize = 0;
+    fin { mem.drop[Row](?table); }
+    var i: usize = 0;
     for (i < count) {
-        if (i == 0 || !str_equals(table[i - 1].section, table[i].section)) {
+        if (i == 0 || !str_equals(table.data[i - 1].section, table.data[i].section)) {
             mem.puts(out, "\n[");
-            mem.puts(out, table[i].section);
+            mem.puts(out, table.data[i].section);
             mem.puts(out, "]\n");
         }
         mem.puts(out, "# ");
-        mem.puts(out, table[i].key);
+        mem.puts(out, table.data[i].key);
         mem.puts(out, " = ");
-        show(?table[i], out);
+        show(?table.data[i], out);
         mem.putc(out, '\n');
         i = i + 1;
     }
@@ -731,6 +881,17 @@ pub fun template(out: *Bytes) {
     mem.puts(out, "# an empty name unbinds the chord.\n");
     mem.puts(out, "[keys]\n# \"ctrl+s\" = \"file.save\"\n# \"ctrl+q\" = \"\"\n");
     free(?c);
+}
+
+# report a name in a settings file that no setting has
+fun unknown(problems: *Bytes, section: str, key: str) {
+    if (problems.len > 0) { mem.puts(problems, ", "); }
+    mem.puts(problems, "there is no setting ");
+    mem.puts(problems, section);
+    if (key != nil) {
+        mem.putc(problems, '.');
+        mem.puts(problems, key);
+    }
 }
 
 # report a setting given a value it cannot take, saying what it wants
@@ -838,12 +999,44 @@ pub fun apply(c: *Config, src: *u8, n: usize, from: Source, problems: *Bytes) bo
     }
     val t: *value.Table = ?parsed.ok;
 
-    var table: [ROWS_MAX]Row;
+    var table: Rows;
     val count: usize = rows(c, ?table);
-    var i:     usize = 0;
+    fin { mem.drop[Row](?table); }
+    var i: usize = 0;
     for (i < count) {
-        read_row(t, ?table[i], from, problems);
+        read_row(t, ?table.data[i], from, problems);
         i = i + 1;
+    }
+
+    # a name no setting has is said, since it does nothing: a slip, or a setting of an
+    # extension that is not here
+    var s: usize = 0;
+    for (s < lookup.table_len(t)) {
+        val section: opt[str]          = lookup.table_key(t, s);
+        val held:    opt[*value.Value] = lookup.table_value(t, s);
+        s = s + 1;
+        if (sel section.none) { cnt; }
+        if (sel held.none)    { cnt; }
+        val name: str          = section.some;
+        val in:   *value.Value = held.some;
+        if (str_equals(name, "keys")) { cnt; }
+        if (in.tag != value.TYPE_TABLE) {
+            unknown(problems, name, nil);
+            cnt;
+        }
+        var k: usize = 0;
+        for (k < lookup.table_len(?in.data.table)) {
+            val key: opt[str] = lookup.table_key(?in.data.table, k);
+            k = k + 1;
+            if (sel key.none) { cnt; }
+            var found: bool = false;
+            i = 0;
+            for (i < count && !found) {
+                found = str_equals(table.data[i].section, name) && str_equals(table.data[i].key, key.some);
+                i     = i + 1;
+            }
+            if (!found) { unknown(problems, name, key.some); }
+        }
     }
 
     # [keys], kept as written
@@ -1025,10 +1218,11 @@ test apply__layers_settings_styles_and_keys {
     if (!c.mcp || problems.len != 0) { ret 8; }
 
     # a value is tried against one setting: its shape, and a number's bounds
-    var table: [ROWS_MAX]Row;
+    var table: Rows;
     rows(?c, ?table);
+    fin { mem.drop[Row](?table); }
     problems.len = 0;
-    if (!fits(?table[0], "8", ?problems) || fits(?table[0], "0", ?problems) || fits(?table[0], "\"x\"", ?problems)) { ret 7; }
+    if (!fits(?table.data[0], "8", ?problems) || fits(?table.data[0], "0", ?problems) || fits(?table.data[0], "\"x\"", ?problems)) { ret 7; }
     free(?c);
 
     # the template names every setting and, uncommented, is read back without complaint

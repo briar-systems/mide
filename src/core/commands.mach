@@ -476,7 +476,8 @@ fun bind_all(a: *App, chords: str, command: usize) {
 # ---
 # a: the app
 pub fun reload(a: *App) {
-    stale = false;
+    stale        = false;
+    config.stale = false;
     var problems: Bytes = mem.list[u8]();
     if (a.keys.len > 0 || a.cfg.binds.a != nil) { config.free(?a.cfg); }
     config.defaults(?a.cfg, a.depth);

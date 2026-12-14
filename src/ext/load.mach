@@ -18,10 +18,12 @@ use mevl.vm;
 use mide.base.mem;
 use mide.base.paths;
 use mide.core.commands;
+use mide.core.config;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.manifest;
 use mide.ext.speak;
+use mide.ext.tune;
 use mide.lang.language;
 use mide.ui.menu;
 use A: std.allocator;
@@ -36,6 +38,8 @@ use std.types.bool.true;
 use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
+#[testing]
+use std.types.string.str_equals;
 use std.types.string.str_len;
 use std.types.view.View;
 
@@ -52,9 +56,10 @@ rec Module {
     bind: fun(*vm.Vm);
 }
 
-val MODULES_N: usize             = 1;
+val MODULES_N: usize             = 2;
 val MODULES:   [MODULES_N]Module = [MODULES_N]Module{
-    Module{name: "language", text: ?speak.SOURCE[0], len: $length_of(speak.SOURCE), bind: speak.bind}
+    Module{name: "language", text: ?speak.SOURCE[0], len: $length_of(speak.SOURCE), bind: speak.bind},
+    Module{name: "setting", text: ?tune.SOURCE[0], len: $length_of(tune.SOURCE), bind: tune.bind}
 };
 
 fun same(v: View, from: usize, s: str) bool {
@@ -150,6 +155,7 @@ fun compile(x: *Ext) bool {
 # take away everything an extension added and end its program
 pub fun stop(x: *Ext) {
     language.drop(x.owner);
+    config.undeclare(x.owner);
     commands.drop(x.owner);
     menu.drop(x.owner);
     if (x.vm != nil) {
@@ -208,6 +214,8 @@ pub fun all(home: str) {
     fs.listed_dnit(?got.ok);
 }
 
+#[testing]
+use loom.core.color;
 #[testing]
 use mide.text.syntax;
 #[testing]
@@ -315,4 +323,32 @@ test start__a_program_adds_a_language_and_takes_it_away_and_a_bad_one_says_why {
     if (!start(x) || language.of("a/b.lua", nil, 0) != at) { ret 10; }
     stop(x);
     if (language.of("a/b.lua", nil, 0) != language.NONE) { ret 11; }
+
+    # a setting it declares is in the table named by its id, and it reads what a file set
+    write(
+        dir,
+        \\use mide.setting
+        \\use std.console
+        \\setting.add(setting.spec{key: "path", about: "where lua is", text: "lua"})
+        \\setting.add(setting.spec{key: "depth", kind: "number", number: 3, least: 1, most: 9})
+        \\fun show() do
+        \\    console.write("{setting.get("path")} {setting.get("depth")} {setting.get("none")}")
+        \\end
+        );
+    if (!start(x)) { ret 15; }
+    var cfg: config.Config;
+    config.defaults(?cfg, color.Depth.truecolor{});
+    x.cfg = ?cfg;
+    var said: mem.Bytes = mem.list[u8]();
+    val text: str       = "[lua]\npath = \"/opt/lua\"\ndepth = 12\nnope = 1\n";
+    config.apply(?cfg, text, str_len(text), config.YOURS, ?said);
+    # a number out of its range and a name it never declared are both said
+    if (said.len == 0) { ret 16; }
+    x.said.len = 0;
+    if (!vm.call(x.vm, vm.get(x.vm, "main", "show"), nil)) { ret 17; }
+    mem.putc(?x.said, 0);
+    if (!str_equals(x.said.data, "/opt/lua 3 nil")) { ret 18; }
+    stop(x);
+    var kind: config.Kind;
+    if (config.extra(?cfg, "lua", "path", ?kind) != nil) { ret 19; }
 }

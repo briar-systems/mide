@@ -25,6 +25,7 @@ pub val NOTE:    u8 = 3;
 
 # one problem
 # ---
+# who:    for a language server's, the server's place among them
 # source: who reported it
 # level:  how much it matters
 # path:   the file's absolute path, owned
@@ -32,7 +33,6 @@ pub val NOTE:    u8 = 3;
 # to:     where it ends
 # text:   what is wrong, owned
 # code:   the diagnostic's key, owned
-# who:    for a language server's, the server's place among them
 pub rec Problem {
     who:    usize;
     source: u8;

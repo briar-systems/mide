@@ -9,6 +9,7 @@ use mevl.vm;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.paths;
+use mide.core.config;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -36,6 +37,7 @@ pub val API: i64 = 1;
 # size:    the program's length in bytes
 # said:    what it wrote and why it failed, for a person to read
 # ok:      its program loaded and ran
+# cfg:     the settings as they now are, which its program reads its own from
 pub rec Ext {
     id:      str;
     dir:     str;
@@ -50,10 +52,14 @@ pub rec Ext {
     size:    usize;
     said:    Bytes;
     ok:      bool;
+    cfg:     *config.Config;
 }
 
 # every extension there is, each at an address it keeps
 pub var all: Vector[*Ext];
+
+# the editor's settings, set as it starts, which every extension reads its own from
+pub var settings: *config.Config = nil;
 
 # the extension in a folder, made when there is none yet
 pub fun at(dir: str) *Ext {
@@ -77,6 +83,7 @@ pub fun at(dir: str) *Ext {
     x.size    = 0;
     x.said    = mem.list[u8]();
     x.ok      = false;
+    x.cfg     = settings;
     mem.push[*Ext](?all, x);
     ret x;
 }

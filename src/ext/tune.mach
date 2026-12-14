@@ -1,0 +1,75 @@
+# what a script does with settings: mide.setting
+use mide.base.mem;
+use mevl.vm;
+use mide.core.config;
+use mide.ext.host;
+use mide.ext.host.Ext;
+use mide.ext.read;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.view.View;
+
+# the declarations a script sees as mide.setting
+#[embed("api/setting.mevl")]
+pub val SOURCE: [_]u8;
+
+fun add(c: *vm.Call) vm.Value {
+    val x:   *Ext     = vm.host(c);
+    val m:   *vm.Vm   = c.vm;
+    val of:  vm.Value = vm.arg(c, 0);
+    val key: str      = read.text(m, of, "key");
+    if (key[0] == 0) { ret vm.fail(c, "a setting needs a key"); }
+    var e: config.Extra;
+    e.section = x.id;
+    e.key     = key;
+    e.about   = read.text(m, of, "about");
+    e.owner   = x.owner;
+    e.lo      = vm.as_num(vm.at(m, of, "least"))::i64;
+    e.hi      = vm.as_num(vm.at(m, of, "most"))::i64;
+    e.start.n = vm.as_num(vm.at(m, of, "number"))::i64;
+    e.start.b = read.flag(m, of, "flag");
+    e.start.s = read.text(m, of, "text");
+    e.start.l = mem.list[str]();
+    val kind: str = read.text(m, of, "kind");
+    if (str_equals(kind, "text"))             { e.kind = config.TEXT; }
+    or (str_equals(kind, "number"))           { e.kind = config.INT; }
+    or (str_equals(kind, "flag"))             { e.kind = config.BOOL; }
+    or (str_equals(kind, "list"))             { e.kind = config.LIST; }
+    or                                        { ret vm.fail(c, "a setting's kind is \"text\", \"number\", \"flag\" or \"list\""); }
+    if (e.start.n < e.lo || e.start.n > e.hi) { e.start.n = e.lo; }
+    val n: usize = read.len(m, of, "list");
+    var i: usize = 0;
+    for (i < n) {
+        mem.push[str](?e.start.l, read.item_text(m, of, "list", i));
+        i = i + 1;
+    }
+    val at: usize = config.declare(e);
+    mem.drop[str](?e.start.l);
+    if (at == 0 - 1) { ret vm.fail(c, "there is a setting of this name already"); }
+    ret vm.NIL;
+}
+
+fun get(c: *vm.Call) vm.Value {
+    val x: *Ext         = vm.host(c);
+    val m: *vm.Vm       = c.vm;
+    var k: config.Kind;
+    val s: *config.Slot = config.extra(x.cfg, x.id, read.arg_text(c, 0), ?k);
+    if (s == nil)         { ret vm.NIL; }
+    if (k == config.INT)  { ret vm.num(s.n::f64); }
+    if (k == config.BOOL) { ret vm.bool(s.b); }
+    if (k == config.TEXT) { ret vm.str(m, View{data: s.s, len: read.size(s.s)}); }
+    val list: vm.Value = vm.array(m);
+    var i:    usize    = 0;
+    for (i < s.l.len) {
+        vm.push(m, list, vm.str(m, View{data: s.l.data[i], len: read.size(s.l.data[i])}));
+        i = i + 1;
+    }
+    ret list;
+}
+
+# supply what mide.setting declares
+pub fun bind(m: *vm.Vm) {
+    vm.native(m, "mide.setting.add", add);
+    vm.native(m, "mide.setting.get", get);
+}

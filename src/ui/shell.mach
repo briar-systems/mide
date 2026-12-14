@@ -1017,7 +1017,7 @@ fun follow(a: *App) {
 # a: the app
 pub fun frame(a: *App) {
     val u: *ui.Ui = a.u;
-    if (commands.stale) { commands.reload(a); }
+    if (commands.stale || config.stale) { commands.reload(a); }
     docs.respeak(a);
     tasks.tick(a);
     code.tick(a);

@@ -14,6 +14,7 @@ use mide.core.config;
 use mide.core.docs;
 use mide.core.files;
 use mide.core.tasks;
+use mide.ext.host;
 use mide.ext.load;
 use mide.ext.tool;
 use mide.lang.builtin;
@@ -204,6 +205,7 @@ fun main(argc: i64, argv: **u8) i64 {
     files.init(?a.tree, a.root);
     commands.begin();
     builtin.add();
+    host.settings = ?a.cfg;
     val home: str = config.extensions_path();
     if (home != nil) {
         load.all(home);
