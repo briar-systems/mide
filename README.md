@@ -51,7 +51,7 @@ Going back to the kept arrangement closes nothing: documents go to the `file` pa
 
 ## Keys
 
-Nothing is modal and nothing is a chord sequence. Every command is in the palette (`Ctrl+P`, and `F1` from a terminal too), which shows its key, and every key can be rebound. The palette lists the folder's files under the commands, so the same box opens a file by a few letters of its name. Whatever is typed is offered as a path on a row of its own, which opens a file outside the folder (`~` is the home folder) and begins one that does not exist yet.
+Nothing is modal and nothing is a chord sequence. Every command is in the palette (`Ctrl+P`, and `F1` from a terminal too), which shows its key, and every key can be rebound. Opening a file has a box of its own (`Ctrl+O`): the folder's files, found by a few letters of a name. Whatever is typed is offered as a path on a row of its own, which opens a file outside the folder (`~` is the home folder) and begins one that does not exist yet.
 
 The keys follow one rule. **Alt arranges the screen**, Ctrl acts on text and files, and the function keys build, run and debug.
 
@@ -59,7 +59,7 @@ The keys follow one rule. **Alt arranges the screen**, Ctrl acts on text and fil
 |---|---|
 | Go to the pane on a side | `Alt+Arrow` |
 | Move the pane's right or lower edge, so one arrow grows it and the other shrinks it | `Alt+Shift+Arrow` |
-| Move the tab to the pane on a side, or with none there into that half of its own pane | `Ctrl+Alt+Arrow` |
+| Move the tab into the pane on a side. No pane is made or resized for it: split first, then move | `Ctrl+Alt+Arrow` |
 | Split right, split down | `Alt+\`, `Alt+-` |
 | Fold the pane away, or open it again. The keyboard stays on it, and going to a folded pane leaves it folded | `Alt+Enter` |
 | Lay the pane over the whole screen, or put it back. Going to another pane puts it back too | `Alt+F`, `Alt+Shift+Enter` |
@@ -79,7 +79,8 @@ A terminal takes every key but the ones that arrange panes: Alt with an arrow, E
 
 | | |
 |---|---|
-| Palette: commands, files and paths | `Ctrl+P`, `F1` |
+| Palette: every command | `Ctrl+P`, `F1` |
+| Open a file by name or path | `Ctrl+O` |
 | Go to line | `Ctrl+G` |
 | New, save, save all, close tab, quit | `Ctrl+N`, `Ctrl+S`, `Ctrl+Alt+S`, `Ctrl+W`, `Ctrl+Q` |
 | In the file tree: new file here, rename or move, delete | `Ctrl+N`, `F2`, `Delete` |

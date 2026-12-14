@@ -73,12 +73,12 @@ pub val INTO: u8 = 4;  # not a side: among a pane's own tabs
 # ---
 # a:    the app
 # t:    the tab, by what it shows
-# to:   the pane, or with a side any node: a split gives the new pane half its room
+# to:   the pane
 # side: a panes side to cut the new pane from, or INTO
 pub fun carry(a: *App, t: panes.Tab, to: usize, side: u8) {
     var tab:  usize = 0;
     val from: usize = panes.find(?a.lay, t.kind, t.item, ?tab);
-    if (from == panes.NONE || side == INTO && !panes.leaf(?a.lay, to))        { ret; }
+    if (from == panes.NONE || !panes.leaf(?a.lay, to))                        { ret; }
     if (from == to && (side == INTO || panes.at(?a.lay, from).tabs.len == 1)) { ret; }
     var dest: usize = to;
     if (side != INTO) {
@@ -91,35 +91,21 @@ pub fun carry(a: *App, t: panes.Tab, to: usize, side: u8) {
     app.focus(a, dest);
 }
 
-# move the shown tab toward a side
+# move the shown tab into the pane on a side, among its tabs
 #
-# it goes into the pane on that side. with none there it takes that half of its own pane,
-# and no other pane changes. a pane's only tab has no pane to halve: it steps out of the
-# nearest split that lies across the way and takes that half of it, one level at a press.
+# no pane is made or resized for it. with no pane on that side nothing moves: a pane is cut
+# first, and the tab moved into it.
 pub fun move(a: *App, arg: i64) {
     val from: usize      = a.lay.focus;
     val t:    *panes.Tab = panes.shown(?a.lay, from);
     if (t == nil) { ret; }
     panes.fill(?a.lay, panes.NONE);
-    val side: u8    = arg::u8;
-    val to:   usize = panes.beside(?a.lay, from, side);
-    if (to != panes.NONE) {
-        carry(a, @t, to, INTO);
+    val to: usize = panes.beside(?a.lay, from, arg::u8);
+    if (to == panes.NONE) {
+        app.say(a, app.INFO, "no pane on that side to move the tab to", nil);
         ret;
     }
-    if (panes.at(?a.lay, from).tabs.len > 1) {
-        carry(a, @t, from, side);
-        ret;
-    }
-    var along: u8 = panes.COL;
-    if (side == panes.LEFT || side == panes.RIGHT) { along = panes.ROW; }
-    var n: usize = panes.at(?a.lay, from).up;
-    for (n != panes.NONE && panes.at(?a.lay, n).axis == along) { n = panes.at(?a.lay, n).up; }
-    if (n == panes.NONE) {
-        app.say(a, app.INFO, "nothing lies further that way", nil);
-        ret;
-    }
-    carry(a, @t, n, side);
+    carry(a, @t, to, INTO);
 }
 
 # cut the focused pane in two along an axis, the new half empty and holding the keyboard

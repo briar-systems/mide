@@ -167,7 +167,7 @@ pub rec Command {
     arg:   i64;
 }
 
-pub val COUNT: usize          = 131;
+pub val COUNT: usize          = 132;
 pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.save", title: "File: Save", keys: "ctrl+s", scope: APP, run: file_save},
@@ -175,7 +175,8 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "file.reload", title: "File: Read Again From Disk", keys: "", scope: APP, run: file_reload},
     Command{name: "file.close", title: "File: Close Tab", keys: "ctrl+w", scope: APP, run: arrange.close},
     Command{name: "app.quit", title: "Quit", keys: "ctrl+q", scope: APP, run: arrange.quit},
-    Command{name: "app.palette", title: "Palette: Commands, Files and Paths", keys: "ctrl+p", scope: APP, run: palette},
+    Command{name: "app.palette", title: "Palette: Every Command", keys: "ctrl+p", scope: APP, run: palette},
+    Command{name: "file.open", title: "File: Open", keys: "ctrl+o", scope: APP, run: file_open},
     Command{name: "app.palette_anywhere", title: "Palette, From a Terminal Too", keys: "f1 ctrl+shift+p", scope: ALWAYS, run: palette},
     Command{name: "app.settings", title: "Settings: Open Your Settings File", keys: "", scope: APP, run: settings, arg: 0},
     Command{name: "app.project_settings", title: "Settings: Open This Folder's Settings File", keys: "", scope: APP, run: settings, arg: 1},
@@ -680,7 +681,7 @@ pub fun give(a: *App, leaf: usize, pick: usize) {
     }
     or (pick == PICK_OPEN) {
         app.focus(a, leaf);
-        palette(a, 0);
+        file_open(a, 0);
     }
     or (pick == PICK_NEW) {
         app.focus(a, leaf);
@@ -705,14 +706,9 @@ fun pane_add(a: *App, arg: i64) {
     mem.drop[u8](?name);
 }
 
-# the palette: every command, every file of the folder, and whatever path is typed
-#
-# a command is tagged with its index and a file with one past the commands, so the answer
-# tells them apart. the typed text is offered as a path on a row of its own, which is how a
-# file outside the folder is opened and how one that does not exist yet is begun.
+# the palette: every command, by its title, with the key that starts it
 fun palette(a: *App, arg: i64) {
-    prompt.ask(?a.prompt, app.Q_COMMAND, "Run a Command or Open a File", nil, true);
-    prompt.offer(?a.prompt, "open this path");
+    prompt.ask(?a.prompt, app.Q_COMMAND, "Run a Command", nil, true);
     var keys: Bytes = mem.list[u8]();
     var i:    usize = 0;
     for (i < COUNT) {
@@ -723,14 +719,22 @@ fun palette(a: *App, arg: i64) {
         i = i + 1;
     }
     mem.drop[u8](?keys);
+}
 
+# open a file: every file of the folder, and whatever path is typed
+#
+# the typed text is offered as a path on a row of its own, which is how a file outside the
+# folder is opened and how one that does not exist yet is begun.
+fun file_open(a: *App, arg: i64) {
+    prompt.ask(?a.prompt, app.Q_OPEN, "Open a File", nil, true);
+    prompt.offer(?a.prompt, "open this path");
     # a lone file's folder is not walked: it may be all of a home
     if (!app.based(a)) { ret; }
     var found: Vector[str] = mem.list[str]();
     files.walk(?a.tree, a.cfg.skip, ?found, 50000);
-    i = 0;
+    var i: usize = 0;
     for (i < found.len) {
-        prompt.add(?a.prompt, found.data[i], nil, COUNT + i);
+        prompt.add(?a.prompt, found.data[i], nil, i);
         mem.free(found.data[i]);
         i = i + 1;
     }
@@ -829,11 +833,11 @@ pub fun answer(a: *App, ans: prompt.Answer) {
     val text: str   = a.prompt.text.data;
     if (sel ans.picked) {
         val tag: usize = ans.picked;
-        if (kind == app.Q_COMMAND && tag < COUNT) {
+        if (kind == app.Q_COMMAND) {
             a.note.len = 0;
             run(a, tag);
         }
-        or (kind == app.Q_COMMAND) {
+        or (kind == app.Q_OPEN) {
             val rel: str = prompt.label(?a.prompt, tag);
             if (rel != nil) {
                 val path: str = paths.absolute(a.root, rel);
@@ -859,7 +863,7 @@ pub fun answer(a: *App, ans: prompt.Answer) {
         }
         or (kind == app.Q_RENAME && d != nil)                                    { code.ask(a, lsp.RENAME, text); }
         or (kind == app.Q_NEW || kind == app.Q_NEW_FOLDER || kind == app.Q_MOVE) { filing.named(a, kind, text); }
-        or (kind == app.Q_COMMAND) {
+        or (kind == app.Q_OPEN) {
             val path: str = whole(a, text);
             docs.open(a, path);
             mem.free(path);

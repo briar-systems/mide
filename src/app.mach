@@ -114,6 +114,7 @@ pub val Q_VIEW:       usize = 5;
 pub val Q_NEW:        usize = 6;
 pub val Q_NEW_FOLDER: usize = 7;
 pub val Q_MOVE:       usize = 8;
+pub val Q_OPEN:       usize = 9;
 
 # one thing the completion popup offers
 # ---

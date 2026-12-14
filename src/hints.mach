@@ -47,7 +47,7 @@ pub rec Hint {
     label:   str;
 }
 
-pub val COUNT: usize       = 80;
+pub val COUNT: usize       = 83;
 pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_ASK, key: "Y", label: "Yes"},
     Hint{at: AT_ASK, key: "N", label: "No"},
@@ -71,6 +71,7 @@ pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_EDITOR, command: "pane.fold", label: "Fold"},
     Hint{at: AT_EDITOR, command: "pane.zoom", label: "Full"},
     Hint{at: AT_EDITOR, command: "app.palette", label: "Palette"},
+    Hint{at: AT_EDITOR, command: "file.open", label: "Open"},
     Hint{at: AT_EDITOR, command: "find.open", label: "Find"},
     Hint{at: AT_EDITOR, command: "file.save", label: "Save"},
     Hint{at: AT_EDITOR, command: "build.build", label: "Build"},
@@ -96,6 +97,7 @@ pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_EMPTY, key: "Enter", label: "Show"},
     Hint{at: AT_EMPTY, command: "pane.left", label: "Panes"},
     Hint{at: AT_EMPTY, command: "pane.close", label: "Close Pane"},
+    Hint{at: AT_EMPTY, command: "file.open", label: "Open"},
     Hint{at: AT_EMPTY, command: "app.palette", label: "Palette"},
     Hint{at: AT_SET, key: "Enter", label: "Change"},
     Hint{at: AT_SET, key: "Delete", label: "Back to Default"},
@@ -124,6 +126,7 @@ pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_FILES, command: "files.delete", label: "Delete"},
     Hint{at: AT_FILES, command: "pane.left", label: "Panes"},
     Hint{at: AT_FILES, command: "pane.fold", label: "Fold"},
+    Hint{at: AT_FILES, command: "file.open", label: "Open by Name"},
     Hint{at: AT_FILES, command: "app.palette", label: "Palette"},
     Hint{at: AT_FOLDED, command: "pane.fold", label: "Open"},
     Hint{at: AT_FOLDED, command: "pane.left", label: "Panes"},

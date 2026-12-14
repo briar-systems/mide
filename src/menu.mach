@@ -40,7 +40,7 @@ rec Row {
     label:   str;
 }
 
-val COUNT: usize      = 41;
+val COUNT: usize      = 42;
 val TABLE: [COUNT]Row = [COUNT]Row{
     Row{at: TAB, command: "file.close", label: "Close Tab"},
     Row{at: TAB, command: "file.save", label: "Save"},
@@ -76,6 +76,7 @@ val TABLE: [COUNT]Row = [COUNT]Row{
     Row{at: DOC, command: "file.reload", label: "Read Again From Disk"},
     Row{at: DOC, command: "pane.split_right", label: "Split Right"},
     Row{at: DOC, command: "pane.split_down", label: "Split Down"},
+    Row{at: PANE, command: "file.open", label: "Open a File"},
     Row{at: PANE, command: "pane.add", label: "Add a View"},
     Row{at: PANE, command: "pane.split_right", label: "Split Right"},
     Row{at: PANE, command: "pane.split_down", label: "Split Down"},
