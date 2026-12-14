@@ -44,17 +44,20 @@ fun blank(a: *App, leaf: usize) *Doc {
 }
 
 # find the project the folder is in, and the language it is a project of
-pub fun place(a: *App) {
+# ---
+# a:      the app
+# prefer: the language it is rather of where its folder holds the marks of several, or NONE
+pub fun place(a: *App, prefer: usize) {
     if (a.project != nil) { mem.free(a.project); }
     a.speaks  = language.NONE;
-    a.project = language.project(a.root, ?a.speaks);
+    a.project = language.project(a.root, ?a.speaks, prefer);
 }
 
 # find every document's language again once the languages have changed, and the project
 pub fun respeak(a: *App) {
     if (a.spoken == language.epoch) { ret; }
     a.spoken = language.epoch;
-    place(a);
+    place(a, a.speaks);
     var i: usize = 0;
     for (i < a.docs.len) {
         disk.speak(a.docs.data[i]);

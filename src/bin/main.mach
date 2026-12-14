@@ -20,6 +20,7 @@ use mide.ext.manage;
 use mide.ext.run;
 use mide.ext.spawn;
 use mide.ext.tool;
+use mide.lang.language;
 use mide.lang.servers;
 use mide.mcp.agent;
 use mide.mcp.bridge;
@@ -198,7 +199,10 @@ fun main(argc: i64, argv: **u8) i64 {
     }
     # what the extensions' programs took while they ran goes back
     heap.trim(?store);
-    docs.place(?a);
+    # a file's own language is what its project is rather of
+    var first: usize = language.NONE;
+    if (file != nil) { first = language.of(file, nil, 0); }
+    docs.place(?a, first);
     if (!a.folder && a.project != nil) {
         mem.free(a.root);
         a.root = mem.dup(a.project);

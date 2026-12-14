@@ -352,31 +352,49 @@ fun holds(s: *u8, n: usize, part: str) bool {
     ret false;
 }
 
+# whether a folder holds a root mark of a language
+fun marks(l: *Language, at: str) bool {
+    var r: usize = 0;
+    for (!l.off && r < l.roots.len) {
+        val mark:  str                              = paths.absolute(at, l.roots.data[r]);
+        val there: res[fs.Metadata, io_error.Error] = fs.metadata(mark);
+        mem.free(mark);
+        if (sel there.ok) { ret true; }
+        r = r + 1;
+    }
+    ret false;
+}
+
 # the project a folder is in: the nearest folder at or above it that holds a root mark of
 # some language
+#
+# where one folder holds the marks of several, as a Cargo.toml beside a package.json, the
+# project is of the language asked for when its mark is there, else of the first that
+# builds, else of the first.
 # ---
-# dir:  the folder
-# lang: receives the place of the language whose mark was found
-# ret:  the project's folder, owned by the caller, or nil when no folder above holds a mark
-pub fun project(dir: str, lang: *usize) str {
+# dir:    the folder
+# lang:   receives the place of the language whose mark was found
+# prefer: the language the project is rather of, or NONE
+# ret:    the project's folder, owned by the caller, or nil when no folder above holds a mark
+pub fun project(dir: str, lang: *usize, prefer: usize) str {
     begin();
     var at: str = mem.dup(dir);
     for {
-        var i: usize = 0;
+        var found: usize = NONE;
+        var i:     usize = 0;
         for (i < all.len) {
             val l: *Language = all.data[i];
-            var r: usize     = 0;
-            for (!l.off && r < l.roots.len) {
-                val mark:  str                              = paths.absolute(at, l.roots.data[r]);
-                val there: res[fs.Metadata, io_error.Error] = fs.metadata(mark);
-                mem.free(mark);
-                if (sel there.ok) {
-                    @lang = i;
-                    ret at;
-                }
-                r = r + 1;
-            }
             i = i + 1;
+            if (!marks(l, at)) { cnt; }
+            if (i - 1 == prefer) {
+                found = prefer;
+                brk;
+            }
+            if (found == NONE || all.data[found].build.run.len == 0 && l.build.run.len > 0) { found = i - 1; }
+        }
+        if (found != NONE) {
+            @lang = found;
+            ret at;
         }
         if (at[0] == '/' && at[1] == 0) { brk; }
         val up: str = paths.absolute(at, "..");

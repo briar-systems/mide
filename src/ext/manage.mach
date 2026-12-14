@@ -16,6 +16,7 @@ use mide.core.config;
 use mide.core.disk;
 use mide.core.docs;
 use mide.core.panels;
+use mide.ext.hear;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.load;
@@ -40,6 +41,9 @@ use std.types.string.str_equals;
 
 val MARK: str = ".registry";  # the file that says an extension's folder was copied from the registry
 
+# how long one git command on the registry may take, in milliseconds
+val PATIENCE: i64 = 60000;
+
 # what a run of git on the registry is for
 def Aim: u8;
 val BROWSE: Aim = 0;  # to offer what can be installed
@@ -51,6 +55,7 @@ val UPDATE: Aim = 1;  # to bring what is installed up to date
 # aim:   what it is for
 # steps: the command lines, each a list of owned words
 # at:    which is running
+# since: when the one running was started, in milliseconds
 # child: its process
 # out:   what it wrote
 # errs:  what it wrote to its error stream
@@ -59,6 +64,7 @@ rec Sync {
     aim:   Aim;
     steps: Vector[Vector[str]];
     at:    usize;
+    since: i64;
     child: proc.Child;
     out:   Bytes;
     errs:  Bytes;
@@ -323,6 +329,7 @@ fun next(a: *App) bool {
         ret false;
     }
     proc.hush(?sync.child);
+    sync.since = hear.now();
     ret true;
 }
 
@@ -438,8 +445,14 @@ fun marked(dir: str) bool {
     ret sel there.ok && there.ok;
 }
 
+# how deep the folders of an extension may go
+val DEEPEST: usize = 8;
+
 # copy a folder and everything in it, but for the samples a registry checks an extension by
-fun copy(from: str, to: str) bool {
+#
+# a link is never followed and never copied, as what it leads to is not the registry's.
+fun copy(from: str, to: str, depth: usize) bool {
+    if (depth > DEEPEST) { ret false; }
     val made: err[fs.FsError]                    = fs.create_dir_all(mem.a, to, 0o755);
     var got:  res[Vector[fs.Listed], fs.FsError] = fs.read_dir(mem.a, from);
     if (sel got.err) { ret false; }
@@ -448,12 +461,15 @@ fun copy(from: str, to: str) bool {
     for (i < got.ok.len) {
         val item: *fs.Listed = ?got.ok.data[i];
         i = i + 1;
-        if (!sel item.name)                { cnt; }
-        if (str_equals(item.name, "test")) { cnt; }
-        val a:   str                       = paths.absolute(from, item.name);
-        val b:   str                       = paths.absolute(to, item.name);
-        val dir: res[bool, io_error.Error] = fs.is_dir(a);
-        if (sel dir.ok && dir.ok) { ok = copy(a, b) && ok; }
+        if (!sel item.name)                              { cnt; }
+        if (depth == 0 && str_equals(item.name, "test")) { cnt; }
+        val a:     str                       = paths.absolute(from, item.name);
+        val b:     str                       = paths.absolute(to, item.name);
+        val link:  res[bool, io_error.Error] = fs.is_symlink(a);
+        val dir:   res[bool, io_error.Error] = fs.is_dir(a);
+        val plain: bool                      = sel link.ok && !link.ok;
+        if (!plain)               { ok = false; }
+        or (sel dir.ok && dir.ok) { ok = copy(a, b, depth + 1) && ok; }
         or {
             var bytes: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, a);
             if (sel bytes.err) { ok = false; }
@@ -470,38 +486,74 @@ fun copy(from: str, to: str) bool {
     ret ok;
 }
 
+# why the last fetch did not put an extension in place, when it was not the extension's own load
+var refused: str = nil;
+
 # put an extension's folder from the registry in place of the one installed, and load it
+#
+# the folder is copied whole to a place beside the extensions first, and takes the place of
+# the one installed only when the copy is whole, so a copy that fails leaves what was there.
 fun fetch(a: *App, id: str) bool {
+    refused = nil;
     val from: str = source(id);
     val to:   str = place(id);
-    # only a folder that came from the registry is written over
-    val there: res[bool, io_error.Error] = fs.exists(to);
-    if (sel there.ok && there.ok && !marked(to)) {
+    val file: str = config.user_path();
+    val hold: str = paths.absolute(file, "../staged");
+    val new:  str = paths.absolute(hold, id);
+    mem.free(file);
+    fin {
         mem.free(from);
         mem.free(to);
+        mem.free(new);
+        mem.free(hold);
+    }
+    # only a folder that came from the registry is written over
+    val there: res[bool, io_error.Error] = fs.exists(to);
+    val was:   bool                      = sel there.ok && there.ok;
+    if (was && !marked(to)) {
+        refused = "there is a folder of that name the registry did not put there";
         ret false;
     }
+    # the entry is the one its folder names, as its id is where it goes
+    var x:    Ext;
+    val good: bool = peek(from, ?x) && str_equals(x.id, id);
+    unpeek(?x);
+    if (!good) {
+        refused = "the registry's entry is not named as its folder is";
+        ret false;
+    }
+    val swept: err[fs.FsError] = fs.remove_all(mem.a, hold);
+    if (!copy(from, new, 0)) {
+        val undone: err[fs.FsError] = fs.remove_all(mem.a, hold);
+        refused = "its files could not be copied, or it holds a link";
+        ret false;
+    }
+    var mark: Bytes = mem.list[u8]();
+    mem.puts(?mark, "commit = \"");
+    mem.put(?mark, commit.data, commit.len);
+    mem.puts(?mark, "\"\n");
+    val note:  str             = paths.absolute(new, MARK);
+    val wrote: err[fs.FsError] = fs.write_bytes(note, mark.data, mark.len, 0o644);
+    mem.free(note);
+    mem.drop[u8](?mark);
+
     val old: *Ext = host.find(id);
     if (old != nil) { load.stop(old); }
-    if (sel there.ok && there.ok) {
+    if (was) {
         val cleared: err[fs.FsError] = fs.remove_all(mem.a, to);
     }
-    var ok: bool = copy(from, to);
-    if (ok) {
-        var mark: Bytes = mem.list[u8]();
-        mem.puts(?mark, "commit = \"");
-        mem.put(?mark, commit.data, commit.len);
-        mem.puts(?mark, "\"\n");
-        val file:  str             = paths.absolute(to, MARK);
-        val wrote: err[fs.FsError] = fs.write_bytes(file, mark.data, mark.len, 0o644);
-        mem.free(file);
-        mem.drop[u8](?mark);
-        val x: *Ext = host.at(to);
-        ok = load.start(x);
-        watched(x);
+    val home:  str             = paths.absolute(to, "..");
+    val homed: err[fs.FsError] = fs.create_dir_all(mem.a, home, 0o755);
+    mem.free(home);
+    val moved: err[io_error.Error] = fs.rename(new, to);
+    val gone:  err[fs.FsError]     = fs.remove_all(mem.a, hold);
+    if (sel moved.err) {
+        refused = "its folder could not be put in place";
+        ret false;
     }
-    mem.free(from);
-    mem.free(to);
+    val now: *Ext = host.at(to);
+    val ok:  bool = load.start(now);
+    watched(now);
     ret ok;
 }
 
@@ -517,8 +569,8 @@ fun install(a: *App, answer: str) {
         mem.puts(?said, id);
         mem.puts(?said, " was not installed: ");
         val x: *Ext = host.find(id);
-        if (x != nil) { first_said(x, ?said); }
-        or            { mem.puts(?said, "there is a folder of that name the registry did not put there"); }
+        if (refused != nil) { mem.puts(?said, refused); }
+        or (x != nil)       { first_said(x, ?said); }
         app.say(a, app.ERROR, mem.z(?said), nil);
     }
     mem.drop[u8](?said);
@@ -595,7 +647,8 @@ fun browse(a: *App) {
     for (i < names.len) {
         val from: str = paths.absolute(exts, names.data[i]);
         var x:    Ext;
-        if (peek(from, ?x)) { offer(a, ?x, nil); }
+        # an entry is the one its folder names
+        if (peek(from, ?x) && str_equals(x.id, names.data[i])) { offer(a, ?x, nil); }
         unpeek(?x);
         mem.free(from);
         i = i + 1;
@@ -609,8 +662,68 @@ fun browse(a: *App) {
     }
 }
 
+# the programs one manifest lists that another does not, appended with commas between
+fun gained(old: *Ext, new: *Ext, out: *Bytes) bool {
+    var any: bool  = false;
+    var i:   usize = 0;
+    for (i < new.runs.len) {
+        if (!host.may_run(old, new.runs.data[i])) {
+            if (any) { mem.puts(out, ", "); }
+            mem.puts(out, new.runs.data[i]);
+            any = true;
+        }
+        i = i + 1;
+    }
+    ret any;
+}
+
+# the extensions whose newer version would start programs the installed one may not, each
+# brought up to date only when a person says so
+var owed: Vector[str];
+
+fun agreed(a: *App, answer: str) {
+    val id: str = mem.dup(mem.z(?chosen));
+    if (fetch(a, id)) { app.say(a, app.INFO, "brought up to date: ", id); }
+    or                { app.say(a, app.ERROR, "not brought up to date: ", id); }
+    mem.free(id);
+    ask_owed(a);
+}
+
+# ask about the next extension that would gain programs
+fun ask_owed(a: *App) {
+    for (owed.a != nil && owed.len > 0) {
+        val id: str = owed.data[0];
+        mem.cut[str](?owed, 0, 1);
+        val x:    *Ext = host.find(id);
+        val from: str  = source(id);
+        var now:  Ext;
+        val has:  bool = peek(from, ?now);
+        mem.free(from);
+        var q: Bytes = mem.list[u8]();
+        mem.puts(?q, "bring ");
+        mem.puts(?q, now.name);
+        mem.puts(?q, " up to date? it would start programs it does not now: ");
+        val asks: bool = x != nil && has && gained(x, ?now, ?q);
+        unpeek(?now);
+        if (asks) {
+            chosen.len = 0;
+            mem.puts(?chosen, id);
+            asking(a, "", agreed);
+            app.question(a, app.ASK_EXT, mem.z(?q), nil);
+        }
+        mem.drop[u8](?q);
+        mem.free(id);
+        if (asks) { ret; }
+    }
+}
+
 # bring every extension that came from the registry to the version the registry has
 fun update(a: *App) {
+    if (owed.a == nil) { owed = mem.list[str](); }
+    for (owed.len > 0) {
+        mem.free(owed.data[owed.len - 1]);
+        owed.len = owed.len - 1;
+    }
     var done: Bytes = mem.list[u8]();
     var bad:  Bytes = mem.list[u8]();
     var i:    usize = 0;
@@ -618,13 +731,21 @@ fun update(a: *App) {
         val x: *Ext = host.all.data[i];
         i = i + 1;
         if (x.gone || !marked(x.dir)) { cnt; }
-        val from: str  = source(x.id);
+        val from: str   = source(x.id);
         var now:  Ext;
-        val has:  bool = peek(from, ?now);
-        val same: bool = has && str_equals(now.version, x.version);
+        val has:  bool  = peek(from, ?now);
+        val same: bool  = has && str_equals(now.version, x.version);
+        var more: Bytes = mem.list[u8]();
+        val asks: bool  = has && gained(x, ?now, ?more);
+        mem.drop[u8](?more);
         unpeek(?now);
         mem.free(from);
         if (!has || same) { cnt; }
+        # one that would start more than it may now waits to be asked about
+        if (asks) {
+            mem.push[str](?owed, mem.dup(x.id));
+            cnt;
+        }
         val id: str = mem.dup(x.id);
         if (fetch(a, id)) {
             if (done.len > 0) { mem.puts(?done, ", "); }
@@ -636,11 +757,12 @@ fun update(a: *App) {
         }
         mem.free(id);
     }
-    if (bad.len > 0)  { app.say(a, app.ERROR, "these did not load once brought up to date: ", mem.z(?bad)); }
-    or (done.len > 0) { app.say(a, app.INFO, "brought up to date: ", mem.z(?done)); }
-    or                { app.say(a, app.INFO, "every extension is as the registry has it", nil); }
+    if (bad.len > 0)   { app.say(a, app.ERROR, "these did not load once brought up to date: ", mem.z(?bad)); }
+    or (done.len > 0)  { app.say(a, app.INFO, "brought up to date: ", mem.z(?done)); }
+    or (owed.len == 0) { app.say(a, app.INFO, "every extension is as the registry has it", nil); }
     mem.drop[u8](?done);
     mem.drop[u8](?bad);
+    ask_owed(a);
 }
 
 fun install_ask(a: *App, arg: i64) {
@@ -723,7 +845,14 @@ pub fun tick(a: *App) {
     if (!sync.on) { ret; }
     proc.take(sync.child.out, ?sync.out);
     proc.take(sync.child.errs, ?sync.errs);
-    if (!proc.exited(?sync.child) || !proc.over(sync.child.out) || !proc.over(sync.child.errs)) { ret; }
+    if (!proc.exited(?sync.child) || !proc.over(sync.child.out) || !proc.over(sync.child.errs)) {
+        # a git that waits on something no one will give it is ended
+        if (hear.now() - sync.since > PATIENCE) {
+            app.say(a, app.ERROR, "the registry did not answer in time: ", a.cfg.registry);
+            clear();
+        }
+        ret;
+    }
     proc.take(sync.child.out, ?sync.out);
     proc.take(sync.child.errs, ?sync.errs);
     val code: i32 = sync.child.code;
