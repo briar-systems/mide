@@ -52,6 +52,7 @@ val PATIENCE: i64 = 60000;
 def Aim: u8;
 val READ:   Aim = 0;  # to list what it has
 val UPDATE: Aim = 1;  # to bring what is installed up to date
+val RESUME: Aim = 2;  # to go on installing what was asked for before it was read
 
 # the registry being read: the git commands left to run, one after another
 # ---
@@ -74,9 +75,10 @@ rec Sync {
     errs:  Bytes;
 }
 
-var sync:   Sync;
-var chosen: Bytes;  # the id of the extension a question about removing is about
-var commit: Bytes;  # the commit the registry's clone is at
+var sync:    Sync;
+var chosen:  Bytes;  # the id of the extension a question about removing is about
+var pending: Bytes;  # the row asked about before the registry was read
+var commit:  Bytes;  # the commit the registry's clone is at
 
 # an entry of the registry's clone
 # ---
@@ -959,14 +961,25 @@ fun open(a: *App, arg: i64) {
     val id: str = panels.picked(pane);
     if (id[0] == 0)           { ret; }
     if (host.find(id) != nil) { shown(a, id); }
-    or                        { install_ask(a, id); }
+    or                        { get_for(a, id); }
 }
 
 # install what is marked, or the row the cursor is on. on one that is installed and has a
 # newer version, bring that one up to date
 fun get(a: *App, arg: i64) {
-    val id: str  = panels.picked(pane);
-    val x:  *Ext = host.find(id);
+    get_for(a, panels.picked(pane));
+}
+
+# what is installed is what the registry has now: one not read since the editor started is
+# read first, and what was asked for is done once it is
+fun get_for(a: *App, id: str) {
+    if (commit.len == 0) {
+        pending.len = 0;
+        mem.puts(?pending, id);
+        sync_for(a, RESUME);
+        ret;
+    }
+    val x: *Ext = host.find(id);
     if (x != nil && newer(x) != nil) {
         val one: str = mem.dup(id);
         update(a, one);
@@ -1034,6 +1047,7 @@ fun remove(a: *App, arg: i64) {
 pub fun declare() {
     if (pane != nil) { ret; }
     chosen   = mem.list[u8]();
+    pending  = mem.list[u8]();
     commit   = mem.list[u8]();
     pane     = panels.named(LIST);
     pane.run = "extensions.open";
@@ -1123,6 +1137,11 @@ pub fun tick(a: *App) {
     or {
         a.note.len = 0;
         fill(a);
+    }
+    if (aim == RESUME) {
+        val id: str = mem.dup(mem.z(?pending));
+        get_for(a, id);
+        mem.free(id);
     }
 }
 
