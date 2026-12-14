@@ -427,6 +427,22 @@ fun share(to: i32, have: i32) i32 {
     ret ((to::i64 * 1000 + have::i64 - 1) / have::i64)::i32;
 }
 
+# put a split's cut where its first child has a number of cells
+#
+# a side held at a size and pushed past half the room is held no longer: it shares, as a
+# held size is never more than half of what there is.
+# ---
+# p:    the split
+# to:   the first child's cells
+# have: the cells the two share
+fun cut(p: *Node, to: i32, have: i32) {
+    if (p.keep == FIRST && to > have / 2)         { p.keep = SHARE; }
+    if (p.keep == SECOND && have - to > have / 2) { p.keep = SHARE; }
+    if (p.keep == FIRST)                          { p.size = to; }
+    or (p.keep == SECOND)                         { p.size = have - to; }
+    or                                            { p.size = share(to, have); }
+}
+
 # how far an edge of a node can come in before a pane lying along it is at its least
 # ---
 # l:    the tree
@@ -479,10 +495,8 @@ fun settle(l: *Layout, n: usize, axis: Axis, end: bool, by: i32) {
     if (!thin(l, far)) {
         val have: i32 = room(l, n) + by;
         var to:   i32 = span(at(l, p.a).r, axis);
-        if (!end)             { to = to + by; }
-        if (p.keep == FIRST)  { p.size = to; }
-        or (p.keep == SECOND) { p.size = have - to; }
-        or                    { p.size = share(to, have); }
+        if (!end) { to = to + by; }
+        cut(p, to, have);
     }
     settle(l, near, axis, end, by);
 }
@@ -503,9 +517,7 @@ pub fun nudge(l: *Layout, s: usize, by: i32) {
     val to:   i32 = span(at(l, p.a).r, p.axis) + move;
     settle(l, p.a, p.axis, true, move);
     settle(l, p.b, p.axis, false, 0 - move);
-    if (p.keep == FIRST)  { p.size = to; }
-    or (p.keep == SECOND) { p.size = have - to; }
-    or                    { p.size = share(to, have); }
+    cut(p, to, have);
     place(l, l.area);
 }
 
@@ -676,5 +688,14 @@ test split__places_finds_neighbors_and_resizes {
     # a held size gives way when the room is short, down to half of it
     place(?m, geom.rect(0, 0, 30, 12));
     if (at(?m, left).r.w != 14 || at(?m, under).r.h != 6) { ret 53; }
+
+    # pushed past half, a held pane goes on growing: it shares from there on
+    place(?m, geom.rect(0, 0, 100, 24));
+    resize(?m, left, RIGHT, 50);
+    if (at(?m, left).r.w != 70) { ret 54; }
+    resize(?m, under, UP, 8);
+    if (at(?m, under).r.h != 18) { ret 55; }
+    place(?m, geom.rect(0, 0, 200, 48));
+    if (at(?m, left).r.w < 135 || at(?m, under).r.h != 36) { ret 56; }
     free(?m);
 }

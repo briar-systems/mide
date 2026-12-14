@@ -22,7 +22,7 @@ The binary is `out/<target>/release/bin/mide`. It uses whatever `mach` is on `PA
 
 ## Panes
 
-The screen is a tree of panes, each a stack of tabs, and any pane holds any view. Splitting makes an empty pane that lists what it can show: the document being worked on again, a file, a new file, Files, Outline, Problems, Terminal, Output, Debugger or Settings. A view asked for by its key opens where its kind docks (Files and Outline at the left, Settings beside the documents, the rest along the bottom) when it is not already on screen, and from there it goes wherever it is moved. A terminal is a new shell each time. The other views are one each, so picking one that is already shown moves it.
+The screen is a tree of panes, each a stack of tabs, and any pane holds any view. Splitting makes an empty pane that lists what it can show: the document being worked on again, a file, a new file, Files, Outline, Problems, Terminal, Output, Debugger or Settings. A view asked for from the palette opens where its kind docks (Files and Outline at the left, Settings beside the documents, the rest along the bottom) when it is not already on screen, and from there it goes wherever it is moved. A terminal is a new shell each time. The other views are one each, so picking one that is already shown moves it.
 
 Nothing but asking for a view puts one on screen. A run, the tests, a build that fails and a debug session bring Problems, Output or the Debugger to the front of their pane when they are there, and open nothing when they are not. What is going on shows at the left of the status bar instead: building, running, debugging, or paused at a stop, and what a program exited with. `ui.views_open_themselves = true` has those views open for them instead.
 
@@ -45,7 +45,7 @@ What is kept is the panes, their sizes and their views, not which files were ope
 layout = "files:28 | (file / problems,terminal:12)"
 ```
 
-A pane is the names of its views with commas between: `file` is where documents open, then `files`, `outline`, `problems`, `terminal`, `output`, `debug`, `settings`, and `empty`. A `*` goes before the view that is shown when it is not the first. `|` is between panes side by side and `/` between panes stacked, with brackets around a group cut the other way. After a pane or a group, `:28` holds it at 28 cells, `:40%` gives it that share of its row, and `:folded` folds it away. Panes with no size share alike. A line that cannot be read is said so in the status bar and the built-in arrangement is used.
+A pane is the names of its views with commas between: `file` is where documents open, then `files`, `outline`, `problems`, `terminal`, `output`, `debug`, `settings`, and `empty`. A `*` goes before the view that is shown when it is not the first. `|` is between panes side by side and `/` between panes stacked, with brackets around a group cut the other way. After a pane or a group, `:28` holds it at 28 cells (never more than half the room there is), `:40%` gives it that share of its row, and `:folded` folds it away. Panes with no size share alike. A line that cannot be read is said so in the status bar and the built-in arrangement is used.
 
 Going back to the kept arrangement closes nothing: documents go to the `file` pane, a running terminal takes a `terminal` place, and what has no place goes where it would open.
 
