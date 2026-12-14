@@ -117,7 +117,14 @@ pub fun split(a: *App, arg: i64) {
 
 # fold the focused pane away, or open it again. the keyboard stays on it either way
 pub fun fold(a: *App, arg: i64) {
-    val leaf: usize = a.lay.focus;
+    fold_at(a, a.lay.focus);
+}
+
+# fold a pane away, or open it again, and put the keyboard on it
+# ---
+# a:    the app
+# leaf: the pane
+pub fun fold_at(a: *App, leaf: usize) {
     if (panes.at(?a.lay, leaf).folded) {
         app.focus(a, leaf);
         ret;

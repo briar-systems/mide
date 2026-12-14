@@ -34,7 +34,7 @@ A press of the right button opens a menu of what can be done with what it is on:
 
 A pane that closes gives its room to one pane beside it, the one after it in its row before the one before, and every other pane keeps its size. A pane held at a size, as the file tree is, is never the one that grows while another can. A tab moved away leaves its pane open and empty.
 
-Drag a rule or a header to resize, double click a rule to fit it, click a folded pane to open it, middle click a tab or double click the shown one to close it. A file opens where documents were last used.
+Drag a rule or a header to resize, double click a rule to fit it, double click a pane's row of tabs past the tabs to fold the pane away, click a folded pane to open it, middle click a tab or double click the shown one to close it. A file opens where documents were last used.
 
 A rule that is fit goes where the pane beside it shows all it holds and no more: the file tree its widest open row, the outline and the problems their longest, a document its longest line. The pane that fits is the one held at a size, else the one on the left, and the one on the right when the left has no width of its own, as a terminal has none.
 

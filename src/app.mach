@@ -387,6 +387,7 @@ pub rec Filing {
 # pulling:   the pointer has left where it took it, so a release drops it
 # pull_x:    where it took it
 # pull_y:    and the row
+# unfolded:  the pane a click opened, whose second click of two does not fold it, or NONE
 # question:  its text
 # quit:      the loop should end
 # page:      lines the editor shows, which a page motion moves by
@@ -445,6 +446,7 @@ pub rec App {
     pulling:   bool;
     pull_x:    i32;
     pull_y:    i32;
+    unfolded:  usize;
     question:  Bytes;
     quit:      bool;
     page:      usize;
@@ -474,16 +476,17 @@ pub rec App {
 
 # set up an app with no document and no folder
 pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
-    a.u       = u;
-    a.s       = s;
-    a.depth   = session.capabilities().depth;
-    a.keys    = mem.list[keymap.Bind]();
-    a.root    = nil;
-    a.folder  = false;
-    a.here    = nil;
-    a.project = nil;
-    a.page    = 20;
-    a.docs    = mem.list[*Doc]();
+    a.u        = u;
+    a.s        = s;
+    a.depth    = session.capabilities().depth;
+    a.unfolded = panes.NONE;
+    a.keys     = mem.list[keymap.Bind]();
+    a.root     = nil;
+    a.folder   = false;
+    a.here     = nil;
+    a.project  = nil;
+    a.page     = 20;
+    a.docs     = mem.list[*Doc]();
     panes.init(?a.lay);
     a.editor   = a.lay.root;
     a.into     = a.lay.root;

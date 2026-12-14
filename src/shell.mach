@@ -75,6 +75,38 @@ fun label(a: *App, t: *panes.Tab, out: *Bytes) {
     }
 }
 
+# the row of a pane past its tabs: a double click folds the pane away, and a click on one
+# folded opens it
+#
+# the row of a pane under another is also what a drag of the cut between them holds, so a
+# single press on an open pane is left for that. the click that opens a pane may be the first
+# of two, and the second of them does not fold it again.
+fun fold(a: *App, leaf: usize, rest: geom.Rect) {
+    val u:     *ui.Ui = a.u;
+    var once:  bool   = false;
+    var twice: bool   = false;
+    var i:     usize  = 0;
+    for (i < u.in.nmouse) {
+        val m: *io.Mouse = ui.mouse_at(u, i);
+        i = i + 1;
+        if (m == nil || m.act != io.PRESS || m.button != io.BUTTON_LEFT || !geom.contains(rest, m.x, m.y)) { cnt; }
+        once  = once || m.clicks == 1;
+        twice = twice || m.clicks == 2;
+    }
+    if (panes.at(?a.lay, leaf).folded) {
+        if (!once && !twice) { ret; }
+        for (ui.pressed(u, rest, io.BUTTON_LEFT) != nil) {}
+        arrange.fold_at(a, leaf);
+        a.unfolded = leaf;
+        ret;
+    }
+    val opened: bool = a.unfolded == leaf && !once;
+    if (once || twice) { a.unfolded = panes.NONE; }
+    if (!twice)        { ret; }
+    for (ui.pressed(u, rest, io.BUTTON_LEFT) != nil) {}
+    if (!opened) { arrange.fold_at(a, leaf); }
+}
+
 # a pane's row of tabs, a press choosing one and a middle press closing it
 fun header(a: *App, leaf: usize, r: geom.Rect) {
     val u:    *ui.Ui      = a.u;
@@ -134,6 +166,7 @@ fun header(a: *App, leaf: usize, r: geom.Rect) {
         i = i + 1;
     }
     mem.drop[u8](?name);
+    fold(a, leaf, geom.intersect(r, geom.rect(x, r.y, r.x + r.w - x, 1)));
     # a pane over the whole screen says so, since nothing else on screen does
     if (leaf == a.lay.zoom && r.w > 12) { ui.print_in(u, geom.rect(r.x + r.w - 6, r.y, 6, 1), " full ", cell.style(bar.fg, bar.bg, cell.BOLD)); }
     if (shut != panes.NONE)             { arrange.shut(a, leaf, shut); }
