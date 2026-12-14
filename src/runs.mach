@@ -160,7 +160,6 @@ pub fun end() {
         free(list.data[i]);
         i = i + 1;
     }
-    if (list.a != nil) { mem.drop[*Run](?list); }
     list.len = 0;
 }
 

@@ -267,7 +267,7 @@ Adding a command is a row in `commands.TABLE` and a function. Adding a setting i
 
 - An agent has one cursor where you can have many.
 - `search` finds text as it is written. It reads no pattern.
-- A command an agent runs with `shell` has no terminal and no input.
+- A command an agent runs with `shell` has no input and writes to no terminal, but it is not cut off from the editor's own: one that opens the terminal itself, as `sudo` and `ssh` do to ask for a password, writes over the editor or waits for ever until it is killed. A child in a session of its own is what std's spawn has no switch for yet.
 - A canvas has a tty for a program to draw on only on Linux, as terminals are only there. Elsewhere it is drawn by `canvas` alone.
 - The terminal view has no selection or copy of its own.
 - Paste from the system clipboard comes through the terminal's own paste. Copy reaches it through OSC 52.

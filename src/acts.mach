@@ -132,7 +132,10 @@ fun changed(a: *App, d: *Doc, args: *js.Value, k: *Ask, at: Pos) {
     ask.did(k);
     # the change stands whether or not the save asked for with it could be made
     val saved: bool = ask.flag(args, "save", false) && store(a, d, k);
-    if (k.failed) { ret; }
+    if (k.failed) {
+        mem.puts(?k.out, ". the change itself was made, and is in the editor unsaved: do not make it again");
+        ret;
+    }
     sight.header(a, d, ?k.out);
     mem.putc(?k.out, '\n');
     if (saved) { mem.puts(?k.out, "saved\n"); }
@@ -203,11 +206,13 @@ pub fun replace(a: *App, args: *js.Value, k: *Ask) {
                 at = doc.edit(d, from.data[i], to, new, str_len(new));
             }
             changed(a, d, args, k, at);
-            mem.puts(?k.out, "changed ");
-            mem.counted(?k.out, from.len, "place");
-            mem.puts(?k.out, ", the first at line ");
-            mem.puti(?k.out, from.data[0].line::i64 + 1);
-            mem.putc(?k.out, '\n');
+            if (!k.failed) {
+                mem.puts(?k.out, "changed ");
+                mem.counted(?k.out, from.len, "place");
+                mem.puts(?k.out, ", the first at line ");
+                mem.puti(?k.out, from.data[0].line::i64 + 1);
+                mem.putc(?k.out, '\n');
+            }
         }
         mem.drop[Pos](?from);
     }

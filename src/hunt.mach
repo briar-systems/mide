@@ -17,7 +17,8 @@ use tb: mide.text.buffer;
 use mide.text.doc.Doc;
 use std.collections.sort;
 use std.collections.vector.Vector;
-use fs: std.filesystem;
+use fs:       std.filesystem;
+use io_error: std.io.error;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
@@ -144,6 +145,14 @@ fun hit(h: *Hunt, out: *Bytes, rel: str, line: usize, p: *u8, len: usize) {
     mem.putc(out, '\n');
 }
 
+# whether a path is a file to read: one of bytes on disk, and not past what is looked in.
+# opening anything else can wait on what is at its other end
+fun plain(path: str) bool {
+    val got: res[fs.Metadata, io_error.Error] = fs.metadata(path);
+    if (sel got.err) { ret false; }
+    ret got.ok.kind == fs.KIND_FILE && got.ok.size <= LARGE;
+}
+
 # look at the next file found
 fun one(a: *App, h: *Hunt, out: *Bytes) {
     val rel: str = h.found.data[h.at];
@@ -177,11 +186,11 @@ fun one(a: *App, h: *Hunt, out: *Bytes) {
             i = i + 1;
         }
     }
-    or {
+    or (plain(mem.z(?path))) {
         var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, mem.z(?path));
         if (sel got.ok) {
             # text only: a file with a zero byte near its start is something else
-            var is_text: bool  = got.ok.len <= LARGE;
+            var is_text: bool  = true;
             var i:       usize = 0;
             for (is_text && i < got.ok.len && i < 1024) {
                 if (got.ok.data[i] == 0) { is_text = false; }
@@ -266,6 +275,13 @@ fun hunted(a: *App, k: *Ask, late: bool) bool {
 }
 
 fun begin(a: *App, k: *Ask, glob: str, text: str, fold: bool) {
+    # a lone file was opened, and the folder it lies in is not a place to go through
+    if (!app.based(a)) {
+        ask.refuse(k, "no folder is open, only a file. `shell` runs a command where it lies, and `read` reads a file by its whole path", nil);
+        if (glob != nil) { mem.free(glob); }
+        if (text != nil) { mem.free(text); }
+        ret;
+    }
     val h: *Hunt = mem.new[Hunt]();
     h.walk  = files.walk_begin(a.here);
     h.found = mem.list[str]();
