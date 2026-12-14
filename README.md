@@ -28,7 +28,7 @@ Nothing but asking for a view puts one on screen. A run, the tests, a build that
 
 Under the status bar a key bar names the keys that matter where the keyboard is: a document, a list, the find bar, a terminal, an empty pane, a prompt, and the stepping keys while a debugged program is stopped. It reads the keys from the bindings, so a key bound anew shows as it is. `ui.key_bar = false` takes it away.
 
-Enter or a press on a symbol in the Outline puts the cursor there and leaves the keyboard in the Outline, to go on to another. With `ui.outline_follows_cursor = true` it follows the cursor: the symbol the cursor is in is drawn in the accent (`interface.outline_here`) whichever pane has the keyboard, and its row is kept in view.
+Enter or a press on a symbol in the Outline puts the cursor there and leaves the keyboard in the Outline, to go on to another. The Outline follows the cursor (`ui.outline_follows_cursor`, on unless turned off): the symbol the cursor is in is drawn in the accent (`interface.outline_here`) whichever pane has the keyboard, and its row is kept in view.
 
 A press of the right button opens a menu of what can be done with what it is on: a tab, an entry of the file tree, a place or a selection in a document, or the pane itself. It first does what a left press would, so the menu is about the thing under the pointer, and every row is a command that also has a name in the palette and, where it has one, a key shown beside it.
 

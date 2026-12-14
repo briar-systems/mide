@@ -423,7 +423,7 @@ pub fun defaults(c: *Config, depth: color.Depth) {
     c.mark_open      = true;
     c.key_bar        = true;
     c.tree_follow    = true;
-    c.outline_follow = false;
+    c.outline_follow = true;
     c.tree_width     = 28;
     c.panel_height   = 12;
     c.views_open     = false;
