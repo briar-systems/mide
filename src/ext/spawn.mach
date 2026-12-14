@@ -1,0 +1,255 @@
+# what a script does with programs: mide.process
+#
+# a program an extension starts is one its manifest lists, given its words as they are,
+# with no shell between. it runs apart from the editor: what it writes is read as it comes,
+# and the function left for its end is called once it has ended and all it wrote is in.
+
+use mevl.vm;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.base.paths;
+use mide.core.app;
+use mide.core.calls;
+use mide.ext.host;
+use mide.ext.host.Ext;
+use mide.ext.read;
+use mide.sys.proc;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.view.View;
+
+# the declarations a script sees as mide.process
+#[embed("api/process.mevl")]
+pub val SOURCE: [_]u8;
+
+val WORDS:   usize = 63;       # the most words a command line has
+val MOST:    usize = 8 << 20;  # the bytes kept of what a program writes, on each of its streams
+val AT_ONCE: usize = 16;       # the programs one extension may have running
+
+# a program an extension started
+#
+# it is started at the next frame, not where the program asks for it: one asked for as
+# an extension loads waits so until the editor knows its folder and can hear a child.
+# ---
+# id:     the number its extension knows it by
+# owner:  the extension
+# argv:   its words, owned, until it is started
+# folder: where it runs, as the program said it, owned
+# input:  what it is fed
+# on:     it was started
+# child:  the process
+# out:    what it wrote
+# errs:   what it wrote to its error stream
+# told:   how far into out the lines were handed on
+# done:   the function called at its end
+# line:   the function called with each line
+# user:   a person asked for what started it, so its end is something they asked for too
+rec Job {
+    id:     u32;
+    owner:  u16;
+    argv:   Vector[str];
+    folder: str;
+    input:  Bytes;
+    on:     bool;
+    child:  proc.Child;
+    out:    Bytes;
+    errs:   Bytes;
+    told:   usize;
+    done:   u32;
+    line:   u32;
+    user:   bool;
+}
+
+var jobs: Vector[*Job];
+var born: u32 = 0;
+
+fun run(c: *vm.Call) vm.Value {
+    val x:  *Ext     = vm.host(c);
+    val m:  *vm.Vm   = c.vm;
+    val of: vm.Value = vm.arg(c, 0);
+    val n:  usize    = read.len(m, of, "run");
+    if (n == 0 || n > WORDS) { ret vm.fail(c, "a program is run as a list of words, the program first, 63 at the most"); }
+    if (!host.may_run(x, read.item_text(m, of, "run", 0))) {
+        ret vm.fail(c, "an extension starts only the programs its manifest lists in `runs`");
+    }
+    if (host.editor == nil) { ret vm.num(0.0); }
+    if (jobs.a == nil)      { jobs = mem.list[*Job](); }
+    var mine: usize = 0;
+    var i:    usize = 0;
+    for (i < jobs.len) {
+        if (jobs.data[i].owner == x.owner) { mine = mine + 1; }
+        i = i + 1;
+    }
+    if (mine >= AT_ONCE) { ret vm.fail(c, "the extension has too many programs running at once"); }
+
+    val j: *Job = mem.new[Job]();
+    j.argv = mem.list[str]();
+    i      = 0;
+    for (i < n) {
+        mem.push[str](?j.argv, mem.dup(read.item_text(m, of, "run", i)));
+        i = i + 1;
+    }
+    j.folder = mem.dup(read.text(m, of, "folder"));
+    j.input  = mem.list[u8]();
+    val input: View = vm.as_str(vm.at(m, of, "input"));
+    if (input.len > 0) { mem.put(?j.input, input.data, input.len); }
+    j.on    = false;
+    born    = born + 1;
+    j.id    = born;
+    j.owner = x.owner;
+    j.out   = mem.list[u8]();
+    j.errs  = mem.list[u8]();
+    j.told  = 0;
+    j.done  = host.hold(x, vm.at(m, of, "done"));
+    j.line  = host.hold(x, vm.at(m, of, "line"));
+    j.user  = host.user;
+    mem.push[*Job](?jobs, j);
+    ret vm.num(j.id::f64);
+}
+
+# let go of what a program is started from
+fun spent(j: *Job) {
+    var i: usize = 0;
+    for (i < j.argv.len) {
+        mem.free(j.argv.data[i]);
+        i = i + 1;
+    }
+    mem.drop[str](?j.argv);
+    mem.free(j.folder);
+    mem.drop[u8](?j.input);
+    j.folder = nil;
+}
+
+# start a program that waits to be, false when it cannot be
+fun begin(j: *Job) bool {
+    val cwd: str = paths.absolute(app.base(host.editor), j.folder);
+    mem.push[str](?j.argv, nil);
+    val ok: bool = proc.start(?j.child, j.argv.data, j.argv.len - 1, nil, cwd, false);
+    j.argv.len = j.argv.len - 1;
+    mem.free(cwd);
+    if (ok) {
+        if (j.input.len > 0) { proc.give(?j.child, j.input.data, j.input.len); }
+        or                   { proc.hush(?j.child); }
+    }
+    j.on = ok;
+    spent(j);
+    ret ok;
+}
+
+fun end(j: *Job) {
+    if (j.on)            { proc.stop(?j.child); }
+    or (j.folder != nil) { spent(j); }
+    mem.drop[u8](?j.out);
+    mem.drop[u8](?j.errs);
+    mem.del[Job](j);
+}
+
+fun stop(c: *vm.Call) vm.Value {
+    val x:  *Ext  = vm.host(c);
+    val id: f64   = vm.as_num(vm.arg(c, 0));
+    var i:  usize = 0;
+    for (jobs.a != nil && i < jobs.len) {
+        if (jobs.data[i].owner == x.owner && jobs.data[i].id::f64 == id) {
+            end(jobs.data[i]);
+            mem.cut[*Job](?jobs, i, 1);
+            ret vm.NIL;
+        }
+        i = i + 1;
+    }
+    ret vm.NIL;
+}
+
+# end every program an extension started, or with 0 everyone's, nothing told of their ends
+pub fun drop(owner: u16) {
+    var i: usize = 0;
+    for (jobs.a != nil && i < jobs.len) {
+        if (owner != 0 && jobs.data[i].owner != owner) {
+            i = i + 1;
+            cnt;
+        }
+        end(jobs.data[i]);
+        mem.cut[*Job](?jobs, i, 1);
+    }
+}
+
+# take in a stream, what is past the most that is kept let go
+fun take(p: *proc.Pipe, to: *Bytes) {
+    if (to.len < MOST) {
+        proc.take(p, to);
+        ret;
+    }
+    var spill: Bytes = mem.list[u8]();
+    proc.take(p, ?spill);
+    mem.drop[u8](?spill);
+}
+
+# hand on the whole lines a program has written since the last were
+fun lines(j: *Job, all: bool) {
+    if (j.line == calls.NONE) { ret; }
+    for {
+        var end: usize = j.told;
+        for (end < j.out.len && j.out.data[end] != '\n') { end = end + 1; }
+        if (end == j.out.len && (!all || end == j.told)) { brk; }
+        var to: calls.Call = calls.to(j.owner, j.line, false);
+        calls.text(?to, ?j.out.data[j.told], end - j.told);
+        calls.post(to);
+        j.told = end;
+        if (end < j.out.len) { j.told = end + 1; }
+    }
+}
+
+# read what every program wrote, and leave a call for each that has ended
+pub fun poll() {
+    var i: usize = 0;
+    for (jobs.a != nil && i < jobs.len) {
+        val j: *Job = jobs.data[i];
+        if (!j.on && !begin(j)) {
+            # one that cannot be started ends at once, and says so as its error
+            var none: calls.Call = calls.to(j.owner, j.done, j.user);
+            calls.num(?none, -1.0);
+            calls.word(?none, "");
+            calls.word(?none, "the program could not be started");
+            calls.post(none);
+            end(j);
+            mem.cut[*Job](?jobs, i, 1);
+            cnt;
+        }
+        take(j.child.out, ?j.out);
+        take(j.child.errs, ?j.errs);
+        if (!proc.exited(?j.child) || !proc.over(j.child.out) || !proc.over(j.child.errs)) {
+            lines(j, false);
+            i = i + 1;
+            cnt;
+        }
+        take(j.child.out, ?j.out);
+        take(j.child.errs, ?j.errs);
+        lines(j, true);
+        var to: calls.Call = calls.to(j.owner, j.done, j.user);
+        calls.num(?to, j.child.code::f64);
+        calls.text(?to, j.out.data, j.out.len);
+        calls.text(?to, j.errs.data, j.errs.len);
+        calls.post(to);
+        end(j);
+        mem.cut[*Job](?jobs, i, 1);
+    }
+}
+
+# whether a program waits to be started, which the next frame does
+pub fun owed() bool {
+    var i: usize = 0;
+    for (jobs.a != nil && i < jobs.len) {
+        if (!jobs.data[i].on) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# supply what mide.process declares
+pub fun bind(m: *vm.Vm) {
+    vm.native(m, "mide.process.run", run);
+    vm.native(m, "mide.process.stop", stop);
+}

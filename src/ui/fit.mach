@@ -83,7 +83,7 @@ fun none(a: *App, leaf: usize) i32 {
 
 # the width each kind of view has, in the order of the app's kinds
 val WIDE: [app.KINDS]fun(*App, usize) i32 = [app.KINDS]fun(*App, usize) i32{
-    doc_wide, files_wide, outline_wide, problems_wide, none, none, none, none, none, none
+    doc_wide, files_wide, outline_wide, problems_wide, none, none, none, none, none, none, none
 };
 
 # how far a side of a cut is from showing all its panes along the cut hold
@@ -106,7 +106,7 @@ fun lacks(a: *App, n: usize, first: bool, by: *i32) bool {
         var want: i32 = WIDE[t.kind](a, leaf);
         if (want <= 0) { cnt; }
         # a view with a name keeps room for its tab to say it
-        if (t.kind != app.DOC) { want = geom.max(want, ui.text_width(app.VIEWS[t.kind].title) + 2); }
+        if (t.kind != app.DOC) { want = geom.max(want, ui.text_width(app.info(t).title) + 2); }
         val short: i32 = want - panes.at(?a.lay, leaf).r.w;
         if (!found || short > @by) { @by = short; }
         found = true;

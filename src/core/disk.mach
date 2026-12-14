@@ -45,9 +45,11 @@ pub fun same(a: Stamp, b: Stamp) bool {
 
 # find a document's language again, from its name and its first line
 pub fun speak(d: *Doc) {
-    val first: *mem.Bytes         = tb.line(?d.buf, 0);
-    val at:    usize              = language.of(d.path, first.data, first.len);
-    val l:     *language.Language = language.at(at);
+    val first: *mem.Bytes = tb.line(?d.buf, 0);
+    var by:    str        = d.path;
+    if (by == nil) { by = d.like; }
+    val at: usize              = language.of(by, first.data, first.len);
+    val l:  *language.Language = language.at(at);
     if (l == nil) { doc.speak(d, language.NONE, nil); }
     or            { doc.speak(d, at, ?l.syntax); }
 }

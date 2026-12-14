@@ -75,5 +75,5 @@ path = "../../briar-systems/loom-mide"
 
 [dep.mevl]
 git = "https://github.com/briar-systems/mevl"
-ref = "commit/aeb68fedf290bdd201b5b4554ade2cf1fbb7d133"
-pin = "aeb68fedf290bdd201b5b4554ade2cf1fbb7d133"
+ref = "commit/528d00b6ec6f4ac31e75efdfc0771045698a00d5"
+pin = "528d00b6ec6f4ac31e75efdfc0771045698a00d5"

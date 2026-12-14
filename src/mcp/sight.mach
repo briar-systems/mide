@@ -21,6 +21,7 @@ use mide.core.app.App;
 use mide.core.commands;
 use mide.core.docs;
 use mide.core.keymap;
+use mide.core.panels;
 use mide.lang.code;
 use mide.lang.lsp;
 use mide.lang.problems;
@@ -179,7 +180,7 @@ fun place_out(b: *Bytes, d: *Doc, line: str, col: str, p: Pos) {
 fun tab_out(a: *App, t: *panes.Tab, b: *Bytes) {
     js.open(b, '{');
     js.key(b, "kind");
-    js.string(b, app.VIEWS[t.kind].name);
+    js.string(b, app.info(t).name);
     if (t.kind == app.DOC) {
         val v: *doc.View = t.item;
         val d: *Doc      = v.doc;
@@ -589,6 +590,34 @@ fun runs_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
     term_text(?tp.term, from, count, false, out);
 }
 
+# a panel's rows, each as it reads: its mark, its text and what is said after it
+fun panel_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
+    val p: *panels.Panel = t.item;
+    var i: usize         = 0;
+    if (from > 0) { i = from::usize; }
+    var end: usize = p.rows.len;
+    if (count > 0 && i + count::usize < end) { end = i + count::usize; }
+    for (i < end) {
+        val r: *panels.Row = ?p.rows.data[i];
+        var d: usize       = 0;
+        for (d < r.depth::usize) {
+            mem.puts(out, "  ");
+            d = d + 1;
+        }
+        if (r.mark != 0) {
+            mem.puts(out, panels.text(p, r.mark));
+            mem.putc(out, ' ');
+        }
+        mem.puts(out, panels.text(p, r.text));
+        if (r.detail != 0) {
+            mem.puts(out, "  ");
+            mem.puts(out, panels.text(p, r.detail));
+        }
+        mem.putc(out, '\n');
+        i = i + 1;
+    }
+}
+
 # what a tab holds as text, by its kind, nil for a kind that is read from the screen
 val TEXT: [app.KINDS]fun(*App, *panes.Tab, i64, i64, *Bytes) = [app.KINDS]fun(*App, *panes.Tab, i64, i64, *Bytes){
     doc_text,
@@ -599,6 +628,7 @@ val TEXT: [app.KINDS]fun(*App, *panes.Tab, i64, i64, *Bytes) = [app.KINDS]fun(*A
     output_text,
     nil,
     nil,
+    panel_text,
     canvas_text,
     runs_text
 };
@@ -610,6 +640,14 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
     # a kind of view is read by its name, whether a pane shows it or not
     val view: str = ask.text_of(args, "view");
     if (view != nil) {
+        # a panel an extension fills is read by its own name
+        val named: *panels.Panel = panels.find(view);
+        if (named != nil) {
+            var of: panes.Tab = panes.Tab{kind: app.PANEL, item: named};
+            mem.free(view);
+            panel_text(a, ?of, from, count, ?k.out);
+            ret;
+        }
         var kind: usize = 0;
         for (kind < app.KINDS && !str_equals(app.VIEWS[kind].name, view)) { kind = kind + 1; }
         mem.free(view);
@@ -752,7 +790,7 @@ fun where_out(a: *App, out: *Bytes) {
     if (d == nil) {
         mem.puts(out, "  the keyboard is in ");
         if (t == nil) { mem.puts(out, "an empty pane"); }
-        or            { mem.puts(out, app.VIEWS[t.kind].name); }
+        or            { mem.puts(out, app.info(t).name); }
         mem.putc(out, '\n');
         ret;
     }

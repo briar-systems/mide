@@ -9,7 +9,9 @@ use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.core.app;
 use mide.core.app.App;
+use mide.core.calls;
 use mide.core.config;
+use mide.core.panels;
 use mide.lang.servers;
 use mide.term.tape;
 use mide.term.terminal;
@@ -153,6 +155,7 @@ pub fun close_tab(a: *App, leaf: usize, tab: usize) {
                 or                       { i = i + 1; }
             }
             app.guests_left(a, d);
+            calls.event(calls.CLOSE, d.path);
             doc.free(d);
             mem.del[Doc](d);
         }
@@ -165,7 +168,11 @@ pub fun close_tab(a: *App, leaf: usize, tab: usize) {
 # the pane a view opens in when nothing shows its kind: with its group, else beside what
 # shares its side of the screen, in the order of the groups, else a new band along that side
 pub fun dock(a: *App, kind: app.Kind) usize {
-    val want: app.Info = app.VIEWS[kind];
+    ret dock_as(a, app.VIEWS[kind]);
+}
+
+# the pane a view opens in by what it is, a panel's side and group being its own
+pub fun dock_as(a: *App, want: app.Info) usize {
     if (want.dock == app.DOCK_NONE) { ret home(a); }
     var near:  usize = panes.NONE;
     var left:  usize = panes.NONE;
@@ -174,7 +181,7 @@ pub fun dock(a: *App, kind: app.Kind) usize {
     for (i < a.lay.nodes.len) {
         var k: usize = 0;
         for (panes.leaf(?a.lay, i) && k < panes.at(?a.lay, i).tabs.len) {
-            val has: app.Info = app.VIEWS[panes.at(?a.lay, i).tabs.data[k].kind];
+            val has: app.Info = app.info(?panes.at(?a.lay, i).tabs.data[k]);
             if (has.group == want.group) { ret i; }
             if (has.dock == want.dock) {
                 near  = i;
@@ -275,6 +282,7 @@ pub val OWN: [app.KINDS]Own = [app.KINDS]Own{
     Own{},
     Own{},
     Own{},
+    Own{},
     Own{end: canvas_end},
     Own{end: tape_end}
 };
@@ -297,6 +305,44 @@ pub fun put(a: *App, leaf: usize, kind: app.Kind) {
         ret;
     }
     add(a, leaf, kind, nil);
+    if (from != panes.NONE) { lift(a, from, tab); }
+}
+
+# show a panel, opening it where it docks when it is not on screen
+# ---
+# a:    the app
+# p:    the panel
+# grab: give it the keyboard
+# ret:  the pane it is in
+pub fun show_panel(a: *App, p: *panels.Panel, grab: bool) usize {
+    var tab:  usize = 0;
+    var leaf: usize = panes.find(?a.lay, app.PANEL, p, ?tab);
+    if (leaf == panes.NONE) {
+        leaf = dock_as(a, app.info_of(app.PANEL, p));
+        # one that opens by itself does not take the place of what is being worked on
+        val was:  usize = panes.at(?a.lay, leaf).tab;
+        val busy: bool  = !grab && leaf == a.lay.focus && panes.at(?a.lay, leaf).tabs.len > 0;
+        add(a, leaf, app.PANEL, p);
+        if (busy) { panes.at(?a.lay, leaf).tab = was; }
+    }
+    or (grab || leaf != a.lay.focus) { panes.at(?a.lay, leaf).tab = tab; }
+    if (grab) {
+        panes.at(?a.lay, leaf).folded = false;
+        app.focus(a, leaf);
+    }
+    ui.redraw(a.u);
+    ret leaf;
+}
+
+# put a panel in a pane, moving it there from where it is
+pub fun put_panel(a: *App, leaf: usize, p: *panels.Panel) {
+    var tab:  usize = 0;
+    val from: usize = panes.find(?a.lay, app.PANEL, p, ?tab);
+    if (from == leaf) {
+        panes.at(?a.lay, leaf).tab = tab;
+        ret;
+    }
+    add(a, leaf, app.PANEL, p);
     if (from != panes.NONE) { lift(a, from, tab); }
 }
 

@@ -1,0 +1,169 @@
+# calls waiting to be made into extensions' programs
+#
+# nothing in the editor calls a program where something happens. it leaves a call here,
+# and they are made together at one place in a frame, where a program may do anything the
+# editor lets it. so the editor never waits on a program in the middle of its own work,
+# and knows of one only its number and the number of the function it left to be called.
+
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+
+# no function
+pub val NONE: u32 = 0xffffffff;
+
+# what happens that a program can ask to be told of, each with the file it happened to
+pub val OPEN:     u8    = 0;  # a file was opened
+pub val SAVE:     u8    = 1;  # it was written to disk
+pub val CLOSE:    u8    = 2;  # it was closed
+pub val SHOW:     u8    = 3;  # it became the one being worked on
+pub val SETTINGS: u8    = 4;  # the settings were read, as the editor starts and when they change. it has no file
+pub val EVENTS:   usize = 5;
+
+pub val EVENT_NAMES: [EVENTS]str = [EVENTS]str{"open", "save", "close", "show", "settings"};
+
+pub val ARGS: usize = 3;  # the most a function is called with
+
+# one thing a function is called with
+# ---
+# is:   it is text, not a number
+# text: the text's bytes, owned
+# num:  the number
+pub rec Arg {
+    is:   bool;
+    text: Bytes;
+    num:  f64;
+}
+
+# one call
+# ---
+# owner: the extension
+# hook:  which function it left
+# user:  a person asked for it just now, by a key or a press, so what it does may take
+#        the keyboard. what happens by itself, as a timer does, may not
+# n:     how many things it is called with
+# args:  those
+pub rec Call {
+    owner: u16;
+    hook:  u32;
+    user:  bool;
+    n:     usize;
+    args:  [ARGS]Arg;
+}
+
+# something that happened to a file, told to every program that asked
+pub rec Event {
+    what: u8;
+    path: str;
+}
+
+# the calls not yet made, in the order they were left
+pub var queue: Vector[Call];
+
+# what happened that is not yet told
+pub var events: Vector[Event];
+
+# how many functions wait to be told of each thing that happens
+pub var heard: [EVENTS]usize;
+
+# start with nothing waiting
+pub fun begin() {
+    if (queue.a != nil) { ret; }
+    queue  = mem.list[Call]();
+    events = mem.list[Event]();
+}
+
+# a call with nothing to call its function with yet
+pub fun to(owner: u16, hook: u32, user: bool) Call {
+    var c: Call;
+    c.owner = owner;
+    c.hook  = hook;
+    c.user  = user;
+    c.n     = 0;
+    ret c;
+}
+
+# add a number to what a call's function is called with
+pub fun num(c: *Call, n: f64) {
+    if (c.n == ARGS) { ret; }
+    c.args[c.n].is  = false;
+    c.args[c.n].num = n;
+    c.n             = c.n + 1;
+}
+
+# add bytes of text, which are copied
+pub fun text(c: *Call, p: *u8, len: usize) {
+    if (c.n == ARGS) { ret; }
+    c.args[c.n].is   = true;
+    c.args[c.n].text = mem.list[u8]();
+    if (len > 0) { mem.put(?c.args[c.n].text, p, len); }
+    c.n = c.n + 1;
+}
+
+# add a text that ends at its 0, nil counting as none
+pub fun word(c: *Call, s: str) {
+    if (s == nil) { text(c, "", 0); }
+    or            { text(c, s, str_len(s)); }
+}
+
+# free what a call holds
+pub fun free(c: *Call) {
+    var i: usize = 0;
+    for (i < c.n) {
+        if (c.args[i].is) { mem.drop[u8](?c.args[i].text); }
+        i = i + 1;
+    }
+    c.n = 0;
+}
+
+# leave a call to be made. one to no function is let go
+pub fun post(c: Call) {
+    var own: Call = c;
+    if (c.hook == NONE) {
+        free(?own);
+        ret;
+    }
+    begin();
+    mem.push[Call](?queue, own);
+}
+
+# leave a call to a function that takes nothing
+pub fun plain(owner: u16, hook: u32, user: bool) {
+    post(to(owner, hook, user));
+}
+
+# say that something happened to a file, when anything asked to be told
+pub fun event(what: u8, path: str) {
+    if (heard[what] == 0 || path == nil) { ret; }
+    begin();
+    mem.push[Event](?events, Event{what: what, path: mem.dup(path)});
+}
+
+# take away every call an extension has waiting, as it ends
+pub fun purge(owner: u16) {
+    var i: usize = 0;
+    for (queue.a != nil && i < queue.len) {
+        if (queue.data[i].owner != owner) {
+            i = i + 1;
+            cnt;
+        }
+        free(?queue.data[i]);
+        mem.cut[Call](?queue, i, 1);
+    }
+}
+
+# whether anything waits, so the frame after this one is not waited for
+pub fun waiting() bool {
+    ret queue.a != nil && (queue.len > 0 || events.len > 0);
+}
+
+# the arg of a command that calls a function of an extension
+pub fun arg_of(owner: u16, hook: u32) i64 {
+    ret (owner::i64 << 32) | hook::i64;
+}

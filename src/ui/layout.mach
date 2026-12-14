@@ -20,6 +20,7 @@ use mide.base.store;
 use mide.core.app;
 use mide.core.app.App;
 use mide.core.config;
+use mide.core.panels;
 use mide.core.setfile;
 use mide.text.doc.Doc;
 use mide.ui.panes;
@@ -59,6 +60,7 @@ val USED: u8    = 255;  # a tab that was on screen and has its place in the new 
 # part:   its share of its row in hundredths, -1 for none
 # folded: a pane folded away
 # kinds:  a pane's views, n of them
+# items:  which panel each is, for the ones that are panels
 # n:      how many
 # shown:  which is shown
 rec Spec {
@@ -71,6 +73,7 @@ rec Spec {
     part:   i32;
     folded: bool;
     kinds:  [TABS]u8;
+    items:  [TABS]ptr;
     n:      usize;
     shown:  usize;
 }
@@ -154,17 +157,34 @@ fun leaf(p: *Parse) usize {
             star = true;
             p.i  = p.i + 1;
         }
-        val from: usize = p.i;
-        for (p.s[p.i] >= 'a' && p.s[p.i] <= 'z' || p.s[p.i] == '_') { p.i = p.i + 1; }
+        val from:   usize = p.i;
+        var dotted: bool  = false;
+        for {
+            val c: u8 = p.s[p.i];
+            if (c == '.')                                                                            { dotted = true; }
+            if (!(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.')) { brk; }
+            p.i = p.i + 1;
+        }
         val len: usize = p.i - from;
         if (len == 0) { ret fail(p, "a view's name is missing"); }
         var kind: usize = 0;
-        for (kind < app.OPENED && !named(app.VIEWS[kind].name, ?p.s[from], len)) { kind = kind + 1; }
-        if (kind == app.OPENED && !named("empty", ?p.s[from], len)) { ret fail(p, "it names a view there is none of"); }
+        var item: ptr   = nil;
+        if (dotted) {
+            # a name with a dot is a panel's, which waits empty for its extension when that is not there yet
+            val name: str = mem.dup_n(?p.s[from], len);
+            item = panels.named(name);
+            kind = app.PANEL::usize;
+            mem.free(name);
+        }
+        or {
+            for (kind < app.OPENED && (kind == app.PANEL::usize || !named(app.VIEWS[kind].name, ?p.s[from], len))) { kind = kind + 1; }
+            if (kind == app.OPENED && !named("empty", ?p.s[from], len)) { ret fail(p, "it names a view there is none of"); }
+        }
         if (kind < app.OPENED) {
             if (sp.n == TABS) { ret fail(p, "one pane has too many views"); }
             if (star)         { sp.shown = sp.n; }
             sp.kinds[sp.n] = kind::u8;
+            sp.items[sp.n] = item;
             sp.n           = sp.n + 1;
         }
         skip(p);
@@ -341,7 +361,7 @@ fun put_item(l: *panes.Layout, n: usize, editor: usize, out: *Bytes) {
         if (kind != app.DOC && kind::usize < app.OPENED) {
             if (any)               { mem.putc(out, ','); }
             if (i == p.tab && any) { mem.putc(out, '*'); }
-            mem.puts(out, app.VIEWS[kind].name);
+            mem.puts(out, app.info(?p.tabs.data[i]).name);
             any = true;
         }
         i = i + 1;
@@ -499,12 +519,13 @@ pub fun apply(a: *App, text: str) bool {
             }
             or (kind != app.DOC && app.VIEWS[kind].widget == nil) {
                 # a kind with several: one that is open before a new one
-                for (t < had.len && had.data[t].kind != kind) { t = t + 1; }
+                for (t < had.len && (had.data[t].kind != kind || sp.items[k] != nil && had.data[t].item != sp.items[k])) { t = t + 1; }
                 if (t < had.len) {
                     views.add(a, leaf, kind, had.data[t].item);
                     had.data[t].kind = USED;
                 }
-                or { views.put(a, leaf, kind); }
+                or (kind == app.PANEL) { views.add(a, leaf, kind, sp.items[k]); }
+                or                     { views.put(a, leaf, kind); }
             }
             or (kind != app.DOC && panes.find(?a.lay, kind, nil, ?t) == NONE) { views.add(a, leaf, kind, nil); }
             k = k + 1;

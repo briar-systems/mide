@@ -9,6 +9,8 @@ use mevl.vm;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.paths;
+use mide.core.app.App;
+use mide.core.calls;
 use mide.core.config;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
@@ -22,8 +24,18 @@ use std.types.string.str_equals;
 # written for, and one written for a later version is not loaded
 pub val API: i64 = 1;
 
-# the seconds a program may run each time it is run, before it is cut off
+# the seconds a program may run as it loads, before it is cut off
 pub var LIMIT: f64 = 2.0;
+
+# the seconds a function it left may run each time it is called. the editor waits on it
+pub var CALL_LIMIT: f64 = 0.25;
+
+# the editor, set as it starts, for what a program does to it. nil in a tool that has none
+pub var editor: *App = nil;
+
+# whether a person asked for what is running now, by a key or a press, so that it may
+# take the keyboard. nothing that happens by itself may
+pub var user: bool = false;
 
 # an extension
 # ---
@@ -37,6 +49,8 @@ pub var LIMIT: f64 = 2.0;
 # owner:   its number, from 1, which everything it adds carries
 # vm:      the vm its program runs in, or nil when it holds none
 # keeps:   how many functions of its program the editor holds to call
+# hooks:   those functions, each known to the editor by its place here
+# status:  what it keeps on the status bar
 # said:    what it wrote and why it failed, for a person to read
 # ok:      its program loaded and ran
 # cfg:     the settings as they now are, which its program reads its own from
@@ -51,6 +65,8 @@ pub rec Ext {
     owner:   u16;
     vm:      *vm.Vm;
     keeps:   usize;
+    hooks:   Vector[vm.Value];
+    status:  Bytes;
     said:    Bytes;
     ok:      bool;
     cfg:     *config.Config;
@@ -81,11 +97,42 @@ pub fun at(dir: str) *Ext {
     x.owner   = (all.len + 1)::u16;
     x.vm      = nil;
     x.keeps   = 0;
+    x.hooks   = mem.list[vm.Value]();
+    x.status  = mem.list[u8]();
     x.said    = mem.list[u8]();
     x.ok      = false;
     x.cfg     = settings;
     mem.push[*Ext](?all, x);
     ret x;
+}
+
+# the extension of a number, or nil
+pub fun of(owner: u16) *Ext {
+    if (all.a == nil || owner == 0 || owner::usize > all.len) { ret nil; }
+    ret all.data[owner - 1];
+}
+
+# keep a function a program handed over, to be called later
+# ---
+# x:   the extension
+# f:   the function, or nil
+# ret: its place among the extension's hooks, or calls.NONE for nil
+pub fun hold(x: *Ext, f: vm.Value) u32 {
+    if (!vm.is_fun(f)) { ret calls.NONE; }
+    vm.hold(x.vm, f);
+    mem.push[vm.Value](?x.hooks, f);
+    x.keeps = x.hooks.len;
+    ret (x.hooks.len - 1)::u32;
+}
+
+# whether a name begins with an extension's id and a dot, as everything it names does
+pub fun mine(x: *Ext, name: str) bool {
+    var i: usize = 0;
+    for (x.id[i] != 0) {
+        if (name[i] != x.id[i]) { ret false; }
+        i = i + 1;
+    }
+    ret name[i] == '.' && name[i + 1] != 0;
 }
 
 # the extension with an id, or nil

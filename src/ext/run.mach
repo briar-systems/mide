@@ -1,0 +1,116 @@
+# making the calls extensions' programs are owed
+#
+# once a frame, before anything is drawn, the editor takes in what the programs wait on
+# and calls the functions they left, each for no longer than a moment. it is the one place
+# a program runs after it has loaded, so the editor is never in the middle of something of
+# its own, and a function may do anything the mide.* modules let it.
+
+use loom.core.ui;
+use mevl.vm;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.core.app;
+use mide.core.app.App;
+use mide.core.calls;
+use mide.ext.hear;
+use mide.ext.host;
+use mide.ext.host.Ext;
+use mide.ext.spawn;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.view.View;
+
+val SAID: usize = 64 << 10;  # the bytes kept of what an extension wrote and why it failed
+
+# keep what an extension said from growing without end, the oldest half going first
+pub fun trim(x: *Ext) {
+    if (x.said.len <= SAID) { ret; }
+    var from: usize = x.said.len - SAID / 2;
+    for (from < x.said.len && x.said.data[from] != '\n') { from = from + 1; }
+    if (from < x.said.len) { from = from + 1; }
+    mem.cut[u8](?x.said, 0, from);
+}
+
+# make one call, and say so on the status bar when the function failed or ran on
+# ---
+# a: the app, or nil where there is none to say it to
+# c: the call
+fun make(a: *App, c: *calls.Call) {
+    val x: *Ext = host.of(c.owner);
+    if (x == nil || x.vm == nil || c.hook::usize >= x.hooks.len) { ret; }
+    val m: *vm.Vm = x.vm;
+    var v: [calls.ARGS]vm.Value;
+    var i: usize  = 0;
+    for (i < c.n) {
+        if (!c.args[i].is)           { v[i] = vm.num(c.args[i].num); }
+        or (c.args[i].text.len == 0) { v[i] = vm.str(m, View{data: "", len: 0}); }
+        or                           { v[i] = vm.str(m, View{data: c.args[i].text.data, len: c.args[i].text.len}); }
+        i = i + 1;
+    }
+    val f: vm.Value = x.hooks.data[c.hook];
+    host.user = c.user;
+    vm.limit(m, host.CALL_LIMIT);
+    var ok: bool = false;
+    if (c.n == 0) { ok = vm.call(m, f, nil); }
+    or (c.n == 1) { ok = vm.call(m, f, nil, v[0]); }
+    or (c.n == 2) { ok = vm.call(m, f, nil, v[0], v[1]); }
+    or            { ok = vm.call(m, f, nil, v[0], v[1], v[2]); }
+    host.user = false;
+    if (ok) { ret; }
+
+    val why: View = vm.failure(m);
+    mem.put(?x.said, why.data, why.len);
+    mem.putc(?x.said, '\n');
+    trim(x);
+    if (a == nil) { ret; }
+    var first: Bytes = mem.list[u8]();
+    mem.puts(?first, x.id);
+    mem.puts(?first, ": ");
+    i = 0;
+    for (i < why.len && why.data[i] != '\n') { i = i + 1; }
+    mem.put(?first, why.data, i);
+    app.say(a, app.ERROR, mem.z(?first), nil);
+    mem.drop[u8](?first);
+}
+
+# take in what programs wait on and make the calls that are owed
+# ---
+# a: the app
+pub fun frame(a: *App) {
+    if (host.all.a == nil || host.all.len == 0) { ret; }
+    spawn.poll();
+    hear.poll(a);
+    if (drain(a)) { ui.redraw(a.u); }
+}
+
+# make the calls that wait
+# ---
+# a:   the app, or nil where there is none
+# ret: whether any were made
+pub fun drain(a: *App) bool {
+    if (calls.queue.a == nil || calls.queue.len == 0) { ret false; }
+
+    # the calls waiting now are made, and what they leave waits for the frame after, so
+    # one that leaves itself again cannot hold a frame up
+    var now: Vector[calls.Call] = mem.list[calls.Call]();
+    mem.put_all[calls.Call](?now, calls.queue.data, calls.queue.len);
+    calls.queue.len = 0;
+    var i: usize = 0;
+    for (i < now.len) {
+        make(a, ?now.data[i]);
+        calls.free(?now.data[i]);
+        i = i + 1;
+    }
+    mem.drop[calls.Call](?now);
+    ret true;
+}
+
+# how long the editor may wait for input before something here is due, in milliseconds,
+# or -1 for as long as it likes
+pub fun due() i64 {
+    if (calls.waiting() || spawn.owed()) { ret 0; }
+    ret hear.due();
+}

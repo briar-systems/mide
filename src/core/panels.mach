@@ -1,0 +1,265 @@
+# panels: the views extensions fill with rows
+#
+# a panel is a list the editor draws and a program only describes. its rows, which of them
+# is picked and where it docks are kept here, so the editor shows and moves a panel like
+# any view without calling into a program, and a program that ends leaves its panel
+# standing empty for the one that takes its place.
+
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.core.calls;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+
+# how a row's mark is colored
+pub def Tone: u8;
+pub val PLAIN:   Tone  = 0;
+pub val MUTED:   Tone  = 1;
+pub val ADDED:   Tone  = 2;
+pub val CHANGED: Tone  = 3;
+pub val REMOVED: Tone  = 4;
+pub val ERROR:   Tone  = 5;
+pub val WARNING: Tone  = 6;
+pub val NOTE:    Tone  = 7;
+pub val TONES:   usize = 8;
+
+pub val TONE_NAMES: [TONES]str = [TONES]str{"", "muted", "added", "changed", "removed", "error", "warning", "note"};
+
+# one row, its texts places in the panel's store
+# ---
+# id:     what it is to the program, told when it is picked. a row with none cannot be
+# text:   what it says
+# detail: said after it, dimmer
+# mark:   a letter or two before it
+# tone:   how the mark is colored
+# head:   it is a heading over the rows after it
+# depth:  how far in it is set
+pub rec Row {
+    id:     u32;
+    text:   u32;
+    detail: u32;
+    mark:   u32;
+    tone:   Tone;
+    head:   bool;
+    depth:  u8;
+}
+
+# a panel
+# ---
+# name:   what settings and programs call it, which begins with its extension's id
+# title:  what its tab says
+# empty:  what it says with no rows
+# owner:  the extension that fills it, or 0 while none does
+# bottom: it docks along the bottom, not at the left
+# rows:   its rows
+# store:  the rows' texts, each ended by a 0
+# at:     the row the cursor is on
+# pick:   the function called with a row's id when it is chosen
+# rev:    counts every change to what it shows
+pub rec Panel {
+    name:   str;
+    title:  str;
+    empty:  str;
+    owner:  u16;
+    bottom: bool;
+    rows:   Vector[Row];
+    store:  Bytes;
+    at:     usize;
+    pick:   u32;
+    rev:    u64;
+}
+
+# every panel there is, each at an address and a place it keeps
+pub var all: Vector[*Panel];
+
+# the panel of a name, or nil
+pub fun find(name: str) *Panel {
+    var i: usize = 0;
+    for (all.a != nil && i < all.len) {
+        if (str_equals(all.data[i].name, name)) { ret all.data[i]; }
+        i = i + 1;
+    }
+    ret nil;
+}
+
+# the panel of a name, made empty and no one's when there is none: one a saved
+# arrangement names before its extension is there waits for it so
+pub fun named(name: str) *Panel {
+    val has: *Panel = find(name);
+    if (has != nil)   { ret has; }
+    if (all.a == nil) { all = mem.list[*Panel](); }
+    val p: *Panel = mem.new[Panel]();
+    p.name  = mem.dup(name);
+    p.title = mem.dup(name);
+    p.empty = mem.dup("");
+    p.owner = 0;
+    p.rows  = mem.list[Row]();
+    p.store = mem.list[u8]();
+    p.pick  = calls.NONE;
+    mem.push[*Panel](?all, p);
+    ret p;
+}
+
+# the place of a panel among them all
+pub fun index(p: *Panel) usize {
+    var i: usize = 0;
+    for (i < all.len && all.data[i] != p) { i = i + 1; }
+    ret i;
+}
+
+# how many panels an extension fills now
+pub fun filled() usize {
+    var n: usize = 0;
+    var i: usize = 0;
+    for (all.a != nil && i < all.len) {
+        if (all.data[i].owner != 0) { n = n + 1; }
+        i = i + 1;
+    }
+    ret n;
+}
+
+# the nth of the panels an extension fills, from 0, or nil
+pub fun nth(n: usize) *Panel {
+    var left: usize = n;
+    var i:    usize = 0;
+    for (all.a != nil && i < all.len) {
+        if (all.data[i].owner != 0) {
+            if (left == 0) { ret all.data[i]; }
+            left = left - 1;
+        }
+        i = i + 1;
+    }
+    ret nil;
+}
+
+# set what a panel's tab says
+pub fun retitle(p: *Panel, title: str) {
+    if (str_equals(p.title, title)) { ret; }
+    mem.free(p.title);
+    p.title = mem.dup(title);
+    p.rev   = p.rev + 1;
+}
+
+# set what a panel says with no rows
+pub fun hint(p: *Panel, empty: str) {
+    mem.free(p.empty);
+    p.empty = mem.dup(empty);
+    p.rev   = p.rev + 1;
+}
+
+# a text of a row
+pub fun text(p: *Panel, at: u32) str {
+    ret ?p.store.data[at];
+}
+
+# the id of the row the cursor is on, "" when it is on none
+pub fun picked(p: *Panel) str {
+    if (p.at >= p.rows.len) { ret ""; }
+    ret text(p, p.rows.data[p.at].id);
+}
+
+# put the cursor on the row of an id, when there is one
+pub fun select(p: *Panel, id: str) bool {
+    var i: usize = 0;
+    for (i < p.rows.len) {
+        if (id[0] != 0 && str_equals(text(p, p.rows.data[i].id), id)) {
+            p.at  = i;
+            p.rev = p.rev + 1;
+            ret true;
+        }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# begin giving a panel new rows, the id of the picked one kept to find it again
+# ---
+# p:    the panel
+# kept: receives that id, to hand to settle
+pub fun clear(p: *Panel, kept: *Bytes) {
+    kept.len = 0;
+    mem.puts(kept, picked(p));
+    p.rows.len  = 0;
+    p.store.len = 0;
+    # place 0 is the empty text
+    mem.putc(?p.store, 0);
+}
+
+# keep a text in a panel's store
+pub fun keep(p: *Panel, s: str) u32 {
+    if (s == nil || s[0] == 0) { ret 0; }
+    val at: u32 = p.store.len::u32;
+    mem.puts(?p.store, s);
+    mem.putc(?p.store, 0);
+    ret at;
+}
+
+# once the new rows are in, put the cursor back on the row it was on, or the nearest
+# there is that can be picked
+pub fun settle(p: *Panel, kept: *Bytes) {
+    p.rev = p.rev + 1;
+    if (kept.len > 0 && select(p, mem.z(kept))) { ret; }
+    if (p.at >= p.rows.len && p.rows.len > 0)   { p.at = p.rows.len - 1; }
+    var i: usize = p.at;
+    for (i < p.rows.len && p.rows.data[i].id == 0) { i = i + 1; }
+    if (i < p.rows.len) {
+        p.at = i;
+        ret;
+    }
+    i = p.at;
+    for (i > 0 && i < p.rows.len && p.rows.data[i].id == 0) { i = i - 1; }
+    if (i < p.rows.len) { p.at = i; }
+}
+
+# move the cursor off a heading it came to rest on, the way it was going
+# ---
+# p:  the panel
+# up: it was moving up
+pub fun nudge(p: *Panel, up: bool) {
+    if (p.at >= p.rows.len || p.rows.data[p.at].id != 0) { ret; }
+    var i: usize = p.at;
+    if (up) {
+        for (i > 0 && p.rows.data[i].id == 0) { i = i - 1; }
+        if (p.rows.data[i].id != 0) {
+            p.at = i;
+            ret;
+        }
+    }
+    i = p.at;
+    for (i < p.rows.len && p.rows.data[i].id == 0) { i = i + 1; }
+    if (i < p.rows.len) {
+        p.at = i;
+        ret;
+    }
+    for (i > 0 && p.rows.data[i - 1].id == 0) { i = i - 1; }
+    if (i > 0) { p.at = i - 1; }
+}
+
+# a row is chosen: its id goes to the program that fills the panel
+pub fun choose(p: *Panel, at: usize) {
+    if (at >= p.rows.len || p.rows.data[at].id == 0 || p.owner == 0) { ret; }
+    var c: calls.Call = calls.to(p.owner, p.pick, true);
+    calls.word(?c, text(p, p.rows.data[at].id));
+    calls.post(c);
+}
+
+# every panel of an extension is left no one's and empty, as the extension ends
+pub fun orphan(owner: u16) {
+    var i: usize = 0;
+    for (all.a != nil && i < all.len) {
+        val p: *Panel = all.data[i];
+        i = i + 1;
+        if (p.owner != owner) { cnt; }
+        p.owner     = 0;
+        p.pick      = calls.NONE;
+        p.rows.len  = 0;
+        p.store.len = 0;
+        mem.putc(?p.store, 0);
+        p.rev = p.rev + 1;
+    }
+}

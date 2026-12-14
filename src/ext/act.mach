@@ -1,0 +1,87 @@
+# what a script does with commands and menus: mide.command and mide.menu
+use mevl.vm;
+use mide.core.app;
+use mide.core.calls;
+use mide.core.commands;
+use mide.core.keymap;
+use mide.core.panels;
+use mide.ext.host;
+use mide.ext.host.Ext;
+use mide.ext.read;
+use mide.ui.menu;
+use std.types.string.str;
+use std.types.string.str_equals;
+
+# the declarations a script sees as mide.command and as mide.menu
+#[embed("api/command.mevl")]
+pub val COMMAND: [_]u8;
+
+#[embed("api/menu.mevl")]
+pub val MENU: [_]u8;
+
+fun add(c: *vm.Call) vm.Value {
+    val x:  *Ext     = vm.host(c);
+    val m:  *vm.Vm   = c.vm;
+    val of: vm.Value = vm.arg(c, 0);
+    var to: commands.Command;
+    to.name  = read.text(m, of, "name");
+    to.title = read.text(m, of, "title");
+    to.keys  = read.text(m, of, "keys");
+    to.hint  = read.text(m, of, "hint");
+    to.owner = x.owner;
+    to.run   = commands.call;
+    to.view  = nil;
+    if (!host.mine(x, to.name)) { ret vm.fail(c, "a command's name begins with the extension's id and a dot"); }
+    if (to.title[0] == 0)       { to.title = to.name; }
+    val at: str = read.text(m, of, "at");
+    if (str_equals(at, "app"))    { to.scope = commands.APP; }
+    or (str_equals(at, "always")) { to.scope = commands.ALWAYS; }
+    or (str_equals(at, "editor")) { to.scope = commands.EDITOR; }
+    or (str_equals(at, "files"))  { to.scope = commands.TREE; }
+    or {
+        to.scope = commands.PANEL;
+        to.view  = panels.find(at);
+        if (to.view == nil || to.view.owner != x.owner) {
+            ret vm.fail(c, "a command is at \"app\", \"always\", \"editor\", \"files\", or a view this extension added before it");
+        }
+    }
+    to.arg = commands.call_arg(x.owner, host.hold(x, vm.at(m, of, "run")));
+    if (commands.add(to) == keymap.NONE) { ret vm.fail(c, "there is a command of this name already"); }
+    ret vm.NIL;
+}
+
+fun run(c: *vm.Call) vm.Value {
+    if (host.editor == nil)                               { ret vm.NIL; }
+    if (!commands.want(host.editor, read.arg_text(c, 0))) { ret vm.fail(c, "there is no command of that name"); }
+    ret vm.NIL;
+}
+
+fun row(c: *vm.Call) vm.Value {
+    val x:  *Ext     = vm.host(c);
+    val m:  *vm.Vm   = c.vm;
+    val of: vm.Value = vm.arg(c, 0);
+    val at: str      = read.text(m, of, "at");
+    var to: app.Place;
+    if (str_equals(at, "tab"))      { to = menu.TAB; }
+    or (str_equals(at, "files"))    { to = menu.FILES; }
+    or (str_equals(at, "document")) { to = menu.DOC; }
+    or (str_equals(at, "pane"))     { to = menu.PANE; }
+    or                              { ret vm.fail(c, "a menu is at \"tab\", \"files\", \"document\" or \"pane\""); }
+    val command: str = read.text(m, of, "command");
+    if (commands.find(command) == keymap.NONE) { ret vm.fail(c, "a menu's row runs a command there is"); }
+    var label: str = read.text(m, of, "label");
+    if (label[0] == 0) { label = command; }
+    menu.add(to, command, label, x.owner);
+    ret vm.NIL;
+}
+
+# supply what mide.command declares
+pub fun bind_command(m: *vm.Vm) {
+    vm.native(m, "mide.command.add", add);
+    vm.native(m, "mide.command.run", run);
+}
+
+# supply what mide.menu declares
+pub fun bind_menu(m: *vm.Vm) {
+    vm.native(m, "mide.menu.add", row);
+}

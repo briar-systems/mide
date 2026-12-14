@@ -1,0 +1,157 @@
+# what a script does with views: mide.view
+use mevl.vm;
+use loom.core.ui;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.core.app;
+use mide.core.panels;
+use mide.ext.host;
+use mide.ext.host.Ext;
+use mide.ext.read;
+use mide.ui.panes;
+use mide.ui.views;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.view.View;
+
+# the declarations a script sees as mide.view
+#[embed("api/view.mevl")]
+pub val SOURCE: [_]u8;
+
+val DEEPEST: usize = 32;  # how far in a row is set at the most
+
+# the panel of this extension an argument names, or nil with why said
+fun panel(c: *vm.Call, x: *Ext) *panels.Panel {
+    val p: *panels.Panel = panels.find(read.arg_text(c, 0));
+    if (p == nil || p.owner != x.owner) {
+        vm.fail(c, "there is no view of that name that this extension added");
+        ret nil;
+    }
+    ret p;
+}
+
+fun redraw() {
+    if (host.editor != nil) { ui.redraw(host.editor.u); }
+}
+
+fun add(c: *vm.Call) vm.Value {
+    val x:    *Ext     = vm.host(c);
+    val m:    *vm.Vm   = c.vm;
+    val of:   vm.Value = vm.arg(c, 0);
+    val name: str      = read.text(m, of, "name");
+    if (!host.mine(x, name)) { ret vm.fail(c, "a view's name begins with the extension's id and a dot"); }
+    var i: usize = 0;
+    for (name[i] != 0) {
+        val b: u8 = name[i];
+        if (!(b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_' || b == '-' || b == '.')) {
+            ret vm.fail(c, "a view's name is small letters, digits, - and _ after the id's dot");
+        }
+        i = i + 1;
+    }
+    val side: str = read.text(m, of, "side");
+    if (!str_equals(side, "left") && !str_equals(side, "bottom")) { ret vm.fail(c, "a view's side is \"left\" or \"bottom\""); }
+    val p: *panels.Panel = panels.named(name);
+    if (p.owner != 0 && p.owner != x.owner) { ret vm.fail(c, "there is a view of this name already"); }
+    p.owner  = x.owner;
+    p.bottom = str_equals(side, "bottom");
+    p.pick   = host.hold(x, vm.at(m, of, "pick"));
+    var title: str = read.text(m, of, "title");
+    if (title[0] == 0) { title = name; }
+    panels.retitle(p, title);
+    panels.hint(p, read.text(m, of, "empty"));
+    redraw();
+    ret vm.NIL;
+}
+
+fun rows(c: *vm.Call) vm.Value {
+    val x: *Ext          = vm.host(c);
+    val m: *vm.Vm        = c.vm;
+    val p: *panels.Panel = panel(c, x);
+    if (p == nil) { ret vm.NIL; }
+    val list: vm.Value = vm.arg(c, 1);
+    var n:    usize    = 0;
+    if (vm.is_array(list)) { n = vm.len(list)::usize; }
+    var kept: Bytes = mem.list[u8]();
+    panels.clear(p, ?kept);
+    var i: usize = 0;
+    for (i < n) {
+        val of: vm.Value = vm.item(list, i::u64);
+        i = i + 1;
+        if (!vm.is_record(of)) { cnt; }
+        var r: panels.Row;
+        r.id     = panels.keep(p, read.text(m, of, "id"));
+        r.text   = panels.keep(p, read.text(m, of, "text"));
+        r.detail = panels.keep(p, read.text(m, of, "detail"));
+        r.mark   = panels.keep(p, read.text(m, of, "mark"));
+        r.head   = read.flag(m, of, "head");
+        r.depth  = read.count(m, of, "depth", DEEPEST)::u8;
+        r.tone   = panels.PLAIN;
+        val tone: str   = read.text(m, of, "tone");
+        var t:    usize = 0;
+        for (t < panels.TONES && !str_equals(panels.TONE_NAMES[t], tone)) { t = t + 1; }
+        if (t < panels.TONES) { r.tone = t::u8; }
+        # a heading is not a row to pick
+        if (r.head) { r.id = 0; }
+        mem.push[panels.Row](?p.rows, r);
+    }
+    panels.settle(p, ?kept);
+    mem.drop[u8](?kept);
+    redraw();
+    ret vm.NIL;
+}
+
+fun title(c: *vm.Call) vm.Value {
+    val p: *panels.Panel = panel(c, vm.host(c));
+    if (p == nil) { ret vm.NIL; }
+    panels.retitle(p, read.arg_text(c, 1));
+    redraw();
+    ret vm.NIL;
+}
+
+fun show(c: *vm.Call) vm.Value {
+    val p: *panels.Panel = panel(c, vm.host(c));
+    if (p == nil || host.editor == nil) { ret vm.NIL; }
+    # only what a person asked for takes the keyboard
+    val grab: bool = host.user && (vm.is_nil(vm.arg(c, 1)) || vm.as_bool(vm.arg(c, 1)));
+    views.show_panel(host.editor, p, grab);
+    ret vm.NIL;
+}
+
+fun shown(c: *vm.Call) vm.Value {
+    val p: *panels.Panel = panel(c, vm.host(c));
+    if (p == nil || host.editor == nil) { ret vm.bool(false); }
+    var tab:  usize = 0;
+    val leaf: usize = panes.find(?host.editor.lay, app.PANEL, p, ?tab);
+    if (leaf == panes.NONE) { ret vm.bool(false); }
+    val in: *panes.Node = panes.at(?host.editor.lay, leaf);
+    ret vm.bool(in.tab == tab && !in.folded);
+}
+
+fun picked(c: *vm.Call) vm.Value {
+    val p: *panels.Panel = panel(c, vm.host(c));
+    if (p == nil) { ret vm.NIL; }
+    val id: str = panels.picked(p);
+    ret vm.str(c.vm, View{data: id, len: read.size(id)});
+}
+
+fun select(c: *vm.Call) vm.Value {
+    val p: *panels.Panel = panel(c, vm.host(c));
+    if (p == nil) { ret vm.NIL; }
+    panels.select(p, read.arg_text(c, 1));
+    redraw();
+    ret vm.NIL;
+}
+
+# supply what mide.view declares
+pub fun bind(m: *vm.Vm) {
+    vm.native(m, "mide.view.add", add);
+    vm.native(m, "mide.view.rows", rows);
+    vm.native(m, "mide.view.title", title);
+    vm.native(m, "mide.view.show", show);
+    vm.native(m, "mide.view.shown", shown);
+    vm.native(m, "mide.view.picked", picked);
+    vm.native(m, "mide.view.select", select);
+}

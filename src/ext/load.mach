@@ -9,11 +9,21 @@
 use mevl.vm;
 use mide.base.mem;
 use mide.base.paths;
+use mide.core.calls;
 use mide.core.commands;
 use mide.core.config;
+#[testing]
+use mide.core.keymap;
+use mide.core.panels;
+use mide.ext.act;
+use mide.ext.desk;
+use mide.ext.hear;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.manifest;
+use mide.ext.run;
+use mide.ext.show;
+use mide.ext.spawn;
 use mide.ext.speak;
 use mide.ext.tune;
 use mide.lang.language;
@@ -45,11 +55,20 @@ rec Module {
     bind: fun(*vm.Vm);
 }
 
-val MODULES_N: usize             = 2;
+val MODULES_N: usize             = 8;
 val MODULES:   [MODULES_N]Module = [MODULES_N]Module{
     Module{name: "language", text: ?speak.SOURCE[0], len: $length_of(speak.SOURCE), bind: speak.bind},
-    Module{name: "setting", text: ?tune.SOURCE[0], len: $length_of(tune.SOURCE), bind: tune.bind}
+    Module{name: "setting", text: ?tune.SOURCE[0], len: $length_of(tune.SOURCE), bind: tune.bind},
+    Module{name: "command", text: ?act.COMMAND[0], len: $length_of(act.COMMAND), bind: act.bind_command},
+    Module{name: "menu", text: ?act.MENU[0], len: $length_of(act.MENU), bind: act.bind_menu},
+    Module{name: "event", text: ?hear.SOURCE[0], len: $length_of(hear.SOURCE), bind: hear.bind},
+    Module{name: "process", text: ?spawn.SOURCE[0], len: $length_of(spawn.SOURCE), bind: spawn.bind},
+    Module{name: "view", text: ?show.SOURCE[0], len: $length_of(show.SOURCE), bind: show.bind},
+    Module{name: "editor", text: ?desk.SOURCE[0], len: $length_of(desk.SOURCE), bind: desk.bind}
 };
+
+# the bytes a program that is kept hands out before it collects what it no longer holds
+val FLOOR: u64 = 256 << 10;
 
 # whether text of a length is a word
 fun same(text: *u8, n: usize, word: str) bool {
@@ -79,6 +98,7 @@ fun find(ctx: ptr, name: View, out: *View) bool {
 fun say(ctx: ptr, text: View) {
     val x: *Ext = ctx;
     mem.put(?x.said, text.data, text.len);
+    run.trim(x);
 }
 
 # end an extension's program, what it added left as it is
@@ -86,7 +106,9 @@ fun rest(x: *Ext) {
     if (x.vm == nil) { ret; }
     vm.dnit(x.vm);
     mem.del[vm.Vm](x.vm);
-    x.vm = nil;
+    x.vm        = nil;
+    x.hooks.len = 0;
+    x.keeps     = 0;
 }
 
 # take away everything an extension added and end its program
@@ -95,6 +117,12 @@ pub fun stop(x: *Ext) {
     config.undeclare(x.owner);
     commands.drop(x.owner);
     menu.drop(x.owner);
+    # nothing it left to be called is called once it is gone
+    calls.purge(x.owner);
+    hear.drop(x.owner);
+    spawn.drop(x.owner);
+    panels.orphan(x.owner);
+    desk.drop(x);
     rest(x);
     x.ok = false;
 }
@@ -110,7 +138,7 @@ pub fun start(x: *Ext) bool {
 
     # a program that runs on is cut off, so no extension holds the editor up
     x.vm = mem.new[vm.Vm]();
-    vm.init(x.vm, mem.a, vm.Options{threads: 1, out: say, err: say, ctx: x, limit: host.LIMIT, find: find});
+    vm.init(x.vm, mem.a, vm.Options{threads: 1, out: say, err: say, ctx: x, limit: host.LIMIT, find: find, floor: FLOOR});
     var i: usize = 0;
     for (i < MODULES_N) {
         MODULES[i].bind(x.vm);
@@ -379,5 +407,167 @@ test start__a_program_adds_a_language_and_takes_it_away_and_a_bad_one_says_why {
     write_as(dir, "extension.toml", "id = \"editor\"\napi = 1\n");
     write(dir, "use mide.language\n");
     if (start(x)) { ret 29; }
+    stop(x);
+}
+
+#[testing]
+use std.allocator.heap;
+
+#[testing]
+var test_store: heap.Heap;
+
+# a new folder for an extension to be written in, or nil
+#[testing]
+fun scratch() str {
+    var temp: [512]u8;
+    val n:    i64 = native.temp_dir(?temp[0], 400);
+    if (n <= 0) { ret nil; }
+    var seed: [8]u8;
+    os.random_fill(?seed[0], 8);
+    var name: [32]u8 = "mide_ext_0000000000000000\0\0\0\0\0\0\0";
+    var k:    usize  = 0;
+    for (k < 8) {
+        name[9 + k * 2]  = "0123456789abcdef"[(seed[k] >> 4)::usize];
+        name[10 + k * 2] = "0123456789abcdef"[(seed[k] & 15)::usize];
+        k                = k + 1;
+    }
+    val dir:   str                 = paths.absolute(?temp[0], ?name[0]);
+    val there: err[io_error.Error] = fs.create_dir(dir, 0o755);
+    if (sel there.err) {
+        mem.free(dir);
+        ret nil;
+    }
+    ret dir;
+}
+
+# whether what an extension said holds a text
+#[testing]
+fun said(x: *Ext, what: str) bool {
+    val n: usize = str_len(what);
+    var i: usize = 0;
+    for (i + n <= x.said.len) {
+        if (same(?x.said.data[i], n, what)) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# the pages of memory the process has in use, 0 when that cannot be read
+#[testing]
+fun resident() usize {
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, "/proc/self/statm");
+    if (sel got.err) { ret 0; }
+    var i: usize = 0;
+    for (i < got.ok.len && got.ok.data[i] != ' ') { i = i + 1; }
+    i = i + 1;
+    var n: usize = 0;
+    for (i < got.ok.len && got.ok.data[i] >= '0' && got.ok.data[i] <= '9') {
+        n = n * 10 + (got.ok.data[i] - '0')::usize;
+        i = i + 1;
+    }
+    mem.drop[u8](?got.ok);
+    ret n;
+}
+
+test start__a_function_left_is_called_in_its_turn_cut_off_when_it_runs_on_and_gone_with_its_program {
+    var spans: heap.Source;
+    var al:    A.Allocator;
+    heap.native_source(?spans);
+    val made:  err[A.Error] = heap.init(?test_store, ?spans, 0);
+    val wired: err[A.Error] = heap.allocator(?al, ?test_store);
+    if (sel made.err || sel wired.err) { ret 1; }
+    mem.a = ?al;
+    val dir: str = scratch();
+    if (dir == nil) { ret 77; }
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+
+    write_as(dir, "extension.toml", "id = \"t\"\napi = 1\nruns = [\"true\"]\n");
+    write(
+        dir,
+        \\use mide.command
+        \\use mide.event
+        \\use mide.view
+        \\use std.console
+        \\
+        \\var n: num = 0
+        \\view.add(view.spec{name: "t.list", title: "T", pick: fun(id: str) do console.print("picked {id}") end})
+        \\command.add(command.spec{name: "t.count", title: "Count", run: fun() do
+        \\    n = n + 1
+        \\    if n < 4 do console.print("ran {n}") end
+        \\    view.rows("t.list", [view.row{text: "Head", head: true}, view.row{id: "a{n}", text: "row"}, view.row{id: "b", text: "other"}])
+        \\end})
+        \\command.add(command.spec{name: "t.spin", title: "Spin", keys: "s", at: "t.list", hint: "spin", run: fun() do
+        \\    for do end
+        \\end})
+        \\command.add(command.spec{name: "t.again", title: "Again", run: fun() do command.run("t.count") end})
+        \\event.on("save", fun(path: str) do console.print("saved {path}") end)
+        \\event.after(0, fun() do console.print("timed") end)
+        );
+    val x: *Ext = host.at(dir);
+    if (!start(x)) { ret 2; }
+    # a program that left functions is kept, to be called
+    if (x.vm == nil || x.keeps != 6 || !x.ok) { ret 3; }
+    val count: usize = commands.find("t.count");
+    val spin:  usize = commands.find("t.spin");
+    if (count == keymap.NONE || spin == keymap.NONE) { ret 4; }
+    val p: *panels.Panel = panels.find("t.list");
+    if (p == nil || p.owner != x.owner)                                                       { ret 5; }
+    if (commands.all.data[spin].scope != commands.PANEL || commands.all.data[spin].view != p) { ret 6; }
+
+    # running the command only leaves a call, which is made when the calls are
+    commands.all.data[count].run(nil, commands.all.data[count].arg);
+    if (said(x, "ran 1") || calls.queue.len != 1) { ret 7; }
+    if (!run.drain(nil) || !said(x, "ran 1"))     { ret 8; }
+    # its rows are the panel's, the cursor on the first that can be picked
+    if (p.rows.len != 3 || p.at != 1 || !str_equals(panels.picked(p), "a1")) { ret 9; }
+    panels.select(p, "b");
+    commands.all.data[count].run(nil, commands.all.data[count].arg);
+    run.drain(nil);
+    # and it stays on the row it was on when the rows are given again
+    if (!str_equals(panels.picked(p), "b")) { ret 10; }
+    panels.choose(p, p.at);
+    run.drain(nil);
+    if (!said(x, "picked b")) { ret 11; }
+
+    # what happens to a file is told to what asked, and a timer that is due is called
+    if (calls.heard[calls.SAVE] != 1) { ret 12; }
+    calls.event(calls.SAVE, "/x/y.txt");
+    hear.poll(nil);
+    run.drain(nil);
+    if (!said(x, "saved /x/y.txt") || !said(x, "timed")) { ret 13; }
+
+    # a function that runs on is cut off, said, and the program is still there to call
+    host.CALL_LIMIT = 0.05;
+    commands.all.data[spin].run(nil, commands.all.data[spin].arg);
+    run.drain(nil);
+    host.CALL_LIMIT = 0.25;
+    val was: usize = x.said.len;
+    commands.all.data[count].run(nil, commands.all.data[count].arg);
+    run.drain(nil);
+    if (!said(x, "ran 3") || was == 0) { ret 14; }
+
+    # many calls leave the process no larger
+    val before: usize = resident();
+    var i:      usize = 0;
+    for (i < 100000) {
+        commands.all.data[count].run(nil, commands.all.data[count].arg);
+        run.drain(nil);
+        i = i + 1;
+    }
+    val after: usize = resident();
+    if (before != 0 && after > before + 1024) { ret 15; }
+
+    # a call waiting when its program ends is not made, and nothing it left is still there
+    commands.all.data[count].run(nil, commands.all.data[count].arg);
+    stop(x);
+    if (calls.queue.len != 0 || x.vm != nil || x.keeps != 0)                     { ret 16; }
+    if (commands.find("t.count") != keymap.NONE || calls.heard[calls.SAVE] != 0) { ret 17; }
+    if (p.owner != 0 || p.rows.len != 0)                                         { ret 18; }
+
+    # and it takes its panel and its commands up again when it is started again
+    if (!start(x) || p.owner != x.owner || commands.find("t.count") != count) { ret 19; }
     stop(x);
 }

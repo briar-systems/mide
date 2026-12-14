@@ -16,6 +16,7 @@ use mide.base.mem.Bytes;
 use mide.base.paths;
 use mide.core.app;
 use mide.core.app.App;
+use mide.core.calls;
 use mide.core.config;
 use mide.core.disk;
 use mide.core.docs;
@@ -23,6 +24,7 @@ use mide.core.editing;
 use mide.core.files;
 use mide.core.filing;
 use mide.core.keymap;
+use mide.core.panels;
 use mide.core.setfile;
 use mide.core.tasks;
 use mide.lang.code;
@@ -61,24 +63,31 @@ pub val APP:    Scope = 1;  # anywhere but a terminal, which wants the keys itse
 pub val ALWAYS: Scope = 2;  # anywhere: the keys that move between panes, which a terminal gives up
 pub val TREE:   Scope = 3;  # while the file tree holds the keyboard
 pub val CANVAS: Scope = 4;  # while the pane the keyboard is in shows a canvas
+pub val PANEL:  Scope = 5;  # while it shows the one panel the command names
 
 # the scopes from the widest to the narrowest, the order their commands' chords are bound
 # in, so of two commands on one chord the one for the narrower place is read first
-val SCOPES: usize         = 5;
-val WIDEST: [SCOPES]Scope = [SCOPES]Scope{ALWAYS, APP, EDITOR, TREE, CANVAS};
+val SCOPES: usize         = 6;
+val WIDEST: [SCOPES]Scope = [SCOPES]Scope{ALWAYS, APP, EDITOR, TREE, CANVAS, PANEL};
 
-# whether a scope holds wherever another does
-fun covers(wide: Scope, narrow: Scope) bool {
-    if (wide == ALWAYS || wide == narrow) { ret true; }
-    ret wide == APP && (narrow == EDITOR || narrow == TREE || narrow == CANVAS);
+# whether a command applies wherever another does
+fun covers(wide: *Command, narrow: *Command) bool {
+    if (wide.scope == ALWAYS)       { ret true; }
+    if (wide.scope == narrow.scope) { ret wide.scope != PANEL || wide.view == narrow.view; }
+    ret wide.scope == APP && (narrow.scope == EDITOR || narrow.scope == TREE || narrow.scope == CANVAS || narrow.scope == PANEL);
 }
 
-# whether a scope holds where the keyboard is now
-fun holds(a: *App, s: Scope) bool {
+# whether a command applies where the keyboard is now
+pub fun holds(a: *App, c: *Command) bool {
+    val s: Scope = c.scope;
     if (s == EDITOR) { ret a.zone == app.EDITOR && app.shown(a) != nil; }
     if (s == TREE)   { ret a.zone == app.LIST && app.holds_shown(a, app.FILES); }
     if (s == CANVAS) { ret app.holds_shown(a, app.CANVAS); }
-    if (s == APP)    { ret a.zone != app.TERM; }
+    if (s == PANEL) {
+        val t: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
+        ret a.zone == app.LIST && t != nil && t.kind == app.PANEL && t.item == c.view::ptr;
+    }
+    if (s == APP) { ret a.zone != app.TERM; }
     ret true;
 }
 
@@ -86,7 +95,7 @@ fun holds(a: *App, s: Scope) bool {
 # offered on that kind alone
 pub fun offered(a: *App, at: usize) bool {
     val s: Scope = all.data[at].scope;
-    ret !all.data[at].off && (s == APP || s == ALWAYS || holds(a, s));
+    ret !all.data[at].off && (s == APP || s == ALWAYS || holds(a, ?all.data[at]));
 }
 
 # whether a command can be run by its name now, as a key bound to it would run it
@@ -101,11 +110,12 @@ pub fun applies(a: *App, at: usize, why: *Bytes) bool {
         ret false;
     }
     val s: Scope = all.data[at].scope;
-    if (holds(a, s)) { ret true; }
-    if (s == EDITOR) { mem.puts(why, "that command is for a document, and the keyboard is not in one"); }
-    or (s == TREE)   { mem.puts(why, "that command is for the file tree, and the keyboard is not in it"); }
-    or (s == CANVAS) { mem.puts(why, "that command is for a canvas, and the keyboard is not in a pane that shows one"); }
-    or               { mem.puts(why, "that command is not for a terminal, which has the keyboard"); }
+    if (holds(a, ?all.data[at])) { ret true; }
+    if (s == EDITOR)             { mem.puts(why, "that command is for a document, and the keyboard is not in one"); }
+    or (s == PANEL)              { mem.puts(why, "that command is for one panel, and the keyboard is not in it"); }
+    or (s == TREE)               { mem.puts(why, "that command is for the file tree, and the keyboard is not in it"); }
+    or (s == CANVAS)             { mem.puts(why, "that command is for a canvas, and the keyboard is not in a pane that shows one"); }
+    or                           { mem.puts(why, "that command is not for a terminal, which has the keyboard"); }
     ret false;
 }
 
@@ -118,7 +128,7 @@ pub fun bound(a: *App, key: io.Key) usize {
     var at: usize  = keymap.before(?a.keys, k, a.keys.len);
     for (at != keymap.NONE) {
         val c: usize = a.keys.data[at].command;
-        if (c == keymap.NONE || (!all.data[c].off && holds(a, all.data[c].scope))) { ret c; }
+        if (c == keymap.NONE || (!all.data[c].off && holds(a, ?all.data[c]))) { ret c; }
         at = keymap.before(?a.keys, k, at);
     }
     ret keymap.NONE;
@@ -131,7 +141,7 @@ fun live(a: *App, at: usize) bool {
     var i: usize       = keymap.before(?a.keys, b.key, a.keys.len);
     for (i != keymap.NONE && i > at) {
         val c: usize = a.keys.data[i].command;
-        if (c == keymap.NONE || c != b.command && covers(all.data[c].scope, all.data[b.command].scope)) { ret false; }
+        if (c == keymap.NONE || c != b.command && covers(?all.data[c], ?all.data[b.command])) { ret false; }
         i = keymap.before(?a.keys, b.key, i);
     }
     ret true;
@@ -194,6 +204,8 @@ pub fun holder(a: *App, key: io.Key, command: usize) usize {
 # arg:   passed to run, so one function serves a family of rows
 # owner: who added it: 0 for the editor itself, else the extension, which owns its text
 # off:   its owner took it away. its place is kept, for its owner to give it back
+# view:  the panel it is for, when its scope is one panel
+# hint:  a word or two the key bar says of it where it applies, or nil for a command not shown there
 pub rec Command {
     name:  str;
     title: str;
@@ -203,6 +215,8 @@ pub rec Command {
     arg:   i64;
     owner: u16;
     off:   bool;
+    view:  *panels.Panel;
+    hint:  str;
 }
 
 # every command there is: the editor's own, then what extensions added. a command is known
@@ -228,6 +242,7 @@ pub fun begin() {
 # c:   the command, its text copied
 # ret: its index, or keymap.NONE when another owner has a command of that name
 pub fun add(c: Command) usize {
+    begin();
     var at: usize = 0;
     for (at < all.len && !str_equals(all.data[at].name, c.name)) { at = at + 1; }
     if (at < all.len) {
@@ -236,20 +251,50 @@ pub fun add(c: Command) usize {
         mem.free(was.name);
         mem.free(was.title);
         mem.free(was.keys);
+        if (was.hint != nil) { mem.free(was.hint); }
     }
     var own: Command = c;
     own.name  = mem.dup(c.name);
     own.title = mem.dup(c.title);
     own.keys  = mem.dup(c.keys);
-    own.off   = false;
+    own.hint  = nil;
+    if (c.hint != nil && c.hint[0] != 0) { own.hint = mem.dup(c.hint); }
+    own.off = false;
     if (at < all.len) { all.data[at] = own; }
     or                { mem.push[Command](?all, own); }
     stale = true;
     ret at;
 }
 
+# what a command an extension added does: the function it left is called, in its turn
+# ---
+# a:   the app
+# arg: the extension's number above its function's
+pub fun call(a: *App, arg: i64) {
+    calls.plain((arg >> 32)::u16, (arg & 0xffffffff)::u32, true);
+}
+
+# the arg of a command that calls a function of an extension
+pub fun call_arg(owner: u16, hook: u32) i64 {
+    ret (owner::i64 << 32) | hook::i64;
+}
+
+# ask for a command to be run by its name, as a key bound to it would run it, at the
+# start of the frame after this one
+# ---
+# a:    the app
+# name: the command's name
+# ret:  whether there is one
+pub fun want(a: *App, name: str) bool {
+    val to: usize = find(name);
+    if (to == keymap.NONE || all.data[to].off) { ret false; }
+    mem.push[usize](?a.wanted, to);
+    ret true;
+}
+
 # take away every command an owner added
 pub fun drop(owner: u16) {
+    begin();
     var i: usize = 0;
     for (i < all.len) {
         if (all.data[i].owner == owner && owner != 0) {
@@ -544,6 +589,7 @@ pub fun reload(a: *App) {
 
     a.u.theme = a.cfg.theme;
     a.loaded  = a.loaded + 1;
+    calls.event(calls.SETTINGS, "");
     if (problems.len > 0) { app.say(a, app.WARNING, "settings: ", mem.z(?problems)); }
     mem.drop[u8](?problems);
 }
@@ -651,7 +697,7 @@ pub fun dispatch(a: *App) {
     # what was asked for by name runs as a key bound to it would, ahead of the keys
     var w: usize = 0;
     for (w < a.wanted.len && !a.prompt.open && !a.ask) {
-        if (holds(a, all.data[a.wanted.data[w]].scope)) {
+        if (holds(a, ?all.data[a.wanted.data[w]])) {
             a.note.len = 0;
             run(a, a.wanted.data[w]);
             ran = true;
@@ -828,8 +874,13 @@ fun file_save_as(a: *App, arg: i64) {
 pub val PICK_AGAIN: usize = 0;
 pub val PICK_OPEN:  usize = 1;
 pub val PICK_NEW:   usize = 2;
-pub val PICK_KIND:  usize = 2;  # a kind's pick is this more than the kind
-pub val PICKS:      usize = PICK_KIND + app.OPENED;
+pub val PICK_KIND:  usize = 2;                             # a kind's pick is this more than the kind
+pub val PICK_PANEL: usize = PICK_KIND + app.PANEL::usize;  # a panel's pick is this more than its place among those that are filled
+
+# how many things a pane can be given
+pub fun picks() usize {
+    ret PICK_PANEL + panels.filled();
+}
 
 # what a pick is called
 # ---
@@ -842,6 +893,7 @@ pub fun pick_name(a: *App, pick: usize, out: *Bytes) {
     if (pick == PICK_AGAIN && d != nil) { mem.puts(out, paths.leaf(app.name(a, d.path))); }
     or (pick == PICK_OPEN)              { mem.puts(out, "Open a File"); }
     or (pick == PICK_NEW)               { mem.puts(out, "New File"); }
+    or (pick >= PICK_PANEL)             { mem.puts(out, panels.nth(pick - PICK_PANEL).title); }
     or (pick > PICK_KIND)               { mem.puts(out, app.VIEWS[pick - PICK_KIND].title); }
 }
 
@@ -864,6 +916,10 @@ pub fun give(a: *App, leaf: usize, pick: usize) {
         app.focus(a, leaf);
         docs.fresh(a);
     }
+    or (pick >= PICK_PANEL) {
+        views.put_panel(a, leaf, panels.nth(pick - PICK_PANEL));
+        app.focus(a, leaf);
+    }
     or (pick > PICK_KIND) {
         views.put(a, leaf, (pick - PICK_KIND)::u8);
         app.focus(a, leaf);
@@ -875,7 +931,7 @@ fun pane_add(a: *App, arg: i64) {
     var name: Bytes = mem.list[u8]();
     var i:    usize = PICK_AGAIN;
     if (app.shown(a) == nil) { i = PICK_OPEN; }
-    for (i < PICKS) {
+    for (i < picks()) {
         pick_name(a, i, ?name);
         prompt.add(?a.prompt, mem.z(?name), nil, i);
         i = i + 1;
@@ -1070,6 +1126,13 @@ fun whole(a: *App, text: str) str {
     ret path;
 }
 
+# hand an answer to the extension that asked for it
+fun told(a: *App, answer: str) {
+    var to: calls.Call = calls.to(a.asked.owner, a.asked.hook, true);
+    calls.word(?to, answer);
+    calls.post(to);
+}
+
 # act on what the prompt came to
 # ---
 # a:   the app
@@ -1092,8 +1155,9 @@ pub fun answer(a: *App, ans: prompt.Answer) {
                 mem.free(path);
             }
         }
-        or (kind == app.Q_PLACE) { code.visit(a, tag); }
-        or (kind == app.Q_VIEW)  { give(a, a.lay.focus, tag); }
+        or (kind == app.Q_PLACE)                             { code.visit(a, tag); }
+        or (kind == app.Q_VIEW)                              { give(a, a.lay.focus, tag); }
+        or (kind == app.Q_EXT_PICK && tag < a.asked.ids.len) { told(a, a.asked.ids.data[tag]); }
     }
     or (sel ans.entered && text[0] != 0) {
         val d: *Doc = app.shown(a);
@@ -1108,6 +1172,7 @@ pub fun answer(a: *App, ans: prompt.Answer) {
             mem.free(path);
             if (docs.save(a, d)) { saved(a, d); }
         }
+        or (kind == app.Q_EXT)                                                   { told(a, text); }
         or (kind == app.Q_RENAME && d != nil)                                    { code.ask(a, lsp.RENAME, text); }
         or (kind == app.Q_NEW || kind == app.Q_NEW_FOLDER || kind == app.Q_MOVE) { filing.named(a, kind, text); }
         or (kind == app.Q_OPEN) {
@@ -1124,6 +1189,7 @@ pub fun answer(a: *App, ans: prompt.Answer) {
 # a: the app
 pub fun agreed(a: *App) {
     if (a.asking == app.ASK_QUIT)   { a.quit = true; }
+    or (a.asking == app.ASK_EXT)    { calls.plain(a.asked.owner, a.asked.hook, true); }
     or (a.asking == app.ASK_DELETE) { filing.agreed(a); }
     or (a.asking == app.ASK_OVERWRITE && app.shown(a) != nil) {
         val d: *Doc = app.shown(a);

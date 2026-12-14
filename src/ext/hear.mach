@@ -1,0 +1,277 @@
+# what a script is told of: mide.event
+#
+# a program leaves a function for a thing that happens: to a file, on the clock, or on
+# disk. the function is never called from where the thing happens, only left a call, so
+# the editor is never in the middle of its own work when a program runs.
+
+use mevl.vm;
+use mide.base.mem;
+use mide.base.paths;
+use mide.core.app;
+use mide.core.app.App;
+use mide.core.calls;
+use mide.core.disk;
+use mide.ext.host;
+use mide.ext.host.Ext;
+use mide.ext.read;
+use mide.sys.watch;
+use mide.text.doc;
+use mide.text.doc.Doc;
+use std.collections.vector.Vector;
+use fw: std.filesystem.watch;
+use std.system.os;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.string.str_len;
+
+# the declarations a script sees as mide.event
+#[embed("api/event.mevl")]
+pub val SOURCE: [_]u8;
+
+val SOONEST: i64 = 50;  # the milliseconds a timer that repeats waits at the least
+
+# a function waiting to be told of what happens to files
+rec Ear {
+    owner: u16;
+    what:  u8;
+    hook:  u32;
+}
+
+# a function waiting on the clock
+# ---
+# id:    the number its extension knows it by
+# due:   when it is next called, in milliseconds on the clock that only runs forward
+# every: how long after that it is called again, or 0 for once
+rec Timer {
+    id:    u32;
+    owner: u16;
+    hook:  u32;
+    due:   i64;
+    every: i64;
+}
+
+# a function waiting on a path on disk
+# ---
+# said: the path as the program gave it, owned
+# look: the watch on it, or nil until the first frame, when the editor knows its folder
+# was:  the path as it last was
+rec Eye {
+    owner: u16;
+    hook:  u32;
+    said:  str;
+    look:  *watch.Look;
+    was:   doc.Stamp;
+}
+
+var ears:   Vector[Ear];
+var timers: Vector[Timer];
+var eyes:   Vector[Eye];
+var shown:  u64 = 0;  # the document last told of as the one being worked on
+var born:   u32 = 0;  # the number the last timer was given
+
+fun begin() {
+    if (ears.a != nil) { ret; }
+    ears   = mem.list[Ear]();
+    timers = mem.list[Timer]();
+    eyes   = mem.list[Eye]();
+}
+
+# the time in milliseconds, on the clock that only runs forward
+pub fun now() i64 {
+    var t: os.Timespec;
+    if (os.monotonic(?t) < 0) { ret 0; }
+    ret t.sec * 1000 + t.nsec / 1000000;
+}
+
+fun on(c: *vm.Call) vm.Value {
+    val x:    *Ext  = vm.host(c);
+    val what: str   = read.arg_text(c, 0);
+    var i:    usize = 0;
+    for (i < calls.EVENTS && !str_equals(calls.EVENT_NAMES[i], what)) { i = i + 1; }
+    if (i == calls.EVENTS) { ret vm.fail(c, "what is told of is \"open\", \"save\", \"close\", \"show\" or \"settings\""); }
+    val hook: u32 = host.hold(x, vm.arg(c, 1));
+    if (hook == calls.NONE) { ret vm.fail(c, "there is no function to tell"); }
+    begin();
+    mem.push[Ear](?ears, Ear{owner: x.owner, what: i::u8, hook: hook});
+    calls.heard[i] = calls.heard[i] + 1;
+    ret vm.NIL;
+}
+
+fun timer(c: *vm.Call, again: bool) vm.Value {
+    val x:    *Ext = vm.host(c);
+    val secs: f64  = vm.as_num(vm.arg(c, 0));
+    val hook: u32  = host.hold(x, vm.arg(c, 1));
+    if (hook == calls.NONE)                       { ret vm.fail(c, "there is no function to call"); }
+    if (!(secs >= 0.0) || secs > 86400.0 * 365.0) { ret vm.fail(c, "a wait is a number of seconds, none below 0"); }
+    var wait: i64 = (secs * 1000.0)::i64;
+    if (again && wait < SOONEST) { wait = SOONEST; }
+    begin();
+    born = born + 1;
+    var t: Timer = Timer{id: born, owner: x.owner, hook: hook, due: now() + wait, every: 0};
+    if (again) { t.every = wait; }
+    mem.push[Timer](?timers, t);
+    ret vm.num(born::f64);
+}
+
+fun every(c: *vm.Call) vm.Value {
+    ret timer(c, true);
+}
+
+fun after(c: *vm.Call) vm.Value {
+    ret timer(c, false);
+}
+
+fun stop(c: *vm.Call) vm.Value {
+    val x:  *Ext  = vm.host(c);
+    val id: f64   = vm.as_num(vm.arg(c, 0));
+    var i:  usize = 0;
+    for (timers.a != nil && i < timers.len) {
+        if (timers.data[i].owner == x.owner && timers.data[i].id::f64 == id) {
+            mem.cut[Timer](?timers, i, 1);
+            brk;
+        }
+        i = i + 1;
+    }
+    ret vm.NIL;
+}
+
+fun look(c: *vm.Call) vm.Value {
+    val x:    *Ext = vm.host(c);
+    val said: str  = read.arg_text(c, 0);
+    if (said[0] == 0)       { ret vm.fail(c, "there is no path to watch"); }
+    if (host.editor == nil) { ret vm.NIL; }
+    val hook: u32 = host.hold(x, vm.arg(c, 1));
+    if (hook == calls.NONE) { ret vm.fail(c, "there is no function to tell"); }
+    begin();
+    mem.push[Eye](?eyes, Eye{owner: x.owner, hook: hook, said: mem.dup(said), look: nil});
+    ret vm.NIL;
+}
+
+# forget everything an extension waits on, as it ends
+pub fun drop(owner: u16) {
+    if (ears.a == nil) { ret; }
+    var i: usize = 0;
+    for (i < ears.len) {
+        if (ears.data[i].owner != owner) {
+            i = i + 1;
+            cnt;
+        }
+        calls.heard[ears.data[i].what] = calls.heard[ears.data[i].what] - 1;
+        mem.cut[Ear](?ears, i, 1);
+    }
+    i = 0;
+    for (i < timers.len) {
+        if (timers.data[i].owner == owner) { mem.cut[Timer](?timers, i, 1); }
+        or                                 { i = i + 1; }
+    }
+    i = 0;
+    for (i < eyes.len) {
+        if (eyes.data[i].owner != owner) {
+            i = i + 1;
+            cnt;
+        }
+        watch.drop(eyes.data[i].look);
+        mem.free(eyes.data[i].said);
+        mem.cut[Eye](?eyes, i, 1);
+    }
+}
+
+# leave a call for everything that has come round: what happened to files, the timers
+# that are due, and the paths that changed
+# ---
+# a: the app, or nil where there is none, and so no document and no folder to watch in
+pub fun poll(a: *App) {
+    if (ears.a == nil) { ret; }
+    # the document being worked on is told of when it becomes another
+    var d: *Doc = nil;
+    if (a != nil) { d = app.shown(a); }
+    if (d != nil && d.id != shown) {
+        shown = d.id;
+        calls.event(calls.SHOW, d.path);
+    }
+
+    var i: usize = 0;
+    for (calls.events.a != nil && i < calls.events.len) {
+        val e: calls.Event = calls.events.data[i];
+        var k: usize       = 0;
+        for (k < ears.len) {
+            if (ears.data[k].what == e.what) {
+                var to: calls.Call = calls.to(ears.data[k].owner, ears.data[k].hook, false);
+                calls.word(?to, e.path);
+                calls.post(to);
+            }
+            k = k + 1;
+        }
+        mem.free(e.path);
+        i = i + 1;
+    }
+    if (calls.events.a != nil) { calls.events.len = 0; }
+
+    val at: i64 = now();
+    i = 0;
+    for (i < timers.len) {
+        val t: *Timer = ?timers.data[i];
+        if (t.due > at) {
+            i = i + 1;
+            cnt;
+        }
+        calls.plain(t.owner, t.hook, false);
+        if (t.every == 0) {
+            mem.cut[Timer](?timers, i, 1);
+            cnt;
+        }
+        # one that fell behind is not called once for every turn it missed
+        t.due = t.due + t.every;
+        if (t.due <= at) { t.due = at + t.every; }
+        i = i + 1;
+    }
+
+    i = 0;
+    for (a != nil && i < eyes.len) {
+        val e: *Eye = ?eyes.data[i];
+        i = i + 1;
+        if (e.look == nil) {
+            val path: str        = paths.absolute(app.base(a), e.said);
+            var kind: fw.Subject = fw.FILE;
+            if (e.said[str_len(e.said) - 1] == '/') { kind = fw.ENTRIES; }
+            e.look = watch.look(path, kind);
+            e.was  = disk.stamp(path);
+            mem.free(path);
+            cnt;
+        }
+        if (watch.take(e.look) == watch.NONE) { cnt; }
+        val is: doc.Stamp = disk.stamp(e.look.path);
+        if (e.look.kind == fw.FILE && disk.same(is, e.was)) { cnt; }
+        e.was = is;
+        var to: calls.Call = calls.to(e.owner, e.hook, false);
+        calls.word(?to, e.said);
+        calls.post(to);
+    }
+}
+
+# how long until a timer is due, in milliseconds, or -1 when none waits
+pub fun due() i64 {
+    if (timers.a == nil || timers.len == 0) { ret -1; }
+    val at:   i64   = now();
+    var soon: i64   = timers.data[0].due;
+    var i:    usize = 1;
+    for (i < timers.len) {
+        if (timers.data[i].due < soon) { soon = timers.data[i].due; }
+        i = i + 1;
+    }
+    if (soon <= at) { ret 0; }
+    ret soon - at;
+}
+
+# supply what mide.event declares
+pub fun bind(m: *vm.Vm) {
+    vm.native(m, "mide.event.on", on);
+    vm.native(m, "mide.event.every", every);
+    vm.native(m, "mide.event.after", after);
+    vm.native(m, "mide.event.stop", stop);
+    vm.native(m, "mide.event.watch", look);
+}

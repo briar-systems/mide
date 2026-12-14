@@ -16,6 +16,8 @@ use mide.core.files;
 use mide.core.tasks;
 use mide.ext.host;
 use mide.ext.load;
+use mide.ext.run;
+use mide.ext.spawn;
 use mide.ext.tool;
 use mide.lang.servers;
 use mide.mcp.agent;
@@ -187,6 +189,7 @@ fun main(argc: i64, argv: **u8) i64 {
     # the extensions come first, since what a project is is theirs to say
     commands.begin();
     host.settings = ?a.cfg;
+    host.editor   = ?a;
     val home: str = config.extensions_path();
     if (home != nil) {
         load.all(home);
@@ -233,6 +236,7 @@ fun main(argc: i64, argv: **u8) i64 {
     looks.begin(proc.queue);
     fin {
         looks.end();
+        spawn.drop(0);
         agent.end(?a);
         servers.stop(?a);
         tasks.close(?a);
@@ -269,6 +273,9 @@ fun main(argc: i64, argv: **u8) i64 {
         val asked: i64 = agent.after(?a, out);
         if (asked >= 0 && asked < wait) { wait = asked; }
         if (out.redraw)                 { wait = 0; }
+        # a timer an extension set, or a call it is owed, is not slept through
+        val due: i64 = run.due();
+        if (due >= 0 && due < wait) { wait = due; }
     }
     ret 0;
 }

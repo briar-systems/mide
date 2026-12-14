@@ -3,10 +3,12 @@
 # a document is held once however many tabs show it. opening a path that is open shows the
 # document there is, and the file it came from is written and followed here.
 
+use loom.core.ui;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.core.app;
 use mide.core.app.App;
+use mide.core.calls;
 use mide.core.disk;
 use mide.lang.language;
 use mide.lang.servers;
@@ -166,6 +168,7 @@ pub fun hold(a: *App, path: str) *Doc {
         mem.drop[u8](?got.ok);
     }
     disk.matched(d);
+    calls.event(calls.OPEN, d.path);
     ret d;
 }
 
@@ -253,6 +256,53 @@ pub fun visit(a: *App, path: str) *Doc {
     ret app.doc_of(panes.shown(?a.lay, leaf));
 }
 
+# show a text that is no file's in a tab of its own, in place of what the page of its name showed
+# ---
+# a:     the app
+# name:  which page it is
+# title: what the tab says
+# like:  a file's name its language is found by, or nil
+# text:  the text
+# n:     its length in bytes
+# grab:  give it the keyboard. without, it does not take the place of what is being worked on
+# ret:   the document
+pub fun page(a: *App, name: str, title: str, like: str, text: *u8, n: usize, grab: bool) *Doc {
+    var d: *Doc  = nil;
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        val has: *Doc = a.docs.data[i];
+        if (has.path == nil && has.page != nil && str_equals(has.page, name)) { d = has; }
+        i = i + 1;
+    }
+    val leaf: usize = views.home(a);
+    if (d == nil) {
+        val was:  usize = panes.at(?a.lay, leaf).tab;
+        val busy: bool  = !grab && leaf == a.lay.focus && panes.at(?a.lay, leaf).tabs.len > 0;
+        d      = blank(a, leaf);
+        d.page = mem.dup(name);
+        if (busy) { panes.at(?a.lay, leaf).tab = was; }
+    }
+    or (grab || leaf != a.lay.focus) { show(a, d); }
+    mem.free(d.title);
+    d.title = mem.dup(title);
+    mem.free(d.like);
+    d.like = nil;
+    if (like != nil && like[0] != 0) { d.like = mem.dup(like); }
+    d.fixed = false;
+    doc.group(d, doc.OTHER);
+    doc.edit(d, Pos{line: 0, col: 0}, tb.end(?d.buf), text, n);
+    doc.place(d, Pos{line: 0, col: 0});
+    doc.settle(d);
+    # it is as it was meant to be: nothing to save, nothing to undo, and not to be typed into
+    doc.forget(d);
+    d.saved = d.rev;
+    d.fixed = true;
+    disk.speak(d);
+    if (grab) { app.focus(a, leaf); }
+    ui.redraw(a.u);
+    ret d;
+}
+
 # put the cursor at a place in the shown document, a third of the way down the view
 pub fun jump(a: *App, d: *Doc, p: Pos) {
     val at: Pos = tb.clamp(?d.buf, p);
@@ -327,6 +377,7 @@ pub fun save(a: *App, d: *Doc) bool {
     d.saved = d.rev;
     disk.matched(d);
     servers.saved(a, d);
+    calls.event(calls.SAVE, d.path);
     app.say(a, app.INFO, "saved ", app.name(a, d.path));
     ret true;
 }

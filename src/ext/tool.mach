@@ -1,8 +1,10 @@
 # extensions from the command line, with no editor: for whoever writes one, and for a
 # repository of them to check what it is sent
+use mide.core.commands;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.paths;
+use mide.core.panels;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.load;
@@ -70,6 +72,35 @@ pub fun check(dir: str) i64 {
             mem.putc(?b, ' ');
             mem.puts(?b, l.files.data[f]);
             f = f + 1;
+        }
+        mem.putc(?b, '\n');
+    }
+    i = 0;
+    for (panels.all.a != nil && i < panels.all.len) {
+        val p: *panels.Panel = panels.all.data[i];
+        i = i + 1;
+        if (p.owner != x.owner) { cnt; }
+        mem.puts(?b, "  view      ");
+        mem.puts(?b, p.name);
+        if (p.bottom) { mem.puts(?b, " bottom"); }
+        or            { mem.puts(?b, " left"); }
+        mem.putc(?b, '\n');
+    }
+    i = 0;
+    for (commands.all.a != nil && i < commands.all.len) {
+        val c: *commands.Command = ?commands.all.data[i];
+        i = i + 1;
+        if (c.owner != x.owner || c.off) { cnt; }
+        mem.puts(?b, "  command   ");
+        mem.puts(?b, c.name);
+        if (c.keys[0] != 0) {
+            mem.puts(?b, " [");
+            mem.puts(?b, c.keys);
+            mem.putc(?b, ']');
+        }
+        if (c.view != nil) {
+            mem.puts(?b, " in ");
+            mem.puts(?b, c.view.name);
         }
         mem.putc(?b, '\n');
     }

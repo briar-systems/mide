@@ -17,9 +17,11 @@ use loom.widgets.field;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.paths;
+use mide.core.calls;
 use mide.core.config;
 use mide.core.files;
 use mide.core.keymap;
+use mide.core.panels;
 use mide.lang.build;
 use mide.lang.dap;
 use mide.lang.language;
@@ -64,10 +66,11 @@ pub val TERMINAL: Kind  = 4;
 pub val OUTPUT:   Kind  = 5;
 pub val DEBUG:    Kind  = 6;
 pub val SETTINGS: Kind  = 7;
-pub val CANVAS:   Kind  = 8;
-pub val RUNS:     Kind  = 9;
-pub val KINDS:    usize = 10;
-pub val OPENED:   usize = 8;  # the kinds a user opens and an arrangement names: the rest are an agent's
+pub val PANEL:    Kind  = 8;  # a list an extension fills, which one its item says
+pub val CANVAS:   Kind  = 9;
+pub val RUNS:     Kind  = 10;
+pub val KINDS:    usize = 11;
+pub val OPENED:   usize = 9;  # the kinds a user opens and an arrangement names: the rest are an agent's
 
 # the side of the screen a kind opens at
 pub val DOCK_NONE:   u8 = 0;  # where a document was last
@@ -100,6 +103,7 @@ pub val VIEWS: [KINDS]Info = [KINDS]Info{
     Info{name: "output", title: "Output", widget: "runner", zone: TERM, dock: DOCK_BOTTOM, group: 3},
     Info{name: "debug", title: "Debugger", widget: "debug", zone: LIST, dock: DOCK_BOTTOM, group: 4},
     Info{name: "settings", title: "Settings", widget: "settings", zone: LIST, dock: DOCK_NONE, group: 0},
+    Info{name: "panel", title: "Panel", zone: LIST, dock: DOCK_LEFT, group: 1},
     Info{name: "canvas", title: "Canvas", zone: DRAWN, dock: DOCK_BOTTOM, group: 3},
     Info{name: "runs", title: "Runs", zone: DRAWN, dock: DOCK_BOTTOM, group: 3}
 };
@@ -126,6 +130,8 @@ pub val Q_NEW:        usize = 6;
 pub val Q_NEW_FOLDER: usize = 7;
 pub val Q_MOVE:       usize = 8;
 pub val Q_OPEN:       usize = 9;
+pub val Q_EXT:        usize = 10;  # a line of text an extension asked for
+pub val Q_EXT_PICK:   usize = 11;  # one of a list an extension offered
 
 # one thing the completion popup offers
 # ---
@@ -260,6 +266,7 @@ pub val ASK_PANE:      u8 = 2;
 pub val ASK_DELETE:    u8 = 3;
 pub val ASK_OVERWRITE: u8 = 4;
 pub val ASK_RELOAD:    u8 = 5;
+pub val ASK_EXT:       u8 = 6;  # a question an extension asked
 
 pub val FIND_CAP: usize = 256;
 
@@ -344,6 +351,19 @@ pub rec Settings {
 
 # what a press of the right button landed on, which says whose menu opens
 pub def Place: u8;
+
+# what an extension asked a person, whose answer goes to a function it left
+# ---
+# owner: the extension, or 0 for none
+# hook:  the function the answer goes to
+# title: what the prompt is headed, which the prompt borrows
+# ids:   what each item of a list is to the extension, in the order of the items' tags
+pub rec Asked {
+    owner: u16;
+    hook:  u32;
+    title: Bytes;
+    ids:   Vector[str];
+}
 
 # the menu a press of the right button opened
 # ---
@@ -533,6 +553,8 @@ pub rec App {
     later:     Vector[io.Key];
     turn:      Vector[io.Key];
     wanted:    Vector[usize];
+    asked:     Asked;
+    status:    Bytes;
     waited:    bool;
     guests:    Vector[Guest];
     follow:    bool;
@@ -598,6 +620,11 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.outline      = Outline{rows: mem.list[Symbol]()};
     a.later        = mem.list[io.Key]();
     a.wanted       = mem.list[usize]();
+    a.asked.owner  = 0;
+    a.asked.hook   = calls.NONE;
+    a.asked.title  = mem.list[u8]();
+    a.asked.ids    = mem.list[str]();
+    a.status       = mem.list[u8]();
     a.guests       = mem.list[Guest]();
     a.follow       = false;
     a.turn         = mem.list[io.Key]();
@@ -683,6 +710,28 @@ pub fun base(a: *App) str {
 # just whatever folder a lone file happens to lie in
 pub fun based(a: *App) bool {
     ret a.folder || a.project != nil;
+}
+
+# what a view is: its kind's row, but for a panel, which says its own name, title and side
+# ---
+# kind: the kind
+# item: the tab's item, or nil
+pub fun info_of(kind: Kind, item: ptr) Info {
+    var i: Info = VIEWS[kind];
+    if (kind != PANEL || item == nil) { ret i; }
+    val p: *panels.Panel = item;
+    i.name  = p.name;
+    i.title = p.title;
+    if (p.bottom) {
+        i.dock  = DOCK_BOTTOM;
+        i.group = 3;
+    }
+    ret i;
+}
+
+# what a tab's view is
+pub fun info(t: *panes.Tab) Info {
+    ret info_of(t.kind, t.item);
 }
 
 # the id of the widget that takes a pane's keyboard

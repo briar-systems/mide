@@ -412,7 +412,11 @@ pub val P_MARK_NOTE:     usize = 22;
 pub val P_AGENT:         usize = 23;
 pub val P_HERE:          usize = 24;
 
-pub val PARTS: usize       = 25;
+pub val P_ADDED:   usize = 25;
+pub val P_CHANGED: usize = 26;
+pub val P_REMOVED: usize = 27;
+
+pub val PARTS: usize       = 28;
 val     PART:  [PARTS]Part = [PARTS]Part{
     Part{key: "list_selected", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "behind the selected row of the list that has the keyboard"},
     Part{key: "list_selected_text", kind: COLOR, fg: R_ON_PRIMARY, bg: R_ON_PRIMARY, attrs: 0, about: "the text of that row"},
@@ -438,7 +442,10 @@ val     PART:  [PARTS]Part = [PARTS]Part{
     Part{key: "problem_warning", kind: COLOR, fg: R_WARNING, bg: R_WARNING, attrs: 0, about: "a warning, in the same places"},
     Part{key: "problem_note", kind: COLOR, fg: R_INFO, bg: R_INFO, attrs: 0, about: "a note, in the same places"},
     Part{key: "agent", kind: COLOR, fg: R_INFO, bg: R_INFO, attrs: 0, about: "an agent at work in a document: its cursor"},
-    Part{key: "outline_here", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "the symbol the cursor is in, in the outline"}
+    Part{key: "outline_here", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "the symbol the cursor is in, in the outline"},
+    Part{key: "change_added", kind: COLOR, fg: R_SUCCESS, bg: R_SUCCESS, attrs: 0, about: "what is new, in a list of changes"},
+    Part{key: "change_changed", kind: COLOR, fg: R_WARNING, bg: R_WARNING, attrs: 0, about: "what was changed, in the same list"},
+    Part{key: "change_removed", kind: COLOR, fg: R_DANGER, bg: R_DANGER, attrs: 0, about: "what is gone, in the same list"}
 };
 
 fun role(c: *Config, r: Role) color.Color {

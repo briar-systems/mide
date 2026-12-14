@@ -31,7 +31,10 @@ use mide.core.config;
 use mide.core.docs;
 use mide.core.files;
 use mide.core.filing;
+use mide.core.keymap;
+use mide.core.panels;
 use mide.core.tasks;
+use mide.ext.run;
 use mide.lang.code;
 use mide.lang.dap;
 use mide.lang.debug;
@@ -69,8 +72,9 @@ fun label(a: *App, t: *panes.Tab, out: *Bytes) {
     out.len = 0;
     if (t.kind == app.DOC) {
         val v: *doc.View = t.item;
-        mem.puts(out, paths.leaf(app.name(a, v.doc.path)));
-        if (doc.dirty(v.doc)) { mem.puts(out, " \xe2\x97\x8f"); }
+        if (v.doc.path == nil && v.doc.title != nil) { mem.puts(out, v.doc.title); }
+        or                                           { mem.puts(out, paths.leaf(app.name(a, v.doc.path))); }
+        if (doc.dirty(v.doc))                        { mem.puts(out, " \xe2\x97\x8f"); }
         ret;
     }
     # a canvas says before its name whether its program is running or has ended
@@ -83,7 +87,7 @@ fun label(a: *App, t: *panes.Tab, out: *Bytes) {
             ret;
         }
     }
-    mem.puts(out, app.VIEWS[t.kind].title);
+    mem.puts(out, app.info(t).title);
     if (t.kind == app.PROBLEMS && a.problems.len > 0) {
         mem.putc(out, ' ');
         mem.puti(out, a.problems.len::i64);
@@ -378,7 +382,8 @@ fun status(a: *App, r: geom.Rect) {
         mem.counted(?right, agent.count(), "agent");
         mem.puts(?right, "   ");
     }
-    or (agent.on()) { mem.puts(?right, "mcp on   "); }
+    or (agent.on())       { mem.puts(?right, "mcp on   "); }
+    if (a.status.len > 0) { mem.put(?right, a.status.data, a.status.len); }
     val errors:   usize = problems.count(?a.problems, problems.ERROR);
     val warnings: usize = problems.count(?a.problems, problems.WARNING);
     if (errors > 0) {
@@ -444,7 +449,9 @@ fun status(a: *App, r: geom.Rect) {
         ui.print_in(u, left, p.text, st);
     }
     or (d != nil) {
-        val e: i32 = ui.print_in(u, left, app.name(a, d.path), bar);
+        var called: str = app.name(a, d.path);
+        if (d.path == nil && d.title != nil) { called = d.title; }
+        val e: i32 = ui.print_in(u, left, called, bar);
         if (doc.dirty(d)) { ui.print_in(u, geom.rect(e + 1, r.y, 2, 1), "\xe2\x97\x8f", bar); }
     }
 }
@@ -499,6 +506,66 @@ fun problems_view(a: *App, leaf: usize, r: geom.Rect) {
     rows.end(u, ?list);
     layout.pop(u);
     if (go < a.problems.len) { tasks.visit(a, go); }
+}
+
+# the color a tone gives a panel row's mark
+fun toned(a: *App, tone: panels.Tone, st: cell.Style) cell.Style {
+    var out: cell.Style = st;
+    if (tone == panels.MUTED)   { out.fg = a.u.theme.muted; }
+    if (tone == panels.ADDED)   { out.fg = a.cfg.part[config.P_ADDED].fg; }
+    if (tone == panels.CHANGED) { out.fg = a.cfg.part[config.P_CHANGED].fg; }
+    if (tone == panels.REMOVED) { out.fg = a.cfg.part[config.P_REMOVED].fg; }
+    if (tone == panels.ERROR)   { out.fg = a.cfg.part[config.P_MARK_ERROR].fg; }
+    if (tone == panels.WARNING) { out.fg = a.cfg.part[config.P_MARK_WARN].fg; }
+    if (tone == panels.NOTE)    { out.fg = a.cfg.part[config.P_MARK_NOTE].fg; }
+    ret out;
+}
+
+# a panel an extension fills: its rows, enter or a double press choosing one
+fun panel_view(a: *App, leaf: usize, r: geom.Rect) {
+    val u: *ui.Ui        = a.u;
+    val p: *panels.Panel = panes.shown(?a.lay, leaf).item;
+    if (p.rows.len == 0) {
+        var says: str = p.empty;
+        if (p.owner == 0) { says = "the extension this is of is not running"; }
+        ui.print_in(u, geom.rect(r.x + 1, r.y, r.w - 1, 1), says, th.muted(?u.theme));
+        val rs: ui.Response = ui.interact(u, app.widget(a, leaf), r);
+        if (rs.focused) { app.holding(a, leaf, app.LIST); }
+        ret;
+    }
+    var go: usize = p.rows.len;
+    layout.push(u, r, ui.Axis.column{}, 0);
+    var list: rows.Rows = rows.begin_id(u, app.widget(a, leaf), p.rows.len, layout.fill());
+    if (list.focused) { app.holding(a, leaf, app.LIST); }
+    for (rows.next(u, ?list)) {
+        val row: *panels.Row = ?p.rows.data[list.index];
+        val rs:  ui.Response = rows.select(u, ?list, ?p.at);
+        if (rs.activated && row.id != 0) { go = list.index; }
+        var st:  cell.Style = rows.style(u, ?list, p.at);
+        val end: i32        = list.rect.x + list.rect.w;
+        var x:   i32        = list.rect.x + 1 + row.depth::i32 * 2;
+        if (row.head) {
+            st.attrs = st.attrs | cell.BOLD;
+            if (list.index != p.at) { st.fg = title(a, leaf).fg; }
+        }
+        if (row.mark != 0) {
+            var mark: cell.Style = toned(a, row.tone, st);
+            if (list.index == p.at && list.focused) { mark = st; }
+            x = ui.print_in(u, geom.rect(x, list.rect.y, geom.max(end - x, 0), 1), panels.text(p, row.mark), mark) + 1;
+        }
+        var body: cell.Style = st;
+        if (row.mark == 0 && !(list.index == p.at && list.focused)) { body = toned(a, row.tone, st); }
+        x = ui.print_in(u, geom.rect(x, list.rect.y, geom.max(end - x, 0), 1), panels.text(p, row.text), body);
+        if (row.detail != 0) {
+            var dim: cell.Style = st;
+            if (list.index != p.at) { dim.fg = u.theme.muted; }
+            ui.print_in(u, geom.rect(x + 2, list.rect.y, geom.max(end - x - 2, 0), 1), panels.text(p, row.detail), dim);
+        }
+    }
+    rows.end(u, ?list);
+    layout.pop(u);
+    panels.nudge(p, list.step < 0);
+    if (go < p.rows.len) { panels.choose(p, go); }
 }
 
 # a shell's terminal
@@ -637,7 +704,7 @@ fun chooser(a: *App, leaf: usize, r: geom.Rect) {
     # the first choice is the document being worked on, when there is one
     var from: usize = commands.PICK_AGAIN;
     if (app.shown(a) == nil) { from = commands.PICK_OPEN; }
-    val n:    usize = commands.PICKS - from;
+    val n:    usize = commands.picks() - from;
     var go:   usize = n;
     var name: Bytes = mem.list[u8]();
     layout.push(u, area, ui.Axis.column{}, 0);
@@ -657,7 +724,7 @@ fun chooser(a: *App, leaf: usize, r: geom.Rect) {
 
 # what draws each kind of view, in the order of the app's kinds
 val DRAW: [app.KINDS]fun(*App, usize, geom.Rect) = [app.KINDS]fun(*App, usize, geom.Rect){
-    doc_view, files_view, outline_view, problems_view, terminal_view, output_view, debug_view, settings.view, canvas_view, runs_view
+    doc_view, files_view, outline_view, problems_view, terminal_view, output_view, debug_view, settings.view, panel_view, canvas_view, runs_view
 };
 
 # a node of the panes: a leaf's tabs and view, or a split's two sides
@@ -860,7 +927,42 @@ fun keybar(a: *App, r: geom.Rect) {
     or (app.holds_shown(a, app.SETTINGS))          { at = hints.AT_SET; }
     or (app.holds_shown(a, app.FILES))             { at = hints.AT_FILES; }
     or (a.zone == app.LIST)                        { at = hints.AT_LIST; }
-    named(a, at, r, x);
+    x = hinted(a, true, r, x);
+    x = named(a, at, r, x);
+    hinted(a, false, r, x);
+}
+
+# the keys of the commands extensions added that say something on the key bar: the ones
+# for the panel the keyboard is in, or the rest that apply where it is
+# ---
+# a:     the app
+# panel: the ones for one panel, not the others
+# r:     the bar
+# from:  where the first goes
+# ret:   where the next thing goes
+fun hinted(a: *App, panel: bool, r: geom.Rect, from: i32) i32 {
+    val u:    *ui.Ui = a.u;
+    var name: Bytes  = mem.list[u8]();
+    var x:    i32    = from;
+    var i:    usize  = 0;
+    for (i < commands.all.len) {
+        val c: *commands.Command = ?commands.all.data[i];
+        i = i + 1;
+        if (c.off || c.hint == nil || (c.scope == commands.PANEL) != panel || !commands.holds(a, c)) { cnt; }
+        var k: io.Key;
+        if (!commands.key_of(a, i - 1, ?k)) { cnt; }
+        name.len = 0;
+        keymap.show(k, ?name);
+        keymap.pretty(?name, 0);
+        val kw: i32 = ui.text_width(mem.z(?name));
+        if (x + kw + ui.text_width(c.hint) + 3 > r.x + r.w) { brk; }
+        ui.print_in(u, geom.rect(x, r.y, kw, 1), mem.z(?name), a.cfg.part[config.P_KEY]);
+        x = x + kw + 1;
+        ui.print_in(u, geom.rect(x, r.y, r.x + r.w - x, 1), c.hint, a.cfg.part[config.P_KEY_LABEL]);
+        x = x + ui.text_width(c.hint) + 3;
+    }
+    mem.drop[u8](?name);
+    ret x;
 }
 
 val OFFERED: i32 = 8;  # rows the completion popup shows at most
@@ -1021,6 +1123,7 @@ pub fun frame(a: *App) {
     docs.respeak(a);
     tasks.tick(a);
     code.tick(a);
+    run.frame(a);
     commands.follow(a);
     follow(a);
     a.was = app.where(a);
