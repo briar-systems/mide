@@ -1,0 +1,58 @@
+# languages: what the editor knows of each kind of file
+
+# text between two marks: a comment or a string
+def region as {
+    open:   str             # the mark it starts at
+    close:  str             # the mark it ends at. left out, it ends with its line
+    class:  str = "string"  # what its text is colored as
+    escape: str             # the byte that takes the one after it as it stands
+    lines:  bool            # it runs on past the end of a line until its close
+    nest:   bool            # its open inside it opens another, which its close ends first
+    level:  str             # a byte that stands any number of times where open and close
+                            # have a %, the close taking as many as the open had
+    most:   num             # the most bytes there may be between its marks, 0 for any
+}
+
+# a mark that starts something of another kind: a decorator, a directive, a heading
+def mark as {
+    lead:  str                 # the mark
+    class: str = "attribute"   # what it and what it leads are colored as
+    line:  bool                # it leads the rest of its line, and not only the word after it
+    first: bool                # only as the first thing on its line
+}
+
+# words colored as one class
+def words as {
+    class: str
+    words: []str
+}
+
+# how a language is colored
+def syntax as {
+    keywords:  []str
+    types:     []str
+    constants: []str
+    functions: []str
+    others:    []words   # words of any other class
+    regions:   []region  # tried in order. of two that open at one place the longer mark wins
+    marks:     []mark
+    extra:     str       # bytes that are part of a word beside letters, digits and _
+    capitals:  bool      # a Capitalized word is a type
+    shouts:    bool      # an UPPER_CASE word is a constant
+    calls:     bool      # a word followed by ( is a function
+}
+
+# a language
+def spec as {
+    id:      str        # what settings and other extensions call it
+    name:    str        # what the status bar calls it. left out, its id
+    files:   []str      # an ending with its dot, as ".rs", or a whole name, as "Makefile"
+    firsts:  []str      # text the first line of a file in it holds, as "python" after #!
+    comment: str        # what starts a comment that runs to the end of a line
+    tab:     num        # the width of a tab and of one indent, 0 for the editor's own
+    indent:  str        # "spaces" or "tabs". left out, as the editor is set
+    syntax:  syntax
+}
+
+# add a language, or put one this extension added before back as it is now
+fun add(l: spec)

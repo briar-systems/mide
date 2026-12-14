@@ -1,0 +1,306 @@
+# an extension's program, compiled and run
+#
+# the program starts at main.mevl in the extension's folder. it is compiled here from its
+# source, never taken as a compiled image, so it can do only what the language allows, and
+# the mide.* modules it uses are the editor's own text, which a file of the extension
+# cannot stand in for.
+
+use mevl.build;
+use mevl.core.buf;
+use mevl.core.buf.Buf;
+use D: mevl.front.diag;
+use mevl.front.diag.Diags;
+use mevl.front.program.Resolver;
+use mevl.front.program.Source;
+use mevl.opt.passes;
+use mevl.tool.report;
+use mevl.vm;
+use mide.base.mem;
+use mide.base.paths;
+use mide.core.commands;
+use mide.ext.host;
+use mide.ext.host.Ext;
+use mide.ext.speak;
+use mide.lang.language;
+use mide.ui.menu;
+use A: std.allocator;
+use std.allocator.arena;
+use std.collections.vector.Vector;
+use fs:       std.filesystem;
+use io_error: std.io.error;
+use std.memory;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+use std.types.view.View;
+
+# one module of the editor a program can use
+# ---
+# name: the last part of its path: mide.<name>
+# text: its declarations
+# len:  their length in bytes
+# bind: supplies its functions to a vm
+rec Module {
+    name: str;
+    text: *u8;
+    len:  usize;
+    bind: fun(*vm.Vm);
+}
+
+val MODULES_N: usize             = 1;
+val MODULES:   [MODULES_N]Module = [MODULES_N]Module{
+    Module{name: "language", text: ?speak.SOURCE[0], len: $length_of(speak.SOURCE), bind: speak.bind}
+};
+
+fun same(v: View, from: usize, s: str) bool {
+    val n: usize = str_len(s);
+    if (v.len - from != n) { ret false; }
+    var i: usize = 0;
+    for (i < n) {
+        if (v.data[from + i] != s[i]) { ret false; }
+        i = i + 1;
+    }
+    ret true;
+}
+
+# the editor's own text for a file under mide/ in the extension's folder. ctx is the Ext
+fun find(ctx: ptr, name: View, out: *Source) bool {
+    val x:    *Ext  = ctx;
+    val root: usize = str_len(x.dir);
+    if (name.len < root + 6 || !same(View{data: name.data, len: root + 6}, root, "/mide/")) { ret false; }
+    var path: mem.Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?path); }
+    var i: usize = 0;
+    for (i < MODULES_N) {
+        path.len = 0;
+        mem.puts(?path, MODULES[i].name);
+        mem.puts(?path, ".mevl");
+        if (same(name, root + 6, mem.z(?path))) {
+            out.file = name;
+            out.text = View{data: MODULES[i].text, len: MODULES[i].len};
+            ret true;
+        }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# what a program writes is kept for a person to read, never put on the terminal. ctx is the Ext
+fun say(ctx: ptr, text: View) {
+    val x: *Ext = ctx;
+    mem.put(?x.said, text.data, text.len);
+}
+
+# compile an extension's program
+# ---
+# x:   the extension, whose image is filled, or what is wrong with it said
+# ret: whether it compiled
+fun compile(x: *Ext) bool {
+    var ar:    arena.Arena;
+    var inner: A.Allocator;
+    arena.init(?ar, mem.a, 1048576);
+    arena.allocator(?inner, ?ar);
+    fin { arena.dnit(?ar); }
+
+    var name: mem.Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?name); }
+    mem.puts(?name, x.dir);
+    mem.puts(?name, "/main.mevl");
+    val file: View = View{data: mem.z(?name), len: name.len};
+
+    var source: Source;
+    if (!build.read(?inner, file, ?source)) {
+        mem.puts(?x.said, "cannot read ");
+        mem.puts(?x.said, mem.z(?name));
+        mem.putc(?x.said, '\n');
+        ret false;
+    }
+    var diags: Diags       = D.init(?inner);
+    var files: build.Files = build.Files{a: ?inner, root: View{data: x.dir, len: str_len(x.dir)}, open: Resolver{ctx: x, find: find}};
+    val image: View        = build.compile(?files, View{data: "main", len: 4}, source, passes.FULL, ?diags);
+    if (diags.items.len > 0 || image.len == 0) {
+        var said: Buf = buf.init(?inner);
+        var i:    u64 = 0;
+        for (i < diags.items.len) {
+            report.render(?said, ?diags.items.items[i]);
+            i = i + 1;
+        }
+        val all: View = buf.view_of(?said);
+        mem.put(?x.said, all.data, all.len);
+        ret false;
+    }
+
+    # the vm reads the image where it lies, so it is kept, on an 8-byte boundary
+    x.image.len = 0;
+    var w: usize = 0;
+    for (w < (image.len + 7) / 8) {
+        mem.push[u64](?x.image, 0);
+        w = w + 1;
+    }
+    memory.raw_copy(x.image.data::*u8, image.data, image.len);
+    x.size = image.len;
+    ret true;
+}
+
+# take away everything an extension added and end its program
+pub fun stop(x: *Ext) {
+    language.drop(x.owner);
+    commands.drop(x.owner);
+    menu.drop(x.owner);
+    if (x.vm != nil) {
+        vm.dnit(x.vm);
+        mem.del[vm.Vm](x.vm);
+        x.vm = nil;
+    }
+    x.ok = false;
+}
+
+# compile and run an extension's program, in place of the one it was running
+# ---
+# x:   the extension
+# ret: whether it loaded and ran. when not, said holds why, and nothing of it is left
+pub fun start(x: *Ext) bool {
+    stop(x);
+    x.said.len = 0;
+    if (!compile(x)) { ret false; }
+
+    x.vm = mem.new[vm.Vm]();
+    vm.init(x.vm, mem.a, vm.Options{threads: 1, out: say, err: say, ctx: x});
+    var i: usize = 0;
+    for (i < MODULES_N) {
+        MODULES[i].bind(x.vm);
+        i = i + 1;
+    }
+    if (!vm.load(x.vm, View{data: x.image.data::*u8, len: x.size})) {
+        val why: View = vm.failure(x.vm);
+        mem.put(?x.said, why.data, why.len);
+        mem.putc(?x.said, '\n');
+        stop(x);
+        ret false;
+    }
+    x.ok = true;
+    ret true;
+}
+
+# start every extension in a folder of extensions, each a folder of its own in it
+# ---
+# home: the folder, which need not be there
+pub fun all(home: str) {
+    var got: res[Vector[fs.Listed], fs.FsError] = fs.read_dir(mem.a, home);
+    if (sel got.err) { ret; }
+    var i: usize = 0;
+    for (i < got.ok.len) {
+        val item: *fs.Listed = ?got.ok.data[i];
+        i = i + 1;
+        if (!sel item.name) { cnt; }
+        val dir:   str                              = paths.absolute(home, item.name);
+        val main:  str                              = paths.absolute(dir, "main.mevl");
+        val there: res[fs.Metadata, io_error.Error] = fs.metadata(main);
+        if (sel there.ok) { start(host.at(dir, item.name)); }
+        mem.free(main);
+        mem.free(dir);
+    }
+    fs.listed_dnit(?got.ok);
+}
+
+#[testing]
+use mide.text.syntax;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.filesystem.native;
+#[testing]
+use std.system.os;
+#[testing]
+use std.types.error.err;
+
+#[testing]
+fun write(dir: str, text: str) {
+    val file: str = paths.absolute(dir, "main.mevl");
+    fs.write_bytes(file, text, str_len(text), 0o644);
+    mem.free(file);
+}
+
+test start__a_program_adds_a_language_and_takes_it_away_and_a_bad_one_says_why {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var temp: [512]u8;
+    val n:    i64 = native.temp_dir(?temp[0], 400);
+    if (n <= 0) { ret 77; }
+    var seed: [8]u8;
+    os.random_fill(?seed[0], 8);
+    var name: [32]u8 = "mide_ext_0000000000000000\0\0\0\0\0\0\0";
+    var k:    usize  = 0;
+    for (k < 8) {
+        name[9 + k * 2]  = "0123456789abcdef"[(seed[k] >> 4)::usize];
+        name[10 + k * 2] = "0123456789abcdef"[(seed[k] & 15)::usize];
+        k                = k + 1;
+    }
+    val dir: str = paths.absolute(?temp[0], ?name[0]);
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+    val there: err[io_error.Error] = fs.create_dir(dir, 0o755);
+    if (sel there.err) { ret 77; }
+
+    write(
+        dir,
+        \\use mide.language
+        \\use std.console
+        \\
+        \\language.add(language.spec{
+        \\    id: "lua",
+        \\    name: "Lua",
+        \\    files: [".lua"],
+        \\    comment: "--",
+        \\    tab: 2,
+        \\    indent: "spaces",
+        \\    syntax: language.syntax{
+        \\        keywords: ["local", "function", "end"],
+        \\        constants: ["nil"],
+        \\        regions: [
+        \\            language.region{open: "--[%[", close: "]%]", class: "comment", lines: true, level: "="},
+        \\            language.region{open: "--", class: "comment"},
+        \\            language.region{open: "\"", close: "\"", escape: "\\"},
+        \\        ],
+        \\        calls: true,
+        \\    },
+        \\})
+        \\console.print("added")
+        );
+    val x: *Ext = host.at(dir, "test");
+    if (!start(x)) { ret 2; }
+    val at: usize = language.of("a/b.lua", nil, 0);
+    if (at == language.NONE) { ret 3; }
+    val l: *language.Language = language.at(at);
+    if (l.owner != x.owner || l.tab != 2 || l.indent != 1 || l.comment[0] != '-' || l.name[0] != 'L') { ret 4; }
+    val s:  [_]u8        = "local x = f(nil) --[==[ a";
+    var c:  [32]syntax.Class;
+    val st: syntax.State = syntax.scan(?l.syntax, ?s[0], $length_of(s), 0, ?c[0]);
+    if (c[0] != syntax.KEYWORD || c[10] != syntax.FUNCTION || c[12] != syntax.CONSTANT || c[17] != syntax.COMMENT) { ret 5; }
+    if (st != (1 | (2 << 8)))                                                                                      { ret 6; }
+    # what it printed is kept, not written out
+    if (x.said.len != 6 || x.said.data[0] != 'a') { ret 7; }
+
+    # a program that does not compile leaves nothing behind and says where it is wrong
+    write(dir, "use mide.language\nlanguage.add(language.spec{id: \"lua\", nope: 1})\n");
+    if (start(x) || language.of("a/b.lua", nil, 0) != language.NONE || x.said.len == 0 || x.vm != nil) { ret 8; }
+
+    # one that fails as it runs leaves nothing behind either
+    write(dir, "use mide.language\nlanguage.add(language.spec{id: \"lua\", files: [\".lua\"], indent: \"wide\"})\n");
+    if (start(x) || language.of("a/b.lua", nil, 0) != language.NONE || x.said.len == 0) { ret 9; }
+
+    # and the language comes back to its place when the program is put right
+    write(dir, "use mide.language\nlanguage.add(language.spec{id: \"lua\", files: [\".lua\"]})\n");
+    if (!start(x) || language.of("a/b.lua", nil, 0) != at) { ret 10; }
+    stop(x);
+    if (language.of("a/b.lua", nil, 0) != language.NONE) { ret 11; }
+}

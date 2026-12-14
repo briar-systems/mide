@@ -1,0 +1,134 @@
+# what a script does with languages: mide.language
+use mide.base.mem;
+use mevl.vm;
+use mide.ext.host;
+use mide.ext.host.Ext;
+use mide.ext.read;
+use mide.lang.language;
+use mide.text.syntax;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+
+# the declarations a script sees as mide.language
+#[embed("api/language.mevl")]
+pub val SOURCE: [_]u8;
+
+# the class a script named, or CLASSES and the call failed
+fun class_of(c: *vm.Call, name: str) usize {
+    val k: usize = syntax.class_named(name);
+    if (k == syntax.CLASSES) {
+        var why: mem.Bytes = mem.list[u8]();
+        mem.puts(?why, "there is no class of text called ");
+        mem.puts(?why, name);
+        vm.fail(c, mem.z(?why));
+        mem.drop[u8](?why);
+    }
+    ret k;
+}
+
+fun put_words(m: *vm.Vm, sx: *syntax.Syntax, of: vm.Value, key: str, class: syntax.Class) {
+    val n: usize = read.len(m, of, key);
+    var i: usize = 0;
+    for (i < n) {
+        syntax.word(sx, read.item_text(m, of, key, i), class);
+        i = i + 1;
+    }
+}
+
+# fill a syntax from a script's
+fun put_syntax(c: *vm.Call, sx: *syntax.Syntax, of: vm.Value) bool {
+    val m: *vm.Vm = c.vm;
+    put_words(m, sx, of, "keywords", syntax.KEYWORD);
+    put_words(m, sx, of, "types", syntax.TYPE);
+    put_words(m, sx, of, "constants", syntax.CONSTANT);
+    put_words(m, sx, of, "functions", syntax.FUNCTION);
+    var n: usize = read.len(m, of, "others");
+    var i: usize = 0;
+    for (i < n) {
+        val w: vm.Value = read.item(m, of, "others", i);
+        val k: usize    = class_of(c, read.text(m, w, "class"));
+        if (k == syntax.CLASSES) { ret false; }
+        put_words(m, sx, w, "words", k::syntax.Class);
+        i = i + 1;
+    }
+    n = read.len(m, of, "regions");
+    i = 0;
+    for (i < n) {
+        val r: vm.Value = read.item(m, of, "regions", i);
+        val k: usize    = class_of(c, read.text(m, r, "class"));
+        if (k == syntax.CLASSES) { ret false; }
+        syntax.region(
+            sx,
+            syntax.Region{
+            open:   read.text(m, r, "open"),
+            close:  read.text(m, r, "close"),
+            class:  k::syntax.Class,
+            escape: read.byte(m, r, "escape"),
+            lines:  read.flag(m, r, "lines"),
+            nest:   read.flag(m, r, "nest"),
+            level:  read.byte(m, r, "level"),
+            most:   read.count(m, r, "most", 255)::u8
+        });
+        i = i + 1;
+    }
+    n = read.len(m, of, "marks");
+    i = 0;
+    for (i < n) {
+        val k:  vm.Value = read.item(m, of, "marks", i);
+        val cl: usize    = class_of(c, read.text(m, k, "class"));
+        if (cl == syntax.CLASSES) { ret false; }
+        var span: syntax.Span = syntax.WORD;
+        if (read.flag(m, k, "line")) { span = syntax.LINE; }
+        syntax.mark(sx, syntax.Mark{lead: read.text(m, k, "lead"), class: cl::syntax.Class, span: span, first: read.flag(m, k, "first")});
+        i = i + 1;
+    }
+    syntax.extra(sx, read.text(m, of, "extra"));
+    sx.capitals = read.flag(m, of, "capitals");
+    sx.shouts   = read.flag(m, of, "shouts");
+    sx.calls    = read.flag(m, of, "calls");
+    ret true;
+}
+
+fun put_texts(m: *vm.Vm, out: *Vector[str], of: vm.Value, key: str) {
+    val n: usize = read.len(m, of, key);
+    var i: usize = 0;
+    for (i < n) {
+        val one: str = read.item_text(m, of, key, i);
+        if (one[0] != 0) { mem.push[str](out, mem.dup(one)); }
+        i = i + 1;
+    }
+}
+
+fun add(c: *vm.Call) vm.Value {
+    val x:  *Ext     = vm.host(c);
+    val m:  *vm.Vm   = c.vm;
+    val of: vm.Value = vm.arg(c, 0);
+    val id: str      = read.text(m, of, "id");
+    if (id[0] == 0) { ret vm.fail(c, "a language needs an id"); }
+    val l: *language.Language = language.make(id, x.owner);
+    if (l == nil) { ret vm.fail(c, "there is a language of this id already"); }
+    val name: str = read.text(m, of, "name");
+    if (name[0] != 0) { language.set(?l.name, name); }
+    put_texts(m, ?l.files, of, "files");
+    put_texts(m, ?l.firsts, of, "firsts");
+    language.set(?l.comment, read.text(m, of, "comment"));
+    l.tab = read.count(m, of, "tab", 64)::i32;
+    val indent: str = read.text(m, of, "indent");
+    if (str_equals(indent, "spaces")) { l.indent = 1; }
+    or (str_equals(indent, "tabs"))   { l.indent = 2; }
+    or (indent[0] != 0)               { ret vm.fail(c, "a language is indented with \"spaces\" or \"tabs\""); }
+    val sx: vm.Value = vm.at(m, of, "syntax");
+    if (!vm.is_nil(sx) && !put_syntax(c, ?l.syntax, sx)) { ret vm.NIL; }
+    language.seal(l);
+    ret vm.NIL;
+}
+
+# supply what mide.language declares
+pub fun bind(m: *vm.Vm) {
+    vm.native(m, "mide.language.add", add);
+}

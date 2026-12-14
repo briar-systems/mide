@@ -1,0 +1,49 @@
+# reading what a script hands over: the fields of a record as the editor's own types
+use mevl.vm;
+use std.types.bool.bool;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.view.View;
+
+# a field that is text, as the vm holds it, good until the next call into the vm. never nil
+pub fun text(m: *vm.Vm, of: vm.Value, key: str) str {
+    val v: View = vm.as_str(vm.at(m, of, key));
+    if (v.len == 0 || v.data == nil) { ret ""; }
+    ret v.data;
+}
+
+# the first byte of a field that is text, 0 for none
+pub fun byte(m: *vm.Vm, of: vm.Value, key: str) u8 {
+    ret text(m, of, key)[0];
+}
+
+pub fun flag(m: *vm.Vm, of: vm.Value, key: str) bool {
+    ret vm.as_bool(vm.at(m, of, key));
+}
+
+# a field that is a whole number no less than 0 and no more than a most
+pub fun count(m: *vm.Vm, of: vm.Value, key: str, most: usize) usize {
+    val n: f64 = vm.as_num(vm.at(m, of, key));
+    if (!(n > 0.0))     { ret 0; }
+    if (n >= most::f64) { ret most; }
+    ret n::usize;
+}
+
+# how many items a field that is an array has
+pub fun len(m: *vm.Vm, of: vm.Value, key: str) usize {
+    val v: vm.Value = vm.at(m, of, key);
+    if (!vm.is_array(v)) { ret 0; }
+    ret vm.len(v)::usize;
+}
+
+# one item of a field that is an array
+pub fun item(m: *vm.Vm, of: vm.Value, key: str, i: usize) vm.Value {
+    ret vm.item(vm.at(m, of, key), i::u64);
+}
+
+# one item of a field that is an array of text. never nil
+pub fun item_text(m: *vm.Vm, of: vm.Value, key: str, i: usize) str {
+    val v: View = vm.as_str(item(m, of, key, i));
+    if (v.len == 0 || v.data == nil) { ret ""; }
+    ret v.data;
+}

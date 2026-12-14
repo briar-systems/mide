@@ -1,0 +1,61 @@
+# extensions: what each one is while the editor runs
+#
+# an extension is a folder with a mevl program in it. the program runs in a vm of its own,
+# and reaches the editor only through the mide.* modules, whose functions the editor
+# supplies. everything one adds, a language or a command, carries its owner's number, so
+# all of it goes when the extension does.
+
+use mevl.vm;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+
+# an extension
+# ---
+# id:    what it is called, which is its folder's name
+# dir:   its folder
+# owner: its number, from 1, which everything it adds carries
+# vm:    the vm its program runs in, or nil when it holds none
+# image: its compiled program, which the vm reads where it lies
+# size:  the program's length in bytes
+# said:  what it wrote and why it failed, for a person to read
+# ok:    its program loaded and ran
+pub rec Ext {
+    id:    str;
+    dir:   str;
+    owner: u16;
+    vm:    *vm.Vm;
+    image: Vector[u64];
+    size:  usize;
+    said:  Bytes;
+    ok:    bool;
+}
+
+# every extension there is, each at an address it keeps
+pub var all: Vector[*Ext];
+
+# the extension in a folder, made when there is none yet
+pub fun at(dir: str, id: str) *Ext {
+    if (all.a == nil) { all = mem.list[*Ext](); }
+    var i: usize = 0;
+    for (i < all.len) {
+        if (str_equals(all.data[i].dir, dir)) { ret all.data[i]; }
+        i = i + 1;
+    }
+    val x: *Ext = mem.new[Ext]();
+    x.id    = mem.dup(id);
+    x.dir   = mem.dup(dir);
+    x.owner = (all.len + 1)::u16;
+    x.vm    = nil;
+    x.image = mem.list[u64]();
+    x.size  = 0;
+    x.said  = mem.list[u8]();
+    x.ok    = false;
+    mem.push[*Ext](?all, x);
+    ret x;
+}

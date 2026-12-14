@@ -13,6 +13,7 @@ use loom.core.color;
 use th: loom.core.theme;
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.base.paths;
 use mide.text.syntax;
 #[testing]
 use A: std.allocator;
@@ -930,6 +931,15 @@ pub fun env_text(name: str, out: *Bytes) bool {
     if (n == 0 || n >= 2048) { ret false; }
     mem.put(out, ?buf[0], n);
     ret true;
+}
+
+# the folder the user's extensions are in, owned by the caller, or nil when no home is known
+pub fun extensions_path() str {
+    val file: str = user_path();
+    if (file == nil) { ret nil; }
+    val dir: str = paths.absolute(file, "../extensions");
+    mem.free(file);
+    ret dir;
 }
 
 # the user's settings file, owned by the caller, or nil when no home is known
