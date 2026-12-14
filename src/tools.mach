@@ -183,7 +183,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
     },
     Tool{
         name:  "user",
-        about: "Where the user is: the pane with the keyboard, the document, the cursor, and the text they have selected or the line they are on. With wait, answers when that next changes, as when the user moves, selects or types, or when the time is up: call it again and again to follow the user as they work.",
+        about: "Where the user is: the pane with the keyboard, the document, the cursor, and the text they have selected or the line they are on. With wait, answers when the user next moves, selects, types or goes to another pane, or when the time is up: call it again and again to follow the user as they work. What you change yourself by name does not count, and what you do with `keys`, `type`, `paste` and `mouse` does, as those are the user's hands.",
         props: "\"wait\":{\"type\":\"integer\",\"description\":\"Wait up to this many milliseconds for the user to move, at most 60000. Without it, answers at once.\"}",
         needs: "",
         shows: ask.NEVER,

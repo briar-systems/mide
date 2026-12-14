@@ -205,7 +205,9 @@ A pane and a document are each named by a number no other is given after it, so 
 
 An agent has a cursor of its own beside yours. It is drawn in `interface.agent`, a blue to start with, as a block where it is and under what it has selected, in every pane that shows the document. It keeps to its text as the document changes, whoever changes it, and a change the agent makes leaves it at the end of the change. It never moves your cursor, and it goes when the agent does.
 
-"Agent: Follow the Agent, or Stop" has your view go where an agent's cursor goes: its document is shown where documents open and scrolled to it, with the keyboard left in the pane it is in and your own cursor where it was. The status bar says `following` while it is on. The other way round is `user` with `wait`, which answers an agent when you next move, select or type, so it can follow you as you work.
+A change an agent makes never moves what you are looking at. Your cursor keeps to its text, and the view keeps showing the lines it showed, as it does for a change made in another pane.
+
+"Agent: Follow the Agent, or Stop" has your view go where an agent's cursor goes: its document is scrolled to it in a pane that shows it, or shown where documents open, with the keyboard left in the pane it is in and your own cursor where it was. The status bar says `following` while it is on. Following ends when you move or type in a document, so nothing you type goes somewhere you were taken to. The other way round is `user` with `wait`, which answers an agent when you next move, select, type or go to another pane, so it can follow you as you work. What an agent changes by name does not count as you moving.
 
 With several editors running, a call goes to the one whose folder holds the folder the agent works in, or to the only one, and `instance` names one outright.
 

@@ -954,8 +954,8 @@ fun changes(a: *App) {
 
 # bring where an agent has gone into view, when the user follows it
 #
-# its document is shown where documents open and scrolled to it. the keyboard stays in the
-# pane it is in, and the user's own cursor where it is.
+# its document is scrolled to it in a pane that shows it, else shown where documents open.
+# the keyboard stays in the pane it is in, and the user's own cursor where it is.
 fun follow(a: *App) {
     var i: usize = 0;
     for (i < a.guests.len) {
@@ -964,16 +964,13 @@ fun follow(a: *App) {
         if (g.moved == g.seen) { cnt; }
         g.seen = g.moved;
         if (!a.follow || g.view == nil) { cnt; }
-        val leaf: usize = docs.show(a, g.view.doc);
+        var leaf: usize = docs.seen(a, g.view.doc);
+        if (leaf == panes.NONE) { leaf = docs.show(a, g.view.doc); }
         # the pane with the keyboard keeps it, on the tab it now shows
         if (leaf == a.lay.focus) { app.reach(a, leaf); }
-        val v:    *doc.View = panes.shown(?a.lay, leaf).item;
-        val rows: usize     = geom.max(panes.at(?a.lay, leaf).r.h - 1, 1)::usize;
-        val at:   usize     = g.view.sels.data[0].head.line;
-        if (at < v.top || at + 1 >= v.top + rows) {
-            v.top = 0;
-            if (at > rows / 3) { v.top = at - rows / 3; }
-        }
+        val v: *doc.View = panes.shown(?a.lay, leaf).item;
+        v.seek   = g.view.sels.data[0].head;
+        v.sought = true;
         ui.redraw(a.u);
     }
 }
@@ -987,6 +984,7 @@ pub fun frame(a: *App) {
     code.tick(a);
     commands.follow(a);
     follow(a);
+    a.was = app.where(a);
     commands.dispatch(a);
     popup_pointer(a);
     changes(a);
@@ -1032,4 +1030,15 @@ pub fun frame(a: *App) {
     commands.answer(a, prompt.view(u, ?a.prompt));
     val said: confirm.Answer = confirm.confirm(u, "ask", "mide", mem.z(?a.question), ?a.ask);
     if (sel said.yes) { commands.agreed(a); }
+
+    # what the frame's keys and pointer changed is the user's doing
+    val now: app.Where = app.where(a);
+    if (!app.stayed(?a.was, ?now)) {
+        a.acted = a.acted + 1;
+        # a user at work in a document is not taken from it to where an agent goes
+        if (a.follow && now.doc != 0) {
+            a.follow = false;
+            app.say(a, app.INFO, "no longer following the agent, as you are at work here", nil);
+        }
+    }
 }

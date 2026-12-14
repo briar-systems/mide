@@ -695,34 +695,6 @@ pub fun problems_list(a: *App, args: *js.Value, k: *Ask) {
     if (path != nil) { mem.free(path); }
 }
 
-# where the user is: the pane with the keyboard, and in a document the cursor and its text
-# ---
-# pane:    the pane's name
-# doc:     the document's name, 0 when the pane shows none
-# version: the document's version
-# anchor:  where the selection starts
-# head:    where the cursor is
-rec Where {
-    pane:    usize;
-    doc:     u64;
-    version: i64;
-    anchor:  Pos;
-    head:    Pos;
-}
-
-fun where(a: *App) Where {
-    var w: Where;
-    w.pane = panes.at(?a.lay, a.lay.focus).id;
-    val d: *Doc = app.doc_of(panes.shown(?a.lay, a.lay.focus));
-    if (d != nil) {
-        w.doc     = d.id;
-        w.version = d.version;
-        w.anchor  = doc.primary(d).anchor;
-        w.head    = doc.primary(d).head;
-    }
-    ret w;
-}
-
 # write where the user is, with what they have selected or the line they are on
 fun where_out(a: *App, out: *Bytes) {
     val t: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
@@ -779,18 +751,16 @@ fun where_out(a: *App, out: *Bytes) {
     mem.drop[u8](?text);
 }
 
-fun unwhere(p: ptr) {
-    val w: *Where = p;
-    mem.del[Where](w);
+fun unacted(p: ptr) {
+    val n: *u64 = p;
+    mem.del[u64](n);
 }
 
-# whether the user has moved since an ask began to wait on them
+# whether the user has moved or changed something since an ask began to wait on them
 fun moved(a: *App, k: *Ask, late: bool) bool {
-    val was:  *Where = k.hold;
-    val now:  Where  = where(a);
-    val same: bool   = now.pane == was.pane && now.doc == was.doc && now.version == was.version && tb.same(now.anchor, was.anchor) && tb.same(now.head, was.head);
-    if (same && !late) { ret false; }
-    if (same)          { mem.puts(?k.out, "the user has not moved\n"); }
+    val was: *u64 = k.hold;
+    if (a.acted == @was && !late) { ret false; }
+    if (a.acted == @was)          { mem.puts(?k.out, "the user has not moved\n"); }
     where_out(a, ?k.out);
     ret true;
 }
@@ -802,10 +772,10 @@ pub fun user(a: *App, args: *js.Value, k: *Ask) {
         ret;
     }
     if (ms > 60000) { ms = 60000; }
-    val w: *Where = mem.new[Where]();
-    @w      = where(a);
-    k.hold  = w;
-    k.free  = unwhere;
+    val was: *u64 = mem.new[u64]();
+    @was    = a.acted;
+    k.hold  = was;
+    k.free  = unacted;
     k.done  = moved;
     k.until = ask.now() + ms;
 }

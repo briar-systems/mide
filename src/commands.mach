@@ -556,6 +556,8 @@ pub fun dispatch(a: *App) {
         w = w + 1;
     }
     a.wanted.len = 0;
+    # what a command asked for by name did is not the user's doing
+    if (ran) { a.was = app.where(a); }
 
     var text: Bytes = mem.list[u8]();
     var owed: bool  = false;

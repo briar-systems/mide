@@ -163,6 +163,22 @@ fun tab_of(a: *App, d: *Doc, leaf: usize) usize {
     ret panes.NONE;
 }
 
+# a pane that shows a document now, the one documents open in before any other
+# ---
+# a:   the app
+# d:   the document
+# ret: the pane, NONE when none shows it
+pub fun seen(a: *App, d: *Doc) usize {
+    val to:   usize = views.home(a);
+    var leaf: usize = panes.NONE;
+    var i:    usize = 0;
+    for (i < a.lay.nodes.len) {
+        if (panes.leaf(?a.lay, i) && app.doc_of(panes.shown(?a.lay, i)) == d && (leaf == panes.NONE || i == to)) { leaf = i; }
+        i = i + 1;
+    }
+    ret leaf;
+}
+
 # have a document be the tab shown where documents open, the keyboard left where it is
 # ---
 # a:   the app

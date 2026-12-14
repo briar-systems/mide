@@ -102,8 +102,19 @@ fun fresh(d: *Doc, args: *js.Value, k: *Ask) bool {
     ret false;
 }
 
+# start a change an agent makes to a document
+#
+# it is made through the agent's own view, so no view of the user's goes to its cursor for it.
+fun begin(a: *App, d: *Doc, k: *Ask, at: Pos) {
+    val g: *app.Guest = app.guest(a, k.who);
+    app.guest_at(a, g, d, at, at);
+    d.by = g.view;
+    doc.group(d, doc.OTHER);
+}
+
 # what follows a change an agent made to a document, which leaves the agent at its end
 fun changed(a: *App, d: *Doc, k: *Ask, at: Pos) {
+    d.by = nil;
     doc.settle(d);
     app.guest_at(a, app.guest(a, k.who), d, at, at);
     lsp.sync(?a.lsp, d);
@@ -162,7 +173,7 @@ pub fun replace(a: *App, args: *js.Value, k: *Ask) {
         }
         or {
             # from the last to the first, so a place found is still where it was
-            doc.group(d, doc.OTHER);
+            begin(a, d, k, from.data[0]);
             var at: Pos = from.data[0];
             i = from.len;
             for (i > 0) {
@@ -209,7 +220,7 @@ pub fun edit(a: *App, args: *js.Value, k: *Ask) {
         }
         if (tb.before(to, from)) { ask.refuse(k, "the place it ends is before the place it starts", nil); }
         or {
-            doc.group(d, doc.OTHER);
+            begin(a, d, k, from);
             changed(a, d, k, doc.edit(d, from, to, text, str_len(text)));
         }
     }

@@ -153,19 +153,18 @@ fun pos_at(d: *Doc, o: *edit.Opts, text: geom.Rect, x: i32, y: i32) Pos {
     ret Pos{line: l, col: edit.col_at(tb.line(?d.buf, l), col, o.tab::i32)};
 }
 
-# scroll so the primary cursor is inside the view, a margin of lines around it
-fun reveal(d: *Doc, o: *edit.Opts, look: *Look, text: geom.Rect) {
-    val head: Pos   = doc.primary(d).head;
+# scroll so a place is inside the view, a margin of lines around it. one that is far and out
+# of view is put a third of the way down
+fun reveal(d: *Doc, o: *edit.Opts, look: *Look, text: geom.Rect, head: Pos, far: bool) {
     val rows: usize = geom.max(text.h, 1)::usize;
     var pad:  usize = look.margin;
     if (pad * 2 + 1 > rows) { pad = (rows - 1) / 2; }
 
     # a jump to a line out of view puts it a third of the way down
-    if (d.v.jumped && (head.line < d.v.top || head.line >= d.v.top + rows)) {
+    if (far && (head.line < d.v.top || head.line >= d.v.top + rows)) {
         d.v.top = 0;
         if (head.line > rows / 3) { d.v.top = head.line - rows / 3; }
     }
-    d.v.jumped = false;
 
     if (head.line < d.v.top + pad) {
         if (head.line > pad) { d.v.top = head.line - pad; }
@@ -176,7 +175,6 @@ fun reveal(d: *Doc, o: *edit.Opts, look: *Look, text: geom.Rect) {
     val x: i32 = edit.x_of(tb.line(?d.buf, head.line), head.col, o.tab::i32);
     if (x < d.v.left)               { d.v.left = geom.max(x - 4, 0); }
     if (x >= d.v.left + text.w - 1) { d.v.left = x - text.w + 5; }
-    d.v.shown = head;
 }
 
 # act on the pointer: presses, the drag they start and the wheel
@@ -384,8 +382,18 @@ pub fun view(u: *ui.Ui, id: u64, area: geom.Rect, d: *Doc, o: *edit.Opts, look: 
     val gw:   i32       = gutter_width(d, look);
     val text: geom.Rect = geom.Rect{x: area.x + gw, y: area.y, w: geom.max(area.w - gw, 1), h: area.h};
     point(u, id, d, o, area, text, ?out);
-    if (out.rs.focused)                                         { ui.typing(u); }
-    if (d.v.jumped || !tb.same(d.v.shown, doc.primary(d).head)) { reveal(d, o, look, text); }
+    if (out.rs.focused) { ui.typing(u); }
+    if (d.v.jumped || !tb.same(d.v.shown, doc.primary(d).head)) {
+        reveal(d, o, look, text, doc.primary(d).head, d.v.jumped);
+        d.v.shown  = doc.primary(d).head;
+        d.v.jumped = false;
+        d.v.sought = false;
+    }
+    # a place asked for that is not the cursor, which a move of the cursor comes before
+    if (d.v.sought) {
+        reveal(d, o, look, text, tb.clamp(?d.buf, d.v.seek), true);
+        d.v.sought = false;
+    }
 
     ui.push_clip(u, area);
     val lang: *syntax.Lang = syntax.of(d.path);

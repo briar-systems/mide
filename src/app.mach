@@ -369,6 +369,23 @@ pub rec Guest {
     seen:  u64;
 }
 
+# where the user is: the pane with the keyboard, and in a document the cursor and its text
+# ---
+# pane:    the pane's name
+# doc:     the document's name, 0 when the pane shows none
+# version: the document's version
+# anchor:  where the primary selection starts
+# head:    where the primary cursor is
+# more:    how many cursors there are
+pub rec Where {
+    pane:    usize;
+    doc:     u64;
+    version: i64;
+    anchor:  Pos;
+    head:    Pos;
+    more:    usize;
+}
+
 # everything the editor is
 # ---
 # u:         the ui
@@ -426,6 +443,8 @@ pub rec Guest {
 # wanted:    commands asked for by name, run with the frame's keys and before them
 # guests:    the agents at work in the editor, each with its place
 # follow:    the user's view goes where an agent goes
+# was:       where the user was before the frame's keys and pointer were acted on
+# acted:     how many frames the user has moved or changed something in, for what waits on them
 # set:       the settings view
 # filing:    what the tree's file commands are asking about
 # menu:      the menu a press of the right button opened
@@ -490,6 +509,8 @@ pub rec App {
     wanted:    Vector[usize];
     guests:    Vector[Guest];
     follow:    bool;
+    was:       Where;
+    acted:     u64;
     set:       Settings;
     filing:    Filing;
     menu:      Menu;
@@ -809,4 +830,25 @@ pub fun guests_left(a: *App, d: *Doc) {
         if (a.guests.data[i].view != nil && a.guests.data[i].view.doc == d) { a.guests.data[i].view = nil; }
         i = i + 1;
     }
+}
+
+# where the user is now
+pub fun where(a: *App) Where {
+    var w: Where;
+    w.pane = panes.at(?a.lay, a.lay.focus).id;
+    val t: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
+    if (t != nil && t.kind == DOC) {
+        val v: *doc.View = t.item;
+        w.doc     = v.doc.id;
+        w.version = v.doc.version;
+        w.anchor  = v.sels.data[v.main].anchor;
+        w.head    = v.sels.data[v.main].head;
+        w.more    = v.sels.len;
+    }
+    ret w;
+}
+
+# whether the user is where they were
+pub fun stayed(x: *Where, y: *Where) bool {
+    ret x.pane == y.pane && x.doc == y.doc && x.version == y.version && x.more == y.more && tb.same(x.anchor, y.anchor) && tb.same(x.head, y.head);
 }
