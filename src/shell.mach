@@ -591,13 +591,9 @@ fun rules(a: *App) {
         val lit: bool = ui.captured(u, id) || ui.hovered(u, grab);
         var y:   i32  = grab.y;
         for (y < grab.y + grab.h) {
-            # the rule is a column of the bar the headers are, lit along the focused pane and
-            # filled with the accent under the pointer
-            val ours: bool       = panes.hit(?a.lay, grab.x - 1, y) == a.lay.focus || panes.hit(?a.lay, grab.x + 1, y) == a.lay.focus;
-            val bar:  cell.Style = th.bar(?u.theme);
-            if (lit)  { buffer.put(?u.buf, grab.x, y, ' ', th.selected(?u.theme, true)); }
-            or (ours) { buffer.put(?u.buf, grab.x, y, u.theme.lines.v, cell.style(u.theme.primary, u.theme.bar, 0)); }
-            or        { buffer.put(?u.buf, grab.x, y, ' ', bar); }
+            # the rule is a column of the bar the headers are, filled with the accent under the pointer
+            if (lit) { buffer.put(?u.buf, grab.x, y, ' ', th.selected(?u.theme, true)); }
+            or       { buffer.put(?u.buf, grab.x, y, ' ', th.bar(?u.theme)); }
             y = y + 1;
         }
     }
