@@ -245,9 +245,10 @@ fun fit(l: *Layout, n: usize, axis: Axis, grown: usize, by: i32) {
 
 # take a leaf out of the tree, one pane beside it taking its room
 #
-# the room goes to the nearest pane of its row that is not held at a size, the one after it
-# before the one before, and every other pane keeps the cells it had. a pane held at a size
-# stays held whichever cut it ends up under.
+# the room goes to the nearest pane of its row that is not held at a size, and every other
+# pane keeps the cells it had. of two as near, it goes to the side the leaf was cut from, so
+# that a pane split off and closed again leaves the row as it was. a pane held at a size stays
+# held whichever cut it ends up under.
 # ---
 # l:   the tree
 # n:   the leaf, whose tabs are dropped
@@ -269,7 +270,9 @@ pub fun remove(l: *Layout, n: usize) bool {
     members(l, top, axis, ?row);
     var here: usize = 0;
     for (here < row.len && row.data[here] != n) { here = here + 1; }
-    # the nearest that can take the room: not held and not folded, else not folded, else any
+    # the nearest that can take the room: not held and not folded, else not folded, else any,
+    # looking first to the side of what it shared its cut with
+    val after: bool  = at(l, s).a == n;
     var grown: usize = NONE;
     var pass:  usize = 0;
     for (grown == NONE && pass < 3) {
@@ -278,8 +281,8 @@ pub fun remove(l: *Layout, n: usize) bool {
             var turn: usize = 0;
             for (grown == NONE && turn < 2) {
                 var m: usize = NONE;
-                if (turn == 0 && here + d < row.len)                                       { m = row.data[here + d]; }
-                if (turn == 1 && here >= d)                                                { m = row.data[here - d]; }
+                if ((turn == 0) == after && here + d < row.len)                            { m = row.data[here + d]; }
+                if ((turn == 0) != after && here >= d)                                     { m = row.data[here - d]; }
                 if (m != NONE && (pass == 2 || !thin(l, m) && (pass == 1 || !held(l, m)))) { grown = m; }
                 turn = turn + 1;
             }
@@ -780,6 +783,23 @@ test remove__gives_the_room_to_one_neighbor_and_leaves_held_panes_held {
     place(?m, geom.rect(0, 0, 103, 20));
     if (at(?m, a).r.w != wa || at(?m, c).r.w != wb + wc + wd + 2) { ret 9; }
     free(?m);
+
+    # a pane cut from one and closed again gives its room back to that one, and not to the
+    # pane on its other side, though that one is held at no size either
+    var k: Layout;
+    init(?k);
+    val doc:  usize = k.root;
+    val side: usize = split(?k, doc, ROW, false, SHARE, 850);
+    place(?k, geom.rect(0, 0, 203, 20));
+    val wdoc:  i32   = at(?k, doc).r.w;
+    val wside: i32   = at(?k, side).r.w;
+    val cut:   usize = split(?k, doc, ROW, false, SHARE, 500);
+    place(?k, geom.rect(0, 0, 203, 20));
+    if (at(?k, side).r.w != wside || at(?k, doc).r.w + at(?k, cut).r.w + 1 != wdoc) { ret 10; }
+    if (!remove(?k, cut))                                                           { ret 11; }
+    place(?k, geom.rect(0, 0, 203, 20));
+    if (at(?k, doc).r.w != wdoc || at(?k, side).r.w != wside) { ret 12; }
+    free(?k);
 }
 
 test split__places_finds_neighbors_and_resizes {
