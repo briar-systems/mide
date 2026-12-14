@@ -34,6 +34,7 @@ use mide.debug;
 use mide.docs;
 use mide.editor;
 use mide.files;
+use mide.filing;
 use mide.fit;
 use mide.hints;
 use mide.lsp;
@@ -228,6 +229,7 @@ fun files_view(a: *App, leaf: usize, r: geom.Rect) {
     val d: *Doc = app.shown(a);
     files.mark(?a.tree, nil);
     if (a.cfg.mark_open && d != nil) { files.mark(?a.tree, d.path); }
+    filing.follow(a, d);
     var src: tw.Source = files.source(?a.tree);
     # the tree draws the marked file in the accent, which in here is the part for it
     var dressed: th.Theme = u.theme;

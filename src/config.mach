@@ -61,6 +61,7 @@ pub rec Bind {
 # mark_open:      draw the file being worked on in the accent in the file tree
 # key_bar:        a row under the status bar naming the keys that matter where the keyboard is
 # outline_follow: the outline's row follows the cursor to the symbol it is in
+# tree_follow:    the file tree's row follows the file being worked on
 # tree_width:     columns the views docked at the left open with
 # panel_height:   rows the views docked along the bottom open with
 # views_open:     a view opens by itself when something happens in it
@@ -95,6 +96,7 @@ pub rec Config {
     mark_open:      bool;
     key_bar:        bool;
     outline_follow: bool;
+    tree_follow:    bool;
     tree_width:     i64;
     panel_height:   i64;
     views_open:     bool;
@@ -342,6 +344,7 @@ pub fun rows(c: *Config, out: *[ROWS_MAX]Row) usize {
     row(out, ?n, Row{section: "ui", key: "mouse", kind: BOOL, at: (?c.mouse)::ptr, about: "take the mouse", late: true});
     row(out, ?n, Row{section: "ui", key: "mark_open_file", kind: BOOL, at: (?c.mark_open)::ptr, about: "draw the file being worked on in the accent in the file tree"});
     row(out, ?n, Row{section: "ui", key: "key_bar", kind: BOOL, at: (?c.key_bar)::ptr, about: "a row under the status bar naming the keys for where the keyboard is"});
+    row(out, ?n, Row{section: "ui", key: "tree_follows_file", kind: BOOL, at: (?c.tree_follow)::ptr, about: "the file tree's row follows the file being worked on, the folders above it opened"});
     row(out, ?n, Row{section: "ui", key: "outline_follows_cursor", kind: BOOL, at: (?c.outline_follow)::ptr, about: "the outline's row follows the cursor to the symbol it is in"});
     row(out, ?n, Row{section: "ui", key: "tree_width", kind: INT, at: (?c.tree_width)::ptr, about: "columns the views docked at the left open with", lo: 10, hi: 80});
     row(out, ?n, Row{section: "ui", key: "panel_height", kind: INT, at: (?c.panel_height)::ptr, about: "rows the views docked along the bottom open with", lo: 3, hi: 40});
@@ -417,6 +420,7 @@ pub fun defaults(c: *Config, depth: color.Depth) {
     c.mouse          = true;
     c.mark_open      = true;
     c.key_bar        = true;
+    c.tree_follow    = true;
     c.outline_follow = false;
     c.tree_width     = 28;
     c.panel_height   = 12;

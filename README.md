@@ -105,7 +105,7 @@ Every command's first key is one that every terminal sends, and a test holds the
 
 The mouse does what it does elsewhere: click to place the cursor, drag to select, double click a word, triple click a line, `Alt+click` for another cursor, click the gutter for a breakpoint, click a tab, a tree entry, a problem, a symbol or a stack frame, and the wheel scrolls whatever it is over. A tab is dragged to another pane: dropped on its header or its middle it joins that pane's tabs, and dropped near an edge it takes that half as a pane of its own. The rule between two panes, and the header of a lower one, drag to resize.
 
-The file being worked on is drawn in the accent in the file tree, where its folder is open (`ui.mark_open_file`).
+The file being worked on is drawn in the accent in the file tree (`ui.mark_open_file`), and the tree's row goes to it when it changes, the folders above it opened (`ui.tree_follows_file`, on unless turned off). The row moves at no other time, so the tree is still yours to go about in.
 
 ## Settings
 

@@ -78,9 +78,8 @@ fun about(a: *App, path: str, title: str, more: str) {
     if (more != nil) { mem.puts(?a.filing.title, more); }
 }
 
-# read the tree again and put its selection on a path, the folders above it open
-fun show(a: *App, path: str) {
-    files.refresh(?a.tree);
+# put the tree's selection on a path and bring it into view, the folders above it open
+fun reach(a: *App, path: str) {
     val tid:  u64   = ui.id(a.u, app.VIEWS[app.FILES].widget);
     val root: usize = str_len(a.root);
     var up:   Bytes = mem.list[u8]();
@@ -95,7 +94,26 @@ fun show(a: *App, path: str) {
     }
     mem.drop[u8](?up);
     a.picked = files.key(path);
-    ui.redraw(a.u);
+    tw.reveal(a.u, tid);
+}
+
+# read the tree again and put its selection on a path
+fun show(a: *App, path: str) {
+    files.refresh(?a.tree);
+    reach(a, path);
+}
+
+# keep the tree's row on the file being worked on: it moves when that file changes and at
+# no other time, so the tree is still the user's to go about in
+# ---
+# a: the app
+# d: the document being worked on, or nil
+pub fun follow(a: *App, d: *Doc) {
+    var now: u64 = 0;
+    if (d != nil && d.path != nil && within(d.path, a.root)) { now = files.key(d.path); }
+    if (now == a.followed)                                   { ret; }
+    a.followed = now;
+    if (now != 0 && a.cfg.tree_follow) { reach(a, d.path); }
 }
 
 # ask for the name of a new file or folder in the chosen folder

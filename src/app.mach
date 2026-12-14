@@ -407,6 +407,7 @@ pub rec Where {
 # into:      the pane last used that a file opens in, one showing a document or nothing
 # tree:      the folder's files
 # picked:    the tree's selected entry
+# followed:  the key of the file the tree's row last followed, or 0
 # choice:    the row picked in an empty pane's list
 # zone:      what holds the keyboard this frame
 # refocus:   give the keyboard to the focused pane on the next frame
@@ -474,6 +475,7 @@ pub rec App {
     into:      usize;
     tree:      files.Tree;
     picked:    u64;
+    followed:  u64;
     choice:    usize;
     zone:      Zone;
     refocus:   bool;
