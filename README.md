@@ -1,6 +1,6 @@
 # mide
 
-A terminal IDE for Mach. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger, settings), a build with problems, the language server and a debugger, in one static binary of about 700 KB. Opened on a single file it is a plain text editor with none of that in the way.
+A terminal IDE for Mach. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger, settings), a build with problems, the language server and a debugger, in one static binary of about 720 KB. Opened on a single file it is a plain text editor with none of that in the way.
 
 ```
 mide            an empty document
@@ -135,7 +135,7 @@ args = ["--verbose"]
 
 ## Source
 
-Everything is under `src/`, one module a file, most under 900 lines and none much over 1,000.
+Everything is under `src/`, one module a file, most under 900 lines. `app` and `commands` are near 1,200 and are next to be split.
 
 | | |
 |---|---|
