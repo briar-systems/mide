@@ -88,7 +88,9 @@ pub val DELETE: Kind = 2;
 # sels:   the selections, in order of position
 # main:   the primary selection's index
 # top:    the first line shown
-# left:   the first display column shown
+# from:   an offset in that line on the first row shown, past 0 where a wrapped line is scrolled into
+# left:   the first display column shown, 0 while its text is wrapped
+# wrap:   the columns its text was last wrapped at, 0 when it was not
 # shown:  where the primary cursor was when the view last scrolled to it
 # jumped: the cursor was sent somewhere far, so the view scrolls to it even if it did not move
 # seek:   a place that is not its cursor, to scroll to when it is next drawn
@@ -98,7 +100,9 @@ pub rec View {
     sels:   Vector[Sel];
     main:   usize;
     top:    usize;
+    from:   usize;
     left:   i32;
+    wrap:   i32;
     shown:  Pos;
     jumped: bool;
     seek:   Pos;
@@ -176,7 +180,9 @@ pub fun view(d: *Doc) *View {
         mem.put_all[Sel](?v.sels, d.v.sels.data, d.v.sels.len);
         v.main = d.v.main;
         v.top  = d.v.top;
+        v.from = d.v.from;
         v.left = d.v.left;
+        v.wrap = d.v.wrap;
     }
     mem.push[*View](?d.views, v);
     ret v;
@@ -345,7 +351,9 @@ fun follow(d: *Doc, from: Pos, to: Pos, stop: Pos) {
         shift(v, from, to, stop);
         if (v != own) {
             v.shown = buffer.moved(v.shown, from, to, stop);
-            v.top   = buffer.moved(Pos{line: v.top, col: 0}, from, to, stop).line;
+            val first: Pos = buffer.moved(Pos{line: v.top, col: v.from}, from, to, stop);
+            v.top  = first.line;
+            v.from = first.col;
         }
         k = k + 1;
     }

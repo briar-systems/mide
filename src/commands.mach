@@ -201,7 +201,7 @@ pub rec Command {
     arg:   i64;
 }
 
-pub val COUNT: usize          = 136;
+pub val COUNT: usize          = 137;
 pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.save", title: "File: Save", keys: "ctrl+s", scope: APP, run: file_save},
@@ -215,6 +215,7 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "app.settings", title: "Settings: Open Your Settings File", keys: "", scope: APP, run: settings, arg: 0},
     Command{name: "app.project_settings", title: "Settings: Open This Folder's Settings File", keys: "", scope: APP, run: settings, arg: 1},
     Command{name: "view.refresh", title: "View: Reread the File Tree", keys: "", scope: APP, run: tree_refresh},
+    Command{name: "view.wrap", title: "View: Turn Word Wrap On or Off", keys: "alt+z", scope: EDITOR, run: wrap_toggle},
     Command{name: "layout.keep", title: "Layout: Keep This Arrangement for This Folder", keys: "", scope: ALWAYS, run: layout_keep, arg: 0},
     Command{name: "layout.keep_mine", title: "Layout: Keep This Arrangement as My Default", keys: "", scope: ALWAYS, run: layout_keep, arg: 1},
     Command{name: "layout.back", title: "Layout: Back to the Kept Arrangement", keys: "", scope: ALWAYS, run: layout_back},
@@ -905,6 +906,23 @@ fun mcp_toggle(a: *App, arg: i64) {
         reload(a);
         if (a.cfg.mcp) { app.say(a, app.INFO, "MCP is on: `mide mcp` is how an agent connects", nil); }
         or             { app.say(a, app.INFO, "MCP is off", nil); }
+    }
+    mem.free(path);
+}
+
+# wrap long lines or stop, said in the user's settings file as every other setting is
+fun wrap_toggle(a: *App, arg: i64) {
+    val path: str = config.user_path();
+    if (path == nil) {
+        app.say(a, app.WARNING, "no settings file of your own to say that in", nil);
+        ret;
+    }
+    var to: str = "true";
+    if (a.cfg.wrap) { to = "false"; }
+    if (setfile.put(a, path, "editor", "word_wrap", to)) {
+        reload(a);
+        if (a.cfg.wrap) { app.say(a, app.INFO, "word wrap is on", nil); }
+        or              { app.say(a, app.INFO, "word wrap is off", nil); }
     }
     mem.free(path);
 }

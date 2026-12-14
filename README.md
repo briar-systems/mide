@@ -77,6 +77,8 @@ A chord can start one command in one place and another elsewhere: `F2` renames a
 
 A file something else changes is read again as it changes: a build that formats, a checkout, another editor. The cursors stay near where they were and undo takes the change back. A document with unsaved changes of its own is left alone and the status bar says so, saving it then asks before it writes over the file, and "File: Read Again From Disk" takes the disk's side.
 
+`Alt+Z` turns word wrap on or off, which is `word_wrap` under `[editor]` in your settings. A line too long for its view is drawn on more rows, cut after a blank where there is one, and the rows after its first are set in by the line's indent. The arrows, the page keys and the wheel go by rows then. Home and End stay those of the whole line.
+
 The file tree follows its folders the same way: a file or folder that something else makes, renames or removes shows in the tree without a command, and a folder that was open stays open. The system tells the editor of each change, so nothing is read until something changed. What the system cannot tell of, as in a folder mounted from another machine, is looked at every few seconds, and "View: Reread the File Tree" looks at everything at once.
 
 No key jumps to a view by name. A view is reached by going to its pane with `Alt+Arrow`, and one not on screen is shown from the palette (`View: Files` and the rest), where a key can be bound to it.

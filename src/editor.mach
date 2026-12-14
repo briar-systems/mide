@@ -1,8 +1,9 @@
 # the editor: one document drawn in a rect, typed into and pointed at
 #
-# the view draws only the lines it shows: a gutter of marks and line numbers, then the
+# the view draws only the rows it shows: a gutter of marks and line numbers, then the
 # text with each byte in its syntax class's style, the selections behind it and the
-# diagnostics under it. it takes the pointer: a press places the cursor, a double press
+# diagnostics under it. a line is one row, or as many as it takes to fit the view where
+# the text is wrapped, and the view scrolls by rows either way. it takes the pointer: a press places the cursor, a double press
 # takes the word and a triple the line, alt adds a cursor, shift or a drag extends, and the
 # wheel scrolls. it takes no key: typing and everything else a key can do is a command,
 # run by the host in the order the keys came before the view is drawn.
@@ -23,6 +24,8 @@ use mide.text.doc.Doc;
 use mide.text.doc.Sel;
 use mide.text.edit;
 use mide.text.syntax;
+use mide.text.wrap;
+use std.collections.vector.Vector;
 use std.text.utf8;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -45,7 +48,8 @@ val SCAN_MAX: usize = 8192;  # bytes of a line that are colored, the rest drawn 
 # gutter_now: the cursor's line number
 # levels:     the color of a mark by its level: none, error, warning, note
 # numbers:    show line numbers
-# margin:     lines kept between the cursor and the view's edge
+# wrap:       cut a line too long for the view into rows
+# margin:     rows kept between the cursor and the view's edge
 pub rec Look {
     syntax:     *cell.Style;
     selection:  color.Color;
@@ -56,6 +60,7 @@ pub rec Look {
     gutter_now: cell.Style;
     levels:     [4]color.Color;
     numbers:    bool;
+    wrap:       bool;
     margin:     usize;
 }
 
@@ -108,6 +113,65 @@ pub rec Out {
 # the classes of the line being drawn, kept between frames
 var classes: Bytes;
 
+# one row of the screen and the text on it
+# ---
+# line: the line
+# row:  which of its rows
+rec Shown {
+    line: usize;
+    row:  wrap.Row;
+}
+
+# the rows of the view being drawn, top to bottom, kept between frames
+var shown: Vector[Shown];
+
+# find the rows a view shows, from the row it is scrolled to
+fun lay(d: *Doc, tab: i32, rows: i32) {
+    shown.len = 0;
+    var l: usize    = d.v.top;
+    var r: wrap.Row = wrap.at(tb.line(?d.buf, l), tab, d.v.wrap, d.v.from);
+    for (shown.len < geom.max(rows, 0)::usize) {
+        mem.push[Shown](?shown, Shown{line: l, row: r});
+        if (!wrap.next(tb.line(?d.buf, l), tab, d.v.wrap, ?r)) {
+            l = l + 1;
+            if (l >= tb.count(?d.buf)) { brk; }
+            r = wrap.first(tb.line(?d.buf, l), tab, d.v.wrap);
+        }
+    }
+}
+
+# the row of the screen a place is drawn on, or -1 when it is out of view
+fun row_of(d: *Doc, p: Pos) i32 {
+    if (p.line >= tb.count(?d.buf)) { ret -1; }
+    val ln: *Bytes = tb.line(?d.buf, p.line);
+    var k:  usize  = 0;
+    for (k < shown.len) {
+        if (shown.data[k].line == p.line && wrap.holds(ln, ?shown.data[k].row, p.col)) { ret k::i32; }
+        k = k + 1;
+    }
+    ret -1;
+}
+
+# which of its line's rows a view's first row is. the view keeps an offset and not this, so
+# it shows the same text first when its lines are cut into other rows
+fun first_row(d: *Doc, tab: i32) usize {
+    ret wrap.at(tb.line(?d.buf, d.v.top), tab, d.v.wrap, d.v.from).n;
+}
+
+# make a row of a line the first a view shows
+fun scroll_to(d: *Doc, tab: i32, line: usize, n: usize) {
+    d.v.top  = line;
+    d.v.from = wrap.nth(tb.line(?d.buf, line), tab, d.v.wrap, n).from;
+}
+
+# scroll a view by rows, down for more than 0
+fun scroll(d: *Doc, tab: i32, by: i64) {
+    var line: usize = d.v.top;
+    var n:    usize = first_row(d, tab);
+    wrap.step(?d.buf, tab, d.v.wrap, ?line, ?n, by);
+    scroll_to(d, tab, line, n);
+}
+
 fun digits(n: usize) i32 {
     var d: i32   = 1;
     var v: usize = n;
@@ -148,54 +212,61 @@ pub fun wide(d: *Doc, tab: i32, numbers: bool) i32 {
 # the position under a cell of the text area
 fun pos_at(d: *Doc, o: *edit.Opts, text: geom.Rect, x: i32, y: i32) Pos {
     var row: i32 = y - text.y;
-    if (row < 0) { row = 0; }
-    var l: usize = d.v.top + row::usize;
-    if (l >= tb.count(?d.buf)) { ret tb.end(?d.buf); }
-    val col: i32 = geom.max(x - text.x, 0) + d.v.left;
-    ret Pos{line: l, col: edit.col_at(tb.line(?d.buf, l), col, o.tab::i32)};
+    if (row < 0)                 { row = 0; }
+    if (row::usize >= shown.len) { ret tb.end(?d.buf); }
+    val s: *Shown = ?shown.data[row];
+    ret Pos{line: s.line, col: wrap.col_in(tb.line(?d.buf, s.line), o.tab::i32, ?s.row, geom.max(x - text.x, 0) + d.v.left)};
 }
 
-# scroll so a place is inside the view, a margin of lines around it. one that is far and out
+# scroll so a place is inside the view, a margin of rows around it. one that is far and out
 # of view is put a third of the way down
 fun reveal(d: *Doc, o: *edit.Opts, look: *Look, text: geom.Rect, head: Pos, far: bool) {
     val rows: usize = geom.max(text.h, 1)::usize;
     var pad:  usize = look.margin;
     if (pad * 2 + 1 > rows) { pad = (rows - 1) / 2; }
+    val tab: i32      = o.tab::i32;
+    val ln:  *Bytes   = tb.line(?d.buf, head.line);
+    var at:  wrap.Row = wrap.at(ln, tab, d.v.wrap, head.col);
 
-    # a jump to a line out of view puts it a third of the way down
-    if (far && (head.line < d.v.top || head.line >= d.v.top + rows)) {
-        d.v.top = 0;
-        if (head.line > rows / 3) { d.v.top = head.line - rows / 3; }
+    # each bound on the view's first row is some rows above the place
+    var line: usize = head.line;
+    var n:    usize = at.n;
+    wrap.step(?d.buf, tab, d.v.wrap, ?line, ?n, 0 - (rows - 1)::i64);
+    if (far && (wrap.before(head.line, at.n, d.v.top, first_row(d, tab)) || wrap.before(d.v.top, first_row(d, tab), line, n))) {
+        scroll_to(d, tab, head.line, at.n);
+        scroll(d, tab, 0 - (rows / 3)::i64);
     }
 
-    if (head.line < d.v.top + pad) {
-        if (head.line > pad) { d.v.top = head.line - pad; }
-        or                   { d.v.top = 0; }
-    }
-    if (head.line + pad + 1 > d.v.top + rows) { d.v.top = head.line + pad + 1 - rows; }
+    line = head.line;
+    n    = at.n;
+    wrap.step(?d.buf, tab, d.v.wrap, ?line, ?n, 0 - pad::i64);
+    if (wrap.before(line, n, d.v.top, first_row(d, tab))) { scroll_to(d, tab, line, n); }
+    line = head.line;
+    n    = at.n;
+    wrap.step(?d.buf, tab, d.v.wrap, ?line, ?n, 0 - (rows - 1 - pad)::i64);
+    if (wrap.before(d.v.top, first_row(d, tab), line, n)) { scroll_to(d, tab, line, n); }
 
-    val x: i32 = edit.x_of(tb.line(?d.buf, head.line), head.col, o.tab::i32);
+    # wrapped text has nothing off to the side
+    if (d.v.wrap > 0) { ret; }
+    val x: i32 = wrap.x_in(ln, tab, ?at, head.col);
     if (x < d.v.left)               { d.v.left = geom.max(x - 4, 0); }
     if (x >= d.v.left + text.w - 1) { d.v.left = x - text.w + 5; }
 }
 
 # act on the pointer: presses, the drag they start and the wheel
 fun point(u: *ui.Ui, id: u64, d: *Doc, o: *edit.Opts, area: geom.Rect, text: geom.Rect, out: *Out) {
+    val tab:  i32 = o.tab::i32;
     val turn: i32 = ui.wheel(u, area);
-    if (turn < 0) {
-        val up: usize = (0 - turn)::usize * WHEEL;
-        if (d.v.top > up) { d.v.top = d.v.top - up; }
-        or                { d.v.top = 0; }
+    if (turn != 0) {
+        scroll(d, tab, turn::i64 * WHEEL::i64);
+        lay(d, tab, text.h);
     }
-    if (turn > 0) { d.v.top = d.v.top + turn::usize * WHEEL; }
-    val last: usize = tb.count(?d.buf) - 1;
-    if (d.v.top > last) { d.v.top = last; }
 
     val m: *io.Mouse = ui.pressed(u, area, io.BUTTON_LEFT);
     if (m != nil) {
         if (m.x < text.x) {
-            val l: usize = d.v.top + (m.y - area.y)::usize;
-            if (l <= last) { out.gutter = l; }
+            val row: usize = (m.y - area.y)::usize;
+            if (row < shown.len) { out.gutter = shown.data[row].line; }
         }
         or {
             val p: Pos = pos_at(d, o, text, m.x, m.y);
@@ -245,8 +316,11 @@ fun point(u: *ui.Ui, id: u64, d: *Doc, o: *edit.Opts, area: geom.Rect, text: geo
         doc.primary(d).head = pos_at(d, o, text, g.x, g.y);
         doc.primary(d).want = -1;
         # a drag past an edge scrolls toward it
-        if (g.y < text.y && d.v.top > 0)              { d.v.top = d.v.top - 1; }
-        if (g.y >= text.y + text.h && d.v.top < last) { d.v.top = d.v.top + 1; }
+        if (g.y < text.y || g.y >= text.y + text.h) {
+            if (g.y < text.y) { scroll(d, tab, -1); }
+            or                { scroll(d, tab, 1); }
+            lay(d, tab, text.h);
+        }
         doc.tidy(d);
     }
 }
@@ -278,78 +352,124 @@ fun sign(l: usize, look: *Look, marks: *Marks, st: *cell.Style) u32 {
     ret 0x2502;
 }
 
-# draw one line of text, its selections behind it
-fun draw_line(u: *ui.Ui, d: *Doc, o: *edit.Opts, look: *Look, lang: *syntax.Lang, l: usize, text: geom.Rect, y: i32, si: *usize) {
+# draw one row of a line, its selections behind it
+# ---
+# at:    the row and its line
+# fresh: the line is not the one the row before was of, so its classes are to be found
+# si:    the selection the row before ended in, which only moves on
+fun draw_row(
+    u: *ui.Ui, d: *Doc, o: *edit.Opts, look: *Look, lang: *syntax.Lang, at: *Shown, fresh: bool, text: geom.Rect, y: i32, si: *usize) {
+    val l:   usize  = at.line;
     val ln:  *Bytes = tb.line(?d.buf, l);
     val tab: i32    = o.tab::i32;
-    var n:   usize  = ln.len;
-    if (n > SCAN_MAX) { n = SCAN_MAX; }
-    classes.len = 0;
-    var k: usize = 0;
-    for (k < ln.len) {
-        mem.putc(?classes, syntax.PLAIN);
-        k = k + 1;
+    if (fresh) {
+        var n: usize = ln.len;
+        if (n > SCAN_MAX) { n = SCAN_MAX; }
+        classes.len = 0;
+        var k: usize = 0;
+        for (k < ln.len) {
+            mem.putc(?classes, syntax.PLAIN);
+            k = k + 1;
+        }
+        syntax.scan(lang, ln.data, n, classes.data);
     }
-    syntax.scan(lang, ln.data, n, classes.data);
 
-    val stop: i32   = d.v.left + text.w;
-    var x:    i32   = 0;
-    var i:    usize = 0;
-    for (i <= ln.len && x < stop) {
+    val r:    *wrap.Row = ?at.row;
+    val last: bool      = r.to >= ln.len;
+    # a display column of the line is this many cells from the screen column it is drawn at
+    val base: i32   = text.x + r.pad - r.x - d.v.left;
+    val edge: i32   = text.x + text.w;
+    var x:    i32   = r.x;
+    var i:    usize = r.from;
+    for (i <= r.to && base + x < edge) {
         # the selection this byte falls in: they are in order, so the index only moves on
         val p: Pos = Pos{line: l, col: i};
         for (@si < d.v.sels.len && !tb.before(p, doc.hi(?d.v.sels.data[@si]))) { @si = @si + 1; }
         var picked: bool = false;
         if (@si < d.v.sels.len) { picked = !tb.before(p, doc.lo(?d.v.sels.data[@si])); }
 
-        if (i == ln.len) {
+        if (i == r.to) {
             # a selection running on to the next line shows its newline
-            if (picked && x >= d.v.left) { buffer.put(?u.buf, text.x + x - d.v.left, y, ' ', cell.style(color.DEFAULT, look.selection, 0)); }
+            if (last && picked && base + x >= text.x) { buffer.put(?u.buf, base + x, y, ' ', cell.style(color.DEFAULT, look.selection, 0)); }
             brk;
         }
 
         var st: cell.Style = look.syntax[classes.data[i]];
         if (picked) { st.bg = look.selection; }
-        if (ln.data[i] == '\t') {
-            val to: i32 = (x / tab + 1) * tab;
-            for (x < to) {
-                if (x >= d.v.left && x < stop) { buffer.put(?u.buf, text.x + x - d.v.left, y, ' ', st); }
-                x = x + 1;
-            }
-            i = i + 1;
-            cnt;
-        }
         var cp:   utf8.Codepoint = 0;
-        var took: usize          = utf8.decode(?ln.data[i], ln.len - i, ?cp);
-        if (took == 0) {
-            took = 1;
-            cp   = utf8.REPLACEMENT;
+        var took: usize          = 0;
+        val w:    i32            = wrap.glyph(ln, i, x, tab, ?cp, ?took);
+        if (cp == '\t') {
+            var c: i32 = 0;
+            for (c < w) {
+                if (base + x + c >= text.x && base + x + c < edge) { buffer.put(?u.buf, base + x + c, y, ' ', st); }
+                c = c + 1;
+            }
         }
-        if (width.is_control(cp)) { cp = 0xB7; }
-        val w: i32 = width.of(cp)::i32;
-        if (x >= d.v.left && x + w <= stop) { buffer.put(?u.buf, text.x + x - d.v.left, y, cp, st); }
+        or (base + x >= text.x && base + x + w <= edge) { buffer.put(?u.buf, base + x, y, cp, st); }
         x = x + w;
         i = i + took;
     }
 }
 
+# the cells of a span of one line, on each row of the screen it is drawn on
+# ---
+# l:    the line
+# from: the offset it starts at
+# to:   the offset it ends before. one that ends where it starts is the one cell there
+# on:   it runs on to the next line, and so takes the cell past the line's end
+# k:    the row of the screen to look from, which becomes the row past the one found
+# a:    receives the first column of the cells, counted from the text's left edge
+# b:    receives the column past the last
+# ret:  whether there is another row with cells of the span
+fun span(d: *Doc, o: *edit.Opts, text: geom.Rect, l: usize, from: usize, to: usize, on: bool, k: *usize, a: *i32, b: *i32) bool {
+    if (l >= tb.count(?d.buf)) { ret false; }
+    val ln:  *Bytes = tb.line(?d.buf, l);
+    val tab: i32    = o.tab::i32;
+    for (@k < shown.len) {
+        val s: *Shown = ?shown.data[@k];
+        @k = @k + 1;
+        if (s.line != l) { cnt; }
+        val r:    *wrap.Row = ?s.row;
+        val last: bool      = r.to >= ln.len;
+        var lo:   usize     = from;
+        var hi:   usize     = to;
+        if (to <= from) {
+            # one cell, on the row the place is drawn on
+            if (lo > ln.len)            { lo = ln.len; }
+            if (!wrap.holds(ln, r, lo)) { cnt; }
+            hi = lo;
+        }
+        or {
+            if (lo < r.from)                            { lo = r.from; }
+            if (hi > r.to)                              { hi = r.to; }
+            if (lo > hi || (lo == hi && !(on && last))) { cnt; }
+        }
+        @a = wrap.x_in(ln, tab, r, lo) - d.v.left;
+        @b = wrap.x_in(ln, tab, r, hi) - d.v.left;
+        if (on && last && to >= r.to) { @b = @b + 1; }
+        if (@b <= @a)                 { @b = @a + 1; }
+        if (@a < 0)                   { @a = 0; }
+        if (@b > text.w)              { @b = text.w; }
+        ret true;
+    }
+    ret false;
+}
+
 # restyle the cells of a span of one line
 fun restyle(u: *ui.Ui, d: *Doc, o: *edit.Opts, text: geom.Rect, l: usize, from: usize, to: usize, attrs: u8, fg: color.Color, inked: bool) {
-    if (l < d.v.top || l >= d.v.top + text.h::usize) { ret; }
-    val ln: *Bytes = tb.line(?d.buf, l);
-    val y:  i32    = text.y + (l - d.v.top)::i32;
-    var a:  i32    = edit.x_of(ln, from, o.tab::i32) - d.v.left;
-    var b:  i32    = edit.x_of(ln, to, o.tab::i32) - d.v.left;
-    if (b <= a)     { b = a + 1; }
-    if (a < 0)      { a = 0; }
-    if (b > text.w) { b = text.w; }
-    for (a < b) {
-        val c: *cell.Cell = buffer.at(?u.buf, text.x + a, y);
-        if (c != nil) {
-            c.style.attrs = c.style.attrs | attrs;
-            if (inked) { c.style.fg = fg; }
+    var k: usize = 0;
+    var a: i32   = 0;
+    var b: i32   = 0;
+    for (span(d, o, text, l, from, to, false, ?k, ?a, ?b)) {
+        for (a < b) {
+            val c: *cell.Cell = buffer.at(?u.buf, text.x + a, text.y + (k - 1)::i32);
+            if (c != nil) {
+                c.style.attrs = c.style.attrs | attrs;
+                if (inked) { c.style.fg = fg; }
+            }
+            a = a + 1;
         }
-        a = a + 1;
     }
 }
 
@@ -359,27 +479,41 @@ fun restyle(u: *ui.Ui, d: *Doc, o: *edit.Opts, text: geom.Rect, l: usize, from: 
 # to:   the column it ends before
 # on:   whether it runs on to the next line, and so shows the line's end
 fun shade(u: *ui.Ui, d: *Doc, o: *edit.Opts, text: geom.Rect, l: usize, from: usize, to: usize, on: bool, bg: color.Color) {
-    if (l < d.v.top || l >= d.v.top + text.h::usize) { ret; }
-    val ln: *Bytes = tb.line(?d.buf, l);
-    val y:  i32    = text.y + (l - d.v.top)::i32;
-    var a:  i32    = edit.x_of(ln, from, o.tab::i32) - d.v.left;
-    var b:  i32    = edit.x_of(ln, to, o.tab::i32) - d.v.left;
-    if (on)         { b = b + 1; }
-    if (a < 0)      { a = 0; }
-    if (b > text.w) { b = text.w; }
-    for (a < b) {
-        val c: *cell.Cell = buffer.at(?u.buf, text.x + a, y);
-        if (c != nil) { c.style.bg = bg; }
-        a = a + 1;
+    # a span that is empty and does not run on has no cell
+    if (to <= from && !on) { ret; }
+    var k: usize = 0;
+    var a: i32   = 0;
+    var b: i32   = 0;
+    for (span(d, o, text, l, from, to, on, ?k, ?a, ?b)) {
+        for (a < b) {
+            val c: *cell.Cell = buffer.at(?u.buf, text.x + a, text.y + (k - 1)::i32);
+            if (c != nil) { c.style.bg = bg; }
+            a = a + 1;
+        }
     }
+}
+
+# the cell a place in the text is drawn in
+# ---
+# x:   receives its screen column
+# y:   receives its screen row
+# ret: whether it is in view
+fun cell_of(d: *Doc, o: *edit.Opts, text: geom.Rect, p: Pos, x: *i32, y: *i32) bool {
+    val row: i32 = row_of(d, p);
+    if (row < 0) { ret false; }
+    val at: i32 = wrap.x_in(tb.line(?d.buf, p.line), o.tab::i32, ?shown.data[row].row, p.col) - d.v.left;
+    if (at < 0 || at >= text.w) { ret false; }
+    @x = text.x + at;
+    @y = text.y + row;
+    ret true;
 }
 
 # give the cell at a place in the text a style of its own, as a cursor that is not the user's
 fun stamp(u: *ui.Ui, d: *Doc, o: *edit.Opts, text: geom.Rect, p: Pos, st: cell.Style) {
-    if (p.line < d.v.top || p.line >= d.v.top + text.h::usize || p.line >= tb.count(?d.buf)) { ret; }
-    val x: i32 = edit.x_of(tb.line(?d.buf, p.line), p.col, o.tab::i32) - d.v.left;
-    if (x < 0 || x >= text.w) { ret; }
-    val c: *cell.Cell = buffer.at(?u.buf, text.x + x, text.y + (p.line - d.v.top)::i32);
+    var x: i32 = 0;
+    var y: i32 = 0;
+    if (!cell_of(d, o, text, p, ?x, ?y)) { ret; }
+    val c: *cell.Cell = buffer.at(?u.buf, x, y);
     if (c != nil) { c.style = st; }
 }
 
@@ -400,10 +534,29 @@ pub fun view(u: *ui.Ui, id: u64, area: geom.Rect, d: *Doc, o: *edit.Opts, look: 
     out.cx     = -1;
     out.cy     = -1;
     out.rs     = ui.interact(u, id, area);
-    if (classes.a == nil) { classes = mem.list[u8](); }
+    if (classes.a == nil) {
+        classes = mem.list[u8]();
+        shown   = mem.list[Shown]();
+    }
 
     val gw:   i32       = gutter_width(d, look);
     val text: geom.Rect = geom.Rect{x: area.x + gw, y: area.y, w: geom.max(area.w - gw, 1), h: area.h};
+    val tab:  i32       = o.tab::i32;
+    # wrapped text keeps the last column free, for a cursor at the end of a full row
+    val wrapped: bool = d.v.wrap > 0;
+    d.v.wrap = 0;
+    if (look.wrap) {
+        d.v.wrap = geom.max(text.w - 1, 1);
+        d.v.left = 0;
+    }
+    # text that starts or stops being wrapped is laid out anew, so the cursor is found again
+    if (wrapped != look.wrap) { d.v.jumped = true; }
+    # the row the view is scrolled to is one the text still has
+    if (d.v.top >= tb.count(?d.buf)) {
+        d.v.top  = tb.count(?d.buf) - 1;
+        d.v.from = 0;
+    }
+    lay(d, tab, text.h);
     point(u, id, d, o, area, text, ?out);
     if (out.rs.focused) { ui.typing(u); }
     if (d.v.jumped || !tb.same(d.v.shown, doc.primary(d).head)) {
@@ -418,32 +571,36 @@ pub fun view(u: *ui.Ui, id: u64, area: geom.Rect, d: *Doc, o: *edit.Opts, look: 
         d.v.sought = false;
     }
 
+    lay(d, tab, text.h);
     ui.push_clip(u, area);
     val lang: *syntax.Lang = syntax.of(d.path);
     val head: Pos          = doc.primary(d).head;
     var si:   usize        = 0;
-    var row:  i32          = 0;
-    for (row < area.h) {
-        val l: usize = d.v.top + row::usize;
-        val y: i32   = area.y + row;
-        if (l >= tb.count(?d.buf)) { brk; }
-
-        var gs: cell.Style = look.gutter;
-        if (l == head.line) { gs = look.gutter_now; }
-        var ss: cell.Style = gs;
-        buffer.put(?u.buf, area.x, y, sign(l, look, marks, ?ss), ss);
-        if (look.numbers) {
-            var num: [24]u8;
-            var v:   usize = l + 1;
-            var e:   i32   = area.x + gw - 2;
-            for {
-                buffer.put(?u.buf, e, y, ('0' + (v % 10)::u8)::u32, gs);
-                e = e - 1;
-                v = v / 10;
-                if (v == 0) { brk; }
+    var was:  usize        = NONE;
+    var row:  usize        = 0;
+    for (row < shown.len) {
+        val at: *Shown = ?shown.data[row];
+        val l:  usize  = at.line;
+        val y:  i32    = area.y + row::i32;
+        # the gutter is of a line, on the first of its rows
+        if (at.row.n == 0) {
+            var gs: cell.Style = look.gutter;
+            if (l == head.line) { gs = look.gutter_now; }
+            var ss: cell.Style = gs;
+            buffer.put(?u.buf, area.x, y, sign(l, look, marks, ?ss), ss);
+            if (look.numbers) {
+                var v: usize = l + 1;
+                var e: i32   = area.x + gw - 2;
+                for {
+                    buffer.put(?u.buf, e, y, ('0' + (v % 10)::u8)::u32, gs);
+                    e = e - 1;
+                    v = v / 10;
+                    if (v == 0) { brk; }
+                }
             }
         }
-        draw_line(u, d, o, look, lang, l, text, y, ?si);
+        draw_row(u, d, o, look, lang, at, l != was, text, y, ?si);
+        was = l;
         row = row + 1;
     }
 
@@ -486,13 +643,6 @@ pub fun view(u: *ui.Ui, id: u64, area: geom.Rect, d: *Doc, o: *edit.Opts, look: 
     }
     ui.pop_clip(u);
 
-    if (head.line >= d.v.top && head.line < d.v.top + area.h::usize) {
-        val x: i32 = edit.x_of(tb.line(?d.buf, head.line), head.col, o.tab::i32) - d.v.left;
-        if (x >= 0 && x < text.w) {
-            out.cx = text.x + x;
-            out.cy = area.y + (head.line - d.v.top)::i32;
-            if (out.rs.focused) { ui.set_cursor(u, out.cx, out.cy); }
-        }
-    }
+    if (cell_of(d, o, text, head, ?out.cx, ?out.cy) && out.rs.focused) { ui.set_cursor(u, out.cx, out.cy); }
     ret out;
 }

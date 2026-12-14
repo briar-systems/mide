@@ -52,6 +52,7 @@ pub rec Bind {
 # tab:             cells a tab shows as, and the width of one indent
 # spaces:          indent with spaces rather than tabs
 # numbers:         show line numbers
+# wrap:            cut a line too long for its view into rows
 # format_on_save:  format a mach file with the compiler as it is saved
 # trim_on_save:    drop trailing blanks from every line as a file is saved
 # final_newline:   end a file with a newline as it is saved
@@ -89,6 +90,7 @@ pub rec Config {
     tab:             i64;
     spaces:          bool;
     numbers:         bool;
+    wrap:            bool;
     format_on_save:  bool;
     trim_on_save:    bool;
     final_newline:   bool;
@@ -342,6 +344,7 @@ pub fun rows(c: *Config, out: *[ROWS_MAX]Row) usize {
     row(out, ?n, Row{section: "editor", key: "tab_width", kind: INT, at: (?c.tab)::ptr, about: "cells a tab shows as, and the width of one indent", lo: 1, hi: 16});
     row(out, ?n, Row{section: "editor", key: "spaces", kind: BOOL, at: (?c.spaces)::ptr, about: "indent with spaces, not tabs"});
     row(out, ?n, Row{section: "editor", key: "line_numbers", kind: BOOL, at: (?c.numbers)::ptr, about: "show line numbers"});
+    row(out, ?n, Row{section: "editor", key: "word_wrap", kind: BOOL, at: (?c.wrap)::ptr, about: "wrap a line too long for its view onto more rows"});
     row(out, ?n, Row{section: "editor", key: "format_on_save", kind: BOOL, at: (?c.format_on_save)::ptr, about: "format a mach file with the compiler as it is saved"});
     row(out, ?n, Row{section: "editor", key: "trim_on_save", kind: BOOL, at: (?c.trim_on_save)::ptr, about: "drop trailing blanks from every line as a file is saved"});
     row(out, ?n, Row{section: "editor", key: "final_newline", kind: BOOL, at: (?c.final_newline)::ptr, about: "end a file with a newline as it is saved"});
@@ -419,6 +422,7 @@ pub fun defaults(c: *Config, depth: color.Depth) {
     c.tab            = 4;
     c.spaces         = true;
     c.numbers        = true;
+    c.wrap           = false;
     c.format_on_save = false;
     c.trim_on_save   = false;
     c.final_newline  = true;

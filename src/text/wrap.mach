@@ -1,0 +1,391 @@
+# wrap: the rows a line is drawn as
+#
+# a line is drawn as one row, or cut into as many as it takes to fit a width. a row is cut
+# after the last blank that fits, and through a word longer than the row. every byte of a
+# line is in one row, and an offset where one row ends is the start of the next, so the
+# end of a line is the only offset past a row's last character.
+#
+# a width of 0 is no wrapping, which is every line as one row. everything that maps the
+# text to the screen and back goes by rows, so it reads the same wrapped and not.
+
+use loom.core.width;
+use mide.mem.Bytes;
+use mide.text.buffer;
+use mide.text.buffer.Buffer;
+use std.text.utf8;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+
+# one row of a line
+# ---
+# n:    which of the line's rows it is, the first 0
+# from: the offset of its first byte
+# to:   the offset past its last
+# x:    the display column of its start, counted along the whole line
+# stop: the display column of its end, which only a wrapped row keeps
+# pad:  the columns it is set in by, as the rows after a line's first are by the line's indent
+pub rec Row {
+    n:    usize;
+    from: usize;
+    to:   usize;
+    x:    i32;
+    stop: i32;
+    pad:  i32;
+}
+
+# the character at an offset as it is drawn
+# ---
+# ln:   the line
+# i:    the offset
+# x:    the display column it starts at, which a tab's width depends on
+# tab:  the columns of a tab stop
+# cp:   receives what is drawn for it, a tab for a tab
+# took: receives its bytes
+# ret:  the columns it takes
+pub fun glyph(ln: *Bytes, i: usize, x: i32, tab: i32, cp: *utf8.Codepoint, took: *usize) i32 {
+    if (ln.data[i] == '\t') {
+        @cp   = '\t';
+        @took = 1;
+        ret (x / tab + 1) * tab - x;
+    }
+    var c: utf8.Codepoint = 0;
+    var n: usize          = utf8.decode(?ln.data[i], ln.len - i, ?c);
+    # a byte that is no character is drawn as one that says so
+    if (n == 0) {
+        n = 1;
+        c = utf8.REPLACEMENT;
+    }
+    if (width.is_control(c)) { c = 0xB7; }
+    @cp   = c;
+    @took = n;
+    ret width.of(c)::i32;
+}
+
+fun blank(c: u8) bool {
+    ret c == ' ' || c == '\t';
+}
+
+# the columns the rows after a line's first are set in by: its indent, and never more than half the width
+fun hang(ln: *Bytes, tab: i32, wide: i32) i32 {
+    var x: i32   = 0;
+    var i: usize = 0;
+    for (i < ln.len && blank(ln.data[i])) {
+        var cp:   utf8.Codepoint = 0;
+        var took: usize          = 0;
+        x = x + glyph(ln, i, x, tab, ?cp, ?took);
+        i = i + took;
+    }
+    if (i == ln.len)  { ret 0; }
+    if (x > wide / 2) { ret wide / 2; }
+    ret x;
+}
+
+# find where a row that has its start ends
+fun cut(ln: *Bytes, tab: i32, wide: i32, r: *Row) {
+    if (wide <= 0) {
+        r.to = ln.len;
+        ret;
+    }
+    val room: i32   = wide - r.pad;
+    var i:    usize = r.from;
+    var x:    i32   = r.x;
+    var at:   usize = r.from;
+    var at_x: i32   = r.x;
+    for (i < ln.len) {
+        var cp:   utf8.Codepoint = 0;
+        var took: usize          = 0;
+        val w:    i32            = glyph(ln, i, x, tab, ?cp, ?took);
+        # a row takes one character at least, however little room there is
+        if (x + w - r.x > room && i > r.from) {
+            if (at > r.from) {
+                i = at;
+                x = at_x;
+            }
+            brk;
+        }
+        x = x + w;
+        i = i + took;
+        if (blank(ln.data[i - 1])) {
+            at   = i;
+            at_x = x;
+        }
+    }
+    r.to   = i;
+    r.stop = x;
+}
+
+# the first row of a line
+# ---
+# ln:   the line
+# tab:  the columns of a tab stop
+# wide: the columns a row fits in, 0 for no wrapping
+pub fun first(ln: *Bytes, tab: i32, wide: i32) Row {
+    var r: Row = Row{};
+    cut(ln, tab, wide, ?r);
+    ret r;
+}
+
+# go on to the row after one
+# ---
+# r:   the row, which becomes the next
+# ret: whether there is one
+pub fun next(ln: *Bytes, tab: i32, wide: i32, r: *Row) bool {
+    if (wide <= 0 || r.to >= ln.len) { ret false; }
+    r.n    = r.n + 1;
+    r.from = r.to;
+    r.x    = r.stop;
+    r.pad  = hang(ln, tab, wide);
+    cut(ln, tab, wide, r);
+    ret true;
+}
+
+# the row an offset is in, the last for the line's end
+pub fun at(ln: *Bytes, tab: i32, wide: i32, col: usize) Row {
+    var r: Row = first(ln, tab, wide);
+    for (col >= r.to && next(ln, tab, wide, ?r)) {}
+    ret r;
+}
+
+# a line's row by its number, the last for one past it
+pub fun nth(ln: *Bytes, tab: i32, wide: i32, n: usize) Row {
+    var r: Row = first(ln, tab, wide);
+    for (r.n < n && next(ln, tab, wide, ?r)) {}
+    ret r;
+}
+
+# how many rows a line takes
+pub fun count(ln: *Bytes, tab: i32, wide: i32) usize {
+    if (wide <= 0) { ret 1; }
+    var r: Row = first(ln, tab, wide);
+    for (next(ln, tab, wide, ?r)) {}
+    ret r.n + 1;
+}
+
+# whether an offset is drawn on a row: inside it, or at the line's end on its last
+pub fun holds(ln: *Bytes, r: *Row, col: usize) bool {
+    ret col >= r.from && (col < r.to || r.to >= ln.len);
+}
+
+# the column of an offset on its row, counted from the row's left edge
+pub fun x_in(ln: *Bytes, tab: i32, r: *Row, col: usize) i32 {
+    var x: i32   = r.x;
+    var i: usize = r.from;
+    for (i < col && i < ln.len) {
+        var cp:   utf8.Codepoint = 0;
+        var took: usize          = 0;
+        x = x + glyph(ln, i, x, tab, ?cp, ?took);
+        i = i + took;
+    }
+    ret r.pad + x - r.x;
+}
+
+# the offset of the character at a column of a row. past the row's last character it is
+# that character, or the line's end on the last row
+pub fun col_in(ln: *Bytes, tab: i32, r: *Row, x: i32) usize {
+    var at:   i32   = r.pad;
+    var cx:   i32   = r.x;
+    var i:    usize = r.from;
+    var last: usize = r.from;
+    for (i < r.to) {
+        var cp:   utf8.Codepoint = 0;
+        var took: usize          = 0;
+        val w:    i32            = glyph(ln, i, cx, tab, ?cp, ?took);
+        if (x < at + w) { ret i; }
+        last = i;
+        at   = at + w;
+        cx   = cx + w;
+        i    = i + took;
+    }
+    if (r.to >= ln.len) { ret ln.len; }
+    ret last;
+}
+
+# whether one row of a text comes before another
+pub fun before(line: usize, n: usize, than_line: usize, than_n: usize) bool {
+    ret line < than_line || (line == than_line && n < than_n);
+}
+
+# move from one row of a text to another some rows away, stopping at the first and the last
+# ---
+# b:    the text
+# line: the line the row is of, which becomes the line of the row reached
+# n:    which of that line's rows it is, likewise
+# by:   the rows to move, down for more than 0 and up for less
+# ret:  the rows moved
+pub fun step(b: *Buffer, tab: i32, wide: i32, line: *usize, n: *usize, by: i64) i64 {
+    val lines: usize = buffer.count(b);
+    var left:  i64   = by;
+    if (wide <= 0) {
+        # every line is one row
+        @n = 0;
+        if (by < 0) {
+            if ((0 - by)::usize > @line) { left = 0 - (@line)::i64; }
+            @line = @line - (0 - left)::usize;
+        }
+        or {
+            if (@line + by::usize >= lines) { left = (lines - 1 - @line)::i64; }
+            @line = @line + left::usize;
+        }
+        ret left;
+    }
+    for (left < 0) {
+        if ((0 - left)::usize <= @n) {
+            @n   = @n - (0 - left)::usize;
+            left = 0;
+            brk;
+        }
+        if (@line == 0) {
+            left = left + (@n)::i64;
+            @n   = 0;
+            ret by - left;
+        }
+        left  = left + (@n)::i64 + 1;
+        @line = @line - 1;
+        @n    = count(buffer.line(b, @line), tab, wide) - 1;
+    }
+    for (left > 0) {
+        val rows: usize = count(buffer.line(b, @line), tab, wide);
+        if (@n + left::usize < rows) {
+            @n   = @n + left::usize;
+            left = 0;
+            brk;
+        }
+        if (@line + 1 >= lines) {
+            left = left - (rows - 1 - @n)::i64;
+            @n   = rows - 1;
+            ret by - left;
+        }
+        left  = left - (rows - @n)::i64;
+        @line = @line + 1;
+        @n    = 0;
+    }
+    ret by;
+}
+
+#[testing]
+use mide.mem;
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+#[testing]
+use std.types.string.str;
+
+#[testing]
+fun line_of(b: *Bytes, s: str) *Bytes {
+    b.len = 0;
+    mem.puts(b, s);
+    ret b;
+}
+
+test rows__cut_after_the_last_blank_that_fits {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var b: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?b); }
+
+    # no width is one row, however long the line
+    val ln: *Bytes = line_of(?b, "one two three four");
+    if (count(ln, 4, 0) != 1)         { ret 2; }
+    if (first(ln, 4, 0).to != ln.len) { ret 3; }
+    if (at(ln, 4, 0, ln.len).n != 0)  { ret 4; }
+
+    # "one two " is 8 columns and fits 9, "three " follows, and the line's end is on the last row
+    var r: Row = first(ln, 4, 9);
+    if (r.from != 0 || r.to != 8)   { ret 5; }
+    if (!next(ln, 4, 9, ?r))        { ret 6; }
+    if (r.from != 8 || r.to != 14)  { ret 7; }
+    if (!next(ln, 4, 9, ?r))        { ret 8; }
+    if (r.from != 14 || r.to != 18) { ret 9; }
+    if (next(ln, 4, 9, ?r))         { ret 10; }
+    if (count(ln, 4, 9) != 3)       { ret 11; }
+    # an offset where a row ends is the next row's first
+    if (at(ln, 4, 9, 8).n != 1)  { ret 12; }
+    if (at(ln, 4, 9, 7).n != 0)  { ret 13; }
+    if (at(ln, 4, 9, 18).n != 2) { ret 14; }
+    r = nth(ln, 4, 9, 1);
+    if (x_in(ln, 4, ?r, 8) != 0)    { ret 15; }
+    if (x_in(ln, 4, ?r, 11) != 3)   { ret 16; }
+    if (col_in(ln, 4, ?r, 3) != 11) { ret 17; }
+    # past a row's end is its last character, and the line's end on the last row
+    if (col_in(ln, 4, ?r, 40) != 13) { ret 18; }
+    r = nth(ln, 4, 9, 2);
+    if (col_in(ln, 4, ?r, 40) != 18) { ret 19; }
+    if (!holds(ln, ?r, 18))          { ret 20; }
+    r = nth(ln, 4, 9, 0);
+    if (holds(ln, ?r, 8)) { ret 21; }
+}
+
+test rows__cut_through_a_word_too_long_and_never_empty {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var b: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?b); }
+
+    var ln: *Bytes = line_of(?b, "abcdefghij");
+    if (count(ln, 4, 4) != 3)       { ret 2; }
+    if (nth(ln, 4, 4, 1).from != 4) { ret 3; }
+    if (nth(ln, 4, 4, 2).to != 10)  { ret 4; }
+
+    # an empty line is one empty row
+    ln = line_of(?b, "");
+    if (count(ln, 4, 5) != 1)    { ret 5; }
+    if (first(ln, 4, 5).to != 0) { ret 6; }
+
+    # a wide character that does not fit the rest of a row starts the next, and one alone in
+    # a row narrower than it still takes the row
+    ln = line_of(?b, "ab\xE4\xB8\xAD\xE4\xB8\xAD");
+    var r: Row = first(ln, 4, 3);
+    if (r.to != 2)                        { ret 7; }
+    if (!next(ln, 4, 3, ?r) || r.to != 5) { ret 8; }
+    if (count(ln, 4, 1) != 4)             { ret 9; }
+
+    # a tab runs to its stop along the whole line, and one that would cross the edge starts a row
+    ln = line_of(?b, "abc\tx");
+    r  = first(ln, 4, 3);
+    if (r.to != 3)                                       { ret 10; }
+    if (!next(ln, 4, 3, ?r) || r.from != 3 || r.to != 5) { ret 11; }
+    if (x_in(ln, 4, ?r, 4) != 1)                         { ret 12; }
+
+    # the rows after the first are set in by the line's indent
+    ln = line_of(?b, "    one two three");
+    r  = first(ln, 4, 12);
+    if (r.to != 12 || r.pad != 0)                         { ret 13; }
+    if (!next(ln, 4, 12, ?r) || r.pad != 4 || r.to != 17) { ret 14; }
+    if (x_in(ln, 4, ?r, 12) != 4)                         { ret 15; }
+    if (col_in(ln, 4, ?r, 0) != 12)                       { ret 16; }
+    if (col_in(ln, 4, ?r, 5) != 13)                       { ret 17; }
+}
+
+test step__moves_by_rows_and_stops_at_the_ends {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var t: Buffer;
+    buffer.init(?t);
+    fin { buffer.free(?t); }
+    val text: str = "one two three four\nx\nabcdefghij";
+    buffer.load(?t, text, 31);
+
+    # wrapped at 9 the lines take 3, 1 and 2 rows
+    var line: usize = 0;
+    var n:    usize = 0;
+    if (step(?t, 4, 9, ?line, ?n, 2) != 2 || line != 0 || n != 2)   { ret 2; }
+    if (step(?t, 4, 9, ?line, ?n, 2) != 2 || line != 2 || n != 0)   { ret 3; }
+    if (step(?t, 4, 9, ?line, ?n, 5) != 1 || line != 2 || n != 1)   { ret 4; }
+    if (step(?t, 4, 9, ?line, ?n, -3) != -3 || line != 0 || n != 2) { ret 5; }
+    if (step(?t, 4, 9, ?line, ?n, -9) != -2 || line != 0 || n != 0) { ret 6; }
+    # not wrapped a row is a line
+    if (step(?t, 4, 0, ?line, ?n, 1) != 1 || line != 1 || n != 0) { ret 7; }
+    if (step(?t, 4, 0, ?line, ?n, 9) != 1 || line != 2)           { ret 8; }
+    if (step(?t, 4, 0, ?line, ?n, -9) != -2 || line != 0)         { ret 9; }
+}

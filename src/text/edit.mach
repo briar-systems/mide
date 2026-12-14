@@ -12,6 +12,7 @@ use mide.text.buffer.Pos;
 use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.text.doc.Sel;
+use mide.text.wrap;
 #[testing]
 use A: std.allocator;
 #[testing]
@@ -57,42 +58,14 @@ pub val BOTTOM:     Motion = 11;
 
 # the display column of a byte offset in a line, tabs expanded
 pub fun x_of(ln: *Bytes, col: usize, tab: i32) i32 {
-    var x: i32   = 0;
-    var i: usize = 0;
-    for (i < col && i < ln.len) {
-        if (ln.data[i] == '\t') {
-            x = (x / tab + 1) * tab;
-            i = i + 1;
-            cnt;
-        }
-        var cp:   utf8.Codepoint = 0;
-        var took: usize          = utf8.decode(?ln.data[i], ln.len - i, ?cp);
-        if (took == 0) { took = 1; }
-        x = x + width.of(cp)::i32;
-        i = i + took;
-    }
-    ret x;
+    var r: wrap.Row = wrap.Row{to: ln.len};
+    ret wrap.x_in(ln, tab, ?r, col);
 }
 
 # the byte offset of the character drawn at a display column, the line's end past its last
 pub fun col_at(ln: *Bytes, x: i32, tab: i32) usize {
-    var at: i32   = 0;
-    var i:  usize = 0;
-    for (i < ln.len) {
-        var w:    i32   = 0;
-        var took: usize = 1;
-        if (ln.data[i] == '\t') { w = (at / tab + 1) * tab - at; }
-        or {
-            var cp: utf8.Codepoint = 0;
-            took = utf8.decode(?ln.data[i], ln.len - i, ?cp);
-            if (took == 0) { took = 1; }
-            w = width.of(cp)::i32;
-        }
-        if (x < at + w) { ret i; }
-        at = at + w;
-        i  = i + took;
-    }
-    ret ln.len;
+    var r: wrap.Row = wrap.Row{to: ln.len};
+    ret wrap.col_in(ln, tab, ?r, x);
 }
 
 # 0 for blank, 1 for a word character, 2 for anything else
@@ -160,26 +133,38 @@ fun target(d: *Doc, o: *Opts, s: *Sel, m: Motion) Pos {
     if (m == TOP)    { ret Pos{line: 0, col: 0}; }
     if (m == BOTTOM) { ret buffer.end(?d.buf); }
 
-    # the vertical motions return to the column the cursor set out from
-    if (s.want < 0) { s.want = x_of(ln, p.col, o.tab); }
-    var step: usize = 1;
-    if (m == PAGE_UP || m == PAGE_DOWN) { step = o.page; }
-    var to: usize = p.line;
-    if (m == UP || m == PAGE_UP) {
-        if (to < step) {
-            if (m == UP && to == 0) { ret Pos{line: 0, col: 0}; }
-            to = 0;
-        }
-        or { to = to - step; }
-    }
-    or {
-        to = to + step;
-        if (to >= n) {
-            if (m == DOWN && p.line + 1 == n) { ret buffer.end(?d.buf); }
-            to = n - 1;
-        }
-    }
-    ret Pos{line: to, col: col_at(buffer.line(?d.buf, to), s.want, o.tab)};
+    # the vertical motions go by rows, and return to the column the cursor set out from
+    var by: i64 = 1;
+    if (m == PAGE_UP || m == PAGE_DOWN) { by = o.page::i64; }
+    if (m == UP || m == PAGE_UP)        { by = 0 - by; }
+    var moved: i64 = 0;
+    val to:    Pos = rows_from(d, o, p, ?s.want, by, ?moved);
+    # with no row left to go to, the cursor goes to the end of the text it is at
+    if (moved == 0 && m == UP)   { ret Pos{line: 0, col: 0}; }
+    if (moved == 0 && m == DOWN) { ret buffer.end(?d.buf); }
+    ret to;
+}
+
+# where a cursor is some rows above or below a place, in the column it set out from
+# ---
+# d:     the document, its rows those of the view it is worked on in
+# o:     the layout
+# p:     the place
+# want:  the column of its row the cursor set out from, found and kept when it is less than 0
+# by:    the rows to go, down for more than 0
+# moved: receives the rows there were to go
+# ret:   the place reached
+fun rows_from(d: *Doc, o: *Opts, p: Pos, want: *i32, by: i64, moved: *i64) Pos {
+    val wide: i32      = d.v.wrap;
+    val ln:   *Bytes   = buffer.line(?d.buf, p.line);
+    var r:    wrap.Row = wrap.at(ln, o.tab, wide, p.col);
+    if (@want < 0) { @want = wrap.x_in(ln, o.tab, ?r, p.col); }
+    var line: usize = p.line;
+    var n:    usize = r.n;
+    @moved = wrap.step(?d.buf, o.tab, wide, ?line, ?n, by);
+    val to: *Bytes = buffer.line(?d.buf, line);
+    r = wrap.nth(to, o.tab, wide, n);
+    ret Pos{line: line, col: wrap.col_in(to, o.tab, ?r, @want)};
 }
 
 # move every cursor, extending its selection or leaving it behind
@@ -260,7 +245,7 @@ pub fun select_lines(d: *Doc) {
     doc.tidy(d);
 }
 
-# add a cursor on the line above or below the last one in that direction
+# add a cursor on the row above or below the last one in that direction
 # ---
 # d:    the document
 # o:    the layout
@@ -268,16 +253,12 @@ pub fun select_lines(d: *Doc) {
 pub fun add_cursor(d: *Doc, o: *Opts, down: bool) {
     var from: *Sel = ?d.v.sels.data[0];
     if (down) { from = ?d.v.sels.data[d.v.sels.len - 1]; }
-    val at: Pos = from.head;
-    if (down && at.line + 1 >= buffer.count(?d.buf)) { ret; }
-    if (!down && at.line == 0)                       { ret; }
-
-    var want: i32 = from.want;
-    if (want < 0) { want = x_of(buffer.line(?d.buf, at.line), at.col, o.tab); }
-    from.want = want;
-    var l: usize = at.line + 1;
-    if (!down) { l = at.line - 1; }
-    val p: Pos = Pos{line: l, col: col_at(buffer.line(?d.buf, l), want, o.tab)};
+    var by: i64 = 1;
+    if (!down) { by = -1; }
+    var moved: i64 = 0;
+    val p:     Pos = rows_from(d, o, from.head, ?from.want, by, ?moved);
+    if (moved == 0) { ret; }
+    val want: i32 = from.want;
     mem.push[Sel](?d.v.sels, Sel{anchor: p, head: p, want: want});
     d.v.main = d.v.sels.len - 1;
     doc.settle(d);
@@ -851,6 +832,47 @@ test move__words_lines_and_the_wanted_column {
     move(?d, ?o, DOWN, false);
     if (doc.primary(?d).head.col != 16)                                                       { ret 7; }
     if (x_of(buffer.line(?d.buf, 1), 1, 4) != 4 || col_at(buffer.line(?d.buf, 1), 3, 4) != 0) { ret 8; }
+    doc.free(?d);
+}
+
+test move__goes_by_rows_where_the_text_is_wrapped {
+    var al: A.Allocator;
+    var d:  Doc;
+    var o:  Opts = Opts{tab: 4, spaces: true, comment: "#", page: 2};
+    if (!made(?d, ?al, "one two three four\nx\nabcdefghij")) { ret 1; }
+    # wrapped at 9 the first line is "one two ", "three " and "four", the last "abcdefghi" and "j"
+    d.v.wrap = 9;
+
+    move(?d, ?o, RIGHT, false);
+    move(?d, ?o, RIGHT, false);
+    move(?d, ?o, DOWN, false);
+    if (doc.primary(?d).head.line != 0 || doc.primary(?d).head.col != 10) { ret 2; }
+    move(?d, ?o, DOWN, false);
+    if (doc.primary(?d).head.line != 0 || doc.primary(?d).head.col != 16) { ret 3; }
+    # a row shorter than the column takes the cursor to its end, and the column is kept
+    move(?d, ?o, DOWN, false);
+    if (doc.primary(?d).head.line != 1 || doc.primary(?d).head.col != 1) { ret 4; }
+    move(?d, ?o, DOWN, false);
+    if (doc.primary(?d).head.line != 2 || doc.primary(?d).head.col != 2) { ret 5; }
+    move(?d, ?o, DOWN, false);
+    if (doc.primary(?d).head.line != 2 || doc.primary(?d).head.col != 10) { ret 6; }
+    # no row is below the last: the cursor is at the text's end, and stays
+    move(?d, ?o, DOWN, false);
+    if (doc.primary(?d).head.line != 2 || doc.primary(?d).head.col != 10) { ret 7; }
+
+    # a page is rows too
+    move(?d, ?o, PAGE_UP, false);
+    if (doc.primary(?d).head.line != 1 || doc.primary(?d).head.col != 1) { ret 8; }
+    move(?d, ?o, UP, false);
+    if (doc.primary(?d).head.line != 0 || doc.primary(?d).head.col != 16) { ret 9; }
+    move(?d, ?o, PAGE_UP, false);
+    if (doc.primary(?d).head.line != 0 || doc.primary(?d).head.col != 2) { ret 10; }
+    move(?d, ?o, UP, false);
+    if (doc.primary(?d).head.line != 0 || doc.primary(?d).head.col != 0) { ret 11; }
+
+    # a cursor is added on the row below, in the same line when that is where the row is
+    add_cursor(?d, ?o, true);
+    if (d.v.sels.len != 2 || d.v.sels.data[1].head.line != 0 || d.v.sels.data[1].head.col != 10) { ret 12; }
     doc.free(?d);
 }
 
