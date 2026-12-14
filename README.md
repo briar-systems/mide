@@ -32,6 +32,21 @@ Enter or a press on a symbol in the Outline puts the cursor there and leaves the
 
 Drag a rule or a header to resize, click a folded pane to open it, middle click a tab or double click the shown one to close it. A file opens where documents were last used.
 
+### Keeping an arrangement
+
+"Layout: Keep This Arrangement for This Folder" writes the panes as they are to the folder's `.mide.toml`, and "as My Default" to your own settings, for every folder that keeps none. A folder opens that way from then on, and "Layout: Back to the Kept Arrangement" returns to it. Nothing is kept unasked, so a one-off rearrangement does not stick.
+
+What is kept is the panes, their sizes and their views, not which files were open. It is one line, `ui.layout`, and can be written by hand:
+
+```toml
+[ui]
+layout = "files:28 | (file / problems,terminal:12)"
+```
+
+A pane is the names of its views with commas between: `file` is where documents open, then `files`, `outline`, `problems`, `terminal`, `output`, `debug`, `settings`, and `empty`. A `*` goes before the view that is shown when it is not the first. `|` is between panes side by side and `/` between panes stacked, with brackets around a group cut the other way. After a pane or a group, `:28` holds it at 28 cells, `:40%` gives it that share of its row, and `:folded` folds it away. Panes with no size share alike. A line that cannot be read is said so in the status bar and the built-in arrangement is used.
+
+Going back to the kept arrangement closes nothing: documents go to the `file` pane, a running terminal takes a `terminal` place, and what has no place goes where it would open.
+
 ## Keys
 
 Nothing is modal and nothing is a chord sequence. Every command is in the palette (`Ctrl+P`, and `F1` from a terminal too), which shows its key, and every key can be rebound. The palette lists the folder's files under the commands, so the same box opens a file by a few letters of its name. Whatever is typed is offered as a path on a row of its own, which opens a file outside the folder (`~` is the home folder) and begins one that does not exist yet.
@@ -151,6 +166,7 @@ Everything is under `src/`, one module a file, none much over 900 lines.
 | `views`, `docs` | which pane a view or a document opens in and its tabs, and the open documents: opened, renamed and saved |
 | `panes` | the tree of splits and tabs, which knows nothing of what a tab shows |
 | `shell` | one frame: the panes, each view's drawing, the status bar, the popups |
+| `layout`, `setfile` | the panes as one line of text, kept in a settings file, and a settings file read and written through the tab it is open in |
 | `arrange`, `editing`, `search` | what the pane and tab commands do, what the document commands do, and find and replace |
 | `disk` | a document against its file: whether the file changed, and reading it again |
 | `prompt`, `files`, `filing` | the one popup every question uses, the file tree's model, and making, moving and deleting what is in it |
@@ -164,7 +180,6 @@ Adding a command is a row in `commands.TABLE` and a function. Adding a setting i
 
 ## Not yet
 
-- The layout is not kept between runs.
 - The terminal view has no selection or copy of its own.
 - Paste from the system clipboard comes through the terminal's own paste. Copy reaches it through OSC 52.
 - No pty outside Linux yet, so no terminal there, and a debugged program's output comes through the adapter.

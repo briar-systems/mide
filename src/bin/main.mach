@@ -10,6 +10,7 @@ use mide.app;
 use mide.commands;
 use mide.docs;
 use mide.files;
+use mide.layout;
 use mide.lsp;
 use mide.mem;
 use mide.paths;
@@ -136,10 +137,12 @@ fun main(argc: i64, argv: **u8) i64 {
     }
     files.init(?a.tree, a.root);
     commands.reload(?a);
-    if (a.folder)    { views.show(?a, app.FILES, true); }
-    or (file != nil) { docs.open(?a, file); }
-    or               { docs.fresh(?a); }
-    if (tune)        { views.show(?a, app.SETTINGS, true); }
+    # a folder opens as its kept arrangement has it, the keyboard in the file tree when that is there
+    if (a.folder && layout.start(?a)) {}
+    or (a.folder)                     { views.show(?a, app.FILES, true); }
+    or (file != nil)                  { docs.open(?a, file); }
+    or                                { docs.fresh(?a); }
+    if (tune)                         { views.show(?a, app.SETTINGS, true); }
 
     var track: session.Track = session.Track.off{};
     if (a.cfg.mouse) { track = session.Track.drag{}; }

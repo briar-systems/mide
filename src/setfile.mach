@@ -1,0 +1,91 @@
+# a settings file as the editor changes it: its text read from the tab it is open in or
+# from the disk, and put back where it came from
+
+use mide.app;
+use mide.app.App;
+use mide.config;
+use mide.docs;
+use mide.files;
+use mide.mem;
+use mide.mem.Bytes;
+use mide.paths;
+use tb: mide.text.buffer;
+use mide.text.buffer.Pos;
+use mide.text.diff;
+use mide.text.doc;
+use mide.text.doc.Doc;
+use std.collections.vector.Vector;
+use fs: std.filesystem;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.result.res;
+use std.types.string.str;
+
+# the text of the file changes go to: the open document's when it is open, the file's,
+# or a new file's when there is none yet
+# ---
+# a:    the app
+# path: the file
+# out:  receives its text
+# ret:  the document it is open in, or nil
+pub fun read(a: *App, path: str, out: *Bytes) *Doc {
+    val d: *Doc = docs.doc_at(a, path);
+    if (d != nil) {
+        tb.save(?d.buf, out);
+        ret d;
+    }
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
+    if (sel got.err) {
+        config.template(out);
+        ret nil;
+    }
+    mem.put(out, got.ok.data, got.ok.len);
+    mem.drop[u8](?got.ok);
+    ret nil;
+}
+
+# put the changed text where it came from. the caller reads the settings again
+#
+# a file open in a tab is changed through its document and saved, so the tab and the disk
+# never part. text that is no longer a settings file at all is not written.
+# ---
+# a:    the app
+# path: the file
+# d:    the document it is open in, or nil
+# t:    its new text
+# ret:  whether it was written
+pub fun write(a: *App, path: str, d: *Doc, t: *Bytes) bool {
+    var try:      config.Config;
+    var problems: Bytes = mem.list[u8]();
+    config.defaults(?try);
+    val sound: bool = config.apply(?try, t.data, t.len, ?problems);
+    config.free(?try);
+    mem.drop[u8](?problems);
+    if (!sound) {
+        app.say(a, app.ERROR, "not written, it is not a settings file as it stands: ", app.name(a, path));
+        ret false;
+    }
+
+    if (d != nil) {
+        doc.group(d, doc.OTHER);
+        diff.replace(d, Pos{line: 0, col: 0}, tb.end(?d.buf), t.data, t.len);
+        doc.settle(d);
+        doc.tidy(d);
+        if (!docs.save(a, d)) { ret false; }
+    }
+    or {
+        val up:    str             = paths.absolute(path, "..");
+        val made:  err[fs.FsError] = fs.create_dir_all(mem.a, up, 0o755);
+        val wrote: err[fs.FsError] = fs.write_bytes(path, t.data, t.len, 0o644);
+        mem.free(up);
+        if (sel wrote.err) {
+            app.say(a, app.ERROR, "cannot write ", app.name(a, path));
+            ret false;
+        }
+        files.refresh(?a.tree);
+        app.say(a, app.INFO, "saved ", app.name(a, path));
+    }
+    ret true;
+}

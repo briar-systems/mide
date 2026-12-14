@@ -23,6 +23,7 @@ use mide.editing;
 use mide.files;
 use mide.filing;
 use mide.keymap;
+use mide.layout;
 use mide.lsp;
 use mide.mem;
 use mide.mem.Bytes;
@@ -166,7 +167,7 @@ pub rec Command {
     arg:   i64;
 }
 
-pub val COUNT: usize          = 128;
+pub val COUNT: usize          = 131;
 pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.save", title: "File: Save", keys: "ctrl+s", scope: APP, run: file_save},
@@ -179,6 +180,9 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "app.settings", title: "Settings: Open Your Settings File", keys: "", scope: APP, run: settings, arg: 0},
     Command{name: "app.project_settings", title: "Settings: Open This Folder's Settings File", keys: "", scope: APP, run: settings, arg: 1},
     Command{name: "view.refresh", title: "View: Reread the File Tree", keys: "", scope: APP, run: tree_refresh},
+    Command{name: "layout.keep", title: "Layout: Keep This Arrangement for This Folder", keys: "", scope: ALWAYS, run: layout_keep, arg: 0},
+    Command{name: "layout.keep_mine", title: "Layout: Keep This Arrangement as My Default", keys: "", scope: ALWAYS, run: layout_keep, arg: 1},
+    Command{name: "layout.back", title: "Layout: Back to the Kept Arrangement", keys: "", scope: ALWAYS, run: layout_back},
     Command{name: "files.new", title: "Files: New File Here", keys: "ctrl+n", scope: TREE, run: filing.create, arg: 0},
     Command{name: "files.new_folder", title: "Files: New Folder Here", keys: "", scope: TREE, run: filing.create, arg: 1},
     Command{name: "files.rename", title: "Files: Rename or Move", keys: "f2", scope: TREE, run: filing.rename},
@@ -750,6 +754,28 @@ fun settings(a: *App, arg: i64) {
         mem.drop[u8](?text);
     }
     mem.free(path);
+}
+
+# keep the arrangement of the panes for the folder, or with 1 for every folder that keeps none
+fun layout_keep(a: *App, arg: i64) {
+    var path: str = nil;
+    if (arg == 0) { path = project_settings(a); }
+    or            { path = config.user_path(); }
+    if (path == nil) {
+        app.say(a, app.WARNING, "no folder to keep that for", nil);
+        ret;
+    }
+    if (layout.keep(a, path)) {
+        reload(a);
+        app.say(a, app.INFO, "this arrangement is kept in ", app.name(a, path));
+    }
+    mem.free(path);
+}
+
+# arrange the panes as the kept arrangement has them
+fun layout_back(a: *App, arg: i64) {
+    if (a.cfg.layout[0] == 0) { app.say(a, app.INFO, "no arrangement is kept yet", nil); }
+    or                        { layout.apply(a, a.cfg.layout); }
 }
 
 fun tree_refresh(a: *App, arg: i64) {

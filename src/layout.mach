@@ -1,0 +1,636 @@
+# the arrangement of the panes as one line of text, written and read
+#
+# a pane is the names of its views with commas between, as app.VIEWS names them: `file` is
+# where documents open, `empty` a pane with nothing in it, and a * goes before the one that
+# is shown when that is not the first. panes side by side have | between them and panes
+# stacked have /, and brackets go around a group that is cut the other way:
+#
+#     files:28 | (file / problems,terminal:12)
+#
+# after a pane or a group, :28 holds it at 28 cells, :40% gives it that share of what the
+# panes of its row share, and :folded folds it away. panes with no size share alike.
+#
+# the line is a setting, so a hand may have written it: nothing of the screen changes until
+# all of it has been read.
+
+use loom.core.geom;
+use mide.app;
+use mide.app.App;
+use mide.config;
+use mide.mem;
+use mide.mem.Bytes;
+use mide.panes;
+use mide.setfile;
+use mide.store;
+use mide.text.doc.Doc;
+use mide.views;
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+#[testing]
+use std.types.error.err;
+use std.types.size.usize;
+use std.types.string.str;
+#[testing]
+use std.types.string.str_equals;
+use std.types.string.str_starts_with;
+
+val TABS:  usize = 12;  # the tabs one pane is read with at most
+val NODES: usize = 64;  # the panes and cuts of one line
+val DEEP:  usize = 12;  # the brackets inside brackets
+val ROW:   usize = 16;  # the panes of one row
+
+val NONE: usize = panes.NONE;
+val USED: u8    = 255;  # a tab that was on screen and has its place in the new arrangement
+
+# one pane or cut of a line that was read
+# ---
+# axis:   panes.LEAF for a pane, or how a cut's two sides lie
+# a:      a cut's first side
+# b:      its second
+# keep:   what a cut's size measures
+# size:   where it is cut
+# cells:  the cells the pane or group is held at, -1 for none
+# part:   its share of its row in hundredths, -1 for none
+# folded: a pane folded away
+# kinds:  a pane's views, n of them
+# n:      how many
+# shown:  which is shown
+rec Spec {
+    axis:   panes.Axis;
+    a:      usize;
+    b:      usize;
+    keep:   panes.Keep;
+    size:   i32;
+    cells:  i32;
+    part:   i32;
+    folded: bool;
+    kinds:  [TABS]u8;
+    n:      usize;
+    shown:  usize;
+}
+
+# a line being read
+# ---
+# s:     the line
+# i:     how far it is read
+# nodes: what was read
+# bad:   why it cannot be read, nil while it can
+rec Parse {
+    s:     str;
+    i:     usize;
+    nodes: *Vector[Spec];
+    bad:   str;
+}
+
+fun fail(p: *Parse, why: str) usize {
+    if (p.bad == nil) { p.bad = why; }
+    ret NONE;
+}
+
+fun skip(p: *Parse) {
+    for (p.s[p.i] == ' ') { p.i = p.i + 1; }
+}
+
+fun push(p: *Parse, sp: Spec) usize {
+    if (p.nodes.len == NODES) { ret fail(p, "it has too many panes"); }
+    mem.push[Spec](p.nodes, sp);
+    ret p.nodes.len - 1;
+}
+
+# whether a name is the n bytes at a place
+fun named(name: str, at: *u8, n: usize) bool {
+    var i: usize = 0;
+    for (i < n) {
+        if (name[i] == 0 || name[i] != at[i]) { ret false; }
+        i = i + 1;
+    }
+    ret name[n] == 0;
+}
+
+# read what follows a pane or a group: its size and whether it is folded
+fun attrs(p: *Parse, n: usize) {
+    for (p.bad == nil && p.s[p.i] == ':') {
+        p.i = p.i + 1;
+        if (p.s[p.i] >= '0' && p.s[p.i] <= '9') {
+            var v: i32 = 0;
+            for (p.s[p.i] >= '0' && p.s[p.i] <= '9' && v < 10000) {
+                v   = v * 10 + (p.s[p.i] - '0')::i32;
+                p.i = p.i + 1;
+            }
+            if (p.s[p.i] == '%') {
+                p.i = p.i + 1;
+                if (v < 1 || v > 99) { fail(p, "a share is from 1% to 99%"); }
+                p.nodes.data[n].part = v;
+            }
+            or {
+                if (v < 1 || v >= 10000) { fail(p, "a size in cells is at least 1"); }
+                p.nodes.data[n].cells = v;
+            }
+        }
+        or (str_starts_with(?p.s[p.i], "folded")) {
+            p.i                    = p.i + 6;
+            p.nodes.data[n].folded = true;
+        }
+        or { fail(p, "after a colon comes a size, a share or folded"); }
+    }
+}
+
+# read one pane: the names of its views
+fun leaf(p: *Parse) usize {
+    var sp: Spec;
+    sp.axis  = panes.LEAF;
+    sp.cells = -1;
+    sp.part  = -1;
+    for {
+        skip(p);
+        var star: bool = false;
+        if (p.s[p.i] == '*') {
+            star = true;
+            p.i  = p.i + 1;
+        }
+        val from: usize = p.i;
+        for (p.s[p.i] >= 'a' && p.s[p.i] <= 'z' || p.s[p.i] == '_') { p.i = p.i + 1; }
+        val len: usize = p.i - from;
+        if (len == 0) { ret fail(p, "a view's name is missing"); }
+        var kind: usize = 0;
+        for (kind < app.KINDS && !named(app.VIEWS[kind].name, ?p.s[from], len)) { kind = kind + 1; }
+        if (kind == app.KINDS && !named("empty", ?p.s[from], len)) { ret fail(p, "it names a view there is none of"); }
+        if (kind < app.KINDS) {
+            if (sp.n == TABS) { ret fail(p, "one pane has too many views"); }
+            if (star)         { sp.shown = sp.n; }
+            sp.kinds[sp.n] = kind::u8;
+            sp.n           = sp.n + 1;
+        }
+        skip(p);
+        if (p.s[p.i] != ',') { brk; }
+        p.i = p.i + 1;
+    }
+    ret push(p, sp);
+}
+
+# read a pane or a bracketed group, and what follows it
+fun item(p: *Parse, deep: usize) usize {
+    skip(p);
+    var n: usize = NONE;
+    if (p.s[p.i] == '(') {
+        if (deep == DEEP) { ret fail(p, "its brackets go too deep"); }
+        p.i = p.i + 1;
+        n   = chain(p, deep + 1);
+        skip(p);
+        if (p.bad != nil)    { ret NONE; }
+        if (p.s[p.i] != ')') { ret fail(p, "a ) is missing"); }
+        p.i = p.i + 1;
+    }
+    or                { n = leaf(p); }
+    if (n != NONE)    { attrs(p, n); }
+    if (p.bad != nil) { ret NONE; }
+    ret n;
+}
+
+# read a row of panes with one kind of cut between them, as cuts nested rightward
+#
+# a held pane keeps its cells and the rest share what is left: by the shares they were
+# given, and alike where they were given none.
+fun chain(p: *Parse, deep: usize) usize {
+    var m:  [ROW]usize;
+    var n:  usize = 0;
+    var op: u8    = 0;
+    for {
+        if (n == ROW) { ret fail(p, "one row has too many panes"); }
+        m[n] = item(p, deep);
+        if (p.bad != nil) { ret NONE; }
+        n = n + 1;
+        skip(p);
+        val c: u8 = p.s[p.i];
+        if (c != '|' && c != '/') { brk; }
+        if (op != 0 && c != op)   { ret fail(p, "panes cut both ways need brackets around one way"); }
+        op  = c;
+        p.i = p.i + 1;
+    }
+    if (n == 1) { ret m[0]; }
+
+    var w:     [ROW]i32;
+    var given: i32   = 0;
+    var open:  i32   = 0;
+    var i:     usize = 0;
+    for (i < n) {
+        val sp: *Spec = ?p.nodes.data[m[i]];
+        if (sp.cells < 0 && sp.part >= 0) { given = given + sp.part; }
+        if (sp.cells < 0 && sp.part < 0)  { open = open + 1; }
+        i = i + 1;
+    }
+    if (given > 100 || open > 0 && given == 100) { ret fail(p, "the shares of one row come to more than all of it"); }
+    i = 0;
+    for (i < n) {
+        val sp: *Spec = ?p.nodes.data[m[i]];
+        w[i] = 0;
+        if (sp.cells < 0 && sp.part >= 0) { w[i] = sp.part * 10; }
+        if (sp.cells < 0 && sp.part < 0)  { w[i] = (100 - given) * 10 / open; }
+        i = i + 1;
+    }
+
+    var acc:  usize = m[n - 1];
+    var rest: i32   = w[n - 1];
+    i = n - 1;
+    for (i > 0) {
+        i = i - 1;
+        var cut: Spec;
+        cut.cells = -1;
+        cut.part  = -1;
+        cut.axis  = panes.COL;
+        if (op == '|') { cut.axis = panes.ROW; }
+        cut.a    = m[i];
+        cut.b    = acc;
+        cut.keep = panes.SHARE;
+        cut.size = 500;
+        val first: i32 = p.nodes.data[m[i]].cells;
+        val last:  i32 = p.nodes.data[m[n - 1]].cells;
+        if (first >= 0) {
+            cut.keep = panes.FIRST;
+            cut.size = first;
+        }
+        or (i == n - 2 && last >= 0) {
+            cut.keep = panes.SECOND;
+            cut.size = last;
+        }
+        or (w[i] + rest > 0) { cut.size = w[i] * 1000 / (w[i] + rest); }
+        if (cut.keep == panes.SHARE) {
+            if (cut.size < 50)  { cut.size = 50; }
+            if (cut.size > 950) { cut.size = 950; }
+        }
+        rest = rest + w[i];
+        acc  = push(p, cut);
+        if (acc == NONE) { ret NONE; }
+    }
+    ret acc;
+}
+
+# read a line
+# ---
+# text:  the line
+# nodes: receives its panes and cuts
+# top:   receives which of them is the whole of it
+# ret:   why it cannot be read, or nil when it was
+fun read(text: str, nodes: *Vector[Spec], top: *usize) str {
+    var p: Parse;
+    p.s     = text;
+    p.i     = 0;
+    p.nodes = nodes;
+    p.bad   = nil;
+    @top    = chain(?p, 0);
+    skip(?p);
+    if (p.bad == nil && p.s[p.i] != 0) { fail(?p, "it does not end where it should"); }
+    ret p.bad;
+}
+
+# cut a node of the tree as a line that was read says
+# ---
+# l:     the tree
+# specs: what was read
+# at:    which of them
+# node:  the node that becomes it
+# into:  receives the pane each read pane became
+fun grow(l: *panes.Layout, specs: *Vector[Spec], at: usize, node: usize, into: *Vector[usize]) {
+    val sp: Spec = specs.data[at];
+    if (sp.axis == panes.LEAF) {
+        into.data[at]            = node;
+        panes.at(l, node).folded = sp.folded;
+        ret;
+    }
+    val b: usize = panes.split(l, node, sp.axis, false, sp.keep, sp.size);
+    grow(l, specs, sp.a, node, into);
+    grow(l, specs, sp.b, b, into);
+}
+
+# append a pane as its views' names, or a cut as a bracketed row
+fun put_item(l: *panes.Layout, n: usize, editor: usize, out: *Bytes) {
+    val p: *panes.Node = panes.at(l, n);
+    if (p.axis != panes.LEAF) {
+        mem.putc(out, '(');
+        put_chain(l, n, editor, out);
+        mem.putc(out, ')');
+        ret;
+    }
+    # every document of a pane is the one name, which marks where documents open
+    var docs:  bool  = n == editor;
+    var shown: bool  = false;
+    var i:     usize = 0;
+    for (i < p.tabs.len) {
+        if (p.tabs.data[i].kind == app.DOC) {
+            docs  = true;
+            shown = shown || i == p.tab;
+        }
+        i = i + 1;
+    }
+    var any: bool = false;
+    if (docs) {
+        if (shown && p.tabs.data[0].kind != app.DOC) { mem.putc(out, '*'); }
+        mem.puts(out, app.VIEWS[app.DOC].name);
+        any = true;
+    }
+    i = 0;
+    for (i < p.tabs.len) {
+        val kind: u8 = p.tabs.data[i].kind;
+        if (kind != app.DOC) {
+            if (any)               { mem.putc(out, ','); }
+            if (i == p.tab && any) { mem.putc(out, '*'); }
+            mem.puts(out, app.VIEWS[kind].name);
+            any = true;
+        }
+        i = i + 1;
+    }
+    if (!any)     { mem.puts(out, "empty"); }
+    if (p.folded) { mem.puts(out, ":folded"); }
+}
+
+# append a cut and the cuts of its kind nested rightward in it as one row
+fun put_chain(l: *panes.Layout, s: usize, editor: usize, out: *Bytes) {
+    var m:     [ROW]usize;
+    var cells: [ROW]i32;
+    var w:     [ROW]i32;
+    var n:     usize      = 0;
+    var rem:   i32        = 1000;
+    var cur:   usize      = s;
+    val axis:  panes.Axis = panes.at(l, s).axis;
+    for {
+        val p: *panes.Node = panes.at(l, cur);
+        m[n]     = p.a;
+        cells[n] = -1;
+        w[n]     = rem;
+        if (p.keep == panes.FIRST) {
+            cells[n] = p.size;
+            w[n]     = 0;
+        }
+        if (p.keep == panes.SHARE) { w[n] = rem * p.size / 1000; }
+        rem = rem - w[n];
+        n   = n + 1;
+        if (p.keep != panes.SECOND && panes.at(l, p.b).axis == axis && n < ROW - 1) {
+            cur = p.b;
+            cnt;
+        }
+        m[n]     = p.b;
+        cells[n] = -1;
+        w[n]     = rem;
+        if (p.keep == panes.SECOND) {
+            cells[n] = p.size;
+            w[n]     = 0;
+        }
+        n = n + 1;
+        brk;
+    }
+
+    # shares are written only when the panes that share do not share alike
+    var lo:   i32   = 1000;
+    var hi:   i32   = 0;
+    var sum:  i32   = 0;
+    var last: usize = NONE;
+    var i:    usize = 0;
+    for (i < n) {
+        if (cells[i] < 0) {
+            if (w[i] < lo) { lo = w[i]; }
+            if (w[i] > hi) { hi = w[i]; }
+            sum  = sum + w[i];
+            last = i;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    for (i < n) {
+        if (i > 0 && axis == panes.ROW) { mem.puts(out, " | "); }
+        if (i > 0 && axis == panes.COL) { mem.puts(out, " / "); }
+        put_item(l, m[i], editor, out);
+        if (cells[i] >= 0) {
+            mem.putc(out, ':');
+            mem.puti(out, cells[i]::i64);
+        }
+        or (hi - lo > 15 && i != last && sum > 0) {
+            mem.putc(out, ':');
+            mem.puti(out, ((w[i] * 100 + sum / 2) / sum)::i64);
+            mem.putc(out, '%');
+        }
+        i = i + 1;
+    }
+}
+
+# append the arrangement of a tree as a line
+# ---
+# l:      the tree
+# editor: the pane documents open in, or panes.NONE
+# out:    receives the line
+pub fun write(l: *panes.Layout, editor: usize, out: *Bytes) {
+    if (panes.at(l, l.root).axis == panes.LEAF) { put_item(l, l.root, editor, out); }
+    or                                          { put_chain(l, l.root, editor, out); }
+}
+
+# arrange the panes as a line says, everything that is open keeping a place
+#
+# the documents go to the first pane the line gives to `file`, a terminal that runs takes the
+# place of one the line names, and a view the line leaves out is put away. what the line has
+# no place for is not closed: it goes where it would open.
+# ---
+# a:    the app
+# text: the line
+# ret:  whether it was read: the panes are as they were when it was not
+pub fun apply(a: *App, text: str) bool {
+    var specs: Vector[Spec] = mem.list[Spec]();
+    var top:   usize        = NONE;
+    val why:   str          = read(text, ?specs, ?top);
+    if (why != nil) {
+        app.say(a, app.ERROR, "the kept arrangement is not used: ", why);
+        mem.drop[Spec](?specs);
+        ret false;
+    }
+
+    # what is on screen, in the order it lies
+    var had:   Vector[panes.Tab] = mem.list[panes.Tab]();
+    var order: Vector[usize]     = mem.list[usize]();
+    panes.leaves(?a.lay, a.lay.root, ?order);
+    var i: usize = 0;
+    for (i < order.len) {
+        val p: *panes.Node = panes.at(?a.lay, order.data[i]);
+        mem.put_all[panes.Tab](?had, p.tabs.data, p.tabs.len);
+        i = i + 1;
+    }
+    val now:  *Doc      = app.shown(a);
+    val area: geom.Rect = a.lay.area;
+    panes.free(?a.lay);
+    panes.init(?a.lay);
+    a.editor = NONE;
+    a.into   = NONE;
+
+    var into: Vector[usize] = mem.list[usize]();
+    i = 0;
+    for (i < specs.len) {
+        mem.push[usize](?into, NONE);
+        i = i + 1;
+    }
+    grow(?a.lay, ?specs, top, a.lay.root, ?into);
+    panes.place(?a.lay, area);
+
+    i = 0;
+    for (i < specs.len) {
+        val sp:   Spec  = specs.data[i];
+        val leaf: usize = into.data[i];
+        i = i + 1;
+        if (sp.axis != panes.LEAF) { cnt; }
+        var show: usize = 0;
+        var k:    usize = 0;
+        for (k < sp.n) {
+            val kind: u8 = sp.kinds[k];
+            if (k == sp.shown) { show = panes.at(?a.lay, leaf).tabs.len; }
+            var t: usize = 0;
+            if (kind == app.DOC && a.editor == NONE) {
+                a.editor = leaf;
+                for (t < had.len) {
+                    if (had.data[t].kind == app.DOC) {
+                        if (k == sp.shown && now != nil && app.doc_of(?had.data[t]) == now) { show = panes.at(?a.lay, leaf).tabs.len; }
+                        views.add(a, leaf, app.DOC, had.data[t].item);
+                        had.data[t].kind = USED;
+                    }
+                    t = t + 1;
+                }
+            }
+            or (kind != app.DOC && app.VIEWS[kind].widget == nil) {
+                # a kind with several: one that is open before a new one
+                for (t < had.len && had.data[t].kind != kind) { t = t + 1; }
+                if (t < had.len) {
+                    views.add(a, leaf, kind, had.data[t].item);
+                    had.data[t].kind = USED;
+                }
+                or { views.put(a, leaf, kind); }
+            }
+            or (kind != app.DOC && panes.find(?a.lay, kind, nil, ?t) == NONE) { views.add(a, leaf, kind, nil); }
+            k = k + 1;
+        }
+        if (show < panes.at(?a.lay, leaf).tabs.len) { panes.at(?a.lay, leaf).tab = show; }
+    }
+
+    # what the line has no place for goes where it would open
+    i = 0;
+    for (i < had.len) {
+        val t: panes.Tab = had.data[i];
+        i = i + 1;
+        if (t.kind == USED || app.VIEWS[t.kind].widget != nil) { cnt; }
+        var tab:  usize = 0;
+        var leaf: usize = panes.find(?a.lay, t.kind, nil, ?tab);
+        if (leaf == NONE)                          { leaf = views.home(a); }
+        if (t.kind == app.DOC && a.editor == NONE) { a.editor = leaf; }
+        views.add(a, leaf, t.kind, t.item);
+    }
+    mem.drop[panes.Tab](?had);
+    mem.drop[usize](?order);
+    mem.drop[usize](?into);
+    mem.drop[Spec](?specs);
+
+    if (panes.leaf(?a.lay, a.editor)) { app.focus(a, a.editor); }
+    or                                { app.focus(a, panes.first(?a.lay, a.lay.root)); }
+    ret true;
+}
+
+# arrange the panes as the settings keep them, for a folder as it is opened
+# ---
+# a:   the app
+# ret: whether an arrangement is kept and was read
+pub fun start(a: *App) bool {
+    if (a.cfg.layout[0] == 0 || !apply(a, a.cfg.layout)) { ret false; }
+    # the keyboard starts in the file tree when that is in sight
+    var tab:  usize = 0;
+    val tree: usize = panes.find(?a.lay, app.FILES, nil, ?tab);
+    if (tree != NONE && !panes.at(?a.lay, tree).folded && panes.at(?a.lay, tree).tab == tab) { app.focus(a, tree); }
+    ret true;
+}
+
+# keep the arrangement there is in a settings file, as its ui.layout
+# ---
+# a:    the app
+# path: the settings file
+# ret:  whether it was written, the settings then to be read again
+pub fun keep(a: *App, path: str) bool {
+    var line:   Bytes = mem.list[u8]();
+    var quoted: Bytes = mem.list[u8]();
+    var t:      Bytes = mem.list[u8]();
+    write(?a.lay, a.editor, ?line);
+    config.quote(mem.z(?line), ?quoted);
+    val d: *Doc = setfile.read(a, path, ?t);
+    store.put(?t, "ui", "layout", mem.z(?quoted), true);
+    val ok: bool = setfile.write(a, path, d, ?t);
+    mem.drop[u8](?line);
+    mem.drop[u8](?quoted);
+    mem.drop[u8](?t);
+    ret ok;
+}
+
+# read a line into a tree, give each pane its tabs and write it back
+#[testing]
+fun again(text: str, out: *Bytes) bool {
+    var specs: Vector[Spec] = mem.list[Spec]();
+    var top:   usize        = NONE;
+    if (read(text, ?specs, ?top) != nil) { ret false; }
+    var l: panes.Layout;
+    panes.init(?l);
+    var into:   Vector[usize] = mem.list[usize]();
+    var editor: usize         = NONE;
+    var i:      usize         = 0;
+    for (i < specs.len) {
+        mem.push[usize](?into, NONE);
+        i = i + 1;
+    }
+    grow(?l, ?specs, top, l.root, ?into);
+    i = 0;
+    for (i < specs.len) {
+        val sp: Spec  = specs.data[i];
+        var k:  usize = 0;
+        for (sp.axis == panes.LEAF && k < sp.n) {
+            if (sp.kinds[k] == app.DOC && editor == NONE) { editor = into.data[i]; }
+            or                                            { mem.push[panes.Tab](?panes.at(?l, into.data[i]).tabs, panes.Tab{kind: sp.kinds[k]}); }
+            k = k + 1;
+        }
+        if (sp.axis == panes.LEAF) { panes.at(?l, into.data[i]).tab = sp.shown; }
+        i = i + 1;
+    }
+    out.len = 0;
+    write(?l, editor, out);
+    panes.free(?l);
+    ret true;
+}
+
+test layout__reads_what_it_writes_and_refuses_what_it_cannot_read {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var out: Bytes = mem.list[u8]();
+
+    # a line comes back as it was written
+    if (!again("files:28 | (file / problems,*terminal,output:12)", ?out))             { ret 2; }
+    if (!str_equals(mem.z(?out), "files:28 | (file / problems,*terminal,output:12)")) { ret 3; }
+    if (!again("files:folded:28 | file:70% | outline", ?out))                         { ret 4; }
+    if (!str_equals(mem.z(?out), "files:folded:28 | file:70% | outline"))             { ret 5; }
+    if (!again("file | terminal | (output / debug) | empty", ?out))                   { ret 6; }
+    if (!str_equals(mem.z(?out), "file | terminal | (output / debug) | empty"))       { ret 7; }
+    if (!again("file", ?out) || !str_equals(mem.z(?out), "file"))                     { ret 8; }
+    if (!again("(files | outline):30 / file", ?out))                                  { ret 9; }
+    if (!str_equals(mem.z(?out), "(files | outline):30 / file"))                      { ret 10; }
+
+    # spacing and needless brackets are a hand's, and are read
+    if (!again("  ( files )|file:25%|terminal ", ?out))              { ret 11; }
+    if (!str_equals(mem.z(?out), "files:38% | file:25% | terminal")) { ret 12; }
+
+    # what cannot be read is refused whole
+    if (again("", ?out))                                                                 { ret 20; }
+    if (again("files | nothing", ?out))                                                  { ret 21; }
+    if (again("files | file / output", ?out))                                            { ret 22; }
+    if (again("(files | file", ?out))                                                    { ret 23; }
+    if (again("files:0 | file", ?out))                                                   { ret 24; }
+    if (again("files:60% | file:60%", ?out))                                             { ret 25; }
+    if (again("files | file)", ?out))                                                    { ret 26; }
+    if (again("files:wide | file", ?out))                                                { ret 27; }
+    if (again("((((((((((((((file))))))))))))))", ?out))                                 { ret 28; }
+    if (again("file,file,file,file,file,file,file,file,file,file,file,file,file", ?out)) { ret 29; }
+}
