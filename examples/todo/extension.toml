@@ -1,0 +1,6 @@
+id      = "todo"
+name    = "Todo"
+version = "0.1.0"
+about   = "the lines that say TODO, in a panel"
+api     = 1
+runs    = ["grep"]

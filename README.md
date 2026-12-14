@@ -1,6 +1,6 @@
 # mide
 
-A terminal IDE for Mach. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger, settings), a build with problems, the language server and a debugger, in one static binary of about 1000 KB. Opened on a single file it is a plain text editor with none of that in the way.
+A terminal IDE. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger, settings), in one static binary of about 1.5 MB. By itself it is a text editor with a file tree and a terminal. What it knows of a language, its coloring, its language server, its build, run, test, format and debug, comes from extensions, small programs in [mevl](https://github.com/briar-systems/mevl), and so does anything else that is not for every person, as the git panel is. Opened on a single file it is a plain text editor with none of that in the way.
 
 ```
 mide            an empty document
@@ -18,7 +18,7 @@ mach test .
 
 loom is taken from a local checkout for now (`[dep.loom]` in `mach.toml` is a path), because mide needs loom's pointer input, modifier keys and field selection, which are on loom's `mide-input` branch and not yet in a release. Once they are, the path becomes a version.
 
-The binary is `out/<target>/release/bin/mide`. It uses whatever `mach` is on `PATH` for the build, the tests and the language server, and `gdb` for the debugger. Both are settings.
+The binary is `out/<target>/release/bin/mide`. The tools a language uses are named by its extension and found on `PATH`, each a setting, and `gdb` is the debugger unless `[tools] debugger` or a language says another.
 
 ## Panes
 
@@ -250,50 +250,47 @@ With several editors running, a call goes to the one whose folder holds the fold
 
 Each editor listens on a socket of its own, in `$XDG_RUNTIME_DIR/mide` (or `~/.local/state/mide/run`, or `%LOCALAPPDATA%\mide\run`), which only you can read, with a card beside it that says which folder it has open. An agent in a terminal pane has a shell, as you have.
 
-## Source
+## Extensions
 
-Everything is under `src/`, one module a file, the longest about 1000 lines.
+An extension is a folder in `~/.config/mide/extensions/` with an `extension.toml` and a `main.mevl`. `doc/extensions.md` is the guide to writing one, `examples/todo` is a small one, and `src/ext/api/` declares everything a program can use.
 
 | | |
 |---|---|
-| `text/` | the text core, with no UI in it: `buffer` (lines), `doc` (undo, selections, change log), `edit` (every editing operation), `syntax` (token classes) |
-| `editor` | the document view: draws a `Doc` and takes the pointer. Keys never reach it |
-| `commands` | the command table. A row is a name, a title, default keys, a scope and a function. The key map, the palette and `[keys]` are all read from it |
-| `keymap`, `config`, `paths`, `mem`, `js` | chords, settings (a table of rows too), path arithmetic, lists and bytes, JSON |
-| `store`, `settings`, `colors` | one line of a settings file set and the rest left alone, the Settings view, drawn from `config.rows` and `commands.TABLE`, and the color picker |
-| `hints` | the key bar's table: which keys are named where the keyboard is |
-| `app` | the state everything shares: the kinds of view, where each docks, and who has the keyboard |
-| `views`, `docs` | which pane a view or a document opens in and its tabs, and the open documents: opened, renamed and saved |
-| `panes` | the tree of splits and tabs, which knows nothing of what a tab shows |
-| `shell` | one frame: the panes, each view's drawing, the status bar, the popups |
-| `menu` | the right button's menus: a table of command names for each kind of place |
-| `fit` | the width each kind of view takes to show all it holds, and a rule put there |
-| `layout`, `setfile` | the panes as one line of text, kept in a settings file, and a settings file read and written through the tab it is open in |
-| `arrange`, `editing`, `search` | what the pane and tab commands do, what the document commands do, and find and replace |
-| `disk` | a document against its file: whether the file changed, and reading it again |
-| `prompt`, `files`, `filing` | the one popup every question uses, the file tree's model, and making, moving and deleting what is in it |
-| `proc`, `rpc` | a child on pipes with a reader thread, and a writer thread for input it may never read, and Content-Length JSON over one |
-| `link` | the socket agents connect by, its clients, and the threads that carry their lines |
-| `agent` | the hub: the asks taken one at a time, fed to the editor, and answered when the screen is still or their own test says |
-| `ask`, `tools` | what an ask is and what a tool leaves in it, and the table of tools |
-| `hands` | the tools that press keys, use the pointer and read the screen |
-| `sight`, `acts` | the tools that read panes, documents and views as data, and that run commands and change documents by name |
-| `canvas`, `paint` | a pane an agent draws in, a grid of cells and of pixels drawn by JSON messages, and the tools and listeners of one |
-| `tape`, `b64` | the log an agent's commands write to, and base64 for the bytes a message carries |
-| `hunt`, `runs` | the tools that list and search the folder's files a little each frame, and that run command lines on pipes, drawing on a canvas when given one |
-| `bridge` | `mide mcp`: the model context protocol on its own input and output, carried to an editor's socket. `mide canvas`: a program's input and output joined to a canvas, or a command sent for the editor to run on one |
-| `build`, `problems`, `tasks` | the compiler and its JSON report, the problems list, and what runs when |
-| `pty`, `vt`, `terminal` | a pseudo terminal, a terminal emulator and the view of one |
-| `lsp`, `code` | the language server's protocol, and what the editor does with it |
-| `dap`, `debug` | the debug adapter's protocol, and what the editor does with it |
+| `Extensions: Install From the Registry` | pick one from the registry, a git repository named by `[extensions] registry`. It asks first, naming the programs the extension may start |
+| `Extensions: Bring Up to Date` | take the registry's newer versions of the ones installed from it. One that would start a program it does not now asks first |
+| `Extensions: Remove` | remove one that came from the registry |
+| `Extensions: Show` | every extension, what it adds and what it said, which is where one that did not load says why |
+| `Extensions: Load Again` | load them all again. One whose files change is loaded again by itself |
 
-Adding a command is a row in `commands.TABLE` and a function. Adding a setting is a field in `config.Config` and a row in `config.rows`, which the file, the loader and the Settings view all read. Adding a kind of view is a row in `app.VIEWS` and its drawing function in `shell.DRAW`. None touches anything else.
+An extension starts only the programs its manifest lists, each with its words given one by one and never through a shell. A setting that names a program is read only from your own settings file, never a folder's. A program of an extension runs for two seconds as it loads and a quarter of a second each time it is called, and is cut off past that.
+
+The registry has the languages (Mach, mevl, C, C++, C#, Go, Java, Rust, Zig, Python, JavaScript, TypeScript, Ruby, PHP, Lua, shell, fish, and the formats: TOML, JSON, YAML, Markdown, HTML, CSS, SQL, make, INI, Dockerfile, diff, gitignore) and git, a panel of what changed with stage, unstage, discard, commit, branches, push and pull.
+
+## Source
+
+Everything is under `src/`, one module a file, a folder for each layer. A layer uses the ones above it in this table and none below.
+
+| | |
+|---|---|
+| `base/` | `mem` (lists and bytes), `paths`, `js` (JSON), `b64`, `store` (the heap an extension's program lives in) |
+| `sys/` | `proc` (a child on pipes), `rpc` (Content-Length JSON over one), `pty`, `watch` (files and folders changing) |
+| `text/` | the text core, with no UI in it: `buffer` (lines), `doc` (undo, selections, change log, what a server named), `edit` (every editing operation), `syntax` (the scanner a language's coloring is data for), `wrap`, `diff` |
+| `term/` | `vt` (a terminal emulator), `terminal` (the view of one), `tape` |
+| `core/` | `app` (the state everything shares), `commands` and `keymap` (the command table, read by the key map, the palette and `[keys]`), `config` and `setfile` (settings as a table of rows), `panels` (views of rows an extension fills), `calls` (the queue of calls into extensions' programs), `docs`, `disk`, `files`, `filing`, `editing`, `tasks` (what runs when) |
+| `lang/` | `language` (the table of languages), `tools` (a tool's command line and how its output is read for problems), `servers`, `lsp` and `code` (language servers), `dap` and `debug`, `build`, `problems`, `shape` (formatting) |
+| `ui/` | `shell` (one frame), `panes` (the tree of splits and tabs), `views`, `editor` (the document view), `layout`, `fit`, `menu`, `hints`, `prompt`, `search`, `settings`, `colors`, `arrange`, `canvas` |
+| `ext/` | `host` and `load` (an extension and its program), `manifest`, `manage` (the list, loading again, the registry), `run` (the frame's turn), and one file for each module a program uses: `speak` (language), `tune` (setting), `act` (command, menu), `show` (view), `hear` (event), `spawn` (process), `desk` (editor). `api/` holds their declarations. `tool` is `mide ext` |
+| `mcp/` | what agents reach the editor by: `link`, `agent`, `ask`, `tools`, `hands`, `sight`, `acts`, `hunt`, `runs`, `paint`, `bridge` |
+| `bin/` | `main` |
+
+Adding a command is a row in the command table and a function. Adding a setting is a field in `config.Config` and a row in `config.rows`, which the file, the loader and the Settings view all read. Adding a kind of view is a row in `app.VIEWS` and its drawing function in `shell.DRAW`. Adding a module for extensions is a declaration in `ext/api/`, a file of natives, and a row in `load.MODULES`. None touches anything else.
 
 ## Not yet
 
 - An agent has one cursor where you can have many.
 - `search` finds text as it is written. It reads no pattern.
-- A command an agent runs with `shell` has no input and writes to no terminal, but it is not cut off from the editor's own: one that opens the terminal itself, as `sudo` and `ssh` do to ask for a password, writes over the editor or waits for ever until it is killed. A child in a session of its own is what std's spawn has no switch for yet.
+- A program run on pipes, by an agent's `shell`, an extension or the registry's git, has no input and writes to no terminal, but it is not cut off from the editor's own: one that opens the terminal itself, as `sudo`, `ssh` and git do to ask for a password, writes over the editor or waits until it is ended. A child in a session of its own is what std's spawn has no switch for yet (mach-std#1315).
+- A language server is asked for a whole document's names each time. No ranges and no deltas, which a very large file would want.
 - `mide canvas` comes by the socket MCP does, so it reaches an editor only while MCP is on.
 - The terminal view has no selection or copy of its own.
 - Paste from the system clipboard comes through the terminal's own paste. Copy reaches it through OSC 52.

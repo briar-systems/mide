@@ -1,0 +1,49 @@
+use mide.command
+use mide.editor
+use mide.event
+use mide.process
+use mide.view
+use std.parse
+use std.text
+
+var PANEL: str = "todo.list"
+
+# grep writes file:line:text, and a row's id is the file and line a choice opens
+fun found(code: num, out: str, errs: str) do
+    var rows: []view.row = []
+    for l in text.split(out, "\n") do
+        var parts: []str = text.split(l, ":")
+        if parts.len < 3 do
+            cnt
+        end
+        var place: str = parts[1] + ":" + parts[2]
+        rows.push(view.row{id: place, text: text.trim(l[place.len + 2..l.len]), detail: parts[1]})
+    end
+    view.rows(PANEL, rows)
+    view.title(PANEL, "Todo {rows.len}")
+end
+
+fun look() do
+    process.run(process.spec{run: ["grep", "-rnI", "TODO", "."], done: found})
+end
+
+fun go(id: str) do
+    var parts: []str = text.split(id, ":")
+    editor.open(parts[1], parse.num(parts[2]))
+end
+
+fun show() do
+    view.show(PANEL)
+    look()
+end
+
+fun saved(path: str) do
+    if view.shown(PANEL) do
+        look()
+    end
+end
+
+view.add(view.spec{name: PANEL, title: "Todo", empty: "nothing to do", pick: go})
+command.add(command.spec{name: "todo.show", title: "Todo: Show", keys: "ctrl+alt+t", run: show})
+command.add(command.spec{name: "todo.refresh", title: "Todo: Look Again", keys: "r", at: PANEL, hint: "look again", run: look})
+event.on("save", saved)
