@@ -229,12 +229,12 @@ Everything about one is said in JSON messages, a line each, with no meaning in a
 | `{"fill":[x,y,w,h],"bg":"#202020","ch":"."}` | makes a rectangle of cells the same |
 | `{"px":"<base64 RGB>","at":[x,y],"size":[w,h]}` | sets pixels, three bytes each |
 | `{"cells":{"at":[x,y],"size":[w,h],"text":"...","fg":"...","bg":"...","attrs":"..."}}` | sets a rectangle of cells whole, any of the four |
-| `{"read":[x,y,w,h]}` | answers with those cells as the `cells` message that would draw them |
+| `{"read":[x,y,w,h]}` | answers with those cells, at most 16384, as the `cells` message that would draw them |
 | `{"clear":true}`, `{"title":"..."}` | empties it, names its tab |
 
 What you do in one comes back as messages too: `{"text":"abc"}`, `{"key":"enter"}`, `{"paste":"..."}`, `{"press":"left","at":[12,3]}`, `{"release":...}`, `{"drag":...}`, `{"wheel":"up","at":[12,3]}` and `{"size":[80,24]}`.
 
-The same messages go three ways. The `canvas` tool takes a list of them and `canvas_input` gives back what you did. A command run by `shell` with a canvas named draws by printing them, and gets its canvas's size and then what you do there on its input, so a program an agent writes animates with no call for each frame. And `mide canvas 3` joins any program to canvas 3 of a running editor: the messages on its input are drawn, and what the canvas answers and what you do there come out. A program that never reads its input holds nothing up. It is told how many messages it missed when it reads again.
+The same messages go three ways. The `canvas` tool takes a list of them and `canvas_input` gives back what you did. A command run by `shell` with a canvas named draws by printing them, and gets its canvas's size and then what you do there on its input, so a program an agent writes animates with no call for each frame. And `mide canvas 3` joins any program to canvas 3 of a running editor: the messages on its input are drawn, and what the canvas answers and what you do there come out. A program that never reads its input holds nothing up: one run by `shell` is told how many messages it missed when it reads again, and one joined by `mide canvas` is hung up on once a megabyte is waiting for it.
 
 A canvas opens beside the terminal unless the agent names a pane, takes the keyboard from nobody (in the pane you are at work in it is a tab behind yours), and is a tab like any other: you move it, fold it and close it, and it lasts until it is closed, whether or not the agent that made it is still there. What you type and click in one is kept for the agent to ask for, so what it draws can be something you work, and every command of the editor keeps its key there. A kept arrangement does not name canvases, and going back to one leaves them open.
 

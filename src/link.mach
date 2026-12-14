@@ -33,7 +33,7 @@ use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
 
-pub val WIRE:    i64   = 1;        # the version of what is spoken over the socket
+pub val WIRE:    i64   = 2;        # the version of what is spoken over the socket
 pub val CLIENTS: usize = 8;        # how many may be connected at once
 pub val NONE:    usize = 0;        # no client: ids count from 1
 pub val OUT:     usize = 1048576;  # bytes a client may have waiting to be written to it
@@ -369,8 +369,11 @@ pub fun next(l: *Link, who: *usize, line: *Bytes) bool {
         var end: usize = 0;
         for (end < c.raw.len && c.raw.data[end] != '\n') { end = end + 1; }
         if (end == c.raw.len && end > RAW) {
-            # a line with no end to it is not one: what sends it is let go of
+            # a line with no end to it is not one: what sends it is told so and let go of
             c.raw.len = 0;
+            line.len  = 0;
+            mem.puts(line, "{\"error\":\"a line is at most 4194304 bytes\"}");
+            send(l, c.id, line);
             hush(c);
         }
         if (end < c.raw.len) {

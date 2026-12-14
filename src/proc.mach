@@ -31,7 +31,7 @@ use std.types.string.str;
 
 val ROOM:  usize = 65536;   # bytes a pipe holds until the main loop takes them
 val CHUNK: usize = 16384;   # bytes read at a time
-val POUR:  usize = 262144;  # bytes a spout holds for a reader that has not taken them
+val POUR:  usize = 524288;  # bytes a spout holds for a reader that has not taken them
 
 # the queue a reader wakes when it has something, set once by main
 pub var queue: *os.IoQueue = nil;

@@ -45,6 +45,7 @@ use std.types.string.str_starts_with;
 
 pub val WIDE:   i32   = 512;    # the most cells a canvas keeps across
 pub val TALL:   i32   = 256;    # and down
+val     READ:   i32   = 16384;  # cells one read says, which is what its answer has room for wherever it goes
 val     EVENTS: usize = 256;    # what is kept of what the user did in one
 val     NEWS:   usize = 65536;  # the bytes kept of it for those who listen, between two frames
 
@@ -493,6 +494,7 @@ fun read(c: *Canvas, v: *js.Value, out: *Bytes) bool {
     if (!all && (!numbers(js.get(v, "read"), 4, ?r[0]) || r[2] < 1 || r[3] < 1 || r[2] > WIDE || r[3] > TALL)) {
         ret no(out, "read is [x, y, w, h], the cells to say, or true for all that is shown");
     }
+    if (r[2] * r[3] > READ) { ret no(out, "a read says at most 16384 cells: read it a part at a time"); }
     var s:     Bytes = mem.list[u8]();
     var fg:    Bytes = mem.list[u8]();
     var bg:    Bytes = mem.list[u8]();

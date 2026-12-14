@@ -156,7 +156,7 @@ fun answer(a: *App, k: *Ask) {
         # an answer the client's line has no room for would drop the client
         ok        = false;
         k.out.len = 0;
-        mem.puts(?k.out, "the answer is too long to send. ask for less of it at a time, as a range of lines.");
+        mem.puts(?k.out, "the answer is too long to send. ask for less of it at a time: fewer lines, or a smaller part.");
         turn = turn + 1;
     }
     link.send(?door, k.who, ?line);
@@ -196,17 +196,21 @@ fun take(a: *App, who: usize, line: *Bytes) {
 
 # begin the first ask: find its tool and let it say what is to be done
 fun begin(a: *App, k: *Ask) {
-    var v:    js.Value;
-    val read: bool = js.read(k.out.data, k.out.len, ?v);
-    if (k.failed || !read) {
-        if (read) { js.free(?v); }
+    if (k.failed) { ret; }
+    # what is parsed of the line points into it, so it is kept apart from the answer its
+    # tool writes, and until the last of its arguments has been read
+    var line: Bytes = k.out;
+    k.out = mem.list[u8]();
+    var v: js.Value;
+    if (!js.read(line.data, line.len, ?v)) {
+        ask.refuse(k, "that is not json", nil);
+        mem.drop[u8](?line);
         ret;
     }
     # the call is the client's own message, a tools/call of the model context protocol
     val params: *js.Value = js.get(js.get(?v, "call"), "params");
     val name:   str       = js.dup(js.get(params, "name"));
-    k.out.len = 0;
-    var t: usize = 0;
+    var t:      usize     = 0;
     for (t < tools.COUNT && (tools.TOOLS[t].run == nil || !str_equals(tools.TOOLS[t].name, name))) { t = t + 1; }
     if (t == tools.COUNT) { ask.refuse(k, "this mide has no such tool, and may be older than what asked: ", name); }
     or {
@@ -217,6 +221,7 @@ fun begin(a: *App, k: *Ask) {
     }
     mem.free(name);
     js.free(?v);
+    mem.drop[u8](?line);
 }
 
 # forget every ask in a list, unanswered

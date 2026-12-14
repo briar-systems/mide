@@ -209,6 +209,12 @@ pub fun raw(b: *Bytes, s: str) {
     mem.puts(b, s);
 }
 
+# write n bytes of json text as they stand
+pub fun raw_n(b: *Bytes, s: *u8, n: usize) {
+    comma(b);
+    mem.put(b, s, n);
+}
+
 test write__places_commas_and_read__resolves_escapes {
     var al:   A.Allocator;
     val made: err[A.Error] = page.make(?al);

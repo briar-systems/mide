@@ -261,7 +261,7 @@ fun list(out: *Bytes) {
         mem.puti(out, p.pid);
         mem.puts(out, "  ");
         mem.puts(out, p.root);
-        if (p.wire != link.WIRE) { mem.puts(out, "  (cannot be asked: it and this `mide mcp` are different versions of mide. make them one build and start it again)"); }
+        if (p.wire != link.WIRE) { mem.puts(out, "  (cannot be asked: it and this mide are different versions. make them one build and start both again)"); }
         mem.putc(out, '\n');
         n = n + 1;
     }
@@ -343,7 +343,8 @@ fun carry(p: *Peer, line: *Bytes, text: *Bytes, ok: *bool) bool {
     js.key(?ask, "from");
     js.str_n(?ask, client.data, client.len);
     js.key(?ask, "call");
-    js.raw(?ask, mem.z(line));
+    # the line is not touched: what the caller parsed of it points into it
+    js.raw_n(?ask, line.data, line.len);
     js.close(?ask, '}');
     mem.putc(?ask, '\n');
     var at:   usize = 0;
