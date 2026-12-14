@@ -209,7 +209,7 @@ The rest read what the screen is drawn from, and act on it by name.
 
 A pane and a document are each named by a number no other is given after it, so a name an agent read means the same thing later or nothing. A document's version rises with every change to its text, and a change that names the version it was read at is refused when the text has moved on. An agent's change is one step that one undo takes back, shows as it is made, moves your cursors only to keep them on the text they were on, and reaches the language server whether the document is shown or not. A file it changes that is not open is opened in a tab, so what it touched is there to see. Lines and columns count from 1, as the status bar counts them.
 
-An agent has a cursor of its own beside yours. It is drawn in `interface.agent`, a blue to start with, as a block where it is and under what it has selected, in every pane that shows the document. It keeps to its text as the document changes, whoever changes it, and a change the agent makes leaves it at the end of the change. It never moves your cursor, and it goes when the agent does.
+An agent has a cursor of its own beside yours. It is a block in `interface.agent`, a blue to start with, and what it has selected keeps its own colors over `theme.agent_selection`, a dark blue to start with, in every pane that shows the document. It keeps to its text as the document changes, whoever changes it, and a change the agent makes leaves it at the end of the change. It never moves your cursor, and it goes when the agent does.
 
 A change an agent makes never moves what you are looking at. Your cursor keeps to its text, and the view keeps showing the lines it showed, as it does for a change made in another pane.
 

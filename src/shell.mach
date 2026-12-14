@@ -309,10 +309,11 @@ fun doc_view(a: *App, leaf: usize, r: geom.Rect) {
     look.levels     = [4]color.Color{
         u.theme.muted, a.cfg.part[config.P_MARK_ERROR].fg, a.cfg.part[config.P_MARK_WARN].fg, a.cfg.part[config.P_MARK_NOTE].fg
     };
-    look.other    = a.cfg.part[config.P_AGENT].fg;
-    look.on_other = u.theme.on_primary;
-    look.numbers  = a.cfg.numbers;
-    look.margin   = geom.max(a.cfg.scroll_margin::i32, 0)::usize;
+    look.other     = a.cfg.part[config.P_AGENT].fg;
+    look.on_other  = u.theme.on_primary;
+    look.other_sel = a.cfg.agent_selection;
+    look.numbers   = a.cfg.numbers;
+    look.margin    = geom.max(a.cfg.scroll_margin::i32, 0)::usize;
 
     var o: edit.Opts = app.opts(a, d);
     # this file's problems, as the marks the view draws

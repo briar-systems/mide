@@ -38,8 +38,9 @@ val SCAN_MAX: usize = 8192;  # bytes of a line that are colored, the rest drawn 
 # ---
 # syntax:     the style of each syntax class
 # selection:  behind selected text
-# other:      the cursor of another at work in the document, and the text it has selected
+# other:      the cursor of another at work in the document
 # on_other:   what is under that cursor
+# other_sel:  behind the text another has selected
 # gutter:     line numbers
 # gutter_now: the cursor's line number
 # levels:     the color of a mark by its level: none, error, warning, note
@@ -50,6 +51,7 @@ pub rec Look {
     selection:  color.Color;
     other:      color.Color;
     on_other:   color.Color;
+    other_sel:  color.Color;
     gutter:     cell.Style;
     gutter_now: cell.Style;
     levels:     [4]color.Color;
@@ -351,6 +353,27 @@ fun restyle(u: *ui.Ui, d: *Doc, o: *edit.Opts, text: geom.Rect, l: usize, from: 
     }
 }
 
+# put a color behind a span of one line, as a selection that is not the user's
+# ---
+# from: the column it starts at
+# to:   the column it ends before
+# on:   whether it runs on to the next line, and so shows the line's end
+fun shade(u: *ui.Ui, d: *Doc, o: *edit.Opts, text: geom.Rect, l: usize, from: usize, to: usize, on: bool, bg: color.Color) {
+    if (l < d.v.top || l >= d.v.top + text.h::usize) { ret; }
+    val ln: *Bytes = tb.line(?d.buf, l);
+    val y:  i32    = text.y + (l - d.v.top)::i32;
+    var a:  i32    = edit.x_of(ln, from, o.tab::i32) - d.v.left;
+    var b:  i32    = edit.x_of(ln, to, o.tab::i32) - d.v.left;
+    if (on)         { b = b + 1; }
+    if (a < 0)      { a = 0; }
+    if (b > text.w) { b = text.w; }
+    for (a < b) {
+        val c: *cell.Cell = buffer.at(?u.buf, text.x + a, y);
+        if (c != nil) { c.style.bg = bg; }
+        a = a + 1;
+    }
+}
+
 # give the cell at a place in the text a style of its own, as a cursor that is not the user's
 fun stamp(u: *ui.Ui, d: *Doc, o: *edit.Opts, text: geom.Rect, p: Pos, st: cell.Style) {
     if (p.line < d.v.top || p.line >= d.v.top + text.h::usize || p.line >= tb.count(?d.buf)) { ret; }
@@ -443,7 +466,7 @@ pub fun view(u: *ui.Ui, id: u64, area: geom.Rect, d: *Doc, o: *edit.Opts, look: 
         if (i != d.v.main || !out.rs.focused) { restyle(u, d, o, text, h.line, h.col, h.col, cell.REVERSE, color.DEFAULT, false); }
         i = i + 1;
     }
-    # where others are at work in the document: under what each has selected, and its cursor
+    # where others are at work in the document: behind what each has selected, and its cursor
     i = 0;
     for (marks != nil && i < marks.nothers) {
         val s:  *doc.Sel = ?marks.others[i];
@@ -455,7 +478,7 @@ pub fun view(u: *ui.Ui, id: u64, area: geom.Rect, d: *Doc, o: *edit.Opts, look: 
             var to:   usize = tb.line(?d.buf, l).len;
             if (l == lo.line) { from = lo.col; }
             if (l == hi.line) { to = hi.col; }
-            if (to > from)    { restyle(u, d, o, text, l, from, to, cell.UNDERLINE, look.other, true); }
+            shade(u, d, o, text, l, from, to, l < hi.line, look.other_sel);
             l = l + 1;
         }
         stamp(u, d, o, text, s.head, cell.style(look.on_other, look.other, 0));

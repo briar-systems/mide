@@ -49,77 +49,79 @@ pub rec Bind {
 
 # every setting
 # ---
-# tab:            cells a tab shows as, and the width of one indent
-# spaces:         indent with spaces rather than tabs
-# numbers:        show line numbers
-# format_on_save: format a mach file with the compiler as it is saved
-# trim_on_save:   drop trailing blanks from every line as a file is saved
-# final_newline:  end a file with a newline as it is saved
-# auto_complete:  offer completions as a word is typed, not only when asked
-# scroll_margin:  lines kept between the cursor and the view's edge
-# mouse:          take the mouse
-# mark_open:      draw the file being worked on in the accent in the file tree
-# key_bar:        a row under the status bar naming the keys that matter where the keyboard is
-# outline_follow: the outline follows the cursor, the symbol it is in marked and kept in view
-# tree_follow:    the file tree's row follows the file being worked on
-# tree_width:     columns the views docked at the left open with
-# panel_height:   rows the views docked along the bottom open with
-# views_open:     a view opens by itself when something happens in it
-# layout:         the panes a folder opens with, as the layout module writes them, owned
-# skip:           folder names the file finder never enters, separated by spaces
-# mach:           the compiler's command
-# lsp:            run the compiler's language server
-# shell:          the terminal's shell, empty for $SHELL
-# debugger:       the debug adapter's command line, {tty} in it standing for the terminal the program is put on
-# target:         the target built and run, empty for the manifest's default
-# profile:        the profile built and run, empty for the manifest's default
-# artifact:       the artifact built and run, empty for the manifest's default
-# args:           arguments the program is run with
-# syntax:         the style of each syntax class
-# theme:          the colors of the interface
-# part:           the look of each part of the interface, as the theme gives it or a file set it
-# own:            which parts a file set, the rest following the theme
-# selection:      the background of selected text
-# gutter:         line numbers
-# gutter_now:     the cursor's line number
-# binds:          the [keys] tables read so far, later ones winning
+# tab:             cells a tab shows as, and the width of one indent
+# spaces:          indent with spaces rather than tabs
+# numbers:         show line numbers
+# format_on_save:  format a mach file with the compiler as it is saved
+# trim_on_save:    drop trailing blanks from every line as a file is saved
+# final_newline:   end a file with a newline as it is saved
+# auto_complete:   offer completions as a word is typed, not only when asked
+# scroll_margin:   lines kept between the cursor and the view's edge
+# mouse:           take the mouse
+# mark_open:       draw the file being worked on in the accent in the file tree
+# key_bar:         a row under the status bar naming the keys that matter where the keyboard is
+# outline_follow:  the outline follows the cursor, the symbol it is in marked and kept in view
+# tree_follow:     the file tree's row follows the file being worked on
+# tree_width:      columns the views docked at the left open with
+# panel_height:    rows the views docked along the bottom open with
+# views_open:      a view opens by itself when something happens in it
+# layout:          the panes a folder opens with, as the layout module writes them, owned
+# skip:            folder names the file finder never enters, separated by spaces
+# mach:            the compiler's command
+# lsp:             run the compiler's language server
+# shell:           the terminal's shell, empty for $SHELL
+# debugger:        the debug adapter's command line, {tty} in it standing for the terminal the program is put on
+# target:          the target built and run, empty for the manifest's default
+# profile:         the profile built and run, empty for the manifest's default
+# artifact:        the artifact built and run, empty for the manifest's default
+# args:            arguments the program is run with
+# syntax:          the style of each syntax class
+# theme:           the colors of the interface
+# part:            the look of each part of the interface, as the theme gives it or a file set it
+# own:             which parts a file set, the rest following the theme
+# selection:       the background of selected text
+# agent_selection: the background of text an agent has selected
+# gutter:          line numbers
+# gutter_now:      the cursor's line number
+# binds:           the [keys] tables read so far, later ones winning
 pub rec Config {
-    tab:            i64;
-    spaces:         bool;
-    numbers:        bool;
-    format_on_save: bool;
-    trim_on_save:   bool;
-    final_newline:  bool;
-    auto_complete:  bool;
-    scroll_margin:  i64;
-    mouse:          bool;
-    mark_open:      bool;
-    key_bar:        bool;
-    outline_follow: bool;
-    tree_follow:    bool;
-    tree_width:     i64;
-    panel_height:   i64;
-    views_open:     bool;
-    layout:         str;
-    skip:           str;
-    mach:           str;
-    lsp:            bool;
-    shell:          str;
-    debugger:       Vector[str];
-    target:         str;
-    profile:        str;
-    artifact:       str;
-    args:           Vector[str];
-    syntax:         [syntax.CLASSES]cell.Style;
-    theme:          th.Theme;
-    part:           [PARTS]cell.Style;
-    own:            [PARTS]bool;
-    agent:          bool;
-    selection:      color.Color;
-    info:           color.Color;
-    gutter:         cell.Style;
-    gutter_now:     cell.Style;
-    binds:          Vector[Bind];
+    tab:             i64;
+    spaces:          bool;
+    numbers:         bool;
+    format_on_save:  bool;
+    trim_on_save:    bool;
+    final_newline:   bool;
+    auto_complete:   bool;
+    scroll_margin:   i64;
+    mouse:           bool;
+    mark_open:       bool;
+    key_bar:         bool;
+    outline_follow:  bool;
+    tree_follow:     bool;
+    tree_width:      i64;
+    panel_height:    i64;
+    views_open:      bool;
+    layout:          str;
+    skip:            str;
+    mach:            str;
+    lsp:             bool;
+    shell:           str;
+    debugger:        Vector[str];
+    target:          str;
+    profile:         str;
+    artifact:        str;
+    args:            Vector[str];
+    syntax:          [syntax.CLASSES]cell.Style;
+    theme:           th.Theme;
+    part:            [PARTS]cell.Style;
+    own:             [PARTS]bool;
+    agent:           bool;
+    selection:       color.Color;
+    agent_selection: color.Color;
+    info:            color.Color;
+    gutter:          cell.Style;
+    gutter_now:      cell.Style;
+    binds:           Vector[Bind];
 }
 
 # what a setting holds
@@ -185,6 +187,7 @@ val RAISED: Gray = Gray{index: 235, ansi: 4};  # behind what is lifted off the p
 val LINE:   Gray = Gray{index: 238, ansi: 8};  # rules and box lines
 val QUIET:  Gray = Gray{index: 242, ansi: 8};  # quiet text
 val SOFT:   Gray = Gray{index: 246, ansi: 7};  # text on the bars
+val NAVY:   Gray = Gray{index: 17, ansi: 4};   # the one dark hue, behind what an agent has selected
 
 # a gray as a terminal of a depth is given it
 fun gray(g: Gray, d: color.Depth) color.Color {
@@ -284,7 +287,7 @@ val     PART:  [PARTS]Part = [PARTS]Part{
     Part{key: "problem_error", kind: COLOR, fg: R_DANGER, bg: R_DANGER, attrs: 0, about: "an error: its underline in a document and its word in the list of problems"},
     Part{key: "problem_warning", kind: COLOR, fg: R_WARNING, bg: R_WARNING, attrs: 0, about: "a warning, in the same places"},
     Part{key: "problem_note", kind: COLOR, fg: R_INFO, bg: R_INFO, attrs: 0, about: "a note, in the same places"},
-    Part{key: "agent", kind: COLOR, fg: R_INFO, bg: R_INFO, attrs: 0, about: "an agent at work in a document: its cursor, and under what it has selected"},
+    Part{key: "agent", kind: COLOR, fg: R_INFO, bg: R_INFO, attrs: 0, about: "an agent at work in a document: its cursor"},
     Part{key: "outline_here", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "the symbol the cursor is in, in the outline"}
 };
 
@@ -377,6 +380,7 @@ pub fun rows(c: *Config, out: *[ROWS_MAX]Row) usize {
     row(out, ?n, Row{section: "theme", key: "danger", kind: COLOR, at: (?c.theme.danger)::ptr, about: "errors"});
     row(out, ?n, Row{section: "theme", key: "info", kind: COLOR, at: (?c.info)::ptr, about: "a note, the least of what is said of code"});
     row(out, ?n, Row{section: "theme", key: "selection", kind: COLOR, at: (?c.selection)::ptr, about: "behind selected text"});
+    row(out, ?n, Row{section: "theme", key: "agent_selection", kind: COLOR, at: (?c.agent_selection)::ptr, about: "behind text an agent has selected"});
     row(out, ?n, Row{section: "theme", key: "line_number", kind: STYLE, at: (?c.gutter)::ptr, about: "line numbers"});
     row(out, ?n, Row{section: "theme", key: "line_number_current", kind: STYLE, at: (?c.gutter_now)::ptr, about: "the cursor's line number"});
     var k: usize = 0;
@@ -460,6 +464,7 @@ pub fun defaults(c: *Config, depth: color.Depth) {
     c.theme.on_bar             = gray(SOFT, depth);
     c.info                     = color.BRIGHT_BLUE;
     c.selection                = gray(RAISED, depth);
+    c.agent_selection          = gray(NAVY, depth);
     c.gutter                   = cell.ink(quiet);
     c.gutter_now               = cell.style(color.BRIGHT_WHITE, color.DEFAULT, cell.BOLD);
     c.syntax[syntax.PLAIN]     = cell.Style{};
