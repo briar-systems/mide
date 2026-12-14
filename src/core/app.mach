@@ -198,6 +198,8 @@ pub val DEBUG_STOPPED:  u8 = 4;
 # breaks: the lines to stop at, kept between sessions
 # tty:    the program has the output terminal to itself, so the adapter's word on what it wrote is not needed
 # code:   what the program exited with, or -1 while it has not
+# aim:    the program last worked out to run or debug, owned, or nil
+# cwd:    the folder the program being debugged runs in, owned
 pub rec Debug {
     dap:    dap.Session;
     state:  u8;
@@ -209,6 +211,8 @@ pub rec Debug {
     breaks: Vector[Break];
     tty:    bool;
     code:   i64;
+    aim:    str;
+    cwd:    str;
 }
 
 # what a yes to the open question does
@@ -609,6 +613,8 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     dap.init(?a.dbg.dap);
     a.dbg.state      = DEBUG_OFF;
     a.dbg.frames     = mem.list[dap.Frame]();
+    a.dbg.aim        = nil;
+    a.dbg.cwd        = nil;
     a.dbg.vars       = mem.list[Row]();
     a.dbg.breaks     = mem.list[Break]();
     a.dbg.frame      = 0;

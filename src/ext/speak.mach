@@ -7,6 +7,7 @@ use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.read;
 use mide.lang.language;
+use mide.lang.tools;
 use mide.text.syntax;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
@@ -148,12 +149,12 @@ fun lone(text: str, name: *mem.Bytes) bool {
 # the program is a word its manifest lists, what the build wrote, or a setting only a
 # person's own file sets whose first value its manifest lists. so a folder's settings
 # never choose a program, and an extension starts none it did not say it would.
-fun program(c: *vm.Call, x: *Ext, word: str) bool {
+fun program(c: *vm.Call, x: *Ext, word: str, kind: Kind) bool {
     var name: mem.Bytes = mem.list[u8]();
     fin { mem.drop[u8](?name); }
     if (lone(word, ?name)) {
         val key: str = mem.z(?name);
-        if (str_equals(key, "out")) { ret true; }
+        if (kind == RUN && str_equals(key, "out")) { ret true; }
         val e: *config.Extra = config.declared(x.id, key);
         if (e == nil || e.kind != config.TEXT || !e.mine) {
             vm.fail(c, "a setting that names a program is a text setting declared before with mine");
@@ -168,7 +169,7 @@ fun program(c: *vm.Call, x: *Ext, word: str) bool {
     var i: usize = 0;
     for (word[i] != 0 && word[i] != '{') { i = i + 1; }
     if (word[i] != 0) {
-        vm.fail(c, "the program of a command line is a plain word, {out}, or one setting alone");
+        vm.fail(c, "the program of a command line is a plain word or one setting alone, or for run {out}");
         ret false;
     }
     if (!host.may_run(x, word)) {
@@ -178,10 +179,42 @@ fun program(c: *vm.Call, x: *Ext, word: str) bool {
     ret true;
 }
 
+# which tool a command line is of, as each takes holes of its own
+def Kind: u8;
+val BUILD:  Kind = 0;
+val RUN:    Kind = 1;
+val TEST:   Kind = 2;
+val FORMAT: Kind = 3;
+val DEBUG:  Kind = 4;
+val SERVER: Kind = 5;
+
+# whether every hole of a word names something that can fill it, so a slip is said as the
+# extension loads and not found when a word is missing from a command line
+fun holes(c: *vm.Call, x: *Ext, word: str, kind: Kind) bool {
+    var name: mem.Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?name); }
+    var at: usize = 0;
+    for (tools.next_hole(word, ?at, ?name)) {
+        val key: str = mem.z(?name);
+        if (str_equals(key, "file") || str_equals(key, "root") || str_equals(key, "out")) { cnt; }
+        if (str_equals(key, "tty") && kind == DEBUG)                                      { cnt; }
+        if (str_equals(key, "args") && kind == RUN && str_equals(word, "{args}"))         { cnt; }
+        if (config.declared(x.id, key) != nil)                                            { cnt; }
+        var why: mem.Bytes = mem.list[u8]();
+        mem.puts(?why, "nothing fills the hole {");
+        mem.puts(?why, key);
+        mem.puts(?why, "} here: it is not a setting this extension declared before, nor a hole of this tool");
+        vm.fail(c, mem.z(?why));
+        mem.drop[u8](?why);
+        ret false;
+    }
+    ret true;
+}
+
 # read a tool: its command line and how what it writes is read
 # ---
 # ret: false when it was refused, the call failed
-fun put_tool(c: *vm.Call, x: *Ext, t: *language.Tool, of: vm.Value) bool {
+fun put_tool(c: *vm.Call, x: *Ext, t: *language.Tool, of: vm.Value, kind: Kind) bool {
     val m: *vm.Vm = c.vm;
     if (vm.is_nil(of)) { ret true; }
     val n:     usize = read.len(m, of, "run");
@@ -205,7 +238,12 @@ fun put_tool(c: *vm.Call, x: *Ext, t: *language.Tool, of: vm.Value) bool {
         vm.fail(c, "a command line starts with its program: run");
         ret false;
     }
-    if (!program(c, x, t.run.data[0].text)) { ret false; }
+    if (!program(c, x, t.run.data[0].text, kind)) { ret false; }
+    i = 1;
+    for (i < t.run.len) {
+        if (!holes(c, x, t.run.data[i].text, kind)) { ret false; }
+        i = i + 1;
+    }
     val r: vm.Value = vm.at(m, of, "problems");
     if (vm.is_nil(r)) { ret true; }
     put_texts(m, ?t.reader.lines, r, "lines");
@@ -252,14 +290,14 @@ fun add(c: *vm.Call) vm.Value {
     or (indent[0] != 0)               { ret vm.fail(c, "a language is indented with \"spaces\" or \"tabs\""); }
     put_texts(m, ?l.roots, of, "roots");
     language.set(?l.home, x.id);
-    if (!put_tool(c, x, ?l.build, vm.at(m, of, "build")))   { ret vm.NIL; }
-    if (!put_tool(c, x, ?l.run, vm.at(m, of, "run")))       { ret vm.NIL; }
-    if (!put_tool(c, x, ?l.test, vm.at(m, of, "test")))     { ret vm.NIL; }
-    if (!put_tool(c, x, ?l.format, vm.at(m, of, "format"))) { ret vm.NIL; }
-    if (!put_tool(c, x, ?l.debug, vm.at(m, of, "debug")))   { ret vm.NIL; }
+    if (!put_tool(c, x, ?l.build, vm.at(m, of, "build"), BUILD))    { ret vm.NIL; }
+    if (!put_tool(c, x, ?l.run, vm.at(m, of, "run"), RUN))          { ret vm.NIL; }
+    if (!put_tool(c, x, ?l.test, vm.at(m, of, "test"), TEST))       { ret vm.NIL; }
+    if (!put_tool(c, x, ?l.format, vm.at(m, of, "format"), FORMAT)) { ret vm.NIL; }
+    if (!put_tool(c, x, ?l.debug, vm.at(m, of, "debug"), DEBUG))    { ret vm.NIL; }
     val sv: vm.Value = vm.at(m, of, "server");
     if (!vm.is_nil(sv)) {
-        if (!put_tool(c, x, ?l.server, sv)) { ret vm.NIL; }
+        if (!put_tool(c, x, ?l.server, sv, SERVER)) { ret vm.NIL; }
         language.set(?l.speaks, read.text(m, sv, "id"));
         val options: str = read.text(m, sv, "options");
         if (options[0] != 0) {

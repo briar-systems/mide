@@ -61,11 +61,8 @@ fun hole(f: *Fill, name: *u8, n: usize, out: *Bytes) bool {
             mem.puti(out, s.n);
             ret true;
         }
-        or (kind == config.BOOL) {
-            # a flag that is off is an empty hole, so the words it is grouped with go
-            if (s.b) { mem.puts(out, "true"); }
-            ret s.b;
-        }
+        # a flag fills its hole with nothing: on, the word stands, and off, it and its group go
+        or (kind == config.BOOL) { ret s.b; }
     }
     if (v == nil || v[0] == 0) { ret false; }
     mem.puts(out, v);
@@ -94,6 +91,25 @@ fun word(f: *Fill, text: str, out: *Bytes) bool {
         i = e + 1;
     }
     ret whole;
+}
+
+# the next hole of a word
+# ---
+# text: the word
+# from: where to look from, moved past the hole found
+# name: receives the hole's name
+# ret:  whether there was one
+pub fun next_hole(text: str, from: *usize, name: *Bytes) bool {
+    var i: usize = @from;
+    for (text[i] != 0 && text[i] != '{') { i = i + 1; }
+    if (text[i] == 0) { ret false; }
+    var e: usize = i + 1;
+    for (text[e] != 0 && text[e] != '}') { e = e + 1; }
+    if (text[e] == 0) { ret false; }
+    name.len = 0;
+    mem.put(name, ?text[i + 1], e - i - 1);
+    @from = e + 1;
+    ret true;
 }
 
 # whether a tool is there to run
@@ -153,7 +169,14 @@ pub fun command(t: *Tool, f: *Fill, args: *Vector[str], out: *Vector[str]) bool 
             }
             one.len = 0;
             if (!word(f, text, ?one)) { whole = false; }
-            mem.push[str](out, mem.dup(mem.z(?one)));
+            # a word that was only a flag's hole says nothing itself
+            if (one.len > 0) { mem.push[str](out, mem.dup(mem.z(?one))); }
+        }
+        # with no program there is no command, as the words after it are not one
+        if (!whole && i == 0) {
+            release(out);
+            @out = mem.list[str]();
+            brk;
         }
         # a word alone whose hole is empty goes too, as an empty word is no argument
         if (!whole) {
@@ -343,6 +366,9 @@ fun place(line: i64, column: i64) Pos {
     ret p;
 }
 
+# the longest line a pattern is fitted to
+val LONGEST: usize = 2048;
+
 # what a line that reports no problem reports
 pub val NOTHING: u8 = 255;
 
@@ -406,6 +432,8 @@ pub fun read(r: *Reader, root: str, line: *u8, n: usize, list: *problems.List, b
         ret what;
     }
 
+    # a line too long to be a report is not tried, as a pattern is fitted place by place
+    if (n > LONGEST) { ret NOTHING; }
     var got: Found;
     got.file    = mem.list[u8]();
     got.level   = mem.list[u8]();
@@ -491,6 +519,42 @@ test command__fills_holes_and_leaves_out_what_has_none {
     if (!command(?t, ?f, nil, ?argv) || argv.len != 6)                                                                      { ret 6; }
     if (!str_equals(argv.data[1], "-o/p/out") || !str_equals(argv.data[2], "--target") || !str_equals(argv.data[3], "arm")) { ret 7; }
     release(?argv);
+
+    # a flag is a switch: on, the words grouped with its hole stand and it says nothing itself
+    var off: config.Slot;
+    off.l = mem.list[str]();
+    config.declare(config.Extra{section: "c", key: "fast", kind: config.BOOL, about: "", start: off, owner: 7});
+    config.free(?cfg);
+    config.defaults(?cfg, color.Depth.truecolor{});
+    var u: Tool;
+    u.run = mem.list[language.Arg]();
+    mem.push[language.Arg](?u.run, language.Arg{text: "{compiler}", group: 0});
+    mem.push[language.Arg](?u.run, language.Arg{text: "-O2", group: 1});
+    mem.push[language.Arg](?u.run, language.Arg{text: "{fast}", group: 1});
+    argv = mem.list[str]();
+    if (!command(?u, ?f, nil, ?argv) || argv.len != 1) { ret 8; }
+    release(?argv);
+    val fast: *config.Slot = config.extra(?cfg, "c", "fast", ?kind);
+    fast.b = true;
+    argv   = mem.list[str]();
+    if (!command(?u, ?f, nil, ?argv) || argv.len != 2 || !str_equals(argv.data[1], "-O2")) { ret 9; }
+    release(?argv);
+
+    # with its program empty there is no command, where the next word would have been run
+    val cc: *config.Slot = config.extra(?cfg, "c", "compiler", ?kind);
+    language.set(?cc.s, "");
+    argv = mem.list[str]();
+    if (command(?u, ?f, nil, ?argv) || argv.len != 0) { ret 10; }
+    release(?argv);
+
+    # a setting declared since the settings were read holds what it starts as
+    var late: config.Slot;
+    late.s = "x86";
+    late.l = mem.list[str]();
+    config.declare(config.Extra{section: "c", key: "arch", kind: config.TEXT, about: "", start: late, owner: 7});
+    val arch: *config.Slot = config.extra(?cfg, "c", "arch", ?kind);
+    if (arch == nil || !str_equals(arch.s, "x86")) { ret 11; }
+    config.undeclare(7);
 }
 
 test read__problems_by_pattern_and_by_json_path {
@@ -554,4 +618,48 @@ test read__problems_by_pattern_and_by_json_path {
     val m: str = "{\"reason\":\"compiler-artifact\",\"executable\":null}";
     read(?r, "/p", m, str_len(m), ?list, ?built);
     if (list.len != 1 || built == nil || !str_equals(built, "/p/target/debug/app")) { ret 12; }
+
+    # help said after the message, a problem with no file put on the manifest, a place's end
+    # taken, and what was built read from an item of a list
+    problems.clear(?list, problems.BUILD, nil);
+    language.reader_free(?r);
+    language.reader_init(?r);
+    r.json = true;
+    language.set(?r.when, "record=diagnostic");
+    language.set(?r.file, "primary.file");
+    language.set(?r.line, "primary.line");
+    language.set(?r.column, "primary.column");
+    language.set(?r.end_line, "primary.end_line");
+    language.set(?r.end_column, "primary.end_column");
+    language.set(?r.level, "severity");
+    language.set(?r.message, "message");
+    language.set(?r.code, "code");
+    language.set(?r.help, "help");
+    language.set(?r.manifest, "mach.toml");
+    language.set(?r.built_when, "record=summary");
+    language.set(?r.built, "built[0].out");
+    val d1: str = "{\"schema\":4,\"record\":\"diagnostic\",\"severity\":\"error\",\"code\":\"name.unresolved\",\"message\":\"unresolved identifier `bb`\",\"primary\":{\"file\":\"src/bin/main.mach\",\"line\":10,\"column\":22,\"end_line\":10,\"end_column\":24},\"help\":[\"did you mean `b`?\"]}";
+    if (read(?r, "/p", d1, str_len(d1), ?list, ?built) != problems.ERROR || list.len != 1) { ret 13; }
+    p = ?list.data[0];
+    if (!str_equals(p.path, "/p/src/bin/main.mach") || p.from.line != 9 || p.from.col != 21 || p.to.col != 23)           { ret 14; }
+    if (!str_equals(p.text, "unresolved identifier `bb` (did you mean `b`?)") || !str_equals(p.code, "name.unresolved")) { ret 15; }
+    val d2: str = "{\"record\":\"diagnostic\",\"severity\":\"warning\",\"message\":\"no artifact\"}";
+    if (read(?r, "/p", d2, str_len(d2), ?list, ?built) != problems.WARNING || list.len != 2) { ret 16; }
+    var k2: usize = 0;
+    for (k2 < list.len && !str_equals(list.data[k2].path, "/p/mach.toml")) { k2 = k2 + 1; }
+    if (k2 == list.len) { ret 17; }
+    val d3: str = "{\"record\":\"summary\",\"outcome\":\"success\",\"built\":[{\"out\":\"out/bin/app\"}]}";
+    if (read(?r, "/p", d3, str_len(d3), ?list, ?built) != NOTHING || !str_equals(built, "/p/out/bin/app")) { ret 18; }
+
+    # a line too long to be a report is passed over
+    language.reader_free(?r);
+    language.reader_init(?r);
+    mem.push[str](?r.lines, mem.dup("{file}:{line}:{column}: {message}"));
+    var long: Bytes = mem.list[u8]();
+    var n:    usize = 0;
+    for (n < 3000) {
+        mem.puts(?long, "a:1:");
+        n = n + 1;
+    }
+    if (read(?r, "/p", long.data, long.len, ?list, ?built) != NOTHING || list.len != 2) { ret 19; }
 }

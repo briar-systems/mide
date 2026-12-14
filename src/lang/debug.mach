@@ -7,6 +7,7 @@
 use mide.base.js;
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.base.paths;
 use mide.core.app;
 use mide.core.app.App;
 use mide.core.docs;
@@ -165,10 +166,18 @@ fun tty_at(arg: str) usize {
     ret i;
 }
 
-# the program to debug: the one set, else what the build wrote, or nil
-pub fun program(a: *App) str {
-    if (a.cfg.program[0] != 0) { ret a.cfg.program; }
-    ret a.build.out;
+# the program a project is run and debugged as: the one run.program names, under the
+# project's folder, else what the build wrote
+# ---
+# a:    the app
+# root: the project's folder
+# ret:  its path, good until this is asked again, or nil when there is none
+pub fun program(a: *App, root: str) str {
+    mem.free(a.dbg.aim);
+    a.dbg.aim = nil;
+    if (a.cfg.program[0] != 0) { a.dbg.aim = paths.absolute(root, a.cfg.program); }
+    or (a.build.out != nil)    { a.dbg.aim = mem.dup(a.build.out); }
+    ret a.dbg.aim;
 }
 
 # the adapter's command line, and the output terminal made ready for the program
@@ -182,7 +191,7 @@ fun command(a: *App, argv: *Vector[str]) {
     fin { tools.release(?from); }
     val l: *language.Language = language.at(a.tooled);
     if (l != nil && tools.has(?l.debug)) {
-        var f: tools.Fill = tools.Fill{cfg: ?a.cfg, home: l.home, root: a.build.root, out: program(a), tty: "{tty}"};
+        var f: tools.Fill = tools.Fill{cfg: ?a.cfg, home: l.home, root: a.dbg.cwd, out: a.dbg.aim, tty: "{tty}"};
         tools.command(?l.debug, ?f, nil, ?from);
     }
     val own: bool  = from.len > 0;
@@ -235,7 +244,10 @@ fun command(a: *App, argv: *Vector[str]) {
 # a:   the app
 # cwd: the folder the program runs in
 pub fun launch(a: *App, cwd: str) {
-    if (program(a) == nil) {
+    val keep: str = mem.dup(cwd);
+    mem.free(a.dbg.cwd);
+    a.dbg.cwd = keep;
+    if (program(a, cwd) == nil) {
         app.say(a, app.WARNING, "nothing to debug: the build wrote nothing, and run.program is not set", nil);
         ret;
     }
@@ -253,7 +265,7 @@ pub fun launch(a: *App, cwd: str) {
     a.dbg.state = app.DEBUG_STARTING;
     a.dbg.code  = -1;
     views.raise(a, app.OUTPUT, false);
-    app.say(a, app.INFO, "debugging ", app.name(a, program(a)));
+    app.say(a, app.INFO, "debugging ", app.name(a, a.dbg.aim));
 }
 
 # run on, or step, from where the program stopped
@@ -376,13 +388,13 @@ fun failed(a: *App, ev: *dap.Event) {
     if (ev.what == dap.LAUNCH || ev.what == dap.INITIALIZE) { stop(a); }
 }
 
-fun reply(a: *App, ev: *dap.Event, cwd: str) {
+fun reply(a: *App, ev: *dap.Event) {
     if (!ev.ok) {
         if (ev.what == dap.EVALUATE)   { app.say(a, app.INFO, "the debugger cannot read that here", nil); }
         or (ev.what != dap.DISCONNECT) { failed(a, ev); }
         ret;
     }
-    if (ev.what == dap.INITIALIZE)                                 { dap.launch(?a.dbg.dap, program(a), cwd, a.cfg.args.data, a.cfg.args.len); }
+    if (ev.what == dap.INITIALIZE)                                 { dap.launch(?a.dbg.dap, a.dbg.aim, a.dbg.cwd, a.cfg.args.data, a.cfg.args.len); }
     or (ev.what == dap.LAUNCH && a.dbg.state == app.DEBUG_LOADING) { a.dbg.state = app.DEBUG_RUNNING; }
     or (ev.what == dap.STACK) {
         dap.frames(ev.body, ?a.dbg.frames);
@@ -404,12 +416,11 @@ fun reply(a: *App, ev: *dap.Event, cwd: str) {
 
 # follow the adapter, once a frame
 # ---
-# a:   the app
-# cwd: the folder the program runs in
-pub fun tick(a: *App, cwd: str) {
+# a: the app
+pub fun tick(a: *App) {
     var ev: dap.Event;
     for (dap.next(?a.dbg.dap, ?ev)) {
-        if (ev.kind == dap.REPLY) { reply(a, ?ev, cwd); }
+        if (ev.kind == dap.REPLY) { reply(a, ?ev); }
         or (ev.kind == dap.INITIALIZED) {
             # every file's breakpoints, then the word that lets the program run
             a.dbg.state = app.DEBUG_LOADING;

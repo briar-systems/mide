@@ -60,14 +60,19 @@ def syntax as {
 #   {root}   the project's folder, which the program is started in
 #   {out}    the program the build wrote, or run.program when that is set
 #   {tty}    for a debug adapter, the terminal the debugged program is given
-#   {name}   the setting of that name this extension declared with mide.setting
-# a word that is only {args} becomes the words of run.args, as many as there are. a word
+#   {name}   the setting of that name, which this extension declared with mide.setting
+#            before the language was added. a flag fills its hole with nothing, so a
+#            word that is only the flag's hole is a switch for the group it is in
+# {tty} is for debug alone. in run a word that is only {args} becomes the words of
+# run.args, as many as there are. a hole of any other name is refused. a word
 # with a hole that comes out empty is left out, and a list among the words is a group left
 # out whole when a hole in any word of it comes out empty, as ["--target", "{target}"]. write
 # words with holes in raw text, '{file}', since "{file}" reads file as a name of the script.
 #
-# the program is a plain word the manifest's runs lists, or one hole alone: {out}, or a
-# text setting declared with mine, whose first value the manifest's runs lists.
+# the program is a plain word the manifest's runs lists, or one hole alone: a text setting
+# declared with mine, whose first value the manifest's runs lists, or for run {out}. a
+# command line whose program comes out empty is not run. so no folder's settings choose
+# a tool, and what Run starts beside a tool is the project's own program.
 
 # how the lines a build writes are read for problems
 #

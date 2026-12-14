@@ -98,9 +98,8 @@ fun project(a: *App, root: *str) *Language {
 
 # what fills the holes of a tool's command line now
 fun fill(a: *App, l: *Language, root: str) tools.Fill {
-    var f: tools.Fill = tools.Fill{cfg: ?a.cfg, home: l.home, root: root, out: a.build.out};
-    if (a.cfg.program[0] != 0) { f.out = a.cfg.program; }
-    val d: *Doc = app.shown(a);
+    var f: tools.Fill = tools.Fill{cfg: ?a.cfg, home: l.home, root: root, out: debug.program(a, root)};
+    val d: *Doc       = app.shown(a);
     if (d != nil) { f.file = d.path; }
     ret f;
 }
@@ -134,13 +133,9 @@ pub fun compile(a: *App, then: u8) {
     a.then    = then;
     var f:    tools.Fill  = fill(a, l, root);
     var argv: Vector[str] = mem.list[str]();
-    tools.command(?l.build, ?f, nil, ?argv);
-    if (!build.start(?a.build, ?argv, root, ?l.build.reader)) {
-        var name: str = "";
-        if (argv.len > 0) { name = argv.data[0]; }
-        app.say(a, app.ERROR, "cannot run ", name);
-    }
-    or { app.say(a, app.INFO, "building...", nil); }
+    if (!tools.command(?l.build, ?f, nil, ?argv))             { app.say(a, app.WARNING, "the build tool's program is not set", nil); }
+    or (!build.start(?a.build, ?argv, root, ?l.build.reader)) { app.say(a, app.ERROR, "cannot run ", argv.data[0]); }
+    or                                                        { app.say(a, app.INFO, "building...", nil); }
     tools.release(?argv);
 }
 
@@ -194,8 +189,8 @@ pub fun test(a: *App) {
     save_all(a);
     var f:    tools.Fill  = fill(a, l, root);
     var argv: Vector[str] = mem.list[str]();
-    tools.command(?l.test, ?f, nil, ?argv);
-    launch(a, ?argv, root, "the tests");
+    if (tools.command(?l.test, ?f, nil, ?argv)) { launch(a, ?argv, root, "the tests"); }
+    or                                          { app.say(a, app.WARNING, "the test tool's program is not set", nil); }
     tools.release(?argv);
     mem.free(root);
 }
@@ -278,7 +273,7 @@ pub fun tick(a: *App) {
         debug.ended(a, a.runner.code::i64);
     }
 
-    debug.tick(a, app.base(a));
+    debug.tick(a);
 }
 
 # end every child, as the editor closes

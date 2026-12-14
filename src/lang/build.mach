@@ -60,9 +60,12 @@ pub fun start(b: *Build, argv: *Vector[str], root: str, reader: *language.Reader
     language.reader_free(?b.reader);
     b.reader = language.reader_copy(reader);
     if (b.root != nil) { mem.free(b.root); }
-    b.root     = mem.dup(root);
-    b.running  = proc.start(?b.child, argv.data, argv.len, nil, root, true);
-    b.raw.len  = 0;
+    b.root    = mem.dup(root);
+    b.running = proc.start(?b.child, argv.data, argv.len, nil, root, true);
+    b.raw.len = 0;
+    # what an earlier build wrote is not what this one will
+    mem.free(b.out);
+    b.out      = nil;
     b.ok       = false;
     b.errors   = 0;
     b.warnings = 0;

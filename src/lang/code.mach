@@ -875,6 +875,8 @@ fun shaped(a: *App) {
         app.say(a, app.WARNING, "not formatted: ", mem.z(?s.said));
     }
     or (d.rev != s.rev) { app.say(a, app.INFO, "not formatted: it changed while the formatter ran", nil); }
+    # a formatter that ends well having written nothing has not formatted anything
+    or (s.out.len == 0 && (tb.count(?d.buf) > 1 || tb.line(?d.buf, 0).len > 0)) { app.say(a, app.WARNING, "not formatted: the formatter wrote nothing", nil); }
     or {
         doc.group(d, doc.OTHER);
         diff.replace(d, Pos{line: 0, col: 0}, tb.end(?d.buf), s.out.data, s.out.len);

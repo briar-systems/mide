@@ -405,5 +405,22 @@ test start__a_program_adds_a_language_and_takes_it_away_and_a_bad_one_says_why {
         \\language.add(language.spec{id: "lua", files: [".lua"], test: language.tool{run: ['{file}']}})
         );
     if (start(x) || language.find("lua") != language.NONE) { ret 26; }
+    # a hole that nothing fills is said as it loads, and what a build wrote is no build's program
+    write(
+        dir,
+        \\use mide.language
+        \\language.add(language.spec{id: "lua", files: [".lua"], test: language.tool{run: ["stylua", '{flie}']}})
+        );
+    if (start(x) || language.find("lua") != language.NONE) { ret 27; }
+    write(
+        dir,
+        \\use mide.language
+        \\language.add(language.spec{id: "lua", files: [".lua"], build: language.tool{run: ['{out}']}})
+        );
+    if (start(x) || language.find("lua") != language.NONE) { ret 28; }
+    # an extension is not named as a table of the editor's own settings is
+    write_as(dir, "extension.toml", "id = \"editor\"\napi = 1\n");
+    write(dir, "use mide.language\n");
+    if (start(x)) { ret 29; }
     stop(x);
 }

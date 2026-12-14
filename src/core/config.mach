@@ -246,15 +246,32 @@ pub fun declared(section: str, key: str) *Extra {
 # kind:    receives what it holds
 pub fun extra(c: *Config, section: str, key: str, kind: *Kind) *Slot {
     var i: usize = 0;
-    for (extras.a != nil && i < extras.len && i < c.extra.len) {
+    for (extras.a != nil && i < extras.len) {
         val e: *Extra = ?extras.data[i];
         if (!e.off && str_equals(e.section, section) && str_equals(e.key, key)) {
             @kind = e.kind;
+            # one declared since the settings were last read holds what it starts as
+            if (c == nil || i >= c.extra.len) { ret ?e.start; }
             ret ?c.extra.data[i];
         }
         i = i + 1;
     }
     ret nil;
+}
+
+# whether a table of the settings file is the editor's own, so no extension may be named so
+pub fun own_section(name: str) bool {
+    var blank: Config;
+    var table: Rows;
+    val count: usize = rows(?blank, ?table);
+    var found: bool  = str_equals(name, "keys");
+    var i:     usize = 0;
+    for (i < count && !found) {
+        found = str_equals(table.data[i].section, name);
+        i     = i + 1;
+    }
+    mem.drop[Row](?table);
+    ret found;
 }
 
 # what a setting holds
