@@ -387,7 +387,7 @@ pub rec Filing {
 # pulling:   the pointer has left where it took it, so a release drops it
 # pull_x:    where it took it
 # pull_y:    and the row
-# unfolded:  the pane a click opened, whose second click of two does not fold it, or NONE
+# unfolded:  the pane a press opened, until a new run of presses begins, or NONE
 # question:  its text
 # quit:      the loop should end
 # page:      lines the editor shows, which a page motion moves by
