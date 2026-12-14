@@ -1,0 +1,268 @@
+# filing: making, renaming, moving and deleting files and folders from the file tree
+#
+# each acts on the entry the tree's selection is on. a name is asked for with the prompt and
+# a deletion is asked about first, so each is in two halves: the command that asks, and
+# what the answer does. open documents follow a file that moved, and the tabs of one that
+# was deleted close unless they hold changes nothing else has.
+
+use loom.core.ui;
+use tw: loom.widgets.tree;
+use mide.app;
+use mide.app.App;
+use mide.files;
+use mide.mem;
+use mide.mem.Bytes;
+use mide.panes;
+use mide.paths;
+use mide.prompt;
+use mide.text.doc;
+use mide.text.doc.Doc;
+use fs:       std.filesystem;
+use io_error: std.io.error;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.string.str_len;
+use std.types.string.str_starts_with;
+
+# the entry the tree's selection is on, the folder itself with none
+fun chosen(a: *App) *files.Entry {
+    val e: *files.Entry = files.find(?a.tree, a.picked);
+    if (e != nil) { ret e; }
+    ret files.find(?a.tree, 0);
+}
+
+# append the folder a path lies in
+fun above(path: str, out: *Bytes) {
+    var last: usize = 0;
+    var i:    usize = 0;
+    for (path[i] != 0) {
+        if (path[i] == '/') { last = i; }
+        i = i + 1;
+    }
+    if (last == 0) { mem.putc(out, '/'); }
+    or             { mem.put(out, path, last); }
+}
+
+# whether a path is another or lies under it
+fun within(path: str, top: str) bool {
+    val n: usize = str_len(top);
+    ret str_starts_with(path, top) && (path[n] == 0 || path[n] == '/');
+}
+
+fun there(path: str) bool {
+    val got: res[bool, io_error.Error] = fs.exists(path);
+    ret sel got.ok && got.ok;
+}
+
+fun is_folder(path: str) bool {
+    val got: res[bool, io_error.Error] = fs.is_dir(path);
+    ret sel got.ok && got.ok;
+}
+
+# remember what the question about to be asked is about
+fun about(a: *App, path: str, title: str, more: str) {
+    mem.free(a.filing.at);
+    a.filing.at        = mem.dup(path);
+    a.filing.title.len = 0;
+    mem.puts(?a.filing.title, title);
+    if (more != nil) { mem.puts(?a.filing.title, more); }
+}
+
+# read the tree again and put its selection on a path, the folders above it open
+fun show(a: *App, path: str) {
+    files.refresh(?a.tree);
+    val tid:  u64   = ui.id(a.u, app.VIEWS[app.FILES].widget);
+    val root: usize = str_len(a.root);
+    var up:   Bytes = mem.list[u8]();
+    var i:    usize = root + 1;
+    for (within(path, a.root) && i < str_len(path)) {
+        if (path[i] == '/') {
+            up.len = 0;
+            mem.put(?up, path, i);
+            tw.set_open(a.u, tid, files.key(mem.z(?up)), true);
+        }
+        i = i + 1;
+    }
+    mem.drop[u8](?up);
+    a.picked = files.key(path);
+    ui.redraw(a.u);
+}
+
+# ask for the name of a new file or folder in the chosen folder
+# ---
+# a:   the app
+# arg: 1 for a folder
+pub fun create(a: *App, arg: i64) {
+    val e:  *files.Entry = chosen(a);
+    var in: Bytes        = mem.list[u8]();
+    if (e.dir) { mem.puts(?in, e.path); }
+    or         { above(e.path, ?in); }
+    var name: str = app.name(a, mem.z(?in));
+    if (str_equals(mem.z(?in), a.root)) { name = paths.leaf(a.root); }
+    if (arg == 1) {
+        about(a, mem.z(?in), "New Folder in ", name);
+        prompt.ask(?a.prompt, app.Q_NEW_FOLDER, mem.z(?a.filing.title), nil, true);
+    }
+    or {
+        about(a, mem.z(?in), "New File in ", name);
+        prompt.ask(?a.prompt, app.Q_NEW, mem.z(?a.filing.title), nil, true);
+    }
+    mem.drop[u8](?in);
+}
+
+# ask where the chosen entry is to go: a new name, or a path to another folder
+pub fun rename(a: *App, arg: i64) {
+    val e: *files.Entry = chosen(a);
+    if (str_equals(e.path, a.root)) {
+        app.say(a, app.INFO, "the folder that is open is not renamed from inside it", nil);
+        ret;
+    }
+    about(a, e.path, "Rename or Move To", nil);
+    prompt.ask(?a.prompt, app.Q_MOVE, mem.z(?a.filing.title), paths.under(a.root, e.path), true);
+    prompt.edit(?a.prompt);
+}
+
+# ask whether the chosen entry is to be deleted
+pub fun delete(a: *App, arg: i64) {
+    val e: *files.Entry = chosen(a);
+    if (str_equals(e.path, a.root)) {
+        app.say(a, app.INFO, "the folder that is open is not deleted from inside it", nil);
+        ret;
+    }
+    about(a, e.path, nil, nil);
+    var text: Bytes = mem.list[u8]();
+    if (e.dir) {
+        mem.puts(?text, "Delete the folder ");
+        mem.puts(?text, paths.under(a.root, e.path));
+        mem.puts(?text, " and everything in it, for good");
+    }
+    or {
+        mem.puts(?text, "Delete ");
+        mem.puts(?text, paths.under(a.root, e.path));
+        mem.puts(?text, " for good");
+    }
+    app.question(a, app.ASK_DELETE, mem.z(?text), nil);
+    mem.drop[u8](?text);
+}
+
+# make the file or folder that was named
+fun make(a: *App, text: str, folder: bool) {
+    val n:    usize = str_len(text);
+    val dir:  bool  = folder || text[n - 1] == '/';
+    val path: str   = paths.absolute(a.filing.at, text);
+    if (there(path)) {
+        if (is_folder(path) == dir) { show(a, path); }
+        if (dir)                    { app.say(a, app.INFO, "already there: ", app.name(a, path)); }
+        or (!is_folder(path))       { app.open(a, path); }
+        or                          { app.say(a, app.ERROR, "a folder has that name: ", app.name(a, path)); }
+        mem.free(path);
+        ret;
+    }
+
+    var up: Bytes = mem.list[u8]();
+    if (dir) { mem.puts(?up, path); }
+    or       { above(path, ?up); }
+    val made: err[fs.FsError] = fs.create_dir_all(mem.a, mem.z(?up), 0o755);
+    mem.drop[u8](?up);
+    var ok: bool = !sel made.err;
+    if (ok && !dir) {
+        val wrote: err[fs.FsError] = fs.write_bytes(path, text, 0, 0o644);
+        ok = !sel wrote.err;
+    }
+    if (!ok) { app.say(a, app.ERROR, "cannot make ", app.name(a, path)); }
+    or {
+        show(a, path);
+        if (!dir) { app.open(a, path); }
+    }
+    mem.free(path);
+}
+
+# move the entry asked about to the path that was named
+fun move(a: *App, text: str) {
+    val from: str = a.filing.at;
+    val to:   str = paths.absolute(a.root, text);
+    if (str_equals(from, to)) {
+        mem.free(to);
+        ret;
+    }
+    var up: Bytes = mem.list[u8]();
+    above(to, ?up);
+    if (there(to))        { app.say(a, app.ERROR, "already there: ", app.name(a, to)); }
+    or (within(to, from)) { app.say(a, app.ERROR, "a folder does not go inside itself", nil); }
+    or (!there(from))     { app.say(a, app.ERROR, "no longer there: ", app.name(a, from)); }
+    or {
+        val made:  err[fs.FsError]     = fs.create_dir_all(mem.a, mem.z(?up), 0o755);
+        val moved: err[io_error.Error] = fs.rename(from, to);
+        if (sel moved.err) { app.say(a, app.ERROR, "cannot move ", app.name(a, from)); }
+        or {
+            app.moved(a, from, to);
+            show(a, to);
+        }
+    }
+    mem.drop[u8](?up);
+    mem.free(to);
+}
+
+# act on a name the prompt was given for one of the questions asked here
+# ---
+# a:    the app
+# kind: the question, a Q_ value
+# text: the name
+pub fun named(a: *App, kind: usize, text: str) {
+    if (a.filing.at == nil || text[0] == 0) { ret; }
+    if (kind == app.Q_MOVE)                 { move(a, text); }
+    or                                      { make(a, text, kind == app.Q_NEW_FOLDER); }
+}
+
+# close every tab of a document that holds nothing unsaved
+fun shut(a: *App, d: *Doc) {
+    for (d.views.len > 0) {
+        var tab:  usize = 0;
+        val leaf: usize = panes.find(?a.lay, app.DOC, d.views.data[d.views.len - 1]::ptr, ?tab);
+        if (leaf == panes.NONE) { ret; }
+        val last: bool = d.views.len == 1;
+        app.close_tab(a, leaf, tab);
+        if (last) { ret; }
+    }
+}
+
+# delete the entry asked about, after a yes
+pub fun agreed(a: *App) {
+    val path: str = a.filing.at;
+    if (path == nil || !within(path, a.root) || str_equals(path, a.root)) { ret; }
+    var ok: bool = false;
+    if (is_folder(path)) {
+        val gone: err[fs.FsError] = fs.remove_all(mem.a, path);
+        ok = !sel gone.err;
+    }
+    or {
+        val gone: err[io_error.Error] = fs.remove_file(path);
+        ok = !sel gone.err;
+    }
+    if (!ok) {
+        app.say(a, app.ERROR, "cannot delete ", app.name(a, path));
+        files.refresh(?a.tree);
+        ret;
+    }
+
+    # a tab on a file that is gone goes with it, unless it holds the only copy of something
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        val d:    *Doc  = a.docs.data[i];
+        val open: usize = a.docs.len;
+        if (d.path != nil && within(d.path, path) && !doc.dirty(d)) { shut(a, d); }
+        # a document that closed left the list, and the next one has its place
+        if (a.docs.len == open) { i = i + 1; }
+    }
+    var up: Bytes = mem.list[u8]();
+    above(path, ?up);
+    app.say(a, app.INFO, "deleted ", app.name(a, path));
+    show(a, mem.z(?up));
+    mem.drop[u8](?up);
+}

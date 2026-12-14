@@ -49,7 +49,8 @@ pub rec Tree {
     marked:  u64;
 }
 
-fun key_of(path: str) u64 {
+# the key of the entry with a path, whether or not it was read yet
+pub fun key(path: str) u64 {
     val h: u64 = fnv1a.step_bytes(fnv1a.FNV_INIT, path, str_len(path));
     if (h == 0) { ret 1; }
     ret h;
@@ -64,7 +65,7 @@ fun add(t: *Tree, path: str, dir: bool) usize {
         if (path[i] == '/' && path[i + 1] != 0) { e.name = ?path[i + 1]; }
         i = i + 1;
     }
-    e.key  = key_of(path);
+    e.key  = key(path);
     e.dir  = dir;
     e.kids = mem.list[usize]();
     mem.push[Entry](?t.entries, e);
@@ -188,7 +189,7 @@ fun child(self: ptr, parent: u64, i: usize) tw.Node {
 # path: the file's path, or nil for none
 pub fun mark(t: *Tree, path: str) {
     t.marked = 0;
-    if (path != nil) { t.marked = key_of(path); }
+    if (path != nil) { t.marked = key(path); }
 }
 
 # the tree as the tree widget reads it

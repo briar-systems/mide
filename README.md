@@ -50,6 +50,10 @@ The keys follow one rule. **Alt arranges the screen**, Ctrl acts on text and fil
 | Close the tab, close the pane | `Alt+Delete`, `Alt+Shift+Delete` |
 | Tab by number, next, previous | `Alt+1..9`, `Alt+PageDown`, `Alt+PageUp` |
 
+The file tree makes, renames, moves and deletes what its selection is on. `Ctrl+N` asks for a name in the selected folder, or the folder the selected file is in: a name with slashes makes the folders on the way, and one that ends in a slash makes a folder. `F2` asks for the path again, so a new name renames and a new folder moves, and the open tabs and breakpoints of a file go with it. `Delete` asks first and deletes for good, a folder with everything in it. A tab on a deleted file closes unless it holds unsaved text.
+
+A chord can start one command in one place and another elsewhere: `F2` renames a file in the tree and a symbol in a document. Where two commands share a chord, the one for the narrower place runs there. A chord named in a settings file runs that one command and no other.
+
 No key jumps to a view by name. A view is reached by going to its pane with `Alt+Arrow`, and one not on screen is shown from the palette (`View: Files` and the rest), where a key can be bound to it.
 
 A terminal takes every key but the ones that arrange panes: Alt with an arrow, Enter, Insert, Delete, a digit, PageUp, PageDown, `\`, `-`, `=`, `F` or `N`, and the function keys. Alt with any other letter and `Alt+Backspace` reach the shell.
@@ -59,6 +63,7 @@ A terminal takes every key but the ones that arrange panes: Alt with an arrow, E
 | Palette: commands, files and paths | `Ctrl+P`, `F1` |
 | Go to line | `Ctrl+G` |
 | New, save, save all, close tab, quit | `Ctrl+N`, `Ctrl+S`, `Ctrl+Alt+S`, `Ctrl+W`, `Ctrl+Q` |
+| In the file tree: new file here, rename or move, delete | `Ctrl+N`, `F2`, `Delete` |
 | Find, replace, next, previous, replace all | `Ctrl+F`, `Ctrl+R`, `F3`, `Shift+F3`, `Alt+Shift+R` |
 | Undo, redo, cut, copy, paste | `Ctrl+Z`, `Ctrl+Y`, `Ctrl+X`, `Ctrl+C`, `Ctrl+V` |
 | Line: delete, duplicate, move, comment | `Alt+Shift+K`, `Alt+Shift+D`, `Ctrl+Shift+Up/Down`, `Ctrl+/` |
@@ -142,7 +147,7 @@ Everything is under `src/`, one module a file, most under 900 lines and none muc
 | `panes` | the tree of splits and tabs, which knows nothing of what a tab shows |
 | `shell` | one frame: the panes, each view's drawing, the status bar, the popups |
 | `arrange`, `search` | what the pane keys do, and find and replace |
-| `prompt`, `files` | the one popup every question uses, and the file tree's model |
+| `prompt`, `files`, `filing` | the one popup every question uses, the file tree's model, and making, moving and deleting what is in it |
 | `proc`, `rpc` | a child on pipes with a reader thread, and Content-Length JSON over one |
 | `build`, `problems`, `tasks` | the compiler and its JSON report, the problems list, and what runs when |
 | `pty`, `vt`, `terminal` | a pseudo terminal, a terminal emulator and the view of one |

@@ -47,6 +47,8 @@ use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
+use std.types.string.str_len;
+use std.types.string.str_starts_with;
 
 # what holds the keyboard
 pub def Zone: u8;
@@ -113,12 +115,15 @@ pub val WARNING: u8 = 2;
 pub val NOTE:    u8 = 3;
 
 # the questions the prompt is opened on
-pub val Q_COMMAND: usize = 0;
-pub val Q_LINE:    usize = 1;
-pub val Q_SAVE_AS: usize = 2;
-pub val Q_RENAME:  usize = 3;
-pub val Q_PLACE:   usize = 4;
-pub val Q_VIEW:    usize = 5;
+pub val Q_COMMAND:    usize = 0;
+pub val Q_LINE:       usize = 1;
+pub val Q_SAVE_AS:    usize = 2;
+pub val Q_RENAME:     usize = 3;
+pub val Q_PLACE:      usize = 4;
+pub val Q_VIEW:       usize = 5;
+pub val Q_NEW:        usize = 6;
+pub val Q_NEW_FOLDER: usize = 7;
+pub val Q_MOVE:       usize = 8;
 
 # one thing the completion popup offers
 # ---
@@ -241,9 +246,10 @@ pub rec Outline {
     fresh:   bool;
 }
 
-pub val ASK_CLOSE: u8 = 0;
-pub val ASK_QUIT:  u8 = 1;
-pub val ASK_PANE:  u8 = 2;
+pub val ASK_CLOSE:  u8 = 0;
+pub val ASK_QUIT:   u8 = 1;
+pub val ASK_PANE:   u8 = 2;
+pub val ASK_DELETE: u8 = 3;
 
 pub val FIND_CAP: usize = 256;
 
@@ -326,6 +332,15 @@ pub rec Settings {
     drawn:  bool;
 }
 
+# what a question about a file in the tree is about
+# ---
+# at:    the path acted on, or the folder a new entry goes in, owned, nil before the first
+# title: the prompt's title, which the prompt borrows while it is open
+pub rec Filing {
+    at:    str;
+    title: Bytes;
+}
+
 # everything the editor is
 # ---
 # u:         the ui
@@ -379,6 +394,7 @@ pub rec Settings {
 # later:     keys of a frame kept for the one after, so a burst is acted on in its order
 # turn:      the keys of this frame, those kept from the last one first
 # set:       the settings view
+# filing:    what the tree's file commands are asking about
 # loaded:    how many times the settings have been read
 # cx:        the column of the screen the cursor was drawn at, -1 when it was not
 # cy:        its row
@@ -434,6 +450,7 @@ pub rec App {
     later:     Vector[io.Key];
     turn:      Vector[io.Key];
     set:       Settings;
+    filing:    Filing;
     loaded:    u64;
     cx:        i32;
     cy:        i32;
@@ -471,24 +488,26 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     build.init(?a.build);
     terminal.init(?a.runner);
     lsp.init(?a.lsp);
-    a.comp.open  = false;
-    a.comp.items = mem.list[Item]();
-    a.comp.shown = mem.list[usize]();
-    a.hover      = mem.list[u8]();
-    a.hover_on   = false;
-    a.places     = mem.list[lsp.Location]();
-    a.trail      = mem.list[lsp.Location]();
-    a.shaping    = nil;
-    a.outline    = Outline{rows: mem.list[Symbol]()};
-    a.later      = mem.list[io.Key]();
-    a.turn       = mem.list[io.Key]();
-    a.set.filter = mem.list[u8]();
-    a.set.rows   = mem.list[Entry]();
-    a.set.wrong  = mem.list[u8]();
-    a.set.text   = field.text(?a.set.data[0], SET_CAP, nil);
-    a.set.mode   = SET_NONE;
-    a.set.stamp  = 0;
-    a.loaded     = 0;
+    a.comp.open    = false;
+    a.comp.items   = mem.list[Item]();
+    a.comp.shown   = mem.list[usize]();
+    a.hover        = mem.list[u8]();
+    a.hover_on     = false;
+    a.places       = mem.list[lsp.Location]();
+    a.trail        = mem.list[lsp.Location]();
+    a.shaping      = nil;
+    a.outline      = Outline{rows: mem.list[Symbol]()};
+    a.later        = mem.list[io.Key]();
+    a.turn         = mem.list[io.Key]();
+    a.set.filter   = mem.list[u8]();
+    a.filing.at    = nil;
+    a.filing.title = mem.list[u8]();
+    a.set.rows     = mem.list[Entry]();
+    a.set.wrong    = mem.list[u8]();
+    a.set.text     = field.text(?a.set.data[0], SET_CAP, nil);
+    a.set.mode     = SET_NONE;
+    a.set.stamp    = 0;
+    a.loaded       = 0;
     dap.init(?a.dbg.dap);
     a.dbg.state      = DEBUG_OFF;
     a.dbg.frames     = mem.list[dap.Frame]();
@@ -879,6 +898,55 @@ pub fun fresh(a: *App) *Doc {
     val d:    *Doc  = blank(a, leaf);
     focus(a, leaf);
     ret d;
+}
+
+# give a document another path, as when it is saved under a new name or its file is moved
+#
+# the language server knows a document by its path, so it is closed there and opened again
+# under the new one by the next sync.
+# ---
+# a:    the app
+# d:    the document
+# path: the new path, copied
+pub fun repath(a: *App, d: *Doc, path: str) {
+    lsp.closed(?a.lsp, d);
+    mem.free(d.path);
+    d.path = mem.dup(path);
+}
+
+# follow a file or a folder to where it was moved: the documents open from it, and the
+# breakpoints set in it
+# ---
+# a:    the app
+# from: where it was
+# to:   where it is
+pub fun moved(a: *App, from: str, to: str) {
+    val n:   usize = str_len(from);
+    var now: Bytes = mem.list[u8]();
+    var i:   usize = 0;
+    for (i < a.docs.len) {
+        val d: *Doc = a.docs.data[i];
+        if (d.path != nil && str_starts_with(d.path, from) && (d.path[n] == 0 || d.path[n] == '/')) {
+            now.len = 0;
+            mem.puts(?now, to);
+            mem.puts(?now, ?d.path[n]);
+            repath(a, d, mem.z(?now));
+        }
+        i = i + 1;
+    }
+    i = 0;
+    for (i < a.dbg.breaks.len) {
+        val b: *Break = ?a.dbg.breaks.data[i];
+        if (str_starts_with(b.path, from) && (b.path[n] == 0 || b.path[n] == '/')) {
+            now.len = 0;
+            mem.puts(?now, to);
+            mem.puts(?now, ?b.path[n]);
+            mem.free(b.path);
+            b.path = mem.dup(mem.z(?now));
+        }
+        i = i + 1;
+    }
+    mem.drop[u8](?now);
 }
 
 # the open document with a path, or nil

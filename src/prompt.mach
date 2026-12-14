@@ -134,6 +134,11 @@ pub fun ask(p: *Prompt, kind: usize, title: str, start: str, free: bool) {
     p.stale = true;
 }
 
+# have the text the prompt opened on edited, where it would be replaced by the first key
+pub fun edit(p: *Prompt) {
+    p.text.all = false;
+}
+
 # offer the text as it stands on a row under the matches
 # ---
 # p:    the prompt, which must be free

@@ -1,8 +1,9 @@
 # key chords: reading "ctrl+shift+p", showing one, and the table from chord to command
 #
 # a chord is modifiers and one key, written with + between them. a binding maps a chord to
-# a command's index, and the last binding of a chord wins, so a settings file overrides a
-# default by binding the chord again and unbinds it by binding it to nothing.
+# a command's index. the table is a list read from its end, and whoever owns the commands
+# says which binding of a chord holds where the keyboard is, so one chord may start a
+# command in one place and another elsewhere. a chord bound to nothing ends the reading.
 
 use loom.core.io;
 use mide.mem;
@@ -210,38 +211,29 @@ pub fun pretty(out: *Bytes, from: usize) {
     }
 }
 
-# bind a chord to a command, over any binding it had
+# bind a chord to a command, read before every binding the chord had
 pub fun bind(m: *Map, key: io.Key, command: usize) {
     mem.push[Bind](m, Bind{key: key, command: command});
 }
 
-# the command a key is bound to, NONE for none
-pub fun find(m: *Map, key: io.Key) usize {
-    val k: io.Key = normal(key);
-    var i: usize  = m.len;
-    for (i > 0) {
-        i = i - 1;
-        if (m.data[i].key.code == k.code && m.data[i].key.mods == k.mods) { ret m.data[i].command; }
-    }
-    ret NONE;
+# whether two keys are one chord
+pub fun same(a: io.Key, b: io.Key) bool {
+    ret a.code == b.code && a.mods == b.mods;
 }
 
-# the chord a command is reached by, the last one bound that is still its own
+# the binding of a chord read next, going back from an index
 # ---
-# m:       the table
-# command: the command's index
-# out:     receives the key
-# ret:     whether it has one
-pub fun key_of(m: *Map, command: usize, out: *io.Key) bool {
-    var i: usize = m.len;
+# m:    the table
+# key:  the chord, as normal spells it
+# from: one past where to read from, the table's length to begin
+# ret:  the binding's index, or NONE when the chord has no more
+pub fun before(m: *Map, key: io.Key, from: usize) usize {
+    var i: usize = from;
     for (i > 0) {
         i = i - 1;
-        if (m.data[i].command == command && find(m, m.data[i].key) == command) {
-            @out = m.data[i].key;
-            ret true;
-        }
+        if (same(m.data[i].key, key)) { ret i; }
     }
-    ret false;
+    ret NONE;
 }
 
 test parse__chords_and_one_spelling_of_a_key {

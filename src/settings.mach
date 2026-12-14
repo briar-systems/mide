@@ -358,14 +358,22 @@ fun rebind(a: *App, command: usize, how: u8, k: io.Key) {
             key.len = 0;
             chord_key(now.data[i], ?key);
             val gone: bool = store.drop(?t, KEYS, mem.z(?key));
-            if (!gone || starts_on(command, now.data[i])) { store.put(?t, KEYS, mem.z(?key), "\"\"", true); }
+            if (!gone || starts_on(command, now.data[i])) {
+                # a chord another command starts somewhere else is left to that one alone
+                val other: usize = commands.holder(a, now.data[i], command);
+                name.len = 0;
+                if (other != keymap.NONE) { config.quote(commands.TABLE[other].name, ?name); }
+                or                        { mem.puts(?name, "\"\""); }
+                store.put(?t, KEYS, mem.z(?key), mem.z(?name), true);
+            }
             changed = true;
             i       = i + 1;
         }
         mem.drop[io.Key](?now);
     }
     or {
-        # every line that names it goes, and every line that unbinds a chord it starts with
+        # every line that names it goes, and every line that takes a chord it starts with
+        # away: one that unbinds the chord, or leaves it to another command that starts with it
         changed = store.drop_valued(?t, KEYS, mem.z(?name)) > 0;
         var first: Vector[io.Key] = mem.list[io.Key]();
         var has:   Bytes          = mem.list[u8]();
@@ -375,9 +383,14 @@ fun rebind(a: *App, command: usize, how: u8, k: io.Key) {
             key.len = 0;
             has.len = 0;
             chord_key(first.data[i], ?key);
-            if (store.get(?t, KEYS, mem.z(?key), ?has) && has.len == 2) {
-                store.drop(?t, KEYS, mem.z(?key));
-                changed = true;
+            if (store.get(?t, KEYS, mem.z(?key), ?has) && has.len >= 2) {
+                # the value without its quotes
+                has.len = has.len - 1;
+                val to: usize = commands.find(?mem.z(?has)[1]);
+                if (has.len == 1 || to != keymap.NONE && starts_on(to, first.data[i])) {
+                    store.drop(?t, KEYS, mem.z(?key));
+                    changed = true;
+                }
             }
             i = i + 1;
         }
@@ -571,7 +584,17 @@ fun capture(a: *App) {
         keymap.show(s.key, ?name);
         keymap.pretty(?name, 0);
         mem.puts(?name, " runs ");
-        mem.puts(?name, commands.TABLE[keymap.find(?a.keys, s.key)].title);
+        # every command the chord reaches somewhere loses it, so every one is named
+        var held: usize = 0;
+        var c:    usize = 0;
+        for (c < commands.COUNT) {
+            if (c != s.at.i && commands.bound_to(a, s.key, c)) {
+                if (held > 0) { mem.puts(?name, ", and "); }
+                mem.puts(?name, commands.TABLE[c].title);
+                held = held + 1;
+            }
+            c = c + 1;
+        }
         ui.print_in(u, line, mem.z(?name), th.text(?u.theme));
         ui.print_in(u, under, "Enter takes it for this command. Esc leaves it.", th.muted(?u.theme));
         if (ui.active(u)) {
@@ -603,12 +626,12 @@ fun capture(a: *App) {
                 mem.puts(?s.wrong, "That key types. Hold Ctrl or Alt with it, or use an F key.");
             }
             or {
-                val has: usize = keymap.find(?a.keys, key);
-                if (has != keymap.NONE && has != command) {
+                val has: usize = commands.holder(a, key, command);
+                if (has != keymap.NONE) {
                     s.key  = key;
                     s.mode = app.SET_TAKE;
                 }
-                or (has == command) {
+                or (commands.bound_to(a, key, command)) {
                     app.say(a, app.INFO, "that key is the command's already", nil);
                     shut = true;
                 }

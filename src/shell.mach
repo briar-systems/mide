@@ -719,6 +719,7 @@ fun keybar(a: *App, r: geom.Rect) {
     or (a.zone == app.TERM)                      { at = hints.AT_TERM; }
     or (panes.shown(?a.lay, a.lay.focus) == nil) { at = hints.AT_EMPTY; }
     or (app.holds_shown(a, app.SETTINGS))        { at = hints.AT_SET; }
+    or (app.holds_shown(a, app.FILES))           { at = hints.AT_FILES; }
     or (a.zone == app.LIST)                      { at = hints.AT_LIST; }
     named(a, at, r, x);
 }

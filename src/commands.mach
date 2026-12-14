@@ -19,6 +19,7 @@ use mide.config;
 use mide.dap;
 use mide.debug;
 use mide.files;
+use mide.filing;
 use mide.keymap;
 use mide.lsp;
 use mide.mem;
@@ -49,6 +50,101 @@ pub def Scope: u8;
 pub val EDITOR: Scope = 0;  # while a document holds the keyboard
 pub val APP:    Scope = 1;  # anywhere but a terminal, which wants the keys itself
 pub val ALWAYS: Scope = 2;  # anywhere: the keys that move between panes, which a terminal gives up
+pub val TREE:   Scope = 3;  # while the file tree holds the keyboard
+
+# the scopes from the widest to the narrowest, the order their commands' chords are bound
+# in, so of two commands on one chord the one for the narrower place is read first
+val SCOPES: usize         = 4;
+val WIDEST: [SCOPES]Scope = [SCOPES]Scope{ALWAYS, APP, EDITOR, TREE};
+
+# whether a scope holds wherever another does
+fun covers(wide: Scope, narrow: Scope) bool {
+    if (wide == ALWAYS || wide == narrow) { ret true; }
+    ret wide == APP && (narrow == EDITOR || narrow == TREE);
+}
+
+# whether a scope holds where the keyboard is now
+fun holds(a: *App, s: Scope) bool {
+    if (s == EDITOR) { ret a.zone == app.EDITOR && app.shown(a) != nil; }
+    if (s == TREE)   { ret a.zone == app.LIST && app.holds_shown(a, app.FILES); }
+    if (s == APP)    { ret a.zone != app.TERM; }
+    ret true;
+}
+
+# the command a key runs where the keyboard is now, or keymap.NONE
+#
+# the chord's bindings are read from the last, and the first whose command applies here is
+# the one. a chord bound to nothing is bound to nothing everywhere.
+pub fun bound(a: *App, key: io.Key) usize {
+    val k:  io.Key = keymap.normal(key);
+    var at: usize  = keymap.before(?a.keys, k, a.keys.len);
+    for (at != keymap.NONE) {
+        val c: usize = a.keys.data[at].command;
+        if (c == keymap.NONE || holds(a, TABLE[c].scope)) { ret c; }
+        at = keymap.before(?a.keys, k, at);
+    }
+    ret keymap.NONE;
+}
+
+# whether a binding still reaches its command: nothing read before it unbinds the chord or
+# gives it to a command that applies wherever this one does
+fun live(a: *App, at: usize) bool {
+    val b: keymap.Bind = a.keys.data[at];
+    var i: usize       = keymap.before(?a.keys, b.key, a.keys.len);
+    for (i != keymap.NONE && i > at) {
+        val c: usize = a.keys.data[i].command;
+        if (c == keymap.NONE || c != b.command && covers(TABLE[c].scope, TABLE[b.command].scope)) { ret false; }
+        i = keymap.before(?a.keys, b.key, i);
+    }
+    ret true;
+}
+
+# the chord a command is shown with: the last one bound that still reaches it
+# ---
+# a:       the app
+# command: the command's index
+# out:     receives the key
+# ret:     whether it has one
+pub fun key_of(a: *App, command: usize, out: *io.Key) bool {
+    var i: usize = a.keys.len;
+    for (i > 0) {
+        i = i - 1;
+        if (a.keys.data[i].command == command && live(a, i)) {
+            @out = a.keys.data[i].key;
+            ret true;
+        }
+    }
+    ret false;
+}
+
+# whether a chord reaches a command now
+pub fun bound_to(a: *App, key: io.Key, command: usize) bool {
+    val k:  io.Key = keymap.normal(key);
+    var at: usize  = keymap.before(?a.keys, k, a.keys.len);
+    for (at != keymap.NONE) {
+        if (a.keys.data[at].command == command && live(a, at)) { ret true; }
+        at = keymap.before(?a.keys, k, at);
+    }
+    ret false;
+}
+
+# another command a chord reaches somewhere, or keymap.NONE: what binding the chord anew
+# would take it from
+# ---
+# a:       the app
+# key:     the chord
+# command: the command it is not to be
+pub fun holder(a: *App, key: io.Key, command: usize) usize {
+    val k:  io.Key = keymap.normal(key);
+    var at: usize  = keymap.before(?a.keys, k, a.keys.len);
+    for (at != keymap.NONE) {
+        val c: usize = a.keys.data[at].command;
+        if (c == keymap.NONE)            { ret keymap.NONE; }
+        if (c != command && live(a, at)) { ret c; }
+        at = keymap.before(?a.keys, k, at);
+    }
+    ret keymap.NONE;
+}
 
 # one command
 # ---
@@ -69,7 +165,7 @@ pub rec Command {
 
 val EXTEND: i64 = 256;  # added to a motion to move the selection's end alone
 
-pub val COUNT: usize          = 123;
+pub val COUNT: usize          = 127;
 pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.save", title: "File: Save", keys: "ctrl+s", scope: APP, run: file_save},
@@ -81,6 +177,10 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "app.settings", title: "Settings: Open Your Settings File", keys: "", scope: APP, run: settings, arg: 0},
     Command{name: "app.project_settings", title: "Settings: Open This Folder's Settings File", keys: "", scope: APP, run: settings, arg: 1},
     Command{name: "view.refresh", title: "View: Reread the File Tree", keys: "", scope: APP, run: tree_refresh},
+    Command{name: "files.new", title: "Files: New File Here", keys: "ctrl+n", scope: TREE, run: filing.create, arg: 0},
+    Command{name: "files.new_folder", title: "Files: New Folder Here", keys: "", scope: TREE, run: filing.create, arg: 1},
+    Command{name: "files.rename", title: "Files: Rename or Move", keys: "f2", scope: TREE, run: filing.rename},
+    Command{name: "files.delete", title: "Files: Delete", keys: "delete", scope: TREE, run: filing.delete},
     Command{name: "view.next_tab", title: "View: Next Tab", keys: "alt+pagedown ctrl+pagedown", scope: ALWAYS, run: tab_step, arg: 1},
     Command{name: "view.prev_tab", title: "View: Previous Tab", keys: "alt+pageup ctrl+pageup", scope: ALWAYS, run: tab_step, arg: -1},
     Command{name: "find.open", title: "Find", keys: "ctrl+f", scope: APP, run: search.open, arg: 0},
@@ -206,7 +306,7 @@ pub fun chords(a: *App, command: usize, out: *Vector[io.Key]) {
     for (i > 0) {
         i = i - 1;
         val b: keymap.Bind = a.keys.data[i];
-        if (b.command != command || keymap.find(?a.keys, b.key) != command) { cnt; }
+        if (b.command != command || !live(a, i)) { cnt; }
         var seen: bool  = false;
         var j:    usize = 0;
         for (j < out.len) {
@@ -287,10 +387,15 @@ pub fun reload(a: *App) {
     }
 
     a.keys.len = 0;
+    var s: usize = 0;
     var i: usize = 0;
-    for (i < COUNT) {
-        bind_all(a, TABLE[i].keys, i);
-        i = i + 1;
+    for (s < SCOPES) {
+        i = 0;
+        for (i < COUNT) {
+            if (TABLE[i].scope == WIDEST[s]) { bind_all(a, TABLE[i].keys, i); }
+            i = i + 1;
+        }
+        s = s + 1;
     }
     i = 0;
     for (i < a.cfg.binds.len) {
@@ -307,7 +412,11 @@ pub fun reload(a: *App) {
             mem.puts(?problems, "no such command ");
             mem.puts(?problems, b.command);
         }
-        or { keymap.bind(?a.keys, k, to); }
+        or {
+            # a chord a file names runs that command and no other
+            keymap.bind(?a.keys, k, keymap.NONE);
+            if (to != keymap.NONE) { keymap.bind(?a.keys, k, to); }
+        }
         i = i + 1;
     }
 
@@ -400,30 +509,26 @@ pub fun dispatch(a: *App) {
             }
         }
 
-        val at: usize = keymap.find(?a.keys, @k);
+        val at: usize = bound(a, @k);
         if (at != keymap.NONE) {
-            val c:    *Command = ?TABLE[at];
-            val runs: bool     = !(c.scope == EDITOR && !editing) && !(c.scope == APP && a.zone == app.TERM);
-            if (runs && owed) {
+            if (owed) {
                 # a view has a key of this burst still to act on, and the command comes after it
                 hold(a, i - 1);
                 brk;
             }
-            if (runs) {
-                flush(a, ?text);
-                ui.take_at(u, i - 1);
-                a.note.len = 0;
-                run(a, at);
-                # a box the command opened is not up until the frame after, and the keys after it are its own
-                if (a.prompt.open || a.ask) {
-                    hold(a, i);
-                    brk;
-                }
-                # a command that moved the keyboard off a document leaves the keys after it to whatever took it
-                val on: bool = a.zone == app.EDITOR && !a.to_find && app.zone_of(a, a.lay.focus) == app.EDITOR;
-                if (a.refocus && !on) { brk; }
-                cnt;
+            flush(a, ?text);
+            ui.take_at(u, i - 1);
+            a.note.len = 0;
+            run(a, at);
+            # a box the command opened is not up until the frame after, and the keys after it are its own
+            if (a.prompt.open || a.ask) {
+                hold(a, i);
+                brk;
             }
+            # a command that moved the keyboard off a document leaves the keys after it to whatever took it
+            val on: bool = a.zone == app.EDITOR && !a.to_find && app.zone_of(a, a.lay.focus) == app.EDITOR;
+            if (a.refocus && !on) { brk; }
+            cnt;
         }
         if (editing && io.is_text(@k)) {
             var enc: [4]u8;
@@ -689,7 +794,7 @@ fun palette(a: *App, arg: i64) {
     for (i < COUNT) {
         keys.len = 0;
         var k: io.Key;
-        if (keymap.key_of(?a.keys, i, ?k)) { keymap.show(k, ?keys); }
+        if (key_of(a, i, ?k)) { keymap.show(k, ?keys); }
         prompt.add(?a.prompt, TABLE[i].title, mem.z(?keys), i);
         i = i + 1;
     }
@@ -920,11 +1025,12 @@ pub fun answer(a: *App, ans: prompt.Answer) {
         }
         or (kind == app.Q_SAVE_AS && d != nil) {
             val path: str = paths.absolute(a.here, text);
-            mem.free(d.path);
-            d.path = path;
+            app.repath(a, d, path);
+            mem.free(path);
             if (app.save(a, d)) { saved(a, d); }
         }
         or (kind == app.Q_RENAME && d != nil) { code.ask(a, lsp.RENAME, text); }
+        or (kind >= app.Q_NEW)                { filing.named(a, kind, text); }
         or (kind == app.Q_COMMAND) {
             val path: str = whole(a, text);
             app.open(a, path);
@@ -938,7 +1044,8 @@ pub fun answer(a: *App, ans: prompt.Answer) {
 # ---
 # a: the app
 pub fun agreed(a: *App) {
-    if (a.asking == app.ASK_QUIT) { a.quit = true; }
+    if (a.asking == app.ASK_QUIT)   { a.quit = true; }
+    or (a.asking == app.ASK_DELETE) { filing.agreed(a); }
     or (a.asking == app.ASK_PANE && panes.leaf(?a.lay, a.shut_leaf)) {
         arrange.clear(a, a.shut_leaf);
         closed(a);
@@ -954,6 +1061,7 @@ pub fun agreed(a: *App) {
 
 test table__names_are_unique_and_every_default_chord_parses_and_is_reachable {
     var seen:  [COUNT * 2]io.Key;
+    var from:  [COUNT * 2]Scope;
     var nseen: usize = 0;
     var i:     usize = 0;
     for (i < COUNT) {
@@ -975,13 +1083,14 @@ test table__names_are_unique_and_every_default_chord_parses_and_is_reachable {
             if (!keymap.parse(?one[0], ?k)) { ret 2; }
             # the first chord, the one a command is shown with, is one every terminal sends
             if (first && !keymap.plain(k)) { ret 4; }
-            # no chord starts two commands
+            # no chord starts two commands of one scope
             var e: usize = 0;
             for (e < nseen) {
-                if (seen[e].code == k.code && seen[e].mods == k.mods) { ret 3; }
+                if (keymap.same(seen[e], k) && from[e] == TABLE[i].scope) { ret 3; }
                 e = e + 1;
             }
             seen[nseen] = k;
+            from[nseen] = TABLE[i].scope;
             nseen       = nseen + 1;
         }
         i = i + 1;

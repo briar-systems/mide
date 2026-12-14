@@ -32,6 +32,7 @@ pub val AT_PICK:    u8 = 11;  # a color is being picked
 pub val AT_STYLE:   u8 = 12;  # a style is being picked
 pub val AT_PRESS:   u8 = 13;  # a key is being pressed for a command
 pub val AT_FOLDED:  u8 = 14;  # a folded pane
+pub val AT_FILES:   u8 = 15;  # the file tree
 
 # one hint on the key bar
 # ---
@@ -46,7 +47,7 @@ pub rec Hint {
     label:   str;
 }
 
-pub val COUNT: usize       = 73;
+pub val COUNT: usize       = 80;
 pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_ASK, key: "Y", label: "Yes"},
     Hint{at: AT_ASK, key: "N", label: "No"},
@@ -117,6 +118,13 @@ pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_STYLE, key: "Esc", label: "Cancel"},
     Hint{at: AT_PRESS, key: "Esc", label: "Cancel"},
     Hint{at: AT_PRESS, key: "Backspace", label: "No Key"},
+    Hint{at: AT_FILES, key: "Enter", label: "Open"},
+    Hint{at: AT_FILES, command: "files.new", label: "New File"},
+    Hint{at: AT_FILES, command: "files.rename", label: "Rename or Move"},
+    Hint{at: AT_FILES, command: "files.delete", label: "Delete"},
+    Hint{at: AT_FILES, command: "pane.left", label: "Panes"},
+    Hint{at: AT_FILES, command: "pane.fold", label: "Fold"},
+    Hint{at: AT_FILES, command: "app.palette", label: "Palette"},
     Hint{at: AT_FOLDED, command: "pane.fold", label: "Open"},
     Hint{at: AT_FOLDED, command: "pane.left", label: "Panes"},
     Hint{at: AT_FOLDED, command: "pane.close", label: "Close Pane"},
@@ -136,7 +144,7 @@ pub fun key(a: *App, h: *Hint, out: *Bytes) bool {
     if (h.command == nil) { mem.puts(out, h.key); }
     or {
         var k: io.Key;
-        if (!keymap.key_of(?a.keys, commands.find(h.command), ?k)) { ret false; }
+        if (!commands.key_of(a, commands.find(h.command), ?k)) { ret false; }
         if (k.code == io.KEY_LEFT) {
             keymap.held(k.mods, out);
             mem.puts(out, "arrows");
