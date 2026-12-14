@@ -43,7 +43,9 @@ use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.text.edit;
 use mide.views;
+use looks: mide.watch;
 use std.collections.vector.Vector;
+use fw: std.filesystem.watch;
 use std.text.utf8;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -422,12 +424,19 @@ pub fun reload(a: *App) {
     var at: usize = 0;
     for (at < 2) {
         if (a.set_at[at] != nil) { mem.free(a.set_at[at]); }
-        a.set_at[at] = nil;
-        a.set_as[at] = doc.Stamp{};
-        at           = at + 1;
+        looks.drop(a.set_look[at]);
+        a.set_at[at]   = nil;
+        a.set_as[at]   = doc.Stamp{};
+        a.set_look[at] = nil;
+        at             = at + 1;
     }
     a.set_at[0] = config.user_path();
     a.set_at[1] = project_settings(a);
+    at          = 0;
+    for (at < 2) {
+        if (a.set_at[at] != nil) { a.set_look[at] = looks.look(a.set_at[at], fw.FILE); }
+        at = at + 1;
+    }
     if (a.set_at[0] != nil) {
         a.set_as[0] = disk.stamp(a.set_at[0]);
         config.load(?a.cfg, a.set_at[0], config.YOURS, ?problems);
@@ -485,7 +494,8 @@ pub fun follow(a: *App) {
     var moved: bool  = false;
     var i:     usize = 0;
     for (i < 2) {
-        if (a.set_at[i] != nil && !disk.same(disk.stamp(a.set_at[i]), a.set_as[i])) { moved = true; }
+        # a file is compared with what was read of it only when its watch says to
+        if (looks.take(a.set_look[i]) != looks.NONE && !disk.same(disk.stamp(a.set_at[i]), a.set_as[i])) { moved = true; }
         i = i + 1;
     }
     if (!moved) { ret; }
@@ -938,8 +948,10 @@ fun layout_back(a: *App, arg: i64) {
     or                        { layout.apply(a, a.cfg.layout); }
 }
 
+# everything read from disk is looked at again on the next frame: the folders, the open files, the settings
 fun tree_refresh(a: *App, arg: i64) {
-    files.refresh(?a.tree);
+    looks.all();
+    ui.redraw(a.u);
 }
 
 # read "line" or "line:column" as a place, both counted from 1

@@ -12,14 +12,17 @@ use mide.text.diff;
 use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.text.doc.Stamp;
+use mide.watch;
 use std.collections.vector.Vector;
 use fs:       std.filesystem;
+use fw:       std.filesystem.watch;
 use io_error: std.io.error;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
 use std.types.result.res;
 use std.types.string.str;
+use std.types.string.str_equals;
 
 # a file as it is on disk now
 pub fun stamp(path: str) Stamp {
@@ -38,11 +41,18 @@ pub fun same(a: Stamp, b: Stamp) bool {
     ret a.there == b.there && a.size == b.size && a.sec == b.sec && a.nsec == b.nsec;
 }
 
-# note that a document is what its file holds now, as it is after a read or a write
+# note that a document is what its file holds now, as it is after a read or a write, and
+# watch the file it has now
 pub fun matched(d: *Doc) {
     d.stale = false;
     d.disk  = Stamp{};
-    if (d.path != nil) { d.disk = stamp(d.path); }
+    if (d.look != nil && (d.path == nil || !str_equals(d.look.path, d.path))) {
+        watch.drop(d.look);
+        d.look = nil;
+    }
+    if (d.path == nil) { ret; }
+    d.disk = stamp(d.path);
+    if (d.look == nil) { d.look = watch.look(d.path, fw.FILE); }
 }
 
 # read a document's file over it

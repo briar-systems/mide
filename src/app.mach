@@ -34,6 +34,7 @@ use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.text.edit;
 use mide.text.syntax;
+use mide.watch;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -461,6 +462,7 @@ pub rec Where {
 # loaded:    how many times the settings have been read
 # set_at:    the settings files they were read from, the user's and the folder's, owned or nil
 # set_as:    each as it was on disk when it was read
+# set_look:  the watch on each, which says when to compare it again, or nil
 # cx:        the column of the screen the cursor was drawn at, -1 when it was not
 # cy:        its row
 pub rec App {
@@ -529,6 +531,7 @@ pub rec App {
     loaded:    u64;
     set_at:    [2]str;
     set_as:    [2]doc.Stamp;
+    set_look:  [2]*watch.Look;
     cx:        i32;
     cy:        i32;
 }

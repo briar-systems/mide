@@ -20,7 +20,8 @@ use mide.proc;
 use mide.shell;
 use mide.tasks;
 use mide.views;
-use A: std.allocator;
+use looks: mide.watch;
+use A:     std.allocator;
 use std.allocator.page;
 use fs:       std.filesystem;
 use io_error: std.io.error;
@@ -202,7 +203,10 @@ fun main(argc: i64, argv: **u8) i64 {
     if (sel wake.err) { ret 3; }
     session.watch(?s, wake.ok);
     proc.queue = events.queue(?src);
+    # what the system says changed on disk wakes the loop too
+    looks.begin(proc.queue);
     fin {
+        looks.end();
         agent.end(?a);
         lsp.stop(?a.lsp);
         tasks.close(?a);

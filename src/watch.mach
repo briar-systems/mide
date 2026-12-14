@@ -1,0 +1,180 @@
+# watch: what on disk to look at again
+#
+# whatever shows something it read from disk holds a look on its path and asks it whether to
+# read again. the system says so where it can, and a look it cannot keep, or a change it never
+# tells of, as on a folder mounted from another machine, is caught by looking on a schedule.
+#
+# a look only says to read again. whether anything is different is for whoever reads, which is
+# also what keeps the editor's own writes from reading as someone else's.
+
+use mide.mem;
+use fw:       std.filesystem.watch;
+use io_error: std.io.error;
+use std.system.os;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.option.opt;
+use std.types.result.res;
+use std.types.string.str;
+
+# why a look is owed
+pub def Why: u8;
+# nothing is owed
+pub val NONE: Why = 0;
+# its turn came on the schedule: compare before reading
+pub val DUE: Why = 1;
+# the system said it changed
+pub val TOLD: Why = 2;
+
+# how often a look the system does not keep is made due, in milliseconds
+val FAST: i64 = 500;
+# how often every look is, for what the system never tells of
+val SLOW: i64 = 4000;
+
+# one path being watched
+# ---
+# w:    the system's watch. it is the first field, so the watch of a notice is its look
+# path: the path, owned
+# kind: a directory's names or a file
+# held: the system keeps the watch
+# why:  what is owed
+# next: the look made before this one
+# prev: the look made after it
+pub rec Look {
+    w:    fw.Watch;
+    path: str;
+    kind: fw.Subject;
+    held: bool;
+    why:  Why;
+    next: *Look;
+    prev: *Look;
+}
+
+# every look, and the system's watcher
+# ---
+# w:    the watcher
+# open: the system gave one
+# head: the looks, newest first
+# fast: when the looks the system does not keep were last made due
+# slow: when every look was
+var w:    fw.Watcher;
+var open: bool  = false;
+var head: *Look = nil;
+var fast: i64   = 0;
+var slow: i64   = 0;
+
+# start watching, with notices waking the loop that waits on a queue
+# ---
+# queue: the loop's queue, or nil to be found by the schedule alone
+pub fun begin(queue: *os.IoQueue) {
+    val made: err[io_error.Error] = fw.make(?w);
+    if (sel made.err) { ret; }
+    open = true;
+    # a system that cannot wake the queue is read on every turn of the loop all the same
+    if (queue != nil) { fw.attend(?w, queue, 1); }
+}
+
+# stop watching. every look stays its holder's to drop
+pub fun end() {
+    if (!open) { ret; }
+    var l: *Look = head;
+    for (l != nil) {
+        l.held = false;
+        l      = l.next;
+    }
+    fw.close(?w);
+    open = false;
+}
+
+fun hold(l: *Look) {
+    if (!open || l.held) { ret; }
+    val added: err[io_error.Error] = fw.add(?w, ?l.w, l.path, l.kind);
+    l.held = sel added.ok;
+}
+
+# watch a path
+# ---
+# path: the path, copied
+# kind: fw.ENTRIES for a directory's names, fw.FILE for a file
+# ret:  the look, which its holder drops
+pub fun look(path: str, kind: fw.Subject) *Look {
+    val l: *Look = mem.new[Look]();
+    l.path = mem.dup(path);
+    l.kind = kind;
+    l.held = false;
+    l.why  = NONE;
+    l.prev = nil;
+    l.next = head;
+    if (head != nil) { head.prev = l; }
+    head = l;
+    hold(l);
+    ret l;
+}
+
+# stop watching a path. nil is no look
+pub fun drop(l: *Look) {
+    if (l == nil)      { ret; }
+    if (l.held)        { fw.drop(?w, ?l.w); }
+    if (l.prev != nil) { l.prev.next = l.next; }
+    or                 { head = l.next; }
+    if (l.next != nil) { l.next.prev = l.prev; }
+    mem.free(l.path);
+    mem.del[Look](l);
+}
+
+# what a look owes, which is then owed no longer. nil owes nothing
+pub fun take(l: *Look) Why {
+    if (l == nil) { ret NONE; }
+    val why: Why = l.why;
+    l.why = NONE;
+    ret why;
+}
+
+# say everything changed, as when the user asks for it to be read again
+pub fun all() {
+    var l: *Look = head;
+    for (l != nil) {
+        l.why = TOLD;
+        l     = l.next;
+    }
+}
+
+# take in what the system said and what the schedule brings round
+# ---
+# now: the time in milliseconds, on a clock that only runs forward
+# ret: whether any look owes something
+pub fun pump(now: i64) bool {
+    for (open) {
+        val e: res[opt[fw.Event], io_error.Error] = fw.next(?w);
+        if (sel e.err)     { brk; }
+        if (sel e.ok.none) { brk; }
+        val kind: fw.Kind = e.ok.some.kind;
+        if (kind == fw.LOST) {
+            all();
+            cnt;
+        }
+        val l: *Look = e.ok.some.watch::*Look;
+        l.why = TOLD;
+        # the folder that held it went: the schedule looks from here on, and takes it up again when it can
+        if (kind == fw.GONE) {
+            fw.drop(?w, ?l.w);
+            l.held = false;
+        }
+    }
+
+    val round:  bool = now - slow >= SLOW;
+    val unkept: bool = now - fast >= FAST;
+    if (round)  { slow = now; }
+    if (unkept) { fast = now; }
+    var owed: bool  = false;
+    var l:    *Look = head;
+    for (l != nil) {
+        if (round && !l.held)                                { hold(l); }
+        if ((round || (unkept && !l.held)) && l.why == NONE) { l.why = DUE; }
+        if (l.why != NONE)                                   { owed = true; }
+        l = l.next;
+    }
+    ret owed;
+}

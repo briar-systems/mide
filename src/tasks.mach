@@ -7,11 +7,13 @@
 use loom.core.ui;
 use mide.app;
 use mide.app.App;
+use mide.ask;
 use mide.build;
 use mide.dap;
 use mide.debug;
 use mide.disk;
 use mide.docs;
+use mide.files;
 use mide.mem;
 use mide.mem.Bytes;
 use mide.panes;
@@ -21,6 +23,7 @@ use mide.text.buffer.Pos;
 use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.views;
+use looks: mide.watch;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -39,10 +42,11 @@ fun watch(a: *App) {
         val d: *Doc = a.docs.data[i];
         i = i + 1;
         if (d.path == nil) { cnt; }
-        val now: doc.Stamp = disk.stamp(d.path);
         # one whose own changes were undone has only the file's left to take
         if (d.stale && !doc.dirty(d) && disk.reload(d)) { ui.redraw(a.u); }
-        if (disk.same(now, d.disk))                     { cnt; }
+        if (looks.take(d.look) == looks.NONE)           { cnt; }
+        val now: doc.Stamp = disk.stamp(d.path);
+        if (disk.same(now, d.disk)) { cnt; }
         d.disk = now;
         if (!now.there) { cnt; }
         if (doc.dirty(d)) {
@@ -181,7 +185,10 @@ fun built(a: *App) {
 # a: the app
 pub fun tick(a: *App) {
     if (build.poll(?a.build, ?a.problems, a.project)) { built(a); }
+    # nothing on disk is looked at until the system says to, or its turn comes round
+    val owed: bool = looks.pump(ask.now());
     watch(a);
+    if (owed && files.tend(?a.tree)) { ui.redraw(a.u); }
 
     # what a tab of its own kind took in, and one that is over, as a shell that ended, takes
     # its tab with it

@@ -17,6 +17,7 @@ use mide.mem.Bytes;
 use mide.text.buffer;
 use mide.text.buffer.Buffer;
 use mide.text.buffer.Pos;
+use mide.watch;
 #[testing]
 use A: std.allocator;
 #[testing]
@@ -134,6 +135,7 @@ pub rec Stamp {
 # saved:   the revision on disk
 # disk:    its file as it was when the two last matched, read or written
 # stale:   the file changed since, under changes here that were not saved
+# look:    the watch on its file, which says when to compare the two again, or nil with no path
 # version: how many edits were ever made, for the language server
 # changes: the edits the language server has not been told of
 # synced:  the language server has the document open
@@ -154,6 +156,7 @@ pub rec Doc {
     saved:   u64;
     disk:    Stamp;
     stale:   bool;
+    look:    *watch.Look;
     version: i64;
     changes: Vector[Change];
     synced:  bool;
@@ -237,6 +240,7 @@ pub fun init(d: *Doc) {
     d.saved   = 0;
     d.disk    = Stamp{};
     d.stale   = false;
+    d.look    = nil;
     d.version = 1;
     d.changes = mem.list[Change]();
     d.synced  = false;
@@ -267,6 +271,7 @@ pub fun changes_clear(d: *Doc) {
 
 # release everything the document holds
 pub fun free(d: *Doc) {
+    watch.drop(d.look);
     buffer.free(?d.buf);
     mem.free(d.path);
     steps_free(?d.undo);
