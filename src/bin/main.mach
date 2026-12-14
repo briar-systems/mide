@@ -48,7 +48,7 @@ val USAGE:   str =
     \\        with no path an empty document is opened.
     \\
     \\  mcp   be the server an agent's client starts to drive the editors
-    \\        that are running and let agents in ([agent] enabled)
+    \\        that are running with agent access on ([agent] enabled)
     \\
     \\  canvas  join a program to a canvas of a running editor, one there by its
     \\          number or a new one: the messages on its input are drawn, and

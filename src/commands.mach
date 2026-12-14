@@ -216,7 +216,7 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "layout.keep", title: "Layout: Keep This Arrangement for This Folder", keys: "", scope: ALWAYS, run: layout_keep, arg: 0},
     Command{name: "layout.keep_mine", title: "Layout: Keep This Arrangement as My Default", keys: "", scope: ALWAYS, run: layout_keep, arg: 1},
     Command{name: "layout.back", title: "Layout: Back to the Kept Arrangement", keys: "", scope: ALWAYS, run: layout_back},
-    Command{name: "agent.toggle", title: "Agent: Let Agents In, or Shut Them Out", keys: "", scope: ALWAYS, run: agent_toggle},
+    Command{name: "agent.toggle", title: "Agent: Turn Agent Access On or Off", keys: "", scope: ALWAYS, run: agent_toggle},
     Command{name: "agent.follow", title: "Agent: Follow the Agent, or Stop", keys: "", scope: ALWAYS, run: agent_follow},
     Command{name: "canvas.again", title: "Canvas: Run Its Program Again", keys: "", scope: CANVAS, run: canvas_program, arg: 0},
     Command{name: "canvas.stop", title: "Canvas: End Its Program", keys: "", scope: CANVAS, run: canvas_program, arg: 1},
@@ -881,7 +881,7 @@ fun layout_keep(a: *App, arg: i64) {
     mem.free(path);
 }
 
-# let agents in or shut them out, by saying so in the user's own settings: the settings are
+# turn agent access on or off, by saying so in the user's own settings: the settings are
 # the one thing that opens the door, so what is chosen here holds until it is chosen again
 fun agent_toggle(a: *App, arg: i64) {
     val path: str = config.user_path();
@@ -893,8 +893,8 @@ fun agent_toggle(a: *App, arg: i64) {
     if (a.cfg.agent) { to = "false"; }
     if (setfile.put(a, path, "agent", "enabled", to)) {
         reload(a);
-        if (a.cfg.agent) { app.say(a, app.INFO, "agents are let in: `mide mcp` is their way here", nil); }
-        or               { app.say(a, app.INFO, "agents are shut out", nil); }
+        if (a.cfg.agent) { app.say(a, app.INFO, "agent access is on: `mide mcp` is how an agent connects", nil); }
+        or               { app.say(a, app.INFO, "agent access is off", nil); }
     }
     mem.free(path);
 }

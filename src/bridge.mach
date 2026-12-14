@@ -270,7 +270,7 @@ fun list(out: *Bytes) {
         mem.putc(out, '\n');
         n = n + 1;
     }
-    if (n == 0) { mem.puts(out, "no mide is running that lets agents in. start one, and turn on `enabled` under `[agent]` in your settings, or run \"Agent: Let Agents In, or Shut Them Out\" from its palette (ctrl+p).\n"); }
+    if (n == 0) { mem.puts(out, "no mide is running with agent access on. start one, and turn on `enabled` under `[agent]` in your settings, or run \"Agent: Turn Agent Access On or Off\" from its palette (ctrl+p).\n"); }
 }
 
 # whether a path is a folder or lies inside it

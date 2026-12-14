@@ -376,7 +376,7 @@ fun status(a: *App, r: geom.Rect) {
         mem.counted(?right, agent.count(), "agent");
         mem.puts(?right, "   ");
     }
-    or (agent.on()) { mem.puts(?right, "agents let in   "); }
+    or (agent.on()) { mem.puts(?right, "agent access on   "); }
     val errors:   usize = problems.count(?a.problems, problems.ERROR);
     val warnings: usize = problems.count(?a.problems, problems.WARNING);
     if (errors > 0) {
