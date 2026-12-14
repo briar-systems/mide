@@ -163,6 +163,19 @@ fun tab_of(a: *App, d: *Doc, leaf: usize) usize {
     ret panes.NONE;
 }
 
+# have a document be the tab shown where documents open, the keyboard left where it is
+# ---
+# a:   the app
+# d:   the document
+# ret: the pane it is shown in
+pub fun show(a: *App, d: *Doc) usize {
+    val leaf: usize = views.home(a);
+    val tab:  usize = tab_of(a, d, leaf);
+    if (tab == panes.NONE) { views.add(a, leaf, app.DOC, doc.view(d)); }
+    or                     { panes.at(?a.lay, leaf).tab = tab; }
+    ret leaf;
+}
+
 # open a file where documents open, in a view of its own when that pane does not show it
 # ---
 # a:    the app
@@ -171,10 +184,7 @@ fun tab_of(a: *App, d: *Doc, leaf: usize) usize {
 pub fun open(a: *App, path: str) *Doc {
     val d: *Doc = hold(a, path);
     if (d == nil) { ret nil; }
-    val leaf: usize = views.home(a);
-    val tab:  usize = tab_of(a, d, leaf);
-    if (tab == panes.NONE) { views.add(a, leaf, app.DOC, doc.view(d)); }
-    or                     { panes.at(?a.lay, leaf).tab = tab; }
+    val leaf: usize = show(a, d);
     app.focus(a, leaf);
     ret app.doc_of(panes.shown(?a.lay, leaf));
 }

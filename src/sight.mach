@@ -48,9 +48,10 @@ use std.types.string.str;
 use std.types.string.str_equals;
 use std.types.string.str_len;
 
-val LINES:   i64   = 400;     # the lines a read gives when it is not told how many
-val ROOM:    usize = 262144;  # the bytes of text one answer holds at most
-val CODE_MS: i64   = 10000;   # how long the language server is given to answer
+val LINES:    i64   = 400;     # the lines a read gives when it is not told how many
+val ROOM:     usize = 262144;  # the bytes of text one answer holds at most
+val CODE_MS:  i64   = 10000;   # how long the language server is given to answer
+val SELECTED: usize = 4096;    # the bytes of what the user has selected that are said
 
 val ZONES:  [5]str = [5]str{"document", "list", "find", "terminal", "nothing"};
 val DEBUGS: [5]str = [5]str{"off", "starting", "loading", "running", "stopped"};
@@ -333,6 +334,37 @@ pub fun state(a: *App, args: *js.Value, k: *Ask) {
     }
     js.close(b, ']');
 
+    js.key(b, "agents");
+    js.open(b, '[');
+    i = 0;
+    for (i < a.guests.len) {
+        val g: *app.Guest = ?a.guests.data[i];
+        js.open(b, '{');
+        js.key(b, "agent");
+        js.num(b, g.who::i64);
+        if (g.who == k.who) {
+            js.key(b, "you");
+            js.flag(b, true);
+        }
+        if (g.name != nil) {
+            js.key(b, "name");
+            js.string(b, g.name);
+        }
+        if (g.view != nil) {
+            val s: *doc.Sel = ?g.view.sels.data[0];
+            js.key(b, "doc");
+            js.num(b, g.view.doc.id::i64);
+            js.key(b, "path");
+            js.string(b, app.name(a, g.view.doc.path));
+            place_out(b, g.view.doc, "line", "col", s.head);
+            if (!doc.empty(s)) { place_out(b, g.view.doc, "from_line", "from_col", s.anchor); }
+        }
+        js.close(b, '}');
+        i = i + 1;
+    }
+    js.close(b, ']');
+    js.key(b, "following");
+    js.flag(b, a.follow);
     js.key(b, "waiting");
     waiting(a, b);
     js.key(b, "note");
@@ -661,6 +693,121 @@ pub fun problems_list(a: *App, args: *js.Value, k: *Ask) {
     val path: str = path_of(a, args);
     problems_out(a, path, ?k.out);
     if (path != nil) { mem.free(path); }
+}
+
+# where the user is: the pane with the keyboard, and in a document the cursor and its text
+# ---
+# pane:    the pane's name
+# doc:     the document's name, 0 when the pane shows none
+# version: the document's version
+# anchor:  where the selection starts
+# head:    where the cursor is
+rec Where {
+    pane:    usize;
+    doc:     u64;
+    version: i64;
+    anchor:  Pos;
+    head:    Pos;
+}
+
+fun where(a: *App) Where {
+    var w: Where;
+    w.pane = panes.at(?a.lay, a.lay.focus).id;
+    val d: *Doc = app.doc_of(panes.shown(?a.lay, a.lay.focus));
+    if (d != nil) {
+        w.doc     = d.id;
+        w.version = d.version;
+        w.anchor  = doc.primary(d).anchor;
+        w.head    = doc.primary(d).head;
+    }
+    ret w;
+}
+
+# write where the user is, with what they have selected or the line they are on
+fun where_out(a: *App, out: *Bytes) {
+    val t: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
+    mem.puts(out, "pane ");
+    mem.puti(out, panes.at(?a.lay, a.lay.focus).id::i64);
+    val d: *Doc = app.doc_of(t);
+    if (d == nil) {
+        mem.puts(out, "  the keyboard is in ");
+        if (t == nil) { mem.puts(out, "an empty pane"); }
+        or            { mem.puts(out, app.VIEWS[t.kind].name); }
+        mem.putc(out, '\n');
+        ret;
+    }
+    mem.puts(out, "  ");
+    header(a, d, out);
+    mem.putc(out, '\n');
+    val s: *doc.Sel = doc.primary(d);
+    mem.puts(out, "cursor ");
+    mem.puti(out, s.head.line::i64 + 1);
+    mem.putc(out, ':');
+    mem.puti(out, col_of(tb.line(?d.buf, s.head.line), s.head.col));
+    if (d.v.sels.len > 1) {
+        mem.puts(out, "  and ");
+        mem.puti(out, d.v.sels.len::i64 - 1);
+        mem.puts(out, " more");
+    }
+    mem.putc(out, '\n');
+    if (doc.empty(s)) {
+        val ln: *Bytes = tb.line(?d.buf, s.head.line);
+        mem.puts(out, "line: ");
+        mem.put(out, ln.data, ln.len);
+        mem.putc(out, '\n');
+        ret;
+    }
+    val lo: Pos = doc.lo(s);
+    val hi: Pos = doc.hi(s);
+    mem.puts(out, "selected ");
+    mem.puti(out, lo.line::i64 + 1);
+    mem.putc(out, ':');
+    mem.puti(out, col_of(tb.line(?d.buf, lo.line), lo.col));
+    mem.puts(out, " to ");
+    mem.puti(out, hi.line::i64 + 1);
+    mem.putc(out, ':');
+    mem.puti(out, col_of(tb.line(?d.buf, hi.line), hi.col));
+    mem.puts(out, ":\n");
+    var text: Bytes = mem.list[u8]();
+    tb.copy(?d.buf, lo, hi, ?text);
+    if (text.len > SELECTED) {
+        mem.put(out, text.data, SELECTED);
+        mem.puts(out, "\n... and more: `read` the lines");
+    }
+    or { mem.put(out, text.data, text.len); }
+    mem.putc(out, '\n');
+    mem.drop[u8](?text);
+}
+
+fun unwhere(p: ptr) {
+    val w: *Where = p;
+    mem.del[Where](w);
+}
+
+# whether the user has moved since an ask began to wait on them
+fun moved(a: *App, k: *Ask, late: bool) bool {
+    val was:  *Where = k.hold;
+    val now:  Where  = where(a);
+    val same: bool   = now.pane == was.pane && now.doc == was.doc && now.version == was.version && tb.same(now.anchor, was.anchor) && tb.same(now.head, was.head);
+    if (same && !late) { ret false; }
+    if (same)          { mem.puts(?k.out, "the user has not moved\n"); }
+    where_out(a, ?k.out);
+    ret true;
+}
+
+pub fun user(a: *App, args: *js.Value, k: *Ask) {
+    var ms: i64 = js.int(js.get(args, "wait"));
+    if (ms <= 0) {
+        where_out(a, ?k.out);
+        ret;
+    }
+    if (ms > 60000) { ms = 60000; }
+    val w: *Where = mem.new[Where]();
+    @w      = where(a);
+    k.hold  = w;
+    k.free  = unwhere;
+    k.done  = moved;
+    k.until = ask.now() + ms;
 }
 
 # a question the language server was asked for an ask

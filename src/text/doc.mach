@@ -119,6 +119,7 @@ pub rec Stamp {
 # buf:     the text
 # path:    the file it is saved to, owned, or nil for one never saved
 # views:   the places it is shown, never none
+# guests:  the views no pane shows, of others at work in it, which keep to its text as those do
 # v:       the view acting on it
 # undo:    the steps taken
 # redo:    the steps undone
@@ -137,6 +138,7 @@ pub rec Doc {
     buf:     Buffer;
     path:    str;
     views:   Vector[*View];
+    guests:  Vector[*View];
     v:       *View;
     undo:    Vector[Step];
     redo:    Vector[Step];
@@ -186,6 +188,30 @@ pub fun unview(d: *Doc, v: *View) {
 # how many documents were ever made, the last one's name
 var born: u64 = 0;
 
+# a view no pane shows, for another at work in the document, with one cursor at its start
+# ---
+# d:   the document
+# ret: the view, which the document owns
+pub fun guest(d: *Doc) *View {
+    val v: *View = mem.new[View]();
+    v.doc  = d;
+    v.sels = mem.list[Sel]();
+    mem.push[Sel](?v.sels, Sel{want: -1});
+    mem.push[*View](?d.guests, v);
+    ret v;
+}
+
+# take a guest's view away
+pub fun unguest(d: *Doc, v: *View) {
+    var i: usize = 0;
+    for (i < d.guests.len) {
+        if (d.guests.data[i] == v) { mem.cut[*View](?d.guests, i, 1); }
+        or                         { i = i + 1; }
+    }
+    mem.drop[Sel](?v.sels);
+    mem.del[View](v);
+}
+
 # an empty document with one cursor at its start
 pub fun init(d: *Doc) {
     born = born + 1;
@@ -193,6 +219,7 @@ pub fun init(d: *Doc) {
     buffer.init(?d.buf);
     d.path    = nil;
     d.views   = mem.list[*View]();
+    d.guests  = mem.list[*View]();
     d.v       = nil;
     d.v       = view(d);
     d.undo    = mem.list[Step]();
@@ -248,6 +275,13 @@ pub fun free(d: *Doc) {
         i = i + 1;
     }
     mem.drop[*View](?d.views);
+    i = 0;
+    for (i < d.guests.len) {
+        mem.drop[Sel](?d.guests.data[i].sels);
+        mem.del[View](d.guests.data[i]);
+        i = i + 1;
+    }
+    mem.drop[*View](?d.guests);
 }
 
 # whether the text differs from what is on disk
@@ -275,18 +309,27 @@ pub fun primary(d: *Doc) *Sel {
     ret ?d.v.sels.data[d.v.main];
 }
 
+# move a view's positions to follow a replace
+fun shift(v: *View, from: Pos, to: Pos, stop: Pos) {
+    var i: usize = 0;
+    for (i < v.sels.len) {
+        val s: *Sel = ?v.sels.data[i];
+        s.anchor = buffer.moved(s.anchor, from, to, stop);
+        s.head   = buffer.moved(s.head, from, to, stop);
+        i        = i + 1;
+    }
+}
+
 # move every position the document keeps to follow a replace
 fun follow(d: *Doc, from: Pos, to: Pos, stop: Pos) {
     var k: usize = 0;
     for (k < d.views.len) {
-        val v: *View = d.views.data[k];
-        var i: usize = 0;
-        for (i < v.sels.len) {
-            val s: *Sel = ?v.sels.data[i];
-            s.anchor = buffer.moved(s.anchor, from, to, stop);
-            s.head   = buffer.moved(s.head, from, to, stop);
-            i        = i + 1;
-        }
+        shift(d.views.data[k], from, to, stop);
+        k = k + 1;
+    }
+    k = 0;
+    for (k < d.guests.len) {
+        shift(d.guests.data[k], from, to, stop);
         k = k + 1;
     }
 }
@@ -532,5 +575,33 @@ test edit__cursors_follow_and_undo_redo_round_trip {
     d.v.main = 1;
     tidy(?d);
     if (d.v.sels.len != 1 || d.v.sels.data[0].anchor.col != 0 || d.v.sels.data[0].head.line != 2) { ret 9; }
+    free(?d);
+}
+
+test guest__keeps_to_its_text_through_an_edit_and_its_undo_and_leaves_no_view_shown {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var d: Doc;
+    init(?d);
+    insert(?d, "ab\ncd", 5);
+    val g: *View = guest(?d);
+    g.sels.data[0] = Sel{anchor: Pos{line: 1, col: 0}, head: Pos{line: 1, col: 2}, want: -1};
+    if (d.views.len != 1 || d.guests.len != 1) { ret 2; }
+
+    # a line put in above it moves it down, and taking the line back moves it up again
+    val version: i64 = d.version;
+    group(?d, OTHER);
+    edit(?d, Pos{line: 0, col: 0}, Pos{line: 0, col: 0}, "X\n", 2);
+    if (g.sels.data[0].anchor.line != 2 || g.sels.data[0].head.line != 2 || g.sels.data[0].head.col != 2) { ret 3; }
+    if (d.version <= version)                                                                             { ret 4; }
+    if (!undo(?d) || g.sels.data[0].head.line != 1 || g.sels.data[0].head.col != 2)                       { ret 5; }
+    # the version never goes back, so a place read before a change is known to be old
+    if (d.version <= version + 1) { ret 6; }
+
+    unguest(?d, g);
+    if (d.guests.len != 0 || d.views.len != 1) { ret 7; }
     free(?d);
 }

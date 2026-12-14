@@ -187,7 +187,7 @@ pub rec Command {
     arg:   i64;
 }
 
-pub val COUNT: usize          = 133;
+pub val COUNT: usize          = 134;
 pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.save", title: "File: Save", keys: "ctrl+s", scope: APP, run: file_save},
@@ -205,6 +205,7 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "layout.keep_mine", title: "Layout: Keep This Arrangement as My Default", keys: "", scope: ALWAYS, run: layout_keep, arg: 1},
     Command{name: "layout.back", title: "Layout: Back to the Kept Arrangement", keys: "", scope: ALWAYS, run: layout_back},
     Command{name: "agent.toggle", title: "Agent: Let Agents In, or Shut Them Out", keys: "", scope: ALWAYS, run: agent_toggle},
+    Command{name: "agent.follow", title: "Agent: Follow the Agent, or Stop", keys: "", scope: ALWAYS, run: agent_follow},
     Command{name: "files.new", title: "Files: New File Here", keys: "ctrl+n", scope: TREE, run: filing.create, arg: 0},
     Command{name: "files.new_folder", title: "Files: New Folder Here", keys: "", scope: TREE, run: filing.create, arg: 1},
     Command{name: "files.rename", title: "Files: Rename or Move", keys: "f2", scope: TREE, run: filing.rename},
@@ -863,6 +864,22 @@ fun agent_toggle(a: *App, arg: i64) {
         or               { app.say(a, app.INFO, "agents are shut out", nil); }
     }
     mem.free(path);
+}
+
+# have the view go where an agent goes, or stop
+fun agent_follow(a: *App, arg: i64) {
+    a.follow = !a.follow;
+    if (!a.follow) {
+        app.say(a, app.INFO, "no longer following the agent", nil);
+        ret;
+    }
+    # where it is now is the first place to go
+    var i: usize = 0;
+    for (i < a.guests.len) {
+        a.guests.data[i].seen = a.guests.data[i].moved - 1;
+        i                     = i + 1;
+    }
+    app.say(a, app.INFO, "following the agent: the view goes where it goes", nil);
 }
 
 # arrange the panes as the kept arrangement has them

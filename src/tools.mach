@@ -35,7 +35,7 @@ val WHICH_PANE:  str = "\"path\":{\"type\":\"string\",\"description\":\"A file, 
 val WHICH_OLD:   str = "\"path\":{\"type\":\"string\",\"description\":\"A file, by its whole path or from the folder the editor has open.\"},\"doc\":{\"type\":\"integer\",\"description\":\"An open document's name, from `state`. With neither, the document shown.\"},\"old\":{\"type\":\"string\",\"description\":\"The text to find, exactly as it is in the document.\"},\"new\":{\"type\":\"string\",\"description\":\"What goes in its place.\"},\"all\":{\"type\":\"boolean\",\"description\":\"Change every place old is. Default false.\"},\"version\":{\"type\":\"integer\",\"description\":\"The version the document was read at. The change is refused when it has changed since.\"}";
 val WHICH_PLACE: str = "\"path\":{\"type\":\"string\",\"description\":\"A file, by its whole path or from the folder the editor has open.\"},\"doc\":{\"type\":\"integer\",\"description\":\"An open document's name, from `state`. With neither, the document shown.\"},\"text\":{\"type\":\"string\",\"description\":\"The text to put in.\"},\"line\":{\"type\":\"integer\",\"description\":\"The line it goes at, from 1.\"},\"col\":{\"type\":\"integer\",\"description\":\"The column, from 1, in characters. Default 1.\"},\"to_line\":{\"type\":\"integer\",\"description\":\"The line where what it replaces ends. Without it nothing is replaced.\"},\"to_col\":{\"type\":\"integer\",\"description\":\"The column where that ends, which is not itself replaced. Default 1.\"},\"version\":{\"type\":\"integer\",\"description\":\"The version the document was read at. The change is refused when it has changed since.\"}";
 
-pub val COUNT: usize       = 17;
+pub val COUNT: usize       = 19;
 pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
     Tool{
         name:  "instances",
@@ -172,6 +172,22 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
         needs: "\"what\"",
         shows: ask.NEVER,
         run:   sight.code_ask
+    },
+    Tool{
+        name:  "cursor",
+        about: "Put your own cursor in a document, or select text with it. It is yours and not the user's: it is drawn in a color of its own where the user can see it, it keeps to its text as the document changes, and a user who follows you is shown where it goes. Use it to point at what you are reading or about to change. `replace` and `edit` leave it at the end of what they changed.",
+        props: "\"path\":{\"type\":\"string\",\"description\":\"A file, by its whole path or from the folder the editor has open.\"},\"doc\":{\"type\":\"integer\",\"description\":\"An open document's name, from `state`. With neither, the document shown.\"},\"line\":{\"type\":\"integer\",\"description\":\"The line, from 1.\"},\"col\":{\"type\":\"integer\",\"description\":\"The column, from 1. Default 1.\"},\"to_line\":{\"type\":\"integer\",\"description\":\"Select from line and col to here, where the cursor then is.\"},\"to_col\":{\"type\":\"integer\",\"description\":\"The column the selection ends before. Default 1.\"}",
+        needs: "\"line\"",
+        shows: ask.ASKED,
+        run:   acts.cursor
+    },
+    Tool{
+        name:  "user",
+        about: "Where the user is: the pane with the keyboard, the document, the cursor, and the text they have selected or the line they are on. With wait, answers when that next changes, as when the user moves, selects or types, or when the time is up: call it again and again to follow the user as they work.",
+        props: "\"wait\":{\"type\":\"integer\",\"description\":\"Wait up to this many milliseconds for the user to move, at most 60000. Without it, answers at once.\"}",
+        needs: "",
+        shows: ask.NEVER,
+        run:   sight.user
     }
 };
 

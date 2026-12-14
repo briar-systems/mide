@@ -298,8 +298,10 @@ fun doc_view(a: *App, leaf: usize, r: geom.Rect) {
     look.levels     = [4]color.Color{
         u.theme.muted, a.cfg.part[config.P_MARK_ERROR].fg, a.cfg.part[config.P_MARK_WARN].fg, a.cfg.part[config.P_MARK_NOTE].fg
     };
-    look.numbers = a.cfg.numbers;
-    look.margin  = geom.max(a.cfg.scroll_margin::i32, 0)::usize;
+    look.other    = a.cfg.part[config.P_AGENT].fg;
+    look.on_other = u.theme.on_primary;
+    look.numbers  = a.cfg.numbers;
+    look.margin   = geom.max(a.cfg.scroll_margin::i32, 0)::usize;
 
     var o: edit.Opts = app.opts(a, d);
     # this file's problems, as the marks the view draws
@@ -312,7 +314,17 @@ fun doc_view(a: *App, leaf: usize, r: geom.Rect) {
     }
     var stops: Vector[usize] = mem.list[usize]();
     debug.lines(a, d.path, ?stops);
+    # where the agents are in this document
+    var others: Vector[doc.Sel] = mem.list[doc.Sel]();
+    i = 0;
+    for (i < a.guests.len) {
+        val v: *doc.View = a.guests.data[i].view;
+        if (v != nil && v.doc == d) { mem.put_all[doc.Sel](?others, v.sels.data, v.sels.len); }
+        i = i + 1;
+    }
     var marks: editor.Marks;
+    marks.others  = others.data;
+    marks.nothers = others.len;
     marks.marks   = found.data;
     marks.nmarks  = found.len;
     marks.breaks  = stops.data;
@@ -322,6 +334,7 @@ fun doc_view(a: *App, leaf: usize, r: geom.Rect) {
     val out: editor.Out = editor.view(u, app.widget(a, leaf), area, d, ?o, ?look, ?marks);
     mem.drop[editor.Mark](?found);
     mem.drop[usize](?stops);
+    mem.drop[doc.Sel](?others);
     if (out.gutter != editor.NONE) { debug.toggle(a, d, out.gutter); }
     if (out.menu) {
         app.focus(a, leaf);
@@ -344,6 +357,7 @@ fun status(a: *App, r: geom.Rect) {
     var right: Bytes = mem.list[u8]();
     # who else has hands on this editor, or could have
     if (agent.count() > 0) {
+        if (a.follow) { mem.puts(?right, "following "); }
         mem.counted(?right, agent.count(), "agent");
         mem.puts(?right, "   ");
     }
@@ -938,6 +952,32 @@ fun changes(a: *App) {
     }
 }
 
+# bring where an agent has gone into view, when the user follows it
+#
+# its document is shown where documents open and scrolled to it. the keyboard stays in the
+# pane it is in, and the user's own cursor where it is.
+fun follow(a: *App) {
+    var i: usize = 0;
+    for (i < a.guests.len) {
+        val g: *app.Guest = ?a.guests.data[i];
+        i = i + 1;
+        if (g.moved == g.seen) { cnt; }
+        g.seen = g.moved;
+        if (!a.follow || g.view == nil) { cnt; }
+        val leaf: usize = docs.show(a, g.view.doc);
+        # the pane with the keyboard keeps it, on the tab it now shows
+        if (leaf == a.lay.focus) { app.reach(a, leaf); }
+        val v:    *doc.View = panes.shown(?a.lay, leaf).item;
+        val rows: usize     = geom.max(panes.at(?a.lay, leaf).r.h - 1, 1)::usize;
+        val at:   usize     = g.view.sels.data[0].head.line;
+        if (at < v.top || at + 1 >= v.top + rows) {
+            v.top = 0;
+            if (at > rows / 3) { v.top = at - rows / 3; }
+        }
+        ui.redraw(a.u);
+    }
+}
+
 # run one frame
 # ---
 # a: the app
@@ -946,6 +986,7 @@ pub fun frame(a: *App) {
     tasks.tick(a);
     code.tick(a);
     commands.follow(a);
+    follow(a);
     commands.dispatch(a);
     popup_pointer(a);
     changes(a);

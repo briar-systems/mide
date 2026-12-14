@@ -254,8 +254,9 @@ pub val P_KEY_LABEL:     usize = 19;
 pub val P_MARK_ERROR:    usize = 20;
 pub val P_MARK_WARN:     usize = 21;
 pub val P_MARK_NOTE:     usize = 22;
+pub val P_AGENT:         usize = 23;
 
-pub val PARTS: usize       = 23;
+pub val PARTS: usize       = 24;
 val     PART:  [PARTS]Part = [PARTS]Part{
     Part{key: "list_selected", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "behind the selected row of the list that has the keyboard"},
     Part{key: "list_selected_text", kind: COLOR, fg: R_ON_PRIMARY, bg: R_ON_PRIMARY, attrs: 0, about: "the text of that row"},
@@ -279,7 +280,8 @@ val     PART:  [PARTS]Part = [PARTS]Part{
     Part{key: "key_bar_label", kind: STYLE, fg: R_MUTED, bg: R_BACKGROUND, attrs: 0, about: "what the key does"},
     Part{key: "problem_error", kind: COLOR, fg: R_DANGER, bg: R_DANGER, attrs: 0, about: "an error: its underline in a document and its word in the list of problems"},
     Part{key: "problem_warning", kind: COLOR, fg: R_WARNING, bg: R_WARNING, attrs: 0, about: "a warning, in the same places"},
-    Part{key: "problem_note", kind: COLOR, fg: R_INFO, bg: R_INFO, attrs: 0, about: "a note, in the same places"}
+    Part{key: "problem_note", kind: COLOR, fg: R_INFO, bg: R_INFO, attrs: 0, about: "a note, in the same places"},
+    Part{key: "agent", kind: COLOR, fg: R_INFO, bg: R_INFO, attrs: 0, about: "an agent at work in a document: its cursor, and under what it has selected"}
 };
 
 fun role(c: *Config, r: Role) color.Color {

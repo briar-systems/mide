@@ -79,7 +79,7 @@ fun answer(a: *App, k: *Ask) {
 }
 
 # take a line a client sent as an ask
-fun take(who: usize, line: *Bytes) {
+fun take(a: *App, who: usize, line: *Bytes) {
     var k: Ask;
     k.who  = who;
     k.out  = mem.list[u8]();
@@ -92,6 +92,9 @@ fun take(who: usize, line: *Bytes) {
         ret;
     }
     k.id = js.int(js.get(?v, "id"));
+    # who asks is a guest from its first ask, under the name it gives
+    val g: *app.Guest = app.guest(a, who);
+    if (g.name == nil && js.is_text(js.get(?v, "from"))) { g.name = js.dup(js.get(?v, "from")); }
     # the line is kept as the ask's text until it is its turn, since its arguments are in it
     mem.put(?k.out, line.data, line.len);
     js.free(?v);
@@ -142,6 +145,7 @@ fun sync(a: *App) {
         forget(?asks);
         forget(?waits);
         begun = false;
+        for (a.guests.len > 0) { app.guest_gone(a, a.guests.data[0].who); }
         link.close(?door);
         ret;
     }
@@ -171,7 +175,7 @@ pub fun before(a: *App) {
     if (!door.on) { ret; }
     var who:  usize = link.NONE;
     var line: Bytes = mem.list[u8]();
-    for (link.next(?door, ?who, ?line)) { take(who, ?line); }
+    for (link.next(?door, ?who, ?line)) { take(a, who, ?line); }
     mem.drop[u8](?line);
     if (asks.len == 0) { ret; }
 
@@ -211,6 +215,12 @@ pub fun after(a: *App, out: io.Output) i64 {
     if (!door.on) { ret -1; }
     val t: i64   = ask.now();
     var i: usize = 0;
+    # a client that has gone takes its place in the documents with it
+    for (i < a.guests.len) {
+        if (link.here(?door, a.guests.data[i].who)) { i = i + 1; }
+        or                                          { app.guest_gone(a, a.guests.data[i].who); }
+    }
+    i = 0;
     for (i < waits.len) {
         val w:    *Ask = ?waits.data[i];
         val here: bool = link.here(?door, w.who);

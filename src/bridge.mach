@@ -61,8 +61,12 @@ rec Peer {
     seen:   bool;
 }
 
-var peers: Vector[Peer];
-var calls: i64;
+# peers:  the editors known
+# calls:  how many calls were carried, the last one's number
+# client: what the agent's client calls itself
+var peers:  Vector[Peer];
+var calls:  i64;
+var client: Bytes;
 
 fun write_out(b: *Bytes) {
     mem.putc(b, '\n');
@@ -327,11 +331,15 @@ fun pick(args: *js.Value, why: *Bytes) *Peer {
 fun carry(p: *Peer, line: *Bytes, text: *Bytes, ok: *bool) bool {
     calls = calls + 1;
     var ask: Bytes = mem.list[u8]();
-    mem.puts(?ask, "{\"id\":");
-    mem.puti(?ask, calls);
-    mem.puts(?ask, ",\"call\":");
-    mem.put(?ask, line.data, line.len);
-    mem.puts(?ask, "}\n");
+    js.open(?ask, '{');
+    js.key(?ask, "id");
+    js.num(?ask, calls);
+    js.key(?ask, "from");
+    js.str_n(?ask, client.data, client.len);
+    js.key(?ask, "call");
+    js.raw(?ask, mem.z(line));
+    js.close(?ask, '}');
+    mem.putc(?ask, '\n');
     var at:   usize = 0;
     var sent: bool  = true;
     for (sent && at < ask.len) {
@@ -375,6 +383,8 @@ fun carry(p: *Peer, line: *Bytes, text: *Bytes, ok: *bool) bool {
 }
 
 fun initialize(out: *Bytes, id: *js.Value, params: *js.Value, version: str) {
+    client.len = 0;
+    js.text(js.get(js.get(params, "clientInfo"), "name"), ?client);
     var asked: Bytes = mem.list[u8]();
     js.text(js.get(params, "protocolVersion"), ?asked);
     var speak: str   = SPOKEN[0];
@@ -517,7 +527,8 @@ fun take(line: *Bytes, version: str) {
 pub fun run(version: str) i64 {
     # an editor that ends mid call is a write that fails, not the end of this
     os.ignore_sigpipe();
-    peers = mem.list[Peer]();
+    peers  = mem.list[Peer]();
+    client = mem.list[u8]();
     var raw:   Bytes = mem.list[u8]();
     var line:  Bytes = mem.list[u8]();
     var chunk: [16384]u8;

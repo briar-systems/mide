@@ -28,6 +28,7 @@ use mide.paths;
 use mide.problems;
 use mide.prompt;
 use mide.terminal;
+use tb: mide.text.buffer;
 use mide.text.buffer.Pos;
 use mide.text.doc;
 use mide.text.doc.Doc;
@@ -353,6 +354,21 @@ pub rec Filing {
     title: Bytes;
 }
 
+# another at work in the editor beside the user: an agent, with a place of its own
+# ---
+# who:   the client it is
+# name:  what it calls itself, owned, or nil
+# view:  its cursor in the document it is in, which the document owns, or nil when it is in none
+# moved: how many times it has moved, for what follows it
+# seen:  the move the user's view last followed
+pub rec Guest {
+    who:   usize;
+    name:  str;
+    view:  *doc.View;
+    moved: u64;
+    seen:  u64;
+}
+
 # everything the editor is
 # ---
 # u:         the ui
@@ -408,6 +424,8 @@ pub rec Filing {
 # later:     keys of a frame kept for the one after, so a burst is acted on in its order
 # turn:      the keys of this frame, those kept from the last one first
 # wanted:    commands asked for by name, run with the frame's keys and before them
+# guests:    the agents at work in the editor, each with its place
+# follow:    the user's view goes where an agent goes
 # set:       the settings view
 # filing:    what the tree's file commands are asking about
 # menu:      the menu a press of the right button opened
@@ -470,6 +488,8 @@ pub rec App {
     later:     Vector[io.Key];
     turn:      Vector[io.Key];
     wanted:    Vector[usize];
+    guests:    Vector[Guest];
+    follow:    bool;
     set:       Settings;
     filing:    Filing;
     menu:      Menu;
@@ -525,6 +545,8 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.outline      = Outline{rows: mem.list[Symbol]()};
     a.later        = mem.list[io.Key]();
     a.wanted       = mem.list[usize]();
+    a.guests       = mem.list[Guest]();
+    a.follow       = false;
     a.turn         = mem.list[io.Key]();
     a.set.filter   = mem.list[u8]();
     a.filing.at    = nil;
@@ -728,4 +750,63 @@ pub fun share_clip(a: *App) {
     mem.putc(?out, 0x07);
     val sent: err[session.Error] = session.write(a.s, out.data, out.len);
     mem.drop[u8](?out);
+}
+
+# the guest a client is, made when it is not one yet
+# ---
+# a:   the app
+# who: the client
+# ret: the guest, good until the next one is made or goes
+pub fun guest(a: *App, who: usize) *Guest {
+    var i: usize = 0;
+    for (i < a.guests.len) {
+        if (a.guests.data[i].who == who) { ret ?a.guests.data[i]; }
+        i = i + 1;
+    }
+    mem.push[Guest](?a.guests, Guest{who: who});
+    ret ?a.guests.data[a.guests.len - 1];
+}
+
+# put a guest at a place in a document, as one cursor or one selection
+# ---
+# a:      the app
+# g:      the guest
+# d:      the document
+# anchor: where its selection starts, the same as head for a cursor alone
+# head:   where its cursor is
+pub fun guest_at(a: *App, g: *Guest, d: *Doc, anchor: Pos, head: Pos) {
+    if (g.view != nil && g.view.doc != d) {
+        doc.unguest(g.view.doc, g.view);
+        g.view = nil;
+    }
+    if (g.view == nil) { g.view = doc.guest(d); }
+    g.view.sels.len     = 1;
+    g.view.sels.data[0] = doc.Sel{anchor: tb.clamp(?d.buf, anchor), head: tb.clamp(?d.buf, head), want: -1};
+    g.moved             = g.moved + 1;
+    ui.redraw(a.u);
+}
+
+# forget a guest whose client has gone
+pub fun guest_gone(a: *App, who: usize) {
+    var i: usize = 0;
+    for (i < a.guests.len) {
+        val g: *Guest = ?a.guests.data[i];
+        if (g.who != who) {
+            i = i + 1;
+            cnt;
+        }
+        if (g.view != nil) { doc.unguest(g.view.doc, g.view); }
+        if (g.name != nil) { mem.free(g.name); }
+        mem.cut[Guest](?a.guests, i, 1);
+        ui.redraw(a.u);
+    }
+}
+
+# note that a document is closing, which takes the guests' views of it with it
+pub fun guests_left(a: *App, d: *Doc) {
+    var i: usize = 0;
+    for (i < a.guests.len) {
+        if (a.guests.data[i].view != nil && a.guests.data[i].view.doc == d) { a.guests.data[i].view = nil; }
+        i = i + 1;
+    }
 }

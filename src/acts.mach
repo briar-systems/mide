@@ -102,9 +102,10 @@ fun fresh(d: *Doc, args: *js.Value, k: *Ask) bool {
     ret false;
 }
 
-# what follows a change an agent made to a document
-fun changed(a: *App, d: *Doc, k: *Ask) {
+# what follows a change an agent made to a document, which leaves the agent at its end
+fun changed(a: *App, d: *Doc, k: *Ask, at: Pos) {
     doc.settle(d);
+    app.guest_at(a, app.guest(a, k.who), d, at, at);
     lsp.sync(?a.lsp, d);
     sight.header(a, d, ?k.out);
     mem.putc(?k.out, '\n');
@@ -162,6 +163,7 @@ pub fun replace(a: *App, args: *js.Value, k: *Ask) {
         or {
             # from the last to the first, so a place found is still where it was
             doc.group(d, doc.OTHER);
+            var at: Pos = from.data[0];
             i = from.len;
             for (i > 0) {
                 i = i - 1;
@@ -172,9 +174,9 @@ pub fun replace(a: *App, args: *js.Value, k: *Ask) {
                     or                  { to.col = to.col + 1; }
                     s = s + 1;
                 }
-                doc.edit(d, from.data[i], to, new, str_len(new));
+                at = doc.edit(d, from.data[i], to, new, str_len(new));
             }
-            changed(a, d, k);
+            changed(a, d, k, at);
             mem.puts(?k.out, "changed ");
             mem.counted(?k.out, from.len, "place");
             mem.puts(?k.out, ", the first at line ");
@@ -208,11 +210,32 @@ pub fun edit(a: *App, args: *js.Value, k: *Ask) {
         if (tb.before(to, from)) { ask.refuse(k, "the place it ends is before the place it starts", nil); }
         or {
             doc.group(d, doc.OTHER);
-            doc.edit(d, from, to, text, str_len(text));
-            changed(a, d, k);
+            changed(a, d, k, doc.edit(d, from, to, text, str_len(text)));
         }
     }
     mem.free(text);
+}
+
+pub fun cursor(a: *App, args: *js.Value, k: *Ask) {
+    if (js.get(args, "line") == nil) {
+        ask.refuse(k, "line is where the cursor goes, and col. to_line and to_col select from there to them", nil);
+        ret;
+    }
+    val d: *Doc = sight.doc_for(a, args, k, true);
+    if (d == nil) { ret; }
+    var col: i64 = js.int(js.get(args, "col"));
+    if (col < 1) { col = 1; }
+    val anchor: Pos = sight.place(d, js.int(js.get(args, "line")), col);
+    var head:   Pos = anchor;
+    if (js.get(args, "to_line") != nil) {
+        var to_col: i64 = js.int(js.get(args, "to_col"));
+        if (to_col < 1) { to_col = 1; }
+        head = sight.place(d, js.int(js.get(args, "to_line")), to_col);
+    }
+    app.guest_at(a, app.guest(a, k.who), d, anchor, head);
+    sight.header(a, d, ?k.out);
+    mem.putc(?k.out, '\n');
+    ask.did(k);
 }
 
 pub fun save(a: *App, args: *js.Value, k: *Ask) {

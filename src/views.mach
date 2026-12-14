@@ -121,6 +121,7 @@ pub fun close_tab(a: *App, leaf: usize, tab: usize) {
                 if (a.docs.data[i] == d) { mem.cut[*Doc](?a.docs, i, 1); }
                 or                       { i = i + 1; }
             }
+            app.guests_left(a, d);
             doc.free(d);
             mem.del[Doc](d);
         }

@@ -1,6 +1,6 @@
 # mide
 
-A terminal IDE for Mach. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger, settings), a build with problems, the language server and a debugger, in one static binary of about 875 KB. Opened on a single file it is a plain text editor with none of that in the way.
+A terminal IDE for Mach. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger, settings), a build with problems, the language server and a debugger, in one static binary of about 890 KB. Opened on a single file it is a plain text editor with none of that in the way.
 
 ```
 mide            an empty document
@@ -198,8 +198,14 @@ The rest read what the screen is drawn from, and act on it by name.
 | `save` | write a document to its file |
 | `problems` | the errors and warnings, a line each |
 | `code` | ask the language server what a name is, where it is declared, where it is used, or what a file declares, with nothing shown to you |
+| `cursor` | put its own cursor in a document, or select text with it |
+| `user` | where you are, what you have selected or the line you are on, and with `wait` the same when you next move |
 
 A pane and a document are each named by a number no other is given after it, so a name an agent read means the same thing later or nothing. A document's version rises with every change to its text, and a change that names the version it was read at is refused when the text has moved on. An agent's change is one step that one undo takes back, shows as it is made, moves your cursors only to keep them on the text they were on, and reaches the language server whether the document is shown or not. A file it changes that is not open is opened in a tab, so what it touched is there to see. Lines and columns count from 1, as the status bar counts them.
+
+An agent has a cursor of its own beside yours. It is drawn in `interface.agent`, a blue to start with, as a block where it is and under what it has selected, in every pane that shows the document. It keeps to its text as the document changes, whoever changes it, and a change the agent makes leaves it at the end of the change. It never moves your cursor, and it goes when the agent does.
+
+"Agent: Follow the Agent, or Stop" has your view go where an agent's cursor goes: its document is shown where documents open and scrolled to it, with the keyboard left in the pane it is in and your own cursor where it was. The status bar says `following` while it is on. The other way round is `user` with `wait`, which answers an agent when you next move, select or type, so it can follow you as you work.
 
 With several editors running, a call goes to the one whose folder holds the folder the agent works in, or to the only one, and `instance` names one outright.
 
@@ -243,7 +249,7 @@ Adding a command is a row in `commands.TABLE` and a function. Adding a setting i
 
 ## Not yet
 
-- An agent has no cursor of its own beside yours, and no pane of its own to draw in. Those are what comes next.
+- An agent has no pane of its own to draw in yet, and has one cursor where you can have many.
 - The terminal view has no selection or copy of its own.
 - Paste from the system clipboard comes through the terminal's own paste. Copy reaches it through OSC 52.
 - No pty outside Linux yet, so no terminal there, and a debugged program's output comes through the adapter.
