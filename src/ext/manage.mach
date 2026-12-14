@@ -887,3 +887,64 @@ pub fun tick(a: *App) {
 pub fun end() {
     if (sync.on) { clear(); }
 }
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+
+# write a small text file
+#[testing]
+fun put(dir: str, name: str, text: str) {
+    val file:  str             = paths.absolute(dir, name);
+    val wrote: err[fs.FsError] = fs.write_bytes(file, text, read.size(text), 0o644);
+    mem.free(file);
+}
+
+#[testing]
+fun has(dir: str, name: str) bool {
+    val file:  str                       = paths.absolute(dir, name);
+    val there: res[bool, io_error.Error] = fs.exists(file);
+    mem.free(file);
+    ret sel there.ok && there.ok;
+}
+
+test copy__takes_an_entry_without_its_samples_and_refuses_one_that_holds_a_link {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    val dir: str = load.scratch();
+    if (dir == nil) { ret 77; }
+    val from: str             = paths.absolute(dir, "from");
+    val sub:  str             = paths.absolute(from, "lib");
+    val test: str             = paths.absolute(from, "test");
+    val a:    err[fs.FsError] = fs.create_dir_all(mem.a, sub, 0o755);
+    val b:    err[fs.FsError] = fs.create_dir_all(mem.a, test, 0o755);
+    put(from, "extension.toml", "id = \"one\"\nversion = \"1\"\napi = 1\nruns = [\"git\", \"sh\"]\n");
+    put(from, "main.mevl", "");
+    put(sub, "more.mevl", "x");
+    put(test, "sample.txt", "y");
+
+    val to: str = paths.absolute(dir, "to");
+    if (!copy(from, to, 0))                                                    { ret 2; }
+    if (!has(to, "main.mevl") || !has(to, "lib/more.mevl") || has(to, "test")) { ret 3; }
+
+    # what a newer manifest would start that an older may not
+    var old: Ext;
+    var new: Ext;
+    put(to, "extension.toml", "id = \"one\"\nversion = \"0\"\napi = 1\nruns = [\"git\"]\n");
+    if (!peek(to, ?old) || !peek(from, ?new)) { ret 4; }
+    var more: Bytes = mem.list[u8]();
+    if (!gained(?old, ?new, ?more) || !str_equals(mem.z(?more), "sh")) { ret 5; }
+    more.len = 0;
+    if (gained(?new, ?old, ?more) || more.len != 0) { ret 6; }
+
+    # a link is not followed and not copied: the entry is refused whole
+    val link:   str                 = paths.absolute(sub, "out");
+    val linked: err[io_error.Error] = fs.symlink("more.mevl", link);
+    if (sel linked.err) { ret 77; }
+    val again: str = paths.absolute(dir, "again");
+    if (copy(from, again, 0) || has(again, "lib/out")) { ret 7; }
+    val gone: err[fs.FsError] = fs.remove_all(mem.a, dir);
+}

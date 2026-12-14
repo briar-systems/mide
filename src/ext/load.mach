@@ -458,7 +458,7 @@ var test_store: heap.Heap;
 
 # a new folder for an extension to be written in, or nil
 #[testing]
-fun scratch() str {
+pub fun scratch() str {
     var temp: [512]u8;
     val n:    i64 = native.temp_dir(?temp[0], 400);
     if (n <= 0) { ret nil; }
