@@ -422,10 +422,10 @@ pub fun commands_list(a: *App, args: *js.Value, k: *Ask) {
     var keys: Vector[io.Key] = mem.list[io.Key]();
     var why:  Bytes          = mem.list[u8]();
     var i:    usize          = 0;
-    for (i < commands.COUNT) {
-        val c: *commands.Command = ?commands.TABLE[i];
+    for (i < commands.all.len) {
+        val c: *commands.Command = ?commands.all.data[i];
         i = i + 1;
-        if (!holds(c.name, ?part) && !holds(c.title, ?part)) { cnt; }
+        if (c.off || (!holds(c.name, ?part) && !holds(c.title, ?part))) { cnt; }
         mem.puts(?k.out, c.name);
         mem.puts(?k.out, "  ");
         mem.puts(?k.out, c.title);

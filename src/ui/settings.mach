@@ -169,16 +169,16 @@ fun list(a: *App, table: *[config.ROWS_MAX]config.Row, count: usize) {
     }
     head = nil;
     i    = 0;
-    for (i < commands.COUNT) {
+    for (i < commands.all.len) {
         text.len = 0;
         if (!all) {
-            mem.puts(?text, commands.TABLE[i].title);
+            mem.puts(?text, commands.all.data[i].title);
             mem.putc(?text, ' ');
-            mem.puts(?text, commands.TABLE[i].name);
+            mem.puts(?text, commands.all.data[i].name);
             mem.putc(?text, ' ');
             keys_of(a, i, ?text);
         }
-        if (all || holds(?text, ?s.filter)) {
+        if (!commands.all.data[i].off && (all || holds(?text, ?s.filter))) {
             if (head == nil) {
                 head = KEYS;
                 mem.push[app.Entry](?s.rows, app.Entry{what: app.ROW_HEAD, name: head});
@@ -272,7 +272,7 @@ fun rebind(a: *App, command: usize, how: u8, k: io.Key) {
     var name: Bytes = mem.list[u8]();
     val d:    *Doc  = setfile.read(a, path, ?t);
     val was:  usize = t.len;
-    config.quote(commands.TABLE[command].name, ?name);
+    config.quote(commands.all.data[command].name, ?name);
     var changed: bool = false;
 
     if (how == KEY_ADD) {
@@ -293,7 +293,7 @@ fun rebind(a: *App, command: usize, how: u8, k: io.Key) {
                 # a chord another command starts somewhere else is left to that one alone
                 val other: usize = commands.holder(a, now.data[i], command);
                 name.len = 0;
-                if (other != keymap.NONE) { config.quote(commands.TABLE[other].name, ?name); }
+                if (other != keymap.NONE) { config.quote(commands.all.data[other].name, ?name); }
                 or                        { mem.puts(?name, "\"\""); }
                 store.put(?t, KEYS, mem.z(?key), mem.z(?name), true);
             }
@@ -513,7 +513,7 @@ fun capture(a: *App) {
     val u:       *ui.Ui        = a.u;
     val s:       *app.Settings = ?a.set;
     val command: usize         = s.at.i;
-    val m:       modal.Modal   = modal.begin(u, "set.key", commands.TABLE[command].title, 66, 7);
+    val m:       modal.Modal   = modal.begin(u, "set.key", commands.all.data[command].title, 66, 7);
     val line:    geom.Rect     = geom.rect(m.inner.x, m.inner.y, m.inner.w, 1);
     val under:   geom.Rect     = geom.rect(m.inner.x, m.inner.y + 2, m.inner.w, 1);
     var shut:    bool          = ui.active(u) && modal.outside(u, m);
@@ -526,10 +526,10 @@ fun capture(a: *App) {
         # every command the chord reaches somewhere loses it, so every one is named
         var held: usize = 0;
         var c:    usize = 0;
-        for (c < commands.COUNT) {
+        for (c < commands.all.len) {
             if (c != s.at.i && commands.bound_to(a, s.key, c)) {
                 if (held > 0) { mem.puts(?name, ", and "); }
-                mem.puts(?name, commands.TABLE[c].title);
+                mem.puts(?name, commands.all.data[c].title);
                 held = held + 1;
             }
             c = c + 1;
@@ -721,11 +721,11 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
         if (e.what == app.ROW_KEY) {
             text.len = 0;
             val same: bool = keys_of(a, e.i, ?text);
-            ui.print_in(u, geom.rect(line.x + 3, line.y, name_w - 1, 1), commands.TABLE[e.i].title, st);
+            ui.print_in(u, geom.rect(line.x + 3, line.y, name_w - 1, 1), commands.all.data[e.i].title, st);
             if (same)  { ui.print_in(u, geom.rect(vx, line.y, geom.min(val_w, geom.max(end - vx, 0)), 1), mem.z(?text), dim); }
             or         { ui.print_in(u, geom.rect(vx, line.y, geom.min(val_w, geom.max(end - vx, 0)), 1), mem.z(?text), st); }
             if (!same) { ui.print_in(u, geom.rect(tx, line.y, geom.max(end - tx, 0), 1), "changed", dim); }
-            ui.print_in(u, geom.rect(tx + 9, line.y, geom.max(end - tx - 9, 0), 1), commands.TABLE[e.i].name, dim);
+            ui.print_in(u, geom.rect(tx + 9, line.y, geom.max(end - tx - 9, 0), 1), commands.all.data[e.i].name, dim);
             cnt;
         }
 

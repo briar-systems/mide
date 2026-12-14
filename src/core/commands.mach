@@ -85,8 +85,8 @@ fun holds(a: *App, s: Scope) bool {
 # whether a menu offers a command where the keyboard is: one for a single kind of view is
 # offered on that kind alone
 pub fun offered(a: *App, at: usize) bool {
-    val s: Scope = TABLE[at].scope;
-    ret s == APP || s == ALWAYS || holds(a, s);
+    val s: Scope = all.data[at].scope;
+    ret !all.data[at].off && (s == APP || s == ALWAYS || holds(a, s));
 }
 
 # whether a command can be run by its name now, as a key bound to it would run it
@@ -100,7 +100,7 @@ pub fun applies(a: *App, at: usize, why: *Bytes) bool {
         mem.puts(why, "a box is open and has the keyboard: answer it or close it with esc first");
         ret false;
     }
-    val s: Scope = TABLE[at].scope;
+    val s: Scope = all.data[at].scope;
     if (holds(a, s)) { ret true; }
     if (s == EDITOR) { mem.puts(why, "that command is for a document, and the keyboard is not in one"); }
     or (s == TREE)   { mem.puts(why, "that command is for the file tree, and the keyboard is not in it"); }
@@ -118,7 +118,7 @@ pub fun bound(a: *App, key: io.Key) usize {
     var at: usize  = keymap.before(?a.keys, k, a.keys.len);
     for (at != keymap.NONE) {
         val c: usize = a.keys.data[at].command;
-        if (c == keymap.NONE || holds(a, TABLE[c].scope)) { ret c; }
+        if (c == keymap.NONE || (!all.data[c].off && holds(a, all.data[c].scope))) { ret c; }
         at = keymap.before(?a.keys, k, at);
     }
     ret keymap.NONE;
@@ -131,7 +131,7 @@ fun live(a: *App, at: usize) bool {
     var i: usize       = keymap.before(?a.keys, b.key, a.keys.len);
     for (i != keymap.NONE && i > at) {
         val c: usize = a.keys.data[i].command;
-        if (c == keymap.NONE || c != b.command && covers(TABLE[c].scope, TABLE[b.command].scope)) { ret false; }
+        if (c == keymap.NONE || c != b.command && covers(all.data[c].scope, all.data[b.command].scope)) { ret false; }
         i = keymap.before(?a.keys, b.key, i);
     }
     ret true;
@@ -192,6 +192,8 @@ pub fun holder(a: *App, key: io.Key, command: usize) usize {
 # scope: where it applies
 # run:   what it does
 # arg:   passed to run, so one function serves a family of rows
+# owner: who added it: 0 for the editor itself, else the extension, which owns its text
+# off:   its owner took it away. its place is kept, for its owner to give it back
 pub rec Command {
     name:  str;
     title: str;
@@ -199,10 +201,60 @@ pub rec Command {
     scope: Scope;
     run:   fun(*App, i64);
     arg:   i64;
+    owner: u16;
+    off:   bool;
 }
 
-pub val COUNT: usize          = 137;
-pub val TABLE: [COUNT]Command = [COUNT]Command{
+# every command there is: the editor's own, then what extensions added. a command is known
+# everywhere by its index here, which it keeps for as long as the editor runs
+pub var all: Vector[Command];
+
+# start the table with the editor's own commands
+pub fun begin() {
+    if (all.a != nil) { ret; }
+    all = mem.list[Command]();
+    var i: usize = 0;
+    for (i < OWN_N) {
+        mem.push[Command](?all, OWN[i]);
+        i = i + 1;
+    }
+}
+
+# add a command for an owner, or give one of that name it took away back its place
+# ---
+# c:   the command, its text copied
+# ret: its index, or keymap.NONE when another owner has a command of that name
+pub fun add(c: Command) usize {
+    var at: usize = 0;
+    for (at < all.len && !str_equals(all.data[at].name, c.name)) { at = at + 1; }
+    if (at < all.len) {
+        val was: *Command = ?all.data[at];
+        if (was.owner != c.owner || !was.off) { ret keymap.NONE; }
+        mem.free(was.name);
+        mem.free(was.title);
+        mem.free(was.keys);
+    }
+    var own: Command = c;
+    own.name  = mem.dup(c.name);
+    own.title = mem.dup(c.title);
+    own.keys  = mem.dup(c.keys);
+    own.off   = false;
+    if (at < all.len) { all.data[at] = own; }
+    or                { mem.push[Command](?all, own); }
+    ret at;
+}
+
+# take away every command an owner added
+pub fun drop(owner: u16) {
+    var i: usize = 0;
+    for (i < all.len) {
+        if (all.data[i].owner == owner && owner != 0) { all.data[i].off = true; }
+        i = i + 1;
+    }
+}
+
+val OWN_N: usize          = 137;
+val OWN:   [OWN_N]Command = [OWN_N]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.save", title: "File: Save", keys: "ctrl+s", scope: APP, run: file_save},
     Command{name: "file.save_as", title: "File: Save As", keys: "", scope: APP, run: file_save_as},
@@ -368,7 +420,7 @@ pub fun chords(a: *App, command: usize, out: *Vector[io.Key]) {
 # command: the command's index
 # out:     receives them
 pub fun default_chords(command: usize, out: *Vector[io.Key]) {
-    val s:   str   = TABLE[command].keys;
+    val s:   str   = all.data[command].keys;
     var one: Bytes = mem.list[u8]();
     var i:   usize = 0;
     for (s[i] != 0) {
@@ -387,8 +439,8 @@ pub fun default_chords(command: usize, out: *Vector[io.Key]) {
 # the command with a name, or keymap.NONE
 pub fun find(name: str) usize {
     var i: usize = 0;
-    for (i < COUNT) {
-        if (str_equals(TABLE[i].name, name)) { ret i; }
+    for (i < all.len) {
+        if (!all.data[i].off && str_equals(all.data[i].name, name)) { ret i; }
         i = i + 1;
     }
     ret keymap.NONE;
@@ -452,8 +504,8 @@ pub fun reload(a: *App) {
     var i: usize = 0;
     for (s < SCOPES) {
         i = 0;
-        for (i < COUNT) {
-            if (TABLE[i].scope == WIDEST[s]) { bind_all(a, TABLE[i].keys, i); }
+        for (i < all.len) {
+            if (!all.data[i].off && all.data[i].scope == WIDEST[s]) { bind_all(a, all.data[i].keys, i); }
             i = i + 1;
         }
         s = s + 1;
@@ -517,8 +569,8 @@ pub fun project_settings(a: *App) str {
 # at:  its index in the table
 # ret: whether it ran
 pub fun run(a: *App, at: usize) bool {
-    val c: *Command = ?TABLE[at];
-    if (c.scope == EDITOR && app.shown(a) == nil) { ret false; }
+    val c: *Command = ?all.data[at];
+    if (c.off || (c.scope == EDITOR && app.shown(a) == nil)) { ret false; }
     c.run(a, c.arg);
     ui.redraw(a.u);
     ret true;
@@ -590,7 +642,7 @@ pub fun dispatch(a: *App) {
     # what was asked for by name runs as a key bound to it would, ahead of the keys
     var w: usize = 0;
     for (w < a.wanted.len && !a.prompt.open && !a.ask) {
-        if (holds(a, TABLE[a.wanted.data[w]].scope)) {
+        if (holds(a, all.data[a.wanted.data[w]].scope)) {
             a.note.len = 0;
             run(a, a.wanted.data[w]);
             ran = true;
@@ -827,11 +879,11 @@ fun palette(a: *App, arg: i64) {
     prompt.ask(?a.prompt, app.Q_COMMAND, "Run a Command", nil, true);
     var keys: Bytes = mem.list[u8]();
     var i:    usize = 0;
-    for (i < COUNT) {
+    for (i < all.len) {
         keys.len = 0;
         var k: io.Key;
         if (key_of(a, i, ?k)) { keymap.show(k, ?keys); }
-        prompt.add(?a.prompt, TABLE[i].title, mem.z(?keys), i);
+        if (!all.data[i].off) { prompt.add(?a.prompt, all.data[i].title, mem.z(?keys), i); }
         i = i + 1;
     }
     mem.drop[u8](?keys);
@@ -1083,14 +1135,26 @@ pub fun agreed(a: *App) {
     }
 }
 
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+
 test table__names_are_unique_and_every_default_chord_parses_and_is_reachable {
-    var seen:  [COUNT * 2]io.Key;
-    var from:  [COUNT * 2]Scope;
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 9; }
+    mem.a = ?al;
+    begin();
+    var seen:  [1024]io.Key;
+    var from:  [1024]Scope;
     var nseen: usize = 0;
     var i:     usize = 0;
-    for (i < COUNT) {
-        if (find(TABLE[i].name) != i) { ret 1; }
-        val s: str   = TABLE[i].keys;
+    for (i < all.len) {
+        if (find(all.data[i].name) != i) { ret 1; }
+        val s: str   = all.data[i].keys;
         var j: usize = 0;
         for (s[j] != 0) {
             var one:   [32]u8;
@@ -1110,11 +1174,11 @@ test table__names_are_unique_and_every_default_chord_parses_and_is_reachable {
             # no chord starts two commands of one scope
             var e: usize = 0;
             for (e < nseen) {
-                if (keymap.same(seen[e], k) && from[e] == TABLE[i].scope) { ret 3; }
+                if (keymap.same(seen[e], k) && from[e] == all.data[i].scope) { ret 3; }
                 e = e + 1;
             }
             seen[nseen] = k;
-            from[nseen] = TABLE[i].scope;
+            from[nseen] = all.data[i].scope;
             nseen       = nseen + 1;
         }
         i = i + 1;
