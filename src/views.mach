@@ -93,6 +93,8 @@ pub fun lodge(a: *App, leaf: usize, kind: app.Kind, item: ptr, behind: bool) usi
     val busy: bool        = p.tabs.len > 0 && (behind || in == a.lay.focus);
     add(a, in, kind, item);
     if (busy) { panes.at(?a.lay, in).tab = was; }
+    # an empty pane that had the keyboard keeps it, on what it now shows
+    if (in == a.lay.focus && !busy) { app.reach(a, in); }
     # what is not to be looked at opens no pane the user folded away
     if (!behind) { panes.at(?a.lay, in).folded = false; }
     ui.redraw(a.u);
