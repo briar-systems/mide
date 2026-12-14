@@ -1,0 +1,350 @@
+# a color picker: the terminal's own color and its 16 named ones, the 256 palette, and a
+# color typed in digits
+#
+# the swatches are a grid the arrows and the pointer move over: the named colors, the six
+# planes of the palette's cube, and its ramp of grays. # begins a color typed as rrggbb.
+# a style is two colors and attributes, so picking one has tab to change which color is
+# being chosen and a letter for each attribute.
+
+use loom.core.cell;
+use loom.core.color;
+use loom.core.geom;
+use loom.core.io;
+use th: loom.core.theme;
+use loom.core.ui;
+use loom.widgets.modal;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.core.config;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+val GRID_ROWS: i32 = 8;
+val GRID_COLS: i32 = 36;
+
+# what a frame of the picker came to
+pub val OPEN:  u8 = 0;  # still choosing
+pub val TAKEN: u8 = 1;  # the choice is made
+pub val LEFT:  u8 = 2;  # given up
+
+# a pick under way
+# ---
+# ground: a style's background is being chosen, not its text color
+# gx:     the swatch chosen, along its row
+# gy:     its row, or -1 for a color no swatch shows
+# hex:    the digits typed after a #
+# nhex:   how many
+# typing: digits are being typed
+pub rec Pick {
+    ground: bool;
+    gx:     i32;
+    gy:     i32;
+    hex:    [6]u8;
+    nhex:   usize;
+    typing: bool;
+}
+
+# start a pick at a color
+# ---
+# p: the pick
+# c: the color it starts on, a style's text color
+pub fun begin(p: *Pick, c: color.Color) {
+    p.ground = false;
+    p.typing = false;
+    p.nhex   = 0;
+    if (!locate(c, ?p.gy, ?p.gx)) { p.gy = -1; }
+}
+
+# how many swatches a row of the grid has
+fun across(gy: i32) i32 {
+    if (gy == 0) { ret 17; }
+    if (gy == 7) { ret 24; }
+    ret GRID_COLS;
+}
+
+# the color of a swatch
+fun swatch(gy: i32, gx: i32) color.Color {
+    if (gy == 0) {
+        if (gx == 0) { ret color.DEFAULT; }
+        ret color.ansi((gx - 1)::u8);
+    }
+    if (gy == 7) { ret color.index((232 + gx)::u8); }
+    ret color.index((16 + (gy - 1) * GRID_COLS + gx)::u8);
+}
+
+# the swatch a color is, false for one no swatch shows
+fun locate(c: color.Color, gy: *i32, gx: *i32) bool {
+    if (sel c.rgb) { ret false; }
+    @gy = 0;
+    @gx = 0;
+    if (sel c.ansi) { @gx = c.ansi::i32 + 1; }
+    if (sel c.index) {
+        val n: i32 = c.index::i32;
+        if (n < 16) { @gx = n + 1; }
+        or (n >= 232) {
+            @gy = 7;
+            @gx = n - 232;
+        }
+        or {
+            @gy = 1 + (n - 16) / GRID_COLS;
+            @gx = (n - 16) % GRID_COLS;
+        }
+    }
+    ret true;
+}
+
+# where a swatch starts along its row, and how wide it is, in a grid of a scale
+fun swatch_x(gy: i32, gx: i32, scale: i32) i32 {
+    if (gy != 0) { ret gx * scale; }
+    if (gx == 0) { ret 0; }
+    ret (1 + gx) * 2 * scale;
+}
+
+fun swatch_w(gy: i32, gx: i32, scale: i32) i32 {
+    if (gy != 0) { ret scale; }
+    if (gx == 0) { ret 4 * scale; }
+    ret 2 * scale;
+}
+
+# a style on a background of its own, or on one given when it has none
+pub fun backed(st: cell.Style, bg: color.Color) cell.Style {
+    val bare: bool       = sel st.bg.none;
+    var r:    cell.Style = st;
+    if (bare) { r.bg = bg; }
+    ret r;
+}
+
+# black or white, whichever shows on a color
+fun over(c: color.Color) color.Color {
+    var v: color.Rgb = color.Rgb{r: 0, g: 0, b: 0};
+    if (sel c.none)                                          { ret color.DEFAULT; }
+    or (sel c.rgb)                                           { v = c.rgb; }
+    or (sel c.ansi)                                          { v = color.palette_rgb(c.ansi); }
+    or (sel c.index)                                         { v = color.palette_rgb(c.index); }
+    if ((v.r::i32 * 3 + v.g::i32 * 6 + v.b::i32) / 10 > 128) { ret color.hex(0x000000); }
+    ret color.hex(0xFFFFFF);
+}
+
+# the color being chosen: a style's text color, or its background
+fun side(p: *Pick, st: *cell.Style) *color.Color {
+    if (p.ground) { ret ?st.bg; }
+    ret ?st.fg;
+}
+
+fun digit(c: u32) i32 {
+    if (c >= '0' && c <= '9') { ret (c - '0')::i32; }
+    if (c >= 'a' && c <= 'f') { ret (c - 'a')::i32 + 10; }
+    if (c >= 'A' && c <= 'F') { ret (c - 'A')::i32 + 10; }
+    ret -1;
+}
+
+# a character typed over the swatches: # begins a color in digits, and a style's letters turn its attributes
+fun typed(s: *Pick, st: *cell.Style, whole: bool, c: u32) {
+    if (c == '#') {
+        s.typing = true;
+        s.nhex   = 0;
+        ret;
+    }
+    if (s.typing) {
+        if (digit(c) < 0 || s.nhex >= 6) { ret; }
+        s.hex[s.nhex] = c::u8;
+        s.nhex        = s.nhex + 1;
+        if (s.nhex < 6) { ret; }
+        var v: u32   = 0;
+        var i: usize = 0;
+        for (i < 6) {
+            v = v * 16 + digit(s.hex[i]::u32)::u32;
+            i = i + 1;
+        }
+        @side(s, st) = color.hex(v);
+        s.gy         = -1;
+        s.typing     = false;
+        ret;
+    }
+    if (!whole) { ret; }
+    var bit: u8 = 0;
+    if (c == 'b') { bit = cell.BOLD; }
+    if (c == 'd') { bit = cell.DIM; }
+    if (c == 'i') { bit = cell.ITALIC; }
+    if (c == 'u') { bit = cell.UNDERLINE; }
+    if (c == 'r') { bit = cell.REVERSE; }
+    st.attrs = st.attrs ^ bit;
+}
+
+# one attribute of a style on the picker's line of them, lit when the style has it
+fun attribute(u: *ui.Ui, x: i32, y: i32, st: *cell.Style, bit: u8, name: str) i32 {
+    var look: cell.Style = th.muted(?u.theme);
+    if ((st.attrs & bit) != 0) { look = th.title(?u.theme, true); }
+    ret ui.print(u, x, y, name, look) + 2;
+}
+
+# draw the picker and take its keys and presses
+#
+# the style is changed as a color is tried, so whatever else is drawn in it shows the
+# choice at once. the caller keeps what it was, to put back when the choice is given up.
+# ---
+# u:     the ui to draw into
+# s:     the picker's state, as begin left it
+# title: what is being colored
+# about: a line saying what it is for
+# st:    the style being chosen, of which a plain color is the text color
+# whole: a style is chosen, both colors and attributes, not one color
+# ret:   OPEN while it is open, TAKEN once the choice is made, LEFT when it is given up
+pub fun view(u: *ui.Ui, s: *Pick, title: str, about: str, st: *cell.Style, whole: bool) u8 {
+    var scale: i32 = 2;
+    if (u.screen.w < GRID_COLS * 2 + 6) { scale = 1; }
+    val m: modal.Modal = modal.begin(u, "colors", title, GRID_COLS * scale + 6, 17);
+
+    var done: u8 = OPEN;
+    if (ui.active(u)) {
+        if (modal.dismissed(u) || modal.outside(u, m)) { done = LEFT; }
+        or (ui.take(u, io.KEY_ENTER))                  { done = TAKEN; }
+        if (whole && ui.take(u, io.KEY_TAB)) {
+            s.ground = !s.ground;
+            s.typing = false;
+            if (!locate(@side(s, st), ?s.gy, ?s.gx)) { s.gy = -1; }
+        }
+
+        var dx: i32 = 0;
+        var dy: i32 = 0;
+        for (ui.take(u, io.KEY_LEFT)) { dx = dx - 1; }
+        for (ui.take(u, io.KEY_RIGHT)) { dx = dx + 1; }
+        for (ui.take(u, io.KEY_UP)) { dy = dy - 1; }
+        for (ui.take(u, io.KEY_DOWN)) { dy = dy + 1; }
+        if (dx != 0 || dy != 0) {
+            if (s.gy < 0) {
+                s.gy = 0;
+                s.gx = 0;
+            }
+            or {
+                # a move between rows keeps to what is under the swatch left
+                val mid: i32 = swatch_x(s.gy, s.gx, scale) + swatch_w(s.gy, s.gx, scale) / 2;
+                val to:  i32 = geom.clamp(s.gy + dy, 0, GRID_ROWS - 1);
+                if (to != s.gy) {
+                    s.gy = to;
+                    s.gx = across(to) - 1;
+                    var k: i32 = 0;
+                    for (k < across(to)) {
+                        if (mid < swatch_x(to, k, scale) + swatch_w(to, k, scale)) {
+                            s.gx = k;
+                            brk;
+                        }
+                        k = k + 1;
+                    }
+                }
+                s.gx = geom.clamp(s.gx + dx, 0, across(s.gy) - 1);
+            }
+            s.typing     = false;
+            @side(s, st) = swatch(s.gy, s.gx);
+        }
+
+        if (s.typing && ui.take(u, io.KEY_BACKSPACE)) {
+            if (s.nhex > 0) { s.nhex = s.nhex - 1; }
+            or              { s.typing = false; }
+        }
+        var i: usize = 0;
+        for (i < u.in.nkeys) {
+            val k: *io.Key = ui.key_at(u, i);
+            i = i + 1;
+            if (k == nil || !io.is_text(@k)) { cnt; }
+            ui.take_at(u, i - 1);
+            typed(s, st, whole, k.code);
+        }
+    }
+
+    val x0: i32 = m.inner.x;
+    var y:  i32 = m.inner.y;
+    ui.print_in(u, geom.rect(x0, y, m.inner.w, 1), about, th.muted(?u.theme));
+    y = y + 2;
+
+    var gy: i32 = 0;
+    for (gy < GRID_ROWS) {
+        var gx: i32 = 0;
+        for (gx < across(gy)) {
+            val c:    color.Color = swatch(gy, gx);
+            val box:  geom.Rect   = geom.rect(x0 + swatch_x(gy, gx, scale), y + gy, swatch_w(gy, gx, scale), 1);
+            val here: bool        = gy == s.gy && gx == s.gx;
+            if (ui.pressed(u, box, io.BUTTON_LEFT) != nil) {
+                s.gy         = gy;
+                s.gx         = gx;
+                s.typing     = false;
+                @side(s, st) = c;
+            }
+            if (gy == 0 && gx == 0) {
+                var look: cell.Style = th.text(?u.theme);
+                if (here) { look = th.selected(?u.theme, true); }
+                ui.fill(u, box, look);
+                if (box.w >= 7) { ui.print_in(u, box, "default", look); }
+                or              { ui.print_in(u, box, "dflt", look); }
+            }
+            or {
+                ui.fill(u, box, cell.style(over(c), c, 0));
+                if (here) { ui.print_in(u, box, "\xe2\x97\x8f", cell.style(over(c), c, 0)); }
+            }
+            gx = gx + 1;
+        }
+        gy = gy + 1;
+    }
+    y = y + GRID_ROWS + 1;
+
+    # the color as the file will name it, or the digits being typed
+    val c:    *color.Color = side(s, st);
+    var name: Bytes        = mem.list[u8]();
+    if (s.typing) {
+        mem.putc(?name, '#');
+        mem.put(?name, ?s.hex[0], s.nhex);
+        var k: usize = s.nhex;
+        for (k < 6) {
+            mem.putc(?name, '_');
+            k = k + 1;
+        }
+    }
+    or { config.color_name(@c, ?name); }
+    var x: i32 = ui.print(u, x0, y, mem.z(?name), th.title(?u.theme, true)) + 2;
+    ui.fill(u, geom.rect(x, y, 6, 1), cell.style(over(@c), @c, 0));
+    mem.drop[u8](?name);
+    y = y + 1;
+
+    if (whole) {
+        var on: str = "the text";
+        if (s.ground) { on = "the background"; }
+        x = ui.print(u, x0, y, "coloring ", th.muted(?u.theme));
+        ui.print(u, x, y, on, th.title(?u.theme, true));
+        y = y + 1;
+        x = attribute(u, x0, y, st, cell.BOLD, "bold");
+        x = attribute(u, x, y, st, cell.DIM, "dim");
+        x = attribute(u, x, y, st, cell.ITALIC, "italic");
+        x = attribute(u, x, y, st, cell.UNDERLINE, "underline");
+        attribute(u, x, y, st, cell.REVERSE, "reverse");
+        y = y + 1;
+        val look: cell.Style = backed(@st, u.theme.overlay);
+        ui.print_in(u, geom.rect(x0, y, m.inner.w, 1), "fun main(argc: i64) i64 { ret 0; }  # 0123", look);
+    }
+    or { ui.print_in(u, geom.rect(x0, y, m.inner.w, 1), "The interface behind this shows it as it is tried.", th.muted(?u.theme)); }
+    modal.end(u, m);
+    if (done != OPEN) { ui.redraw(u); }
+    ret done;
+}
+
+test swatch__every_one_is_found_again_by_its_color {
+    var gy: i32 = 0;
+    for (gy < GRID_ROWS) {
+        var gx: i32 = 0;
+        for (gx < across(gy)) {
+            var y: i32 = -1;
+            var x: i32 = -1;
+            if (!locate(swatch(gy, gx), ?y, ?x) || y != gy || x != gx) { ret 1; }
+            # the swatches of a row lie side by side with no gap, at either scale
+            if (gx > 0 && swatch_x(gy, gx, 2) != swatch_x(gy, gx - 1, 2) + swatch_w(gy, gx - 1, 2)) { ret 2; }
+            gx = gx + 1;
+        }
+        gy = gy + 1;
+    }
+    var y: i32 = 0;
+    var x: i32 = 0;
+    if (locate(color.hex(0x102030), ?y, ?x))                                              { ret 3; }
+    if (swatch_x(0, 16, 1) + swatch_w(0, 16, 1) != GRID_COLS || swatch_x(1, 35, 2) != 70) { ret 4; }
+}

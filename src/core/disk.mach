@@ -1,0 +1,84 @@
+# disk: a document against the file it was read from
+#
+# a document remembers its file as it was when the two last matched, read or written. a
+# file that is no longer that was changed by something else, and reload reads it over the
+# document as one change, so the cursors stay near where they were and undo takes it back.
+
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.sys.watch;
+use tb: mide.text.buffer;
+use mide.text.buffer.Pos;
+use mide.text.diff;
+use mide.text.doc;
+use mide.text.doc.Doc;
+use mide.text.doc.Stamp;
+use std.collections.vector.Vector;
+use fs:       std.filesystem;
+use fw:       std.filesystem.watch;
+use io_error: std.io.error;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.result.res;
+use std.types.string.str;
+use std.types.string.str_equals;
+
+# a file as it is on disk now
+pub fun stamp(path: str) Stamp {
+    var s:   Stamp                            = Stamp{};
+    val got: res[fs.Metadata, io_error.Error] = fs.metadata(path);
+    if (sel got.err) { ret s; }
+    s.there = true;
+    s.size  = got.ok.size;
+    s.sec   = got.ok.modified.sec;
+    s.nsec  = got.ok.modified.nsec;
+    ret s;
+}
+
+# whether two readings are of one state of a file
+pub fun same(a: Stamp, b: Stamp) bool {
+    ret a.there == b.there && a.size == b.size && a.sec == b.sec && a.nsec == b.nsec;
+}
+
+# note that a document is what its file holds now, as it is after a read or a write, and
+# watch the file it has now
+pub fun matched(d: *Doc) {
+    d.stale = false;
+    d.disk  = Stamp{};
+    if (d.look != nil && (d.path == nil || !str_equals(d.look.path, d.path))) {
+        watch.drop(d.look);
+        d.look = nil;
+    }
+    if (d.path == nil) { ret; }
+    d.disk = stamp(d.path);
+    if (d.look == nil) { d.look = watch.look(d.path, fw.FILE); }
+}
+
+# read a document's file over it
+# ---
+# d:   the document, which has a path
+# ret: whether the file was read. the document is then what the file holds, and saved
+pub fun reload(d: *Doc) bool {
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, d.path);
+    if (sel got.err) { ret false; }
+
+    # the file's lines as the buffer keeps them, whatever ends them on disk
+    var b: tb.Buffer;
+    tb.init(?b);
+    tb.load(?b, got.ok.data, got.ok.len);
+    var text: Bytes = mem.list[u8]();
+    tb.copy(?b, Pos{line: 0, col: 0}, tb.end(?b), ?text);
+    d.buf.crlf = b.crlf;
+    tb.free(?b);
+    mem.drop[u8](?got.ok);
+
+    doc.group(d, doc.OTHER);
+    diff.replace(d, Pos{line: 0, col: 0}, tb.end(?d.buf), text.data, text.len);
+    doc.settle(d);
+    doc.tidy(d);
+    mem.drop[u8](?text);
+    d.saved = d.rev;
+    matched(d);
+    ret true;
+}

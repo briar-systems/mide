@@ -1,0 +1,546 @@
+# the language server: `mach lsp`, spoken to over its pipes
+#
+# this is the protocol and nothing else. it starts the server, keeps it told of what the
+# open documents hold, sends the requests the editor makes and hands back what comes in as
+# events for the editor to act on. positions are negotiated as utf-8, so a column here is
+# a column there.
+
+use mide.base.js;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.sys.rpc;
+use tb: mide.text.buffer;
+use mide.text.buffer.Pos;
+use mide.text.doc;
+use mide.text.doc.Doc;
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+#[testing]
+use std.types.error.err;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_ends_with;
+use std.types.string.str_equals;
+
+# what a request asks for
+pub def What: u8;
+pub val INITIALIZE: What = 0;
+pub val COMPLETION: What = 1;
+pub val HOVER:      What = 2;
+pub val DEFINITION: What = 3;
+pub val REFERENCES: What = 4;
+pub val RENAME:     What = 5;
+pub val FORMAT:     What = 6;
+pub val SYMBOLS:    What = 7;
+pub val FIXES:      What = 8;
+pub val SIGNATURE:  What = 9;
+
+val METHODS: [10]str = [10]str{
+    "initialize", "textDocument/completion", "textDocument/hover", "textDocument/definition", "textDocument/references",
+    "textDocument/rename", "textDocument/formatting", "textDocument/documentSymbol", "textDocument/codeAction",
+    "textDocument/signatureHelp"
+};
+
+# where the server is in its life
+pub def State: u8;
+pub val OFF:      State = 0;
+pub val STARTING: State = 1;
+pub val READY:    State = 2;
+pub val FAILED:   State = 3;  # it would not start or it died, and is not tried again
+
+# a request the server has not answered
+# ---
+# id:   its id
+# what: what it asked for
+# tag:  the asker's own number, handed back with the answer
+rec Wait {
+    id:   i64;
+    what: What;
+    tag:  i64;
+}
+
+# the server
+# ---
+# peer:  the process and its messages
+# state: where it is in its life
+# id:    the id of the last request sent
+# waits: requests not answered yet
+# out:   the message being written
+pub rec Server {
+    peer:  rpc.Peer;
+    state: State;
+    id:    i64;
+    waits: Vector[Wait];
+    out:   Bytes;
+}
+
+# what came in
+pub def Kind: u8;
+pub val NOTHING:     Kind = 0;
+pub val DIAGNOSTICS: Kind = 1;  # body is the notification's params
+pub val REPLY:       Kind = 2;  # body is the result, nil when the request failed
+pub val DIED:        Kind = 3;
+
+# one thing that came in
+# ---
+# kind: what it is
+# what: for a reply, what was asked
+# id:   for a reply, the request's id
+# tag:  for a reply, the asker's number
+# body: the part of the message that matters, valid until the next call
+pub rec Event {
+    kind: Kind;
+    what: What;
+    id:   i64;
+    tag:  i64;
+    body: *js.Value;
+}
+
+# a place in a file
+# ---
+# path: the file, owned
+# from: where it starts
+# to:   where it ends
+pub rec Location {
+    path: str;
+    from: Pos;
+    to:   Pos;
+}
+
+# a change to make to a document
+# ---
+# from: where the replaced text starts
+# to:   where it ends
+# text: what replaces it, owned
+pub rec Edit {
+    from: Pos;
+    to:   Pos;
+    text: str;
+}
+
+# set up with no server running
+pub fun init(s: *Server) {
+    rpc.init(?s.peer);
+    s.state = OFF;
+    s.id    = 0;
+    s.waits = mem.list[Wait]();
+    s.out   = mem.list[u8]();
+}
+
+# whether the server reads a file
+pub fun serves(path: str) bool {
+    ret path != nil && str_ends_with(path, ".mach");
+}
+
+# append a path as a file uri
+pub fun uri(path: str, out: *Bytes) {
+    val hex: str = "0123456789ABCDEF";
+    mem.puts(out, "file://");
+    var i: usize = 0;
+    for (path[i] != 0) {
+        val c:     u8   = path[i];
+        val plain: bool = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '/' || c == '.' || c == '-' || c == '_' || c == '~';
+        if (plain) { mem.putc(out, c); }
+        or {
+            mem.putc(out, '%');
+            mem.putc(out, hex[c >> 4]);
+            mem.putc(out, hex[c & 15]);
+        }
+        i = i + 1;
+    }
+}
+
+fun hex(c: u8) u8 {
+    if (c >= '0' && c <= '9') { ret c - '0'; }
+    if (c >= 'a' && c <= 'f') { ret c - 'a' + 10; }
+    if (c >= 'A' && c <= 'F') { ret c - 'A' + 10; }
+    ret 0;
+}
+
+# the path a file uri names, owned by the caller
+pub fun path_of(v: *js.Value) str {
+    var raw: Bytes = mem.list[u8]();
+    js.text(v, ?raw);
+    var out: Bytes = mem.list[u8]();
+    var i:   usize = 0;
+    if (raw.len >= 7 && raw.data[4] == ':' && raw.data[5] == '/' && raw.data[6] == '/') { i = 7; }
+    for (i < raw.len) {
+        if (raw.data[i] == '%' && i + 2 < raw.len) {
+            mem.putc(?out, hex(raw.data[i + 1]) * 16 + hex(raw.data[i + 2]));
+            i = i + 3;
+        }
+        or {
+            mem.putc(?out, raw.data[i]);
+            i = i + 1;
+        }
+    }
+    val path: str = mem.dup_n(out.data, out.len);
+    mem.drop[u8](?raw);
+    mem.drop[u8](?out);
+    ret path;
+}
+
+# the path an object's member is keyed by, when its keys are file uris, owned by the caller
+pub fun member_path(v: *js.Value, i: usize) str {
+    var out: Bytes = mem.list[u8]();
+    js.key_text(v, i, ?out);
+    var from: usize = 0;
+    if (out.len >= 7 && out.data[4] == ':') { from = 7; }
+    var path: Bytes = mem.list[u8]();
+    var k:    usize = from;
+    for (k < out.len) {
+        if (out.data[k] == '%' && k + 2 < out.len) {
+            mem.putc(?path, hex(out.data[k + 1]) * 16 + hex(out.data[k + 2]));
+            k = k + 3;
+        }
+        or {
+            mem.putc(?path, out.data[k]);
+            k = k + 1;
+        }
+    }
+    val r: str = mem.dup_n(path.data, path.len);
+    mem.drop[u8](?out);
+    mem.drop[u8](?path);
+    ret r;
+}
+
+# a position the server wrote
+pub fun pos_of(v: *js.Value) Pos {
+    ret Pos{line: js.int(js.get(v, "line"))::usize, col: js.int(js.get(v, "character"))::usize};
+}
+
+fun put_pos(b: *Bytes, key: str, p: Pos) {
+    js.key(b, key);
+    js.open(b, '{');
+    js.key(b, "line");
+    js.num(b, p.line::i64);
+    js.key(b, "character");
+    js.num(b, p.col::i64);
+    js.close(b, '}');
+}
+
+fun put_range(b: *Bytes, from: Pos, to: Pos) {
+    js.key(b, "range");
+    js.open(b, '{');
+    put_pos(b, "start", from);
+    put_pos(b, "end", to);
+    js.close(b, '}');
+}
+
+# begin a message, its params left open
+fun begin(s: *Server, method: str, id: i64) *Bytes {
+    val b: *Bytes = ?s.out;
+    b.len = 0;
+    js.open(b, '{');
+    js.key(b, "jsonrpc");
+    js.string(b, "2.0");
+    if (id > 0) {
+        js.key(b, "id");
+        js.num(b, id);
+    }
+    js.key(b, "method");
+    js.string(b, method);
+    js.key(b, "params");
+    js.open(b, '{');
+    ret b;
+}
+
+fun finish(s: *Server) {
+    js.close(?s.out, '}');
+    js.close(?s.out, '}');
+    rpc.send(?s.peer, ?s.out);
+}
+
+# begin a request, remembered until it is answered
+fun request(s: *Server, what: What, tag: i64) *Bytes {
+    s.id = s.id + 1;
+    mem.push[Wait](?s.waits, Wait{id: s.id, what: what, tag: tag});
+    ret begin(s, METHODS[what], s.id);
+}
+
+fun put_doc(b: *Bytes, d: *Doc, versioned: bool) {
+    js.key(b, "textDocument");
+    js.open(b, '{');
+    js.key(b, "uri");
+    var u: Bytes = mem.list[u8]();
+    uri(d.path, ?u);
+    js.str_n(b, u.data, u.len);
+    mem.drop[u8](?u);
+    if (versioned) {
+        js.key(b, "version");
+        js.num(b, d.version);
+    }
+}
+
+# start the server on a project
+# ---
+# s:    the server
+# mach: the compiler's command
+# root: the project's folder
+# ret:  whether it started
+pub fun start(s: *Server, mach: str, root: str) bool {
+    var argv: [2]str = [2]str{mach, "lsp"};
+    if (!rpc.start(?s.peer, ?argv[0], 2, root)) {
+        s.state = FAILED;
+        ret false;
+    }
+    s.state = STARTING;
+    val b: *Bytes = request(s, INITIALIZE, 0);
+    js.key(b, "processId");
+    js.raw(b, "null");
+    js.key(b, "rootUri");
+    var u: Bytes = mem.list[u8]();
+    uri(root, ?u);
+    js.str_n(b, u.data, u.len);
+    mem.drop[u8](?u);
+    js.key(b, "capabilities");
+    js.raw(b, "{\"general\":{\"positionEncodings\":[\"utf-8\"]},\"textDocument\":{\"publishDiagnostics\":{},\"synchronization\":{\"didSave\":true},\"hover\":{\"contentFormat\":[\"plaintext\"]},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true}}}");
+    finish(s);
+    ret true;
+}
+
+# end the server
+pub fun stop(s: *Server) {
+    if (s.state == READY) {
+        s.out.len = 0;
+        mem.puts(?s.out, "{\"jsonrpc\":\"2.0\",\"id\":999999,\"method\":\"shutdown\"}");
+        rpc.send(?s.peer, ?s.out);
+        s.out.len = 0;
+        mem.puts(?s.out, "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}");
+        rpc.send(?s.peer, ?s.out);
+    }
+    rpc.stop(?s.peer);
+    s.waits.len = 0;
+    if (s.state != FAILED) { s.state = OFF; }
+}
+
+# bring the server up to date with a document: open it there, or send what changed
+#
+# the queued changes are read from where the server was last told to, and left queued:
+# whoever owns the queue forgets them once every follower of the document has read them.
+# ---
+# s: the server
+# d: the document
+pub fun sync(s: *Server, d: *Doc) {
+    if (s.state != READY || !serves(d.path)) { ret; }
+    if (!d.synced) {
+        val b: *Bytes = begin(s, "textDocument/didOpen", 0);
+        put_doc(b, d, true);
+        js.key(b, "languageId");
+        js.string(b, "mach");
+        js.key(b, "text");
+        var text: Bytes = mem.list[u8]();
+        tb.save(?d.buf, ?text);
+        js.str_n(b, text.data, text.len);
+        mem.drop[u8](?text);
+        js.close(b, '}');
+        finish(s);
+        d.synced = true;
+        d.sent   = d.changes.len;
+        ret;
+    }
+    if (d.sent >= d.changes.len) { ret; }
+    val b: *Bytes = begin(s, "textDocument/didChange", 0);
+    put_doc(b, d, true);
+    js.close(b, '}');
+    js.key(b, "contentChanges");
+    js.open(b, '[');
+    var i: usize = d.sent;
+    for (i < d.changes.len) {
+        val c: *doc.Change = ?d.changes.data[i];
+        js.open(b, '{');
+        put_range(b, c.from, c.to);
+        js.key(b, "text");
+        js.str_n(b, c.text.data, c.text.len);
+        js.close(b, '}');
+        i = i + 1;
+    }
+    js.close(b, ']');
+    finish(s);
+    d.sent = d.changes.len;
+}
+
+# tell the server a document reached the disk
+pub fun saved(s: *Server, d: *Doc) {
+    if (s.state != READY || !d.synced) { ret; }
+    sync(s, d);
+    val b: *Bytes = begin(s, "textDocument/didSave", 0);
+    put_doc(b, d, false);
+    js.close(b, '}');
+    finish(s);
+}
+
+# tell the server a document was closed
+pub fun closed(s: *Server, d: *Doc) {
+    if (s.state != READY || !d.synced) { ret; }
+    val b: *Bytes = begin(s, "textDocument/didClose", 0);
+    put_doc(b, d, false);
+    js.close(b, '}');
+    finish(s);
+    d.synced = false;
+}
+
+# ask something about a place in a document
+# ---
+# s:    the server
+# what: what to ask
+# d:    the document
+# at:   the place
+# text: the new name of a rename, else nil
+# tag:  handed back with the answer
+# ret:  the request's id, or 0 when the server cannot be asked
+pub fun ask(s: *Server, what: What, d: *Doc, at: Pos, text: str, tag: i64) i64 {
+    if (s.state != READY || !serves(d.path)) { ret 0; }
+    sync(s, d);
+    val b: *Bytes = request(s, what, tag);
+    put_doc(b, d, false);
+    js.close(b, '}');
+    if (what == FORMAT) {
+        js.key(b, "options");
+        js.raw(b, "{\"tabSize\":4,\"insertSpaces\":true}");
+    }
+    or (what == FIXES) {
+        put_range(b, at, at);
+        js.key(b, "context");
+        js.raw(b, "{\"diagnostics\":[]}");
+    }
+    or (what != SYMBOLS) { put_pos(b, "position", at); }
+    if (what == REFERENCES) {
+        js.key(b, "context");
+        js.raw(b, "{\"includeDeclaration\":true}");
+    }
+    if (what == RENAME) {
+        js.key(b, "newName");
+        js.string(b, text);
+    }
+    finish(s);
+    ret s.id;
+}
+
+# the next thing that came in
+# ---
+# s:   the server
+# out: receives it
+# ret: whether there was one
+pub fun next(s: *Server, out: *Event) bool {
+    out.kind = NOTHING;
+    if (s.state == OFF || s.state == FAILED) { ret false; }
+    for {
+        val m: *js.Value = rpc.next(?s.peer);
+        if (m == nil) { brk; }
+        val id:     *js.Value = js.get(m, "id");
+        val method: *js.Value = js.get(m, "method");
+
+        if (method != nil) {
+            if (id != nil) {
+                # the server asks something of the editor: nothing it asks is supported
+                s.out.len = 0;
+                js.open(?s.out, '{');
+                js.key(?s.out, "jsonrpc");
+                js.string(?s.out, "2.0");
+                js.key(?s.out, "id");
+                js.num(?s.out, js.int(id));
+                js.key(?s.out, "result");
+                js.raw(?s.out, "null");
+                js.close(?s.out, '}');
+                rpc.send(?s.peer, ?s.out);
+                cnt;
+            }
+            val name: str  = js.dup(method);
+            val ours: bool = str_equals(name, "textDocument/publishDiagnostics");
+            mem.free(name);
+            if (ours) {
+                out.kind = DIAGNOSTICS;
+                out.body = js.get(m, "params");
+                ret true;
+            }
+            cnt;
+        }
+
+        var i: usize = 0;
+        for (i < s.waits.len && s.waits.data[i].id != js.int(id)) { i = i + 1; }
+        if (i >= s.waits.len) { cnt; }
+        val w: Wait = s.waits.data[i];
+        mem.cut[Wait](?s.waits, i, 1);
+        if (w.what == INITIALIZE) {
+            s.out.len = 0;
+            mem.puts(?s.out, "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}");
+            rpc.send(?s.peer, ?s.out);
+            s.state = READY;
+            cnt;
+        }
+        out.kind = REPLY;
+        out.what = w.what;
+        out.id   = w.id;
+        out.tag  = w.tag;
+        out.body = js.get(m, "result");
+        if (out.body != nil && out.body.kind == 0) { out.body = nil; }
+        ret true;
+    }
+    if (rpc.gone(?s.peer)) {
+        rpc.stop(?s.peer);
+        s.waits.len = 0;
+        s.state     = FAILED;
+        out.kind    = DIED;
+        ret true;
+    }
+    ret false;
+}
+
+# read a location, or each of a list of them
+# ---
+# v:   a Location, a list of them, or nil
+# out: receives them, their paths owned
+pub fun locations(v: *js.Value, out: *Vector[Location]) {
+    if (v == nil) { ret; }
+    if (js.get(v, "uri") != nil) {
+        val r: *js.Value = js.get(v, "range");
+        mem.push[Location](out, Location{path: path_of(js.get(v, "uri")), from: pos_of(js.get(r, "start")), to: pos_of(js.get(r, "end"))});
+        ret;
+    }
+    var i: usize = 0;
+    for (i < js.count(v)) {
+        val one: *js.Value = js.at(v, i);
+        if (js.get(one, "uri") != nil) { locations(one, out); }
+        i = i + 1;
+    }
+}
+
+# read a list of text edits
+# ---
+# v:   the list
+# out: receives them, their text owned
+pub fun edits(v: *js.Value, out: *Vector[Edit]) {
+    var i: usize = 0;
+    for (i < js.count(v)) {
+        val one: *js.Value = js.at(v, i);
+        val r:   *js.Value = js.get(one, "range");
+        mem.push[Edit](out, Edit{from: pos_of(js.get(r, "start")), to: pos_of(js.get(r, "end")), text: js.dup(js.get(one, "newText"))});
+        i = i + 1;
+    }
+}
+
+test uri__round_trips_a_path_with_odd_characters {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var b: Bytes = mem.list[u8]();
+    js.open(?b, '[');
+    var u: Bytes = mem.list[u8]();
+    uri("/a b/c#d.mach", ?u);
+    js.str_n(?b, u.data, u.len);
+    js.close(?b, ']');
+    var v: js.Value;
+    if (!js.read(b.data, b.len, ?v)) { ret 2; }
+    val back: str = path_of(js.at(?v, 0));
+    if (!str_equals(back, "/a b/c#d.mach"))      { ret 3; }
+    if (!serves(back) || serves("/x/mach.toml")) { ret 4; }
+}

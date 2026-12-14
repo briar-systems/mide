@@ -9,7 +9,7 @@
 # text to the screen and back goes by rows, so it reads the same wrapped and not.
 
 use loom.core.width;
-use mide.mem.Bytes;
+use mide.base.mem.Bytes;
 use mide.text.buffer;
 use mide.text.buffer.Buffer;
 use std.text.utf8;
@@ -265,7 +265,7 @@ pub fun step(b: *Buffer, tab: i32, wide: i32, line: *usize, n: *usize, by: i64) 
 }
 
 #[testing]
-use mide.mem;
+use mide.base.mem;
 #[testing]
 use A: std.allocator;
 #[testing]

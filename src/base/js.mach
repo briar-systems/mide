@@ -1,0 +1,247 @@
+# json as the editor speaks it: reading a parsed message and writing one
+#
+# reading is nil-safe, so a chain of lookups into a message needs one check at its end: a
+# missing member is nil, and nil reads as nothing, zero, false or the empty string.
+# writing appends to bytes and places its own commas, so a message is written in the
+# order it reads.
+
+use json.decode;
+use json.error.JsonError;
+use json.parse;
+use json.value;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.memory;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.option.opt;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+
+pub def Value: value.Value;
+
+# parse a message
+# ---
+# src: its bytes
+# n:   how many
+# out: receives the tree, released with free
+# ret: whether it is json
+pub fun read(src: *u8, n: usize, out: *Value) bool {
+    val got: res[value.Value, JsonError] = parse.parse(src, n, mem.a);
+    if (sel got.err) { ret false; }
+    @out = got.ok;
+    ret true;
+}
+
+# release a parsed message
+pub fun free(v: *Value) {
+    val gone: err[A.Error] = value.dnit(mem.a, v);
+}
+
+# an object's member, or nil
+pub fun get(v: *Value, key: str) *Value {
+    if (v == nil) { ret nil; }
+    val got: opt[*value.Value] = value.value_find(v, key, str_len(key));
+    if (sel got.none) { ret nil; }
+    ret got.some;
+}
+
+# an array's element or an object's value by index, or nil
+pub fun at(v: *Value, i: usize) *Value {
+    if (v == nil) { ret nil; }
+    val got: opt[*value.Value] = value.value_get(v, i);
+    if (sel got.none) { ret nil; }
+    ret got.some;
+}
+
+# append an object's key by index, as it was written
+pub fun key_text(v: *Value, i: usize, out: *Bytes) {
+    if (v == nil) { ret; }
+    val k: opt[str] = value.value_key(v, i);
+    if (sel k.none) { ret; }
+    mem.put(out, k.some, value.value_key_len(v, i));
+}
+
+# how many children a value has
+pub fun count(v: *Value) usize {
+    if (v == nil) { ret 0; }
+    ret value.value_count(v);
+}
+
+# a number, 0 for anything else
+pub fun int(v: *Value) i64 {
+    if (v == nil || v.kind != value.NUMBER) { ret 0; }
+    if (value.value_is_float(v))            { ret value.value_float(v)::i64; }
+    ret value.value_number(v);
+}
+
+# a true, false for anything else
+pub fun truth(v: *Value) bool {
+    if (v == nil || v.kind != value.BOOL) { ret false; }
+    ret value.value_bool(v);
+}
+
+# whether a value is there and is a list
+pub fun is_list(v: *Value) bool {
+    ret v != nil && v.kind == value.ARRAY;
+}
+
+# whether a value is there and is an object
+pub fun is_object(v: *Value) bool {
+    ret v != nil && v.kind == value.OBJECT;
+}
+
+# whether a value is there and is a string
+pub fun is_text(v: *Value) bool {
+    ret v != nil && v.kind == value.STRING;
+}
+
+# append a string's text, its escapes resolved
+pub fun text(v: *Value, out: *Bytes) {
+    if (!is_text(v)) { ret; }
+    var raw: usize = 0;
+    value.value_string(v, ?raw);
+    # a decoded string is never longer than it was written
+    val into: *u8                   = mem.room(out, raw);
+    val got:  res[usize, JsonError] = decode.value_string_decode(v, into, raw);
+    if (sel got.err)   { ret; }
+    if (got.ok <= raw) { out.len = out.len + got.ok; }
+}
+
+# a string's text as an owned str, empty for anything else
+pub fun dup(v: *Value) str {
+    var out: Bytes = mem.list[u8]();
+    text(v, ?out);
+    val s: str = mem.dup_n(out.data, out.len);
+    mem.drop[u8](?out);
+    ret s;
+}
+
+# a comma, when what was last written is a finished value
+fun comma(b: *Bytes) {
+    if (b.len == 0) { ret; }
+    val c: u8 = b.data[b.len - 1];
+    if (c != '{' && c != '[' && c != ':' && c != ',') { mem.putc(b, ','); }
+}
+
+# begin an object or an array
+# ---
+# b: the message
+# c: { or [
+pub fun open(b: *Bytes, c: u8) {
+    comma(b);
+    mem.putc(b, c);
+}
+
+# end an object or an array
+# ---
+# b: the message
+# c: } or ]
+pub fun close(b: *Bytes, c: u8) {
+    mem.putc(b, c);
+}
+
+# write n bytes as a string
+pub fun str_n(b: *Bytes, s: *u8, n: usize) {
+    val hex: str = "0123456789abcdef";
+    comma(b);
+    mem.putc(b, '"');
+    var i: usize = 0;
+    for (i < n) {
+        val c: u8 = s[i];
+        if (c == '"' || c == '\\') {
+            mem.putc(b, '\\');
+            mem.putc(b, c);
+        }
+        or (c == '\n') { mem.puts(b, "\\n"); }
+        or (c == '\r') { mem.puts(b, "\\r"); }
+        or (c == '\t') { mem.puts(b, "\\t"); }
+        or (c < 0x20) {
+            mem.puts(b, "\\u00");
+            mem.putc(b, hex[c >> 4]);
+            mem.putc(b, hex[c & 15]);
+        }
+        or { mem.putc(b, c); }
+        i = i + 1;
+    }
+    mem.putc(b, '"');
+}
+
+# write a string
+pub fun string(b: *Bytes, s: str) {
+    if (s == nil) {
+        str_n(b, nil, 0);
+        ret;
+    }
+    str_n(b, s, str_len(s));
+}
+
+# write a member's key, its value to follow
+pub fun key(b: *Bytes, k: str) {
+    string(b, k);
+    mem.putc(b, ':');
+}
+
+# write a number
+pub fun num(b: *Bytes, v: i64) {
+    comma(b);
+    mem.puti(b, v);
+}
+
+# write true or false
+pub fun flag(b: *Bytes, v: bool) {
+    comma(b);
+    if (v) { mem.puts(b, "true"); }
+    or     { mem.puts(b, "false"); }
+}
+
+# write json text as it stands
+pub fun raw(b: *Bytes, s: str) {
+    comma(b);
+    mem.puts(b, s);
+}
+
+# write n bytes of json text as they stand
+pub fun raw_n(b: *Bytes, s: *u8, n: usize) {
+    comma(b);
+    mem.put(b, s, n);
+}
+
+test write__places_commas_and_read__resolves_escapes {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var b: Bytes = mem.list[u8]();
+    open(?b, '{');
+    key(?b, "id");
+    num(?b, 7);
+    key(?b, "text");
+    string(?b, "a\"b\n");
+    key(?b, "list");
+    open(?b, '[');
+    flag(?b, false);
+    raw(?b, "null");
+    close(?b, ']');
+    close(?b, '}');
+    val want: str = "{\"id\":7,\"text\":\"a\\\"b\\n\",\"list\":[false,null]}";
+    if (b.len != str_len(want) || !memory.equal[u8](b.data, want, b.len)) { ret 2; }
+
+    var v: Value;
+    if (!read(b.data, b.len, ?v))                 { ret 3; }
+    if (int(get(?v, "id")) != 7)                  { ret 4; }
+    if (int(get(get(?v, "none"), "deeper")) != 0) { ret 5; }
+    if (count(get(?v, "list")) != 2)              { ret 6; }
+    val s: str = dup(get(?v, "text"));
+    if (str_len(s) != 4 || s[1] != '"' || s[3] != '\n') { ret 7; }
+    free(?v);
+}

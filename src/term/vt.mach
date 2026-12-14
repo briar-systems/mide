@@ -1,0 +1,799 @@
+# a terminal emulator: bytes in, a grid of styled cells out
+#
+# feed takes what a program wrote and updates the screen as an xterm would for the
+# sequences programs use: text, the cursor, erasing and scrolling, colors and the other
+# screen that full-screen programs draw on. lines that scroll off the top of the main
+# screen are kept as history. what a program asks of the terminal is answered into reply,
+# which the owner writes back. encode turns a key into the bytes a program expects.
+#
+# nothing here touches a process or draws: the grid is read by whoever shows it.
+
+use loom.core.cell;
+use loom.core.color;
+use loom.core.io;
+use loom.core.width;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+use std.collections.vector.Vector;
+use std.memory;
+use std.text.utf8;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+#[testing]
+use std.types.error.err;
+use std.types.size.usize;
+#[testing]
+use std.types.string.str;
+#[testing]
+use std.types.string.str_len;
+
+pub val HISTORY: usize = 5000;  # lines kept above the screen
+
+val PARAMS: usize = 16;
+
+# one cell
+# ---
+# cp: its code point, a blank for none and 0 for the second half of a wide one
+# st: its style
+pub rec Glyph {
+    cp: u32;
+    st: cell.Style;
+}
+
+def Line: Vector[Glyph];
+
+# where the parser is in a sequence
+def State: u8;
+val GROUND: State = 0;
+val ESC:    State = 1;
+val CSI:    State = 2;
+val STRING: State = 3;  # an OSC, DCS or the like, read to its end and dropped
+val SKIP:   State = 4;  # one more byte belongs to the sequence
+
+# a cursor kept for restoring
+rec Kept {
+    x:  i32;
+    y:  i32;
+    st: cell.Style;
+}
+
+# the emulator
+# ---
+# rows:    the screen's rows
+# cols:    its columns
+# cells:   the screen shown, row after row
+# other:   the screen not shown: the main one while a program draws on the other
+# alt:     the other screen is the one shown
+# history: lines that scrolled off the main screen, the oldest first
+# x:       the cursor's column
+# y:       the cursor's row
+# pending: the cursor sits past the last column, and the next character wraps first
+# st:      the style text is written in
+# top:     the first row that scrolls
+# bot:     the last row that scrolls
+# kept:    the saved cursor of each screen
+# show:    the cursor is visible
+# wrap:    text wraps at the last column
+# insert:  text pushes what is after it along
+# app:     the arrow keys are sent in their application form
+# paste:   a paste is sent between brackets
+# last:    the last character written, for a repeat
+# state:   where the parser is
+# was_esc: an escape came inside a string, which a backslash would end
+# param:   the numbers of the sequence being read
+# nparam:  how many
+# mark:    the sequence's private marker, or 0
+# inter:   its intermediate byte, or 0
+# part:    the bytes of a character cut by the end of a feed
+# npart:   how many
+# reply:   what the terminal answers, for the owner to write to the program
+pub rec Vt {
+    rows:    i32;
+    cols:    i32;
+    cells:   Line;
+    other:   Line;
+    alt:     bool;
+    history: Vector[Line];
+    x:       i32;
+    y:       i32;
+    pending: bool;
+    st:      cell.Style;
+    top:     i32;
+    bot:     i32;
+    kept:    [2]Kept;
+    show:    bool;
+    wrap:    bool;
+    insert:  bool;
+    app:     bool;
+    paste:   bool;
+    last:    u32;
+    state:   State;
+    was_esc: bool;
+    param:   [PARAMS]i32;
+    nparam:  usize;
+    mark:    u8;
+    inter:   u8;
+    part:    [4]u8;
+    npart:   usize;
+    reply:   Bytes;
+}
+
+# a blank in the background being written with, as erasing leaves
+fun blank(v: *Vt) Glyph {
+    var st: cell.Style;
+    st.bg = v.st.bg;
+    ret Glyph{cp: ' ', st: st};
+}
+
+fun fill(l: *Line, n: usize, g: Glyph) {
+    l.len = 0;
+    var i: usize = 0;
+    for (i < n) {
+        mem.push[Glyph](l, g);
+        i = i + 1;
+    }
+}
+
+# set up a blank screen
+# ---
+# v:    the emulator
+# rows: its rows
+# cols: its columns
+pub fun init(v: *Vt, rows: i32, cols: i32) {
+    v.rows    = rows;
+    v.cols    = cols;
+    v.cells   = mem.list[Glyph]();
+    v.other   = mem.list[Glyph]();
+    v.history = mem.list[Line]();
+    v.reply   = mem.list[u8]();
+    v.st      = cell.Style{};
+    fill(?v.cells, (rows * cols)::usize, blank(v));
+    fill(?v.other, (rows * cols)::usize, blank(v));
+    reset(v);
+}
+
+fun reset(v: *Vt) {
+    v.alt     = false;
+    v.x       = 0;
+    v.y       = 0;
+    v.pending = false;
+    v.st      = cell.Style{};
+    v.top     = 0;
+    v.bot     = v.rows - 1;
+    v.show    = true;
+    v.wrap    = true;
+    v.insert  = false;
+    v.app     = false;
+    v.paste   = false;
+    v.last    = ' ';
+    v.state   = GROUND;
+    v.npart   = 0;
+}
+
+# release everything the emulator holds
+pub fun free(v: *Vt) {
+    var i: usize = 0;
+    for (i < v.history.len) {
+        mem.drop[Glyph](?v.history.data[i]);
+        i = i + 1;
+    }
+    mem.drop[Line](?v.history);
+    mem.drop[Glyph](?v.cells);
+    mem.drop[Glyph](?v.other);
+    mem.drop[u8](?v.reply);
+}
+
+# the cell at a column of a row of the screen
+pub fun at(v: *Vt, x: i32, y: i32) *Glyph {
+    ret ?v.cells.data[(y * v.cols + x)::usize];
+}
+
+# keep a row that is leaving the main screen, less its trailing blanks
+fun remember(v: *Vt, y: i32) {
+    var n: i32 = v.cols;
+    for (n > 0) {
+        val g: *Glyph = at(v, n - 1, y);
+        if (g.cp != ' ' || !sel g.st.bg.none) { brk; }
+        n = n - 1;
+    }
+    var l: Line = mem.list[Glyph]();
+    mem.put_all[Glyph](?l, at(v, 0, y), n::usize);
+    if (v.history.len >= HISTORY) {
+        mem.drop[Glyph](?v.history.data[0]);
+        mem.cut[Line](?v.history, 0, 1);
+    }
+    mem.push[Line](?v.history, l);
+}
+
+fun clear(v: *Vt, x0: i32, y: i32, x1: i32) {
+    val g: Glyph = blank(v);
+    var x: i32   = x0;
+    for (x < x1) {
+        @at(v, x, y) = g;
+        x            = x + 1;
+    }
+}
+
+# move rows from..bot up n, blank rows coming in at the bottom
+fun scroll_up(v: *Vt, from: i32, n: i32) {
+    var k: i32 = 0;
+    for (k < n) {
+        if (!v.alt && from == 0) { remember(v, 0); }
+        if (v.bot > from)        { memory.move[Glyph](at(v, 0, from), at(v, 0, from + 1), ((v.bot - from) * v.cols)::usize); }
+        clear(v, 0, v.bot, v.cols);
+        k = k + 1;
+    }
+}
+
+# move rows from..bot down n, blank rows coming in at from
+fun scroll_down(v: *Vt, from: i32, n: i32) {
+    var k: i32 = 0;
+    for (k < n) {
+        if (v.bot > from) { memory.move[Glyph](at(v, 0, from + 1), at(v, 0, from), ((v.bot - from) * v.cols)::usize); }
+        clear(v, 0, from, v.cols);
+        k = k + 1;
+    }
+}
+
+fun line_feed(v: *Vt) {
+    if (v.y == v.bot)     { scroll_up(v, v.top, 1); }
+    or (v.y < v.rows - 1) { v.y = v.y + 1; }
+}
+
+fun reverse_feed(v: *Vt) {
+    if (v.y == v.top) { scroll_down(v, v.top, 1); }
+    or (v.y > 0)      { v.y = v.y - 1; }
+}
+
+fun put(v: *Vt, cp: u32) {
+    val w: i32 = width.of(cp)::i32;
+    if (w == 0) { ret; }
+    if (v.pending && v.wrap) {
+        v.x = 0;
+        line_feed(v);
+    }
+    v.pending = false;
+    if (v.x + w > v.cols) {
+        if (v.wrap) {
+            v.x = 0;
+            line_feed(v);
+        }
+        or { v.x = v.cols - w; }
+    }
+    if (v.x < 0) { ret; }
+    if (v.insert && v.x + w < v.cols) {
+        memory.move[Glyph](at(v, v.x + w, v.y), at(v, v.x, v.y), (v.cols - v.x - w)::usize);
+    }
+    @at(v, v.x, v.y) = Glyph{cp: cp, st: v.st};
+    if (w == 2) { @at(v, v.x + 1, v.y) = Glyph{cp: 0, st: v.st}; }
+    v.last = cp;
+    v.x    = v.x + w;
+    if (v.x >= v.cols) {
+        v.x       = v.cols - 1;
+        v.pending = true;
+    }
+}
+
+fun clamp(n: i32, lo: i32, hi: i32) i32 {
+    if (n < lo) { ret lo; }
+    if (n > hi) { ret hi; }
+    ret n;
+}
+
+fun move_to(v: *Vt, x: i32, y: i32) {
+    v.x       = clamp(x, 0, v.cols - 1);
+    v.y       = clamp(y, 0, v.rows - 1);
+    v.pending = false;
+}
+
+# a parameter, or what it defaults to when it was left out or 0
+fun arg(v: *Vt, i: usize, missing: i32) i32 {
+    if (i >= v.nparam || v.param[i] == 0) { ret missing; }
+    ret v.param[i];
+}
+
+# swap the screen shown for the other one
+fun swap(v: *Vt, to_alt: bool) {
+    if (v.alt == to_alt) { ret; }
+    var kept: usize = 0;
+    if (v.alt) { kept = 1; }
+    v.kept[kept] = Kept{x: v.x, y: v.y, st: v.st};
+    val t: Line = v.cells;
+    v.cells = v.other;
+    v.other = t;
+    v.alt   = to_alt;
+    v.top   = 0;
+    v.bot   = v.rows - 1;
+    if (to_alt) {
+        var y: i32 = 0;
+        for (y < v.rows) {
+            clear(v, 0, y, v.cols);
+            y = y + 1;
+        }
+        move_to(v, 0, 0);
+    }
+    or {
+        v.st = v.kept[0].st;
+        move_to(v, v.kept[0].x, v.kept[0].y);
+    }
+}
+
+fun mode(v: *Vt, on: bool) {
+    var i: usize = 0;
+    for (i < v.nparam) {
+        val n: i32 = v.param[i];
+        if (v.mark == '?') {
+            if (n == 1)                            { v.app = on; }
+            or (n == 7)                            { v.wrap = on; }
+            or (n == 25)                           { v.show = on; }
+            or (n == 2004)                         { v.paste = on; }
+            or (n == 47 || n == 1047 || n == 1049) { swap(v, on); }
+        }
+        or (n == 4) { v.insert = on; }
+        i = i + 1;
+    }
+}
+
+# a color from the parameters after a 38 or a 48, moving past what it read
+fun long_color(v: *Vt, i: *usize, out: *color.Color) {
+    if (@i + 2 < v.nparam && v.param[@i + 1] == 5) {
+        val n: i32 = v.param[@i + 2];
+        if (n < 16) { @out = color.Color.ansi{n::u8}; }
+        or          { @out = color.Color.index{n::u8}; }
+        @i = @i + 2;
+    }
+    or (@i + 4 < v.nparam && v.param[@i + 1] == 2) {
+        @out = color.Color.rgb{color.Rgb{r: v.param[@i + 2]::u8, g: v.param[@i + 3]::u8, b: v.param[@i + 4]::u8}};
+        @i   = @i + 4;
+    }
+}
+
+fun rendition(v: *Vt) {
+    if (v.nparam == 0) { v.st = cell.Style{}; }
+    var i: usize = 0;
+    for (i < v.nparam) {
+        val n: i32 = v.param[i];
+        if (n == 0)               { v.st = cell.Style{}; }
+        or (n == 1)               { v.st.attrs = v.st.attrs | cell.BOLD; }
+        or (n == 2)               { v.st.attrs = v.st.attrs | cell.DIM; }
+        or (n == 3)               { v.st.attrs = v.st.attrs | cell.ITALIC; }
+        or (n == 4)               { v.st.attrs = v.st.attrs | cell.UNDERLINE; }
+        or (n == 7)               { v.st.attrs = v.st.attrs | cell.REVERSE; }
+        or (n == 9)               { v.st.attrs = v.st.attrs | cell.STRIKE; }
+        or (n == 22)              { v.st.attrs = v.st.attrs & ~(cell.BOLD | cell.DIM); }
+        or (n == 23)              { v.st.attrs = v.st.attrs & ~cell.ITALIC; }
+        or (n == 24)              { v.st.attrs = v.st.attrs & ~cell.UNDERLINE; }
+        or (n == 27)              { v.st.attrs = v.st.attrs & ~cell.REVERSE; }
+        or (n == 29)              { v.st.attrs = v.st.attrs & ~cell.STRIKE; }
+        or (n >= 30 && n <= 37)   { v.st.fg = color.Color.ansi{(n - 30)::u8}; }
+        or (n == 38)              { long_color(v, ?i, ?v.st.fg); }
+        or (n == 39)              { v.st.fg = color.Color.none{}; }
+        or (n >= 40 && n <= 47)   { v.st.bg = color.Color.ansi{(n - 40)::u8}; }
+        or (n == 48)              { long_color(v, ?i, ?v.st.bg); }
+        or (n == 49)              { v.st.bg = color.Color.none{}; }
+        or (n >= 90 && n <= 97)   { v.st.fg = color.Color.ansi{(n - 90 + 8)::u8}; }
+        or (n >= 100 && n <= 107) { v.st.bg = color.Color.ansi{(n - 100 + 8)::u8}; }
+        i = i + 1;
+    }
+}
+
+fun erase_display(v: *Vt, how: i32) {
+    var y: i32 = 0;
+    for (y < v.rows) {
+        if (how == 0 && y == v.y)                                   { clear(v, v.x, y, v.cols); }
+        or (how == 1 && y == v.y)                                   { clear(v, 0, y, v.x + 1); }
+        or (how == 0 && y > v.y || how == 1 && y < v.y || how >= 2) { clear(v, 0, y, v.cols); }
+        y = y + 1;
+    }
+}
+
+fun answer(v: *Vt, a: *u8, n: i32, b: *u8) {
+    mem.puts(?v.reply, a);
+    if (n >= 0) { mem.puti(?v.reply, n::i64); }
+    mem.puts(?v.reply, b);
+}
+
+# act on a finished control sequence
+fun control(v: *Vt, final: u8) {
+    val n: i32 = arg(v, 0, 1);
+    if (v.mark == '?' || v.mark == 0) {
+        if (final == 'h') {
+            mode(v, true);
+            ret;
+        }
+        if (final == 'l') {
+            mode(v, false);
+            ret;
+        }
+    }
+    if (v.mark != 0 || v.inter != 0) {
+        # the device attributes a shell waits on before it shows its prompt
+        if (final == 'c' && v.mark == '>') { answer(v, "\x1b[>0;10;1c", -1, ""); }
+        ret;
+    }
+
+    if (final == 'A')                 { move_to(v, v.x, v.y - n); }
+    or (final == 'B' || final == 'e') { move_to(v, v.x, v.y + n); }
+    or (final == 'C' || final == 'a') { move_to(v, v.x + n, v.y); }
+    or (final == 'D')                 { move_to(v, v.x - n, v.y); }
+    or (final == 'E')                 { move_to(v, 0, v.y + n); }
+    or (final == 'F')                 { move_to(v, 0, v.y - n); }
+    or (final == 'G' || final == '`') { move_to(v, n - 1, v.y); }
+    or (final == 'd')                 { move_to(v, v.x, n - 1); }
+    or (final == 'H' || final == 'f') { move_to(v, arg(v, 1, 1) - 1, n - 1); }
+    or (final == 'J')                 { erase_display(v, arg(v, 0, 0)); }
+    or (final == 'K') {
+        val how: i32 = arg(v, 0, 0);
+        if (how == 0) { clear(v, v.x, v.y, v.cols); }
+        or (how == 1) { clear(v, 0, v.y, v.x + 1); }
+        or            { clear(v, 0, v.y, v.cols); }
+    }
+    or (final == 'L') {
+        if (v.y >= v.top && v.y <= v.bot) { scroll_down(v, v.y, clamp(n, 1, v.bot - v.y + 1)); }
+    }
+    or (final == 'M') {
+        if (v.y >= v.top && v.y <= v.bot) {
+            # deleted lines are not history: the rows below close up over them
+            val was: bool = v.alt;
+            v.alt = true;
+            scroll_up(v, v.y, clamp(n, 1, v.bot - v.y + 1));
+            v.alt = was;
+        }
+    }
+    or (final == 'P') {
+        val k: i32 = clamp(n, 1, v.cols - v.x);
+        memory.move[Glyph](at(v, v.x, v.y), at(v, v.x + k, v.y), (v.cols - v.x - k)::usize);
+        clear(v, v.cols - k, v.y, v.cols);
+    }
+    or (final == '@') {
+        val k: i32 = clamp(n, 1, v.cols - v.x);
+        memory.move[Glyph](at(v, v.x + k, v.y), at(v, v.x, v.y), (v.cols - v.x - k)::usize);
+        clear(v, v.x, v.y, v.x + k);
+    }
+    or (final == 'X') { clear(v, v.x, v.y, clamp(v.x + n, 0, v.cols)); }
+    or (final == 'S') { scroll_up(v, v.top, clamp(n, 1, v.rows)); }
+    or (final == 'T') { scroll_down(v, v.top, clamp(n, 1, v.rows)); }
+    or (final == 'b') {
+        var k: i32 = clamp(n, 1, v.cols * v.rows);
+        for (k > 0) {
+            put(v, v.last);
+            k = k - 1;
+        }
+    }
+    or (final == 'm') { rendition(v); }
+    or (final == 'r') {
+        val top: i32 = arg(v, 0, 1) - 1;
+        val bot: i32 = arg(v, 1, v.rows) - 1;
+        if (top >= 0 && top < bot && bot < v.rows) {
+            v.top = top;
+            v.bot = bot;
+        }
+        move_to(v, 0, 0);
+    }
+    or (final == 's') { v.kept[v.alt::u8] = Kept{x: v.x, y: v.y, st: v.st}; }
+    or (final == 'u') {
+        v.st = v.kept[v.alt::u8].st;
+        move_to(v, v.kept[v.alt::u8].x, v.kept[v.alt::u8].y);
+    }
+    or (final == 'n') {
+        if (arg(v, 0, 0) == 5) { answer(v, "\x1b[0n", -1, ""); }
+        if (arg(v, 0, 0) == 6) {
+            answer(v, "\x1b[", v.y + 1, ";");
+            answer(v, "", v.x + 1, "R");
+        }
+    }
+    or (final == 'c') { answer(v, "\x1b[?62;22c", -1, ""); }
+}
+
+fun escape(v: *Vt, b: u8) {
+    v.state = GROUND;
+    if (b == '[') {
+        v.state  = CSI;
+        v.nparam = 0;
+        v.mark   = 0;
+        v.inter  = 0;
+        var i: usize = 0;
+        for (i < PARAMS) {
+            v.param[i] = 0;
+            i          = i + 1;
+        }
+    }
+    or (b == ']' || b == 'P' || b == '_' || b == '^' || b == 'X') {
+        v.state   = STRING;
+        v.was_esc = false;
+    }
+    or (b == '(' || b == ')' || b == '*' || b == '+' || b == '#' || b == '%' || b == ' ') { v.state = SKIP; }
+    or (b == '7')                                                                         { v.kept[v.alt::u8] = Kept{x: v.x, y: v.y, st: v.st}; }
+    or (b == '8') {
+        v.st = v.kept[v.alt::u8].st;
+        move_to(v, v.kept[v.alt::u8].x, v.kept[v.alt::u8].y);
+    }
+    or (b == 'D') { line_feed(v); }
+    or (b == 'M') { reverse_feed(v); }
+    or (b == 'E') {
+        v.x = 0;
+        line_feed(v);
+    }
+    or (b == 'c') {
+        val was: bool = v.alt;
+        swap(v, false);
+        reset(v);
+        erase_display(v, 2);
+    }
+}
+
+fun sequence(v: *Vt, b: u8) {
+    if (b >= '0' && b <= '9') {
+        if (v.nparam == 0) { v.nparam = 1; }
+        val at: usize = v.nparam - 1;
+        if (v.param[at] < 100000) { v.param[at] = v.param[at] * 10 + (b - '0')::i32; }
+    }
+    or (b == ';' || b == ':') {
+        if (v.nparam == 0)     { v.nparam = 1; }
+        if (v.nparam < PARAMS) { v.nparam = v.nparam + 1; }
+    }
+    or (b >= 0x3C && b <= 0x3F) { v.mark = b; }
+    or (b >= 0x20 && b <= 0x2F) { v.inter = b; }
+    or (b >= 0x40 && b <= 0x7E) {
+        v.state = GROUND;
+        control(v, b);
+    }
+    or (b == 0x1B) { v.state = ESC; }
+}
+
+fun plain(v: *Vt, b: u8) {
+    if (b == 0x1B) { v.state = ESC; }
+    or (b == '\r') { move_to(v, 0, v.y); }
+    or (b == '\n' || b == 0x0B || b == 0x0C) {
+        v.pending = false;
+        line_feed(v);
+    }
+    or (b == 0x08)             { move_to(v, v.x - 1, v.y); }
+    or (b == '\t')             { move_to(v, (v.x / 8 + 1) * 8, v.y); }
+    or (b >= 0x20 && b < 0x7F) { put(v, b::u32); }
+    or (b >= 0x80) {
+        # a character's bytes gather until it is whole
+        v.part[v.npart] = b;
+        v.npart         = v.npart + 1;
+        var need: usize = 2;
+        if (v.part[0] >= 0xE0) { need = 3; }
+        if (v.part[0] >= 0xF0) { need = 4; }
+        if (v.part[0] < 0xC0)  { need = 1; }
+        if (v.npart >= need) {
+            var cp: utf8.Codepoint = 0;
+            if (utf8.decode(?v.part[0], v.npart, ?cp) == 0) { cp = utf8.REPLACEMENT; }
+            v.npart = 0;
+            put(v, cp);
+        }
+    }
+}
+
+# take what a program wrote
+# ---
+# v: the emulator
+# p: the bytes
+# n: how many
+pub fun feed(v: *Vt, p: *u8, n: usize) {
+    var i: usize = 0;
+    for (i < n) {
+        val b: u8 = p[i];
+        i = i + 1;
+        if (v.state == GROUND) { plain(v, b); }
+        or (v.state == ESC)    { escape(v, b); }
+        or (v.state == CSI) {
+            # a control byte inside a sequence acts at once
+            if (b < 0x20 && b != 0x1B) { plain(v, b); }
+            or                         { sequence(v, b); }
+        }
+        or (v.state == SKIP) { v.state = GROUND; }
+        or {
+            # a string ends at a bell or at escape backslash
+            if (b == 0x07 || v.was_esc && b == '\\') { v.state = GROUND; }
+            v.was_esc = b == 0x1B;
+        }
+    }
+}
+
+# give the screen a new size, the rows nearest the cursor kept
+# ---
+# v:    the emulator
+# rows: its new rows
+# cols: its new columns
+pub fun resize(v: *Vt, rows: i32, cols: i32) {
+    if (rows == v.rows && cols == v.cols || rows < 1 || cols < 1) { ret; }
+
+    # rows the new screen has no room for go to history, from the top
+    var drop: i32 = 0;
+    if (v.y >= rows) { drop = v.y - rows + 1; }
+    var k: i32 = 0;
+    for (k < drop && !v.alt) {
+        remember(v, k);
+        k = k + 1;
+    }
+
+    var both: [2]*Line = [2]*Line{?v.cells, ?v.other};
+    var s:    usize    = 0;
+    for (s < 2) {
+        var fresh: Line = mem.list[Glyph]();
+        fill(?fresh, (rows * cols)::usize, Glyph{cp: ' ', st: cell.Style{}});
+        var from: i32 = 0;
+        if (s == 0) { from = drop; }
+        var y: i32 = 0;
+        for (y < rows && y + from < v.rows) {
+            var x: i32 = 0;
+            for (x < cols && x < v.cols) {
+                fresh.data[(y * cols + x)::usize] = both[s].data[((y + from) * v.cols + x)::usize];
+                x                                 = x + 1;
+            }
+            y = y + 1;
+        }
+        mem.drop[Glyph](both[s]);
+        @both[s] = fresh;
+        s        = s + 1;
+    }
+    v.rows = rows;
+    v.cols = cols;
+    v.top  = 0;
+    v.bot  = rows - 1;
+    move_to(v, v.x, v.y - drop);
+}
+
+fun csi_key(out: *Bytes, mods: u8, n: i32, final: u8) {
+    var m: i32 = 1;
+    if ((mods & io.MOD_SHIFT) != 0) { m = m + 1; }
+    if ((mods & io.MOD_ALT) != 0)   { m = m + 2; }
+    if ((mods & io.MOD_CTRL) != 0)  { m = m + 4; }
+    mem.puts(out, "\x1b[");
+    if (m > 1 || final == '~') { mem.puti(out, n::i64); }
+    if (m > 1) {
+        mem.putc(out, ';');
+        mem.puti(out, m::i64);
+    }
+    mem.putc(out, final);
+}
+
+# the bytes a program expects for a key
+# ---
+# v:   the emulator, whose modes shape the arrow keys
+# k:   the key
+# out: receives the bytes
+pub fun encode(v: *Vt, k: io.Key, out: *Bytes) {
+    val c:    u32  = k.code;
+    val ctrl: bool = (k.mods & io.MOD_CTRL) != 0;
+    val alt:  bool = (k.mods & io.MOD_ALT) != 0;
+    if (io.is_char(k)) {
+        if (alt)                          { mem.putc(out, 0x1B); }
+        if (ctrl && c == ' ')             { mem.putc(out, 0); }
+        or (ctrl && c >= 'a' && c <= 'z') { mem.putc(out, (c - 'a' + 1)::u8); }
+        or (ctrl && c >= 'A' && c <= '_') { mem.putc(out, (c - '@')::u8); }
+        or {
+            var enc: [4]u8;
+            mem.put(out, ?enc[0], utf8.encode(c, ?enc[0], 4));
+        }
+        ret;
+    }
+    if (c == io.KEY_ENTER) {
+        if (alt) { mem.putc(out, 0x1B); }
+        mem.putc(out, '\r');
+    }
+    or (c == io.KEY_TAB) {
+        if ((k.mods & io.MOD_SHIFT) != 0) { mem.puts(out, "\x1b[Z"); }
+        or                                { mem.putc(out, '\t'); }
+    }
+    or (c == io.KEY_BACKSPACE) {
+        if (alt)  { mem.putc(out, 0x1B); }
+        if (ctrl) { mem.putc(out, 0x08); }
+        or        { mem.putc(out, 0x7F); }
+    }
+    or (c == io.KEY_ESCAPE) { mem.putc(out, 0x1B); }
+    or (c == io.KEY_UP || c == io.KEY_DOWN || c == io.KEY_LEFT || c == io.KEY_RIGHT) {
+        var final: u8 = 'A';
+        if (c == io.KEY_DOWN)  { final = 'B'; }
+        if (c == io.KEY_RIGHT) { final = 'C'; }
+        if (c == io.KEY_LEFT)  { final = 'D'; }
+        if (v.app && k.mods == 0) {
+            mem.puts(out, "\x1bO");
+            mem.putc(out, final);
+        }
+        or { csi_key(out, k.mods, 1, final); }
+    }
+    or (c == io.KEY_HOME)      { csi_key(out, k.mods, 1, 'H'); }
+    or (c == io.KEY_END)       { csi_key(out, k.mods, 1, 'F'); }
+    or (c == io.KEY_INSERT)    { csi_key(out, k.mods, 2, '~'); }
+    or (c == io.KEY_DELETE)    { csi_key(out, k.mods, 3, '~'); }
+    or (c == io.KEY_PAGE_UP)   { csi_key(out, k.mods, 5, '~'); }
+    or (c == io.KEY_PAGE_DOWN) { csi_key(out, k.mods, 6, '~'); }
+    or (c >= io.KEY_F1 && c < io.KEY_F1 + 12) {
+        val f: u32 = c - io.KEY_F1;
+        if (f < 4) {
+            if (k.mods == 0) {
+                mem.puts(out, "\x1bO");
+                mem.putc(out, 'P' + f::u8);
+            }
+            or { csi_key(out, k.mods, 1, 'P' + f::u8); }
+        }
+        or {
+            val codes: [8]i32 = [8]i32{15, 17, 18, 19, 20, 21, 23, 24};
+            csi_key(out, k.mods, codes[f - 4], '~');
+        }
+    }
+}
+
+#[testing]
+fun row_is(v: *Vt, y: i32, want: str) bool {
+    var x: i32 = 0;
+    for (want[x] != 0) {
+        if (at(v, x, y).cp != want[x]::u32) { ret false; }
+        x = x + 1;
+    }
+    ret x >= v.cols || at(v, x, y).cp == ' ';
+}
+
+#[testing]
+fun say(v: *Vt, s: str) {
+    feed(v, s, str_len(s));
+}
+
+test feed__writes_moves_colors_scrolls_and_answers {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var v: Vt;
+    init(?v, 4, 10);
+    say(?v, "hello\r\n\x1b[31mred\x1b[0m\x1b[2;8Hab");
+    if (!row_is(?v, 0, "hello") || !row_is(?v, 1, "red    ab")) { ret 2; }
+    val red:  *Glyph = at(?v, 0, 1);
+    val bare: *Glyph = at(?v, 7, 1);
+    if (!sel red.st.fg.ansi || sel bare.st.fg.ansi) { ret 3; }
+
+    # text past the last column wraps, and a full screen scrolls into history
+    say(?v, "\x1b[4;1H0123456789AB\r\nlast");
+    if (!row_is(?v, 2, "AB") || !row_is(?v, 3, "last") || v.history.len != 2) { ret 4; }
+    if (v.history.data[0].len != 5)                                           { ret 5; }
+
+    # erasing, the other screen and coming back from it
+    say(?v, "\x1b[1;1H\x1b[K\x1b[?1049h\x1b[2Jfull\x1b[?1049l");
+    if (!row_is(?v, 0, "") || !row_is(?v, 3, "last") || v.alt) { ret 6; }
+
+    # a cursor report is answered with where the cursor is
+    v.reply.len = 0;
+    say(?v, "\x1b[3;4H\x1b[6n");
+    if (v.reply.len != 6 || !memory.equal[u8](v.reply.data, "\x1b[3;4R", 6)) { ret 7; }
+
+    # a character cut across two feeds is one character
+    say(?v, "\x1b[1;1H\xc3");
+    say(?v, "\xa9");
+    if (at(?v, 0, 0).cp != 0xE9) { ret 8; }
+
+    # a shorter screen keeps the rows nearest the cursor and sends the rest to history
+    say(?v, "\x1b[4;1H");
+    resize(?v, 2, 6);
+    if (v.rows != 2 || v.y != 1 || v.history.len != 4 || !row_is(?v, 1, "last")) { ret 9; }
+    free(?v);
+}
+
+test encode__keys_as_a_program_expects_them {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var v: Vt;
+    init(?v, 2, 10);
+    var out: Bytes = mem.list[u8]();
+    encode(?v, io.Key{code: 'c', mods: io.MOD_CTRL}, ?out);
+    encode(?v, io.Key{code: io.KEY_UP, mods: 0}, ?out);
+    encode(?v, io.Key{code: io.KEY_RIGHT, mods: io.MOD_CTRL}, ?out);
+    encode(?v, io.Key{code: io.KEY_DELETE, mods: 0}, ?out);
+    encode(?v, io.Key{code: io.f(5), mods: 0}, ?out);
+    val want: str = "\x03\x1b[A\x1b[1;5C\x1b[3~\x1b[15~";
+    if (out.len != str_len(want) || !memory.equal[u8](out.data, want, out.len)) { ret 2; }
+    free(?v);
+}

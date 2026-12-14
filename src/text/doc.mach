@@ -12,12 +12,12 @@
 # position with none overlapping, and the last one made is the primary, the one the view
 # keeps on screen.
 
-use mide.mem;
-use mide.mem.Bytes;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.sys.watch;
 use mide.text.buffer;
 use mide.text.buffer.Buffer;
 use mide.text.buffer.Pos;
-use mide.watch;
 #[testing]
 use A: std.allocator;
 #[testing]

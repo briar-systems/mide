@@ -1,0 +1,248 @@
+# arranging the panes: what the keys that move, cut, fold and close them do
+#
+# each takes the app and a number, a side or an axis where one is meant, as a command's
+# function does, so the command table names them directly.
+
+use mide.core.app;
+use mide.core.app.App;
+use mide.core.docs;
+use mide.term.terminal;
+use mide.text.doc;
+use mide.ui.panes;
+use mide.ui.views;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+
+# whether closing a tab would lose something: the last view of unsaved text, or what still runs
+pub fun loses(t: *panes.Tab) bool {
+    if (t.kind == app.DOC) {
+        val v: *doc.View = t.item;
+        ret v.doc.views.len == 1 && doc.dirty(v.doc);
+    }
+    ret views.OWN[t.kind].runs != nil && views.OWN[t.kind].runs(t.item);
+}
+
+# take an empty pane off the screen
+pub fun drop(a: *App, leaf: usize) {
+    if (!panes.remove(?a.lay, leaf)) { ret; }
+    if (a.editor == leaf) {
+        a.editor = panes.NONE;
+        var i: usize = 0;
+        for (i < a.lay.nodes.len) {
+            if (panes.leaf(?a.lay, i) && app.holds(a, i, app.DOC)) { a.editor = i; }
+            i = i + 1;
+        }
+    }
+    app.focus(a, a.lay.focus);
+}
+
+# close every tab of a pane without asking, then the pane
+pub fun clear(a: *App, leaf: usize) {
+    for (panes.leaf(?a.lay, leaf) && panes.at(?a.lay, leaf).tabs.len > 0) { views.close_tab(a, leaf, panes.at(?a.lay, leaf).tabs.len - 1); }
+    if (panes.leaf(?a.lay, leaf)) { drop(a, leaf); }
+}
+
+# move the keyboard to the pane on a side, which stays folded if it is
+pub fun go(a: *App, arg: i64) {
+    # the panes are beside one another as they lie in their own rooms
+    val full: usize = a.lay.zoom;
+    if (full != panes.NONE) { panes.fill(?a.lay, panes.NONE); }
+    val to: usize = panes.beside(?a.lay, a.lay.focus, arg::u8);
+    if (to != panes.NONE)   { app.reach(a, to); }
+    or (full != panes.NONE) { panes.fill(?a.lay, full); }
+}
+
+# push the focused pane's edge toward a side
+pub fun push(a: *App, arg: i64) {
+    # an edge is pushed among panes lying in their own rooms
+    panes.fill(?a.lay, panes.NONE);
+    var by: i32 = 4;
+    if (arg >= 2) { by = 2; }
+    panes.resize(?a.lay, a.lay.focus, arg::u8, by);
+}
+
+pub val INTO: u8 = 4;  # not a side: among a pane's own tabs
+
+# carry a tab to a pane, among its tabs or into a new pane cut from a side of it
+# ---
+# a:    the app
+# t:    the tab, by what it shows
+# to:   the pane
+# side: a panes side to cut the new pane from, or INTO
+pub fun carry(a: *App, t: panes.Tab, to: usize, side: u8) {
+    var tab:  usize = 0;
+    val from: usize = panes.find(?a.lay, t.kind, t.item, ?tab);
+    if (from == panes.NONE || !panes.leaf(?a.lay, to))                        { ret; }
+    if (from == to && (side == INTO || panes.at(?a.lay, from).tabs.len == 1)) { ret; }
+    var dest: usize = to;
+    if (side != INTO) {
+        var axis: u8 = panes.COL;
+        if (side == panes.LEFT || side == panes.RIGHT) { axis = panes.ROW; }
+        dest = panes.split(?a.lay, to, axis, side == panes.LEFT || side == panes.UP, panes.SHARE, 500);
+    }
+    views.add(a, dest, t.kind, t.item);
+    views.lift(a, from, tab);
+    app.focus(a, dest);
+}
+
+# move the shown tab into the pane on a side, among its tabs
+#
+# no pane is made or resized for it. with no pane on that side nothing moves: a pane is cut
+# first, and the tab moved into it.
+pub fun move(a: *App, arg: i64) {
+    val from: usize      = a.lay.focus;
+    val t:    *panes.Tab = panes.shown(?a.lay, from);
+    if (t == nil) { ret; }
+    panes.fill(?a.lay, panes.NONE);
+    val to: usize = panes.beside(?a.lay, from, arg::u8);
+    if (to == panes.NONE) {
+        app.say(a, app.INFO, "no pane on that side to move the tab to", nil);
+        ret;
+    }
+    carry(a, @t, to, INTO);
+}
+
+# cut the focused pane in two along an axis, the new half empty and holding the keyboard
+pub fun split(a: *App, arg: i64) {
+    val made: usize = panes.split(?a.lay, a.lay.focus, arg::u8, false, panes.SHARE, 500);
+    a.choice = 0;
+    app.focus(a, made);
+}
+
+# fold the focused pane away, or open it again. the keyboard stays on it either way
+pub fun fold(a: *App, arg: i64) {
+    fold_at(a, a.lay.focus);
+}
+
+# fold a pane away, or open it again, and put the keyboard on it
+# ---
+# a:    the app
+# leaf: the pane
+pub fun fold_at(a: *App, leaf: usize) {
+    if (panes.at(?a.lay, leaf).folded) {
+        app.focus(a, leaf);
+        ret;
+    }
+    var open: bool  = false;
+    var i:    usize = 0;
+    for (i < a.lay.nodes.len) {
+        if (i != leaf && panes.leaf(?a.lay, i) && !panes.at(?a.lay, i).folded) { open = true; }
+        i = i + 1;
+    }
+    if (!open) {
+        app.say(a, app.INFO, "the only open pane stays open", nil);
+        ret;
+    }
+    panes.fill(?a.lay, panes.NONE);
+    panes.at(?a.lay, leaf).folded = true;
+    app.reach(a, leaf);
+}
+
+# lay the focused pane over the whole screen, or put every pane back in its room
+pub fun zoom(a: *App, arg: i64) {
+    val leaf: usize = a.lay.focus;
+    if (a.lay.zoom != panes.NONE) {
+        panes.fill(?a.lay, panes.NONE);
+        ret;
+    }
+    if (leaf == a.lay.root) {
+        app.say(a, app.INFO, "the only pane has the screen already", nil);
+        ret;
+    }
+    app.focus(a, leaf);
+    panes.fill(?a.lay, leaf);
+}
+
+pub fun tab_step(a: *App, arg: i64) {
+    val p: *panes.Node = panes.at(?a.lay, a.lay.focus);
+    if (p.tabs.len == 0) { ret; }
+    p.tab = ((p.tab + p.tabs.len)::i64 + arg)::usize % p.tabs.len;
+    app.focus(a, a.lay.focus);
+}
+
+pub fun tab_pick(a: *App, arg: i64) {
+    val p: *panes.Node = panes.at(?a.lay, a.lay.focus);
+    if (arg::usize < p.tabs.len) {
+        p.tab = arg::usize;
+        app.focus(a, a.lay.focus);
+    }
+}
+
+pub fun view(a: *App, arg: i64) {
+    if (arg == app.DOC::i64) {
+        views.focus_doc(a);
+        ret;
+    }
+    # the key that shows a view gives the keyboard back when the view already has it
+    val t: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
+    if (t != nil && t.kind == arg::u8) {
+        views.focus_doc(a);
+        ret;
+    }
+    views.show(a, arg::u8, true);
+}
+
+# what follows a tab's closing: an editor opened on a file ends with its last one
+pub fun closed(a: *App) {
+    if (!a.folder && a.docs.len == 0 && panes.shown(?a.lay, a.lay.root) == nil && panes.leaf(?a.lay, a.lay.root)) { a.quit = true; }
+}
+
+# close a tab, asking first when that would lose something
+# ---
+# a:    the app
+# leaf: its pane
+# tab:  its index
+pub fun shut(a: *App, leaf: usize, tab: usize) {
+    val p: *panes.Node = panes.at(?a.lay, leaf);
+    if (tab >= p.tabs.len) { ret; }
+    val t: *panes.Tab = ?p.tabs.data[tab];
+    if (loses(t)) {
+        a.shut = @t;
+        if (t.kind == app.DOC) { app.question(a, app.ASK_CLOSE, "Discard the changes to ", app.name(a, app.doc_of(t).path)); }
+        or                     { app.question(a, app.ASK_CLOSE, "End the shell running in this terminal", nil); }
+        ret;
+    }
+    views.close_tab(a, leaf, tab);
+    closed(a);
+}
+
+pub fun close(a: *App, arg: i64) {
+    val leaf: usize       = a.lay.focus;
+    val p:    *panes.Node = panes.at(?a.lay, leaf);
+    if (p.tabs.len > 0) {
+        shut(a, leaf, p.tab);
+        ret;
+    }
+    # an empty pane goes itself, and the last one takes the editor with it
+    if (leaf == a.lay.root) {
+        quit(a, 0);
+        ret;
+    }
+    drop(a, leaf);
+}
+
+pub fun close_pane(a: *App, arg: i64) {
+    val leaf: usize       = a.lay.focus;
+    val p:    *panes.Node = panes.at(?a.lay, leaf);
+    var i:    usize       = 0;
+    for (i < p.tabs.len) {
+        if (loses(?p.tabs.data[i])) {
+            a.shut_leaf = leaf;
+            app.question(a, app.ASK_PANE, "Close this pane, discarding its unsaved changes and ending its shells", nil);
+            ret;
+        }
+        i = i + 1;
+    }
+    clear(a, leaf);
+    closed(a);
+}
+
+pub fun quit(a: *App, arg: i64) {
+    if (docs.unsaved(a) > 0) {
+        app.question(a, app.ASK_QUIT, "Quit and discard unsaved changes", nil);
+        ret;
+    }
+    a.quit = true;
+}

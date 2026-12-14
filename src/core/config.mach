@@ -1,0 +1,1051 @@
+# settings: one record, filled from defaults, then the user's file, then the project's
+#
+# a setting is a field of Config and one row of the table rows builds, which names the key
+# it is read from and what it holds. load reads a TOML file over the record, so a file sets
+# only what it names and the project's file wins over the user's. the [keys] table maps a
+# key chord to a command by name, and is kept as written for the command table to resolve.
+#
+# the user's file is $XDG_CONFIG_HOME/mide/config.toml, or ~/.config/mide/config.toml, and
+# a project's is .mide.toml at its root.
+
+use loom.core.cell;
+use loom.core.color;
+use th: loom.core.theme;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.text.syntax;
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+use std.collections.vector.Vector;
+use fs: std.filesystem;
+use std.process.env;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+#[testing]
+use std.types.error.err;
+use std.types.option.opt;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.string.str_len;
+use toml.error.TomlError;
+use toml.lookup;
+use toml.parse;
+use toml.tree;
+use toml.value;
+
+# a key chord bound to a command, as a file wrote it
+# ---
+# chord:   the keys, as "ctrl+shift+p"
+# command: the command's name, empty to unbind the chord
+pub rec Bind {
+    chord:   str;
+    command: str;
+}
+
+# every setting
+# ---
+# tab:             cells a tab shows as, and the width of one indent
+# spaces:          indent with spaces rather than tabs
+# numbers:         show line numbers
+# wrap:            cut a line too long for its view into rows
+# format_on_save:  format a mach file with the compiler as it is saved
+# trim_on_save:    drop trailing blanks from every line as a file is saved
+# final_newline:   end a file with a newline as it is saved
+# auto_complete:   offer completions as a word is typed, not only when asked
+# scroll_margin:   lines kept between the cursor and the view's edge
+# mouse:           take the mouse
+# mark_open:       draw the file being worked on in the accent in the file tree
+# key_bar:         a row under the status bar naming the keys that matter where the keyboard is
+# outline_follow:  the outline follows the cursor, the symbol it is in marked and kept in view
+# tree_follow:     the file tree's row follows the file being worked on
+# tree_width:      columns the views docked at the left open with
+# panel_height:    rows the views docked along the bottom open with
+# views_open:      a view opens by itself when something happens in it
+# layout:          the panes a folder opens with, as the layout module writes them, owned
+# skip:            folder names the file finder never enters, separated by spaces
+# mach:            the compiler's command
+# lsp:             run the compiler's language server
+# shell:           the terminal's shell, empty for $SHELL
+# debugger:        the debug adapter's command line, {tty} in it standing for the terminal the program is put on
+# target:          the target built and run, empty for the manifest's default
+# profile:         the profile built and run, empty for the manifest's default
+# artifact:        the artifact built and run, empty for the manifest's default
+# args:            arguments the program is run with
+# syntax:          the style of each syntax class
+# theme:           the colors of the interface
+# part:            the look of each part of the interface, as the theme gives it or a file set it
+# own:             which parts a file set, the rest following the theme
+# mcp:             agents may connect to this editor and drive it
+# selection:       the background of selected text
+# agent_selection: the background of text an agent has selected
+# gutter:          line numbers
+# gutter_now:      the cursor's line number
+# binds:           the [keys] tables read so far, later ones winning
+pub rec Config {
+    tab:             i64;
+    spaces:          bool;
+    numbers:         bool;
+    wrap:            bool;
+    format_on_save:  bool;
+    trim_on_save:    bool;
+    final_newline:   bool;
+    auto_complete:   bool;
+    scroll_margin:   i64;
+    mouse:           bool;
+    mark_open:       bool;
+    key_bar:         bool;
+    outline_follow:  bool;
+    tree_follow:     bool;
+    tree_width:      i64;
+    panel_height:    i64;
+    views_open:      bool;
+    layout:          str;
+    skip:            str;
+    mach:            str;
+    lsp:             bool;
+    shell:           str;
+    debugger:        Vector[str];
+    target:          str;
+    profile:         str;
+    artifact:        str;
+    args:            Vector[str];
+    syntax:          [syntax.CLASSES]cell.Style;
+    theme:           th.Theme;
+    part:            [PARTS]cell.Style;
+    own:             [PARTS]bool;
+    mcp:             bool;
+    selection:       color.Color;
+    agent_selection: color.Color;
+    info:            color.Color;
+    gutter:          cell.Style;
+    gutter_now:      cell.Style;
+    binds:           Vector[Bind];
+}
+
+# what a setting holds
+pub def Kind: u8;
+pub val INT:   Kind = 0;
+pub val BOOL:  Kind = 1;
+pub val TEXT:  Kind = 2;  # an owned str
+pub val LIST:  Kind = 3;  # a Vector[str] of owned strs
+pub val COLOR: Kind = 4;
+pub val STYLE: Kind = 5;
+
+# one setting: where a file names it, what it holds and where it lives
+#
+# the file, the loader and the settings view all walk these rows, so a new setting is a
+# field of Config and one row.
+# ---
+# section: the table of the file it is in
+# key:     its name in that table
+# kind:    what it holds
+# at:      the field
+# about:   what it does, in a line, or nil
+# lo:      the least a number may be
+# hi:      the most it may be
+# late:    it is read as mide starts, so a change shows at the next start
+# own:     for a setting that follows another until it is set, whether it was set, else nil
+# mine:    only the user's own file sets it, since a folder is not to decide it for them
+pub rec Row {
+    section: str;
+    key:     str;
+    kind:    Kind;
+    at:      ptr;
+    about:   str;
+    lo:      i64;
+    hi:      i64;
+    late:    bool;
+    own:     *bool;
+    mine:    bool;
+}
+
+# whose file settings are read from
+pub def Source: u8;
+
+pub val YOURS:  Source = 0;  # the user's own
+pub val FOLDER: Source = 1;  # the open folder's, which came with the folder
+
+# a gray of the look mide starts with
+#
+# the look is drawn in the 256 palette's ramp. a terminal with only sixteen colors has two
+# grays and black, and the nearest of them to a dark gray is black, which would lose a bar or
+# a selection in the page. so each gray names the one of the sixteen that stands in for it.
+# what is lifted takes blue there, as quiet text is drawn over it and has the one dark gray.
+# ---
+# index: its place in the 256 palette
+# ansi:  the one of the sixteen colors that stands in for it
+rec Gray {
+    index: u8;
+    ansi:  u8;
+}
+
+val INK:    Gray = Gray{index: 232, ansi: 0};  # text drawn over a hue
+val BAR:    Gray = Gray{index: 233, ansi: 8};  # behind the bars
+val RAISED: Gray = Gray{index: 235, ansi: 4};  # behind what is lifted off the page
+val LINE:   Gray = Gray{index: 238, ansi: 8};  # rules and box lines
+val QUIET:  Gray = Gray{index: 242, ansi: 8};  # quiet text
+val SOFT:   Gray = Gray{index: 246, ansi: 7};  # text on the bars
+val NAVY:   Gray = Gray{index: 17, ansi: 4};   # the one dark hue, behind what an agent has selected
+
+# a gray as a terminal of a depth is given it
+fun gray(g: Gray, d: color.Depth) color.Color {
+    if (sel d.ansi) { ret color.ansi(g.ansi); }
+    ret color.index(g.index);
+}
+
+# mach's magenta
+val ACCENT: u32 = 0xFF00FF;
+
+# a color of the theme, by where it is in the record
+def Role: u8;
+val R_BACKGROUND: Role = 0;
+val R_OVERLAY:    Role = 1;
+val R_RAISED:     Role = 2;
+val R_PRIMARY:    Role = 3;
+val R_ON_PRIMARY: Role = 4;
+val R_TEXT:       Role = 5;
+val R_MUTED:      Role = 6;
+val R_BORDER:     Role = 7;
+val R_BAR:        Role = 8;
+val R_ON_BAR:     Role = 9;
+val R_SUCCESS:    Role = 10;
+val R_WARNING:    Role = 11;
+val R_DANGER:     Role = 12;
+val R_INFO:       Role = 13;
+
+# a part of the interface with a look of its own
+#
+# a part follows the theme until a file sets it: its text and background are two of the
+# theme's colors, so a theme changed is a part changed. once set it is its own. a new part
+# is a row here and the place that draws with it.
+# ---
+# key:   its name in the file's [interface] table
+# kind:  COLOR for one that is a single color, STYLE for text on a background
+# fg:    the theme color it takes for its text, or for the one color it is
+# bg:    the one it takes for its background
+# attrs: how the text is drawn
+# about: what it is, in a line
+pub rec Part {
+    key:   str;
+    kind:  Kind;
+    fg:    Role;
+    bg:    Role;
+    attrs: u8;
+    about: str;
+}
+
+pub val P_LIST:          usize = 0;
+pub val P_LIST_TEXT:     usize = 1;
+pub val P_LIST_IDLE:     usize = 2;
+pub val P_HEADER:        usize = 3;
+pub val P_TAB:           usize = 4;
+pub val P_TAB_ACTIVE:    usize = 5;
+pub val P_TAB_SHOWN:     usize = 6;
+pub val P_RULE:          usize = 7;
+pub val P_RULE_HELD:     usize = 8;
+pub val P_DROP:          usize = 9;
+pub val P_TITLE:         usize = 10;
+pub val P_OPEN_FILE:     usize = 11;
+pub val P_POPUP:         usize = 12;
+pub val P_STATUS:        usize = 13;
+pub val P_STATUS_BUSY:   usize = 14;
+pub val P_STATUS_PAUSED: usize = 15;
+pub val P_STATUS_ERROR:  usize = 16;
+pub val P_STATUS_WARN:   usize = 17;
+pub val P_KEY:           usize = 18;
+pub val P_KEY_LABEL:     usize = 19;
+pub val P_MARK_ERROR:    usize = 20;
+pub val P_MARK_WARN:     usize = 21;
+pub val P_MARK_NOTE:     usize = 22;
+pub val P_AGENT:         usize = 23;
+pub val P_HERE:          usize = 24;
+
+pub val PARTS: usize       = 25;
+val     PART:  [PARTS]Part = [PARTS]Part{
+    Part{key: "list_selected", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "behind the selected row of the list that has the keyboard"},
+    Part{key: "list_selected_text", kind: COLOR, fg: R_ON_PRIMARY, bg: R_ON_PRIMARY, attrs: 0, about: "the text of that row"},
+    Part{key: "list_selected_idle", kind: COLOR, fg: R_RAISED, bg: R_RAISED, attrs: 0, about: "behind the selected row of a list without the keyboard"},
+    Part{key: "pane_header", kind: STYLE, fg: R_ON_BAR, bg: R_BAR, attrs: 0, about: "the row of tabs over a pane, where no tab is"},
+    Part{key: "tab", kind: STYLE, fg: R_ON_BAR, bg: R_BAR, attrs: 0, about: "a tab that is not the one shown"},
+    Part{key: "tab_active", kind: STYLE, fg: R_PRIMARY, bg: R_BACKGROUND, attrs: cell.BOLD, about: "the shown tab of the pane with the keyboard"},
+    Part{key: "tab_shown", kind: STYLE, fg: R_TEXT, bg: R_BACKGROUND, attrs: 0, about: "the shown tab of a pane without it"},
+    Part{key: "rule", kind: STYLE, fg: R_ON_BAR, bg: R_BORDER, attrs: 0, about: "the rule between two panes side by side"},
+    Part{key: "rule_held", kind: STYLE, fg: R_BAR, bg: R_ON_BAR, attrs: 0, about: "a rule under the pointer, or being dragged"},
+    Part{key: "drop_target", kind: STYLE, fg: R_TEXT, bg: R_RAISED, attrs: cell.BOLD, about: "where a dragged tab would land"},
+    Part{key: "view_title", kind: STYLE, fg: R_PRIMARY, bg: R_BACKGROUND, attrs: cell.BOLD, about: "a view's heading while the view has the keyboard"},
+    Part{key: "tree_open_file", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "the file being worked on, in the file tree"},
+    Part{key: "popup", kind: STYLE, fg: R_TEXT, bg: R_RAISED, attrs: 0, about: "the list of completions, and what is said of the thing under the cursor"},
+    Part{key: "status_bar", kind: STYLE, fg: R_ON_BAR, bg: R_BAR, attrs: 0, about: "the status bar"},
+    Part{key: "status_running", kind: STYLE, fg: R_ON_PRIMARY, bg: R_SUCCESS, attrs: cell.BOLD, about: "what is running, at the left of the status bar"},
+    Part{key: "status_paused", kind: STYLE, fg: R_ON_PRIMARY, bg: R_WARNING, attrs: cell.BOLD, about: "the same place while a debugged program is stopped"},
+    Part{key: "status_error", kind: STYLE, fg: R_ON_PRIMARY, bg: R_DANGER, attrs: cell.BOLD, about: "an error said on the status bar"},
+    Part{key: "status_warning", kind: STYLE, fg: R_WARNING, bg: R_BAR, attrs: cell.BOLD, about: "a warning said on the status bar"},
+    Part{key: "key_bar_key", kind: STYLE, fg: R_ON_BAR, bg: R_BACKGROUND, attrs: cell.BOLD, about: "a key's name on the key bar"},
+    Part{key: "key_bar_label", kind: STYLE, fg: R_MUTED, bg: R_BACKGROUND, attrs: 0, about: "what the key does"},
+    Part{key: "problem_error", kind: COLOR, fg: R_DANGER, bg: R_DANGER, attrs: 0, about: "an error: its underline in a document and its word in the list of problems"},
+    Part{key: "problem_warning", kind: COLOR, fg: R_WARNING, bg: R_WARNING, attrs: 0, about: "a warning, in the same places"},
+    Part{key: "problem_note", kind: COLOR, fg: R_INFO, bg: R_INFO, attrs: 0, about: "a note, in the same places"},
+    Part{key: "agent", kind: COLOR, fg: R_INFO, bg: R_INFO, attrs: 0, about: "an agent at work in a document: its cursor"},
+    Part{key: "outline_here", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "the symbol the cursor is in, in the outline"}
+};
+
+fun role(c: *Config, r: Role) color.Color {
+    val t: *th.Theme = ?c.theme;
+    if (r == R_BACKGROUND) { ret t.background; }
+    if (r == R_OVERLAY)    { ret t.overlay; }
+    if (r == R_RAISED)     { ret t.raised; }
+    if (r == R_PRIMARY)    { ret t.primary; }
+    if (r == R_ON_PRIMARY) { ret t.on_primary; }
+    if (r == R_TEXT)       { ret t.text; }
+    if (r == R_MUTED)      { ret t.muted; }
+    if (r == R_BORDER)     { ret t.border; }
+    if (r == R_BAR)        { ret t.bar; }
+    if (r == R_ON_BAR)     { ret t.on_bar; }
+    if (r == R_SUCCESS)    { ret t.success; }
+    if (r == R_WARNING)    { ret t.warning; }
+    if (r == R_INFO)       { ret c.info; }
+    ret t.danger;
+}
+
+# give every part no file set the look the theme gives it, and the theme the parts that are
+# colors of its own. run after anything changes the theme or a part
+# ---
+# c: the settings
+pub fun derive(c: *Config) {
+    var i: usize = 0;
+    for (i < PARTS) {
+        if (!c.own[i]) { c.part[i] = cell.style(role(c, PART[i].fg), role(c, PART[i].bg), PART[i].attrs); }
+        i = i + 1;
+    }
+    c.theme.selected    = c.part[P_LIST].fg;
+    c.theme.on_selected = c.part[P_LIST_TEXT].fg;
+    c.theme.idle        = c.part[P_LIST_IDLE].fg;
+}
+
+pub val ROWS_MAX: usize = 96;
+
+fun row(out: *[ROWS_MAX]Row, n: *usize, r: Row) {
+    out[0][@n] = r;
+    @n         = @n + 1;
+}
+
+# the table of settings over one record
+# ---
+# c:   the record
+# out: receives a row for each setting, in the order the file lists them
+# ret: how many there are
+pub fun rows(c: *Config, out: *[ROWS_MAX]Row) usize {
+    var n: usize = 0;
+    row(out, ?n, Row{section: "editor", key: "tab_width", kind: INT, at: (?c.tab)::ptr, about: "cells a tab shows as, and the width of one indent", lo: 1, hi: 16});
+    row(out, ?n, Row{section: "editor", key: "spaces", kind: BOOL, at: (?c.spaces)::ptr, about: "indent with spaces, not tabs"});
+    row(out, ?n, Row{section: "editor", key: "line_numbers", kind: BOOL, at: (?c.numbers)::ptr, about: "show line numbers"});
+    row(out, ?n, Row{section: "editor", key: "word_wrap", kind: BOOL, at: (?c.wrap)::ptr, about: "wrap a line too long for its view onto more rows"});
+    row(out, ?n, Row{section: "editor", key: "format_on_save", kind: BOOL, at: (?c.format_on_save)::ptr, about: "format a mach file with the compiler as it is saved"});
+    row(out, ?n, Row{section: "editor", key: "trim_on_save", kind: BOOL, at: (?c.trim_on_save)::ptr, about: "drop trailing blanks from every line as a file is saved"});
+    row(out, ?n, Row{section: "editor", key: "final_newline", kind: BOOL, at: (?c.final_newline)::ptr, about: "end a file with a newline as it is saved"});
+    row(out, ?n, Row{section: "editor", key: "auto_complete", kind: BOOL, at: (?c.auto_complete)::ptr, about: "offer completions as a word is typed, not only when asked"});
+    row(out, ?n, Row{section: "editor", key: "scroll_margin", kind: INT, at: (?c.scroll_margin)::ptr, about: "lines kept between the cursor and the view's edge", lo: 0, hi: 20});
+    row(out, ?n, Row{section: "ui", key: "mouse", kind: BOOL, at: (?c.mouse)::ptr, about: "take the mouse", late: true});
+    row(out, ?n, Row{section: "ui", key: "mark_open_file", kind: BOOL, at: (?c.mark_open)::ptr, about: "draw the file being worked on in the accent in the file tree"});
+    row(out, ?n, Row{section: "ui", key: "key_bar", kind: BOOL, at: (?c.key_bar)::ptr, about: "a row under the status bar naming the keys for where the keyboard is"});
+    row(out, ?n, Row{section: "ui", key: "tree_follows_file", kind: BOOL, at: (?c.tree_follow)::ptr, about: "the file tree's row follows the file being worked on, the folders above it opened"});
+    row(out, ?n, Row{section: "ui", key: "outline_follows_cursor", kind: BOOL, at: (?c.outline_follow)::ptr, about: "the outline follows the cursor: the symbol it is in is drawn in the accent and kept in view"});
+    row(out, ?n, Row{section: "ui", key: "tree_width", kind: INT, at: (?c.tree_width)::ptr, about: "columns the views docked at the left open with", lo: 10, hi: 80});
+    row(out, ?n, Row{section: "ui", key: "panel_height", kind: INT, at: (?c.panel_height)::ptr, about: "rows the views docked along the bottom open with", lo: 3, hi: 40});
+    row(out, ?n, Row{section: "ui", key: "views_open_themselves", kind: BOOL, at: (?c.views_open)::ptr, about: "Output opens for a run or the tests, the Debugger where a program stops and Problems for a failed build. off, one already on screen comes forward and the panes stay as they are"});
+    row(out, ?n, Row{section: "ui", key: "layout", kind: TEXT, at: (?c.layout)::ptr, about: "the panes a folder opens with, written by Layout: Keep This Arrangement. empty for files beside an empty pane"});
+    row(out, ?n, Row{section: "ui", key: "finder_skip", kind: TEXT, at: (?c.skip)::ptr, about: "folder names the file finder never enters, separated by spaces"});
+    row(out, ?n, Row{section: "tools", key: "mach", kind: TEXT, at: (?c.mach)::ptr, about: "the compiler's command"});
+    row(out, ?n, Row{section: "tools", key: "lsp", kind: BOOL, at: (?c.lsp)::ptr, about: "run the compiler's language server", late: true});
+    row(out, ?n, Row{section: "tools", key: "shell", kind: TEXT, at: (?c.shell)::ptr, about: "the terminal's shell, empty for $SHELL"});
+    row(out, ?n, Row{section: "tools", key: "debugger", kind: LIST, at: (?c.debugger)::ptr, about: "the debug adapter's command line, {tty} standing for the program's terminal"});
+    row(out, ?n, Row{section: "build", key: "target", kind: TEXT, at: (?c.target)::ptr, about: "the target built and run, empty for the manifest's default"});
+    row(out, ?n, Row{section: "build", key: "profile", kind: TEXT, at: (?c.profile)::ptr, about: "the profile built and run, empty for the manifest's default"});
+    row(out, ?n, Row{section: "build", key: "artifact", kind: TEXT, at: (?c.artifact)::ptr, about: "the artifact built and run, empty for the manifest's default"});
+    row(out, ?n, Row{section: "build", key: "args", kind: LIST, at: (?c.args)::ptr, about: "arguments the program is run with"});
+    row(out, ?n, Row{section: "mcp", key: "enabled", kind: BOOL, at: (?c.mcp)::ptr, about: "let an agent drive this editor over MCP, through `mide mcp`: its keys, its pointer and its screen", mine: true});
+    row(out, ?n, Row{section: "theme", key: "background", kind: COLOR, at: (?c.theme.background)::ptr, about: "behind everything"});
+    row(out, ?n, Row{section: "theme", key: "overlay", kind: COLOR, at: (?c.theme.overlay)::ptr, about: "behind popups and dialogs"});
+    row(out, ?n, Row{section: "theme", key: "raised", kind: COLOR, at: (?c.theme.raised)::ptr, about: "behind a field, and a selected row without the keyboard"});
+    row(out, ?n, Row{section: "theme", key: "primary", kind: COLOR, at: (?c.theme.primary)::ptr, about: "the accent: the selection and the lines of what holds the keyboard"});
+    row(out, ?n, Row{section: "theme", key: "on_primary", kind: COLOR, at: (?c.theme.on_primary)::ptr, about: "text drawn over the accent"});
+    row(out, ?n, Row{section: "theme", key: "text", kind: COLOR, at: (?c.theme.text)::ptr, about: "body text"});
+    row(out, ?n, Row{section: "theme", key: "muted", kind: COLOR, at: (?c.theme.muted)::ptr, about: "hints, descriptions and other quiet text"});
+    row(out, ?n, Row{section: "theme", key: "border", kind: COLOR, at: (?c.theme.border)::ptr, about: "the rules between panes, and box lines of what does not hold the keyboard"});
+    row(out, ?n, Row{section: "theme", key: "bar", kind: COLOR, at: (?c.theme.bar)::ptr, about: "behind pane headers and the status bar"});
+    row(out, ?n, Row{section: "theme", key: "on_bar", kind: COLOR, at: (?c.theme.on_bar)::ptr, about: "text drawn over the bar, and the names of keys"});
+    row(out, ?n, Row{section: "theme", key: "success", kind: COLOR, at: (?c.theme.success)::ptr, about: "good news"});
+    row(out, ?n, Row{section: "theme", key: "warning", kind: COLOR, at: (?c.theme.warning)::ptr, about: "caution, and a program stopped in the debugger"});
+    row(out, ?n, Row{section: "theme", key: "danger", kind: COLOR, at: (?c.theme.danger)::ptr, about: "errors"});
+    row(out, ?n, Row{section: "theme", key: "info", kind: COLOR, at: (?c.info)::ptr, about: "a note, the least of what is said of code"});
+    row(out, ?n, Row{section: "theme", key: "selection", kind: COLOR, at: (?c.selection)::ptr, about: "behind selected text"});
+    row(out, ?n, Row{section: "theme", key: "agent_selection", kind: COLOR, at: (?c.agent_selection)::ptr, about: "behind text an agent has selected"});
+    row(out, ?n, Row{section: "theme", key: "line_number", kind: STYLE, at: (?c.gutter)::ptr, about: "line numbers"});
+    row(out, ?n, Row{section: "theme", key: "line_number_current", kind: STYLE, at: (?c.gutter_now)::ptr, about: "the cursor's line number"});
+    var k: usize = 0;
+    for (k < PARTS) {
+        # a part that is one color keeps it as its text
+        var at: ptr = (?c.part[k])::ptr;
+        if (PART[k].kind == COLOR) { at = (?c.part[k].fg)::ptr; }
+        row(out, ?n, Row{section: "interface", key: PART[k].key, kind: PART[k].kind, at: at, about: PART[k].about, own: ?c.own[k]});
+        k = k + 1;
+    }
+    k = 0;
+    for (k < syntax.CLASSES) {
+        row(out, ?n, Row{section: "syntax", key: syntax.CLASS_NAMES[k], kind: STYLE, at: (?c.syntax[k])::ptr});
+        k = k + 1;
+    }
+    ret n;
+}
+
+fun set_text(at: *str, s: str) {
+    mem.free(@at);
+    @at = mem.dup(s);
+}
+
+fun list_clear(v: *Vector[str]) {
+    var i: usize = 0;
+    for (i < v.len) {
+        mem.free(v.data[i]);
+        i = i + 1;
+    }
+    v.len = 0;
+}
+
+# the settings every run starts from
+pub fun defaults(c: *Config, depth: color.Depth) {
+    c.tab            = 4;
+    c.spaces         = true;
+    c.numbers        = true;
+    c.wrap           = false;
+    c.format_on_save = false;
+    c.trim_on_save   = false;
+    c.final_newline  = true;
+    c.auto_complete  = true;
+    c.scroll_margin  = 3;
+    c.mouse          = true;
+    c.mark_open      = true;
+    c.key_bar        = true;
+    c.tree_follow    = true;
+    c.outline_follow = true;
+    c.tree_width     = 28;
+    c.panel_height   = 12;
+    c.views_open     = false;
+    c.mcp            = false;
+    c.layout         = mem.dup("");
+    c.skip           = mem.dup("out dep target build node_modules");
+    c.mach           = mem.dup("mach");
+    c.lsp            = true;
+    c.shell          = mem.dup("");
+    c.debugger       = mem.list[str]();
+    mem.push[str](?c.debugger, mem.dup("gdb"));
+    mem.push[str](?c.debugger, mem.dup("-q"));
+    mem.push[str](?c.debugger, mem.dup("-i"));
+    mem.push[str](?c.debugger, mem.dup("dap"));
+    mem.push[str](?c.debugger, mem.dup("-iex"));
+    mem.push[str](?c.debugger, mem.dup("set inferior-tty {tty}"));
+    c.target   = mem.dup("");
+    c.profile  = mem.dup("");
+    c.artifact = mem.dup("");
+    c.args     = mem.list[str]();
+    c.binds    = mem.list[Bind]();
+
+    # a dark look. every gray is one of the six named above, the one accent is mach's magenta,
+    # and a hue that means something is one of the terminal's sixteen, so it stays that
+    # terminal's red or green
+    val quiet: color.Color = gray(QUIET, depth);
+    c.theme                    = th.DEFAULT;
+    c.theme.raised             = gray(RAISED, depth);
+    c.theme.primary            = color.hex(ACCENT);
+    c.theme.on_primary         = gray(INK, depth);
+    c.theme.muted              = quiet;
+    c.theme.border             = gray(LINE, depth);
+    c.theme.bar                = gray(BAR, depth);
+    c.theme.on_bar             = gray(SOFT, depth);
+    c.info                     = color.BRIGHT_BLUE;
+    c.selection                = gray(RAISED, depth);
+    c.agent_selection          = gray(NAVY, depth);
+    c.gutter                   = cell.ink(quiet);
+    c.gutter_now               = cell.style(color.BRIGHT_WHITE, color.DEFAULT, cell.BOLD);
+    c.syntax[syntax.PLAIN]     = cell.Style{};
+    c.syntax[syntax.KEYWORD]   = cell.ink(color.hex(ACCENT));
+    c.syntax[syntax.TYPE]      = cell.ink(color.CYAN);
+    c.syntax[syntax.FUNCTION]  = cell.ink(color.BRIGHT_YELLOW);
+    c.syntax[syntax.CONSTANT]  = cell.style(color.DEFAULT, color.DEFAULT, cell.BOLD);
+    c.syntax[syntax.NUMBER]    = cell.ink(color.YELLOW);
+    c.syntax[syntax.STRING]    = cell.ink(color.GREEN);
+    c.syntax[syntax.COMMENT]   = cell.ink(quiet);
+    c.syntax[syntax.ATTRIBUTE] = cell.ink(color.BRIGHT_RED);
+    c.syntax[syntax.COMPTIME]  = cell.ink(color.BRIGHT_RED);
+    c.syntax[syntax.PUNCT]     = cell.ink(quiet);
+    var i: usize = 0;
+    for (i < PARTS) {
+        c.own[i] = false;
+        i        = i + 1;
+    }
+    derive(c);
+}
+
+# release everything the record owns
+pub fun free(c: *Config) {
+    mem.free(c.mach);
+    mem.free(c.skip);
+    mem.free(c.layout);
+    mem.free(c.shell);
+    mem.free(c.target);
+    mem.free(c.profile);
+    mem.free(c.artifact);
+    list_clear(?c.debugger);
+    list_clear(?c.args);
+    mem.drop[str](?c.debugger);
+    mem.drop[str](?c.args);
+    var i: usize = 0;
+    for (i < c.binds.len) {
+        mem.free(c.binds.data[i].chord);
+        mem.free(c.binds.data[i].command);
+        i = i + 1;
+    }
+    mem.drop[Bind](?c.binds);
+}
+
+val COLOR_NAMES: [16]str = [16]str{
+    "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "bright-black", "bright-red", "bright-green",
+    "bright-yellow", "bright-blue", "bright-magenta", "bright-cyan", "bright-white"
+};
+
+fun hex(c: u8) i32 {
+    if (c >= '0' && c <= '9') { ret (c - '0')::i32; }
+    if (c >= 'a' && c <= 'f') { ret (c - 'a')::i32 + 10; }
+    if (c >= 'A' && c <= 'F') { ret (c - 'A')::i32 + 10; }
+    ret -1;
+}
+
+# read a color from n bytes: a name, "default", "#rrggbb" or a palette index
+# ---
+# s:   the text
+# n:   its length
+# out: receives the color
+# ret: whether it is one
+pub fun color_of(s: *u8, n: usize, out: *color.Color) bool {
+    if (n == 7 && s[0] == '#') {
+        var v: u32   = 0;
+        var i: usize = 1;
+        for (i < 7) {
+            val d: i32 = hex(s[i]);
+            if (d < 0) { ret false; }
+            v = v * 16 + d::u32;
+            i = i + 1;
+        }
+        @out = color.hex(v);
+        ret true;
+    }
+    if (n > 0 && s[0] >= '0' && s[0] <= '9') {
+        var v: u32   = 0;
+        var i: usize = 0;
+        for (i < n) {
+            if (s[i] < '0' || s[i] > '9') { ret false; }
+            v = v * 10 + (s[i] - '0')::u32;
+            i = i + 1;
+        }
+        if (v > 255) { ret false; }
+        @out = color.index(v::u8);
+        ret true;
+    }
+    if (word_is(s, n, "default")) {
+        @out = color.Color.none{};
+        ret true;
+    }
+    if (word_is(s, n, "gray") || word_is(s, n, "grey")) {
+        @out = color.Color.ansi{8};
+        ret true;
+    }
+    var i: u8 = 0;
+    for (i < 16) {
+        if (word_is(s, n, COLOR_NAMES[i])) {
+            @out = color.Color.ansi{i};
+            ret true;
+        }
+        i = i + 1;
+    }
+    ret false;
+}
+
+fun word_is(s: *u8, n: usize, w: str) bool {
+    var i: usize = 0;
+    for (i < n) {
+        if (w[i] == 0 || w[i] != s[i]) { ret false; }
+        i = i + 1;
+    }
+    ret w[n] == 0;
+}
+
+# read a style: a color, attributes and "on" before a background, as "bold red on black"
+# ---
+# s:   the text
+# out: receives the style
+# ret: whether every word of it was understood
+pub fun style_of(s: str, out: *cell.Style) bool {
+    var st: cell.Style;
+    var bg: bool  = false;
+    var i:  usize = 0;
+    for (s[i] != 0) {
+        for (s[i] == ' ') { i = i + 1; }
+        var e: usize = i;
+        for (s[e] != 0 && s[e] != ' ') { e = e + 1; }
+        val n: usize = e - i;
+        if (n == 0) { brk; }
+
+        var c: color.Color;
+        if (word_is(?s[i], n, "on"))        { bg = true; }
+        or (word_is(?s[i], n, "bold"))      { st.attrs = st.attrs | cell.BOLD; }
+        or (word_is(?s[i], n, "dim"))       { st.attrs = st.attrs | cell.DIM; }
+        or (word_is(?s[i], n, "italic"))    { st.attrs = st.attrs | cell.ITALIC; }
+        or (word_is(?s[i], n, "underline")) { st.attrs = st.attrs | cell.UNDERLINE; }
+        or (word_is(?s[i], n, "reverse"))   { st.attrs = st.attrs | cell.REVERSE; }
+        or (color_of(?s[i], n, ?c)) {
+            if (bg) { st.bg = c; }
+            or      { st.fg = c; }
+            bg = false;
+        }
+        or { ret false; }
+        i = e;
+    }
+    @out = st;
+    ret true;
+}
+
+# append a color as a file names it
+pub fun color_name(c: color.Color, out: *Bytes) {
+    if (sel c.ansi)  { mem.puts(out, COLOR_NAMES[c.ansi & 15]); }
+    or (sel c.index) { mem.puti(out, c.index::i64); }
+    or (sel c.rgb) {
+        val digits: str = "0123456789abcdef";
+        mem.putc(out, '#');
+        mem.putc(out, digits[c.rgb.r >> 4]);
+        mem.putc(out, digits[c.rgb.r & 15]);
+        mem.putc(out, digits[c.rgb.g >> 4]);
+        mem.putc(out, digits[c.rgb.g & 15]);
+        mem.putc(out, digits[c.rgb.b >> 4]);
+        mem.putc(out, digits[c.rgb.b & 15]);
+    }
+    or { mem.puts(out, "default"); }
+}
+
+# append a style as a file names it
+pub fun style_name(st: *cell.Style, out: *Bytes) {
+    if ((st.attrs & cell.BOLD) != 0)      { mem.puts(out, "bold "); }
+    if ((st.attrs & cell.DIM) != 0)       { mem.puts(out, "dim "); }
+    if ((st.attrs & cell.ITALIC) != 0)    { mem.puts(out, "italic "); }
+    if ((st.attrs & cell.UNDERLINE) != 0) { mem.puts(out, "underline "); }
+    if ((st.attrs & cell.REVERSE) != 0)   { mem.puts(out, "reverse "); }
+    color_name(st.fg, out);
+    if (!sel st.bg.none) {
+        mem.puts(out, " on ");
+        color_name(st.bg, out);
+    }
+}
+
+# append text as a TOML string, quoted
+# ---
+# s:   the text
+# out: receives it
+pub fun quote(s: str, out: *Bytes) {
+    mem.putc(out, '"');
+    var i: usize = 0;
+    for (s[i] != 0) {
+        if (s[i] == '"' || s[i] == '\\') { mem.putc(out, '\\'); }
+        mem.putc(out, s[i]);
+        i = i + 1;
+    }
+    mem.putc(out, '"');
+}
+
+# append a setting's value as a file holds it
+# ---
+# r:   the setting
+# out: receives the value
+pub fun show(r: *Row, out: *Bytes) {
+    if (r.kind == INT) { mem.puti(out, @(r.at::*i64)); }
+    or (r.kind == BOOL) {
+        if (@(r.at::*bool)) { mem.puts(out, "true"); }
+        or                  { mem.puts(out, "false"); }
+    }
+    or (r.kind == LIST) {
+        val list: *Vector[str] = r.at::*Vector[str];
+        mem.putc(out, '[');
+        var i: usize = 0;
+        for (i < list.len) {
+            if (i > 0) { mem.puts(out, ", "); }
+            quote(list.data[i], out);
+            i = i + 1;
+        }
+        mem.putc(out, ']');
+    }
+    or (r.kind == TEXT) { quote(@(r.at::*str), out); }
+    or {
+        mem.putc(out, '"');
+        if (r.kind == COLOR) { color_name(@(r.at::*color.Color), out); }
+        or                   { style_name(r.at::*cell.Style, out); }
+        mem.putc(out, '"');
+    }
+}
+
+# append a settings file that names every setting at its default, commented out
+#
+# it is written from the same table the settings are read by, so it never falls behind.
+# ---
+# out: receives the text
+pub fun template(out: *Bytes) {
+    var c: Config;
+    defaults(?c, color.Depth.truecolor{});
+    mem.puts(out, "# mide settings. a line is a default: take its # away and change it.\n");
+    mem.puts(out, "# a project's .mide.toml is read over the user's file.\n");
+    mem.puts(out, "# a color is a name (red, bright-blue, gray, default), a palette number or \"#rrggbb\".\n");
+    mem.puts(out, "# a style is a color with bold, dim, italic, underline or reverse, and \"on\" a background.\n");
+    mem.puts(out, "# a line of [interface] follows [theme] until it is set, so most looks change there.\n");
+
+    var table: [ROWS_MAX]Row;
+    val count: usize = rows(?c, ?table);
+    var i:     usize = 0;
+    for (i < count) {
+        if (i == 0 || !str_equals(table[i - 1].section, table[i].section)) {
+            mem.puts(out, "\n[");
+            mem.puts(out, table[i].section);
+            mem.puts(out, "]\n");
+        }
+        mem.puts(out, "# ");
+        mem.puts(out, table[i].key);
+        mem.puts(out, " = ");
+        show(?table[i], out);
+        mem.putc(out, '\n');
+        i = i + 1;
+    }
+
+    mem.puts(out, "\n# a key chord to a command by name, as the command palette lists them.\n");
+    mem.puts(out, "# an empty name unbinds the chord.\n");
+    mem.puts(out, "[keys]\n# \"ctrl+s\" = \"file.save\"\n# \"ctrl+q\" = \"\"\n");
+    free(?c);
+}
+
+# report a setting given a value it cannot take, saying what it wants
+fun complain(problems: *Bytes, r: *Row) {
+    if (problems.len > 0) { mem.puts(problems, ", "); }
+    mem.puts(problems, r.section);
+    mem.putc(problems, '.');
+    mem.puts(problems, r.key);
+    mem.puts(problems, " wants ");
+    if (r.kind == INT) {
+        mem.puts(problems, "a number from ");
+        mem.puti(problems, r.lo);
+        mem.puts(problems, " to ");
+        mem.puti(problems, r.hi);
+    }
+    or (r.kind == BOOL)  { mem.puts(problems, "true or false"); }
+    or (r.kind == TEXT)  { mem.puts(problems, "a string"); }
+    or (r.kind == LIST)  { mem.puts(problems, "a list of strings"); }
+    or (r.kind == COLOR) { mem.puts(problems, "a color"); }
+    or                   { mem.puts(problems, "a style"); }
+}
+
+# read one setting from a table, when the table names it
+fun read_row(t: *value.Table, r: *Row, from: Source, problems: *Bytes) {
+    val in: opt[*value.Table] = lookup.get_table(t, r.section);
+    if (sel in.none) { ret; }
+    val got: opt[*value.Value] = lookup.get(in.some, r.key);
+    if (sel got.none) { ret; }
+    val v: *value.Value = got.some;
+    if (r.mine && from == FOLDER) {
+        if (problems.len > 0) { mem.puts(problems, ", "); }
+        mem.puts(problems, r.section);
+        mem.putc(problems, '.');
+        mem.puts(problems, r.key);
+        mem.puts(problems, " is only set in your own settings, and is passed over");
+        ret;
+    }
+
+    if (r.kind == INT) {
+        if (v.tag != value.TYPE_INTEGER || v.data.integer < r.lo || v.data.integer > r.hi) {
+            complain(problems, r);
+            ret;
+        }
+        @(r.at::*i64) = v.data.integer;
+    }
+    or (r.kind == BOOL) {
+        if (v.tag != value.TYPE_BOOL) {
+            complain(problems, r);
+            ret;
+        }
+        @(r.at::*bool) = v.data.boolean;
+    }
+    or (r.kind == TEXT) {
+        if (v.tag != value.TYPE_STRING) {
+            complain(problems, r);
+            ret;
+        }
+        set_text(r.at::*str, v.data.string);
+    }
+    or (r.kind == LIST) {
+        if (v.tag != value.TYPE_ARRAY) {
+            complain(problems, r);
+            ret;
+        }
+        val list: *Vector[str] = r.at::*Vector[str];
+        list_clear(list);
+        var i: usize = 0;
+        for (i < lookup.array_len(?v.data.array)) {
+            val e: opt[*value.Value] = lookup.array_get(?v.data.array, i);
+            if (sel e.some) {
+                val item: *value.Value = e.some;
+                if (item.tag == value.TYPE_STRING) { mem.push[str](list, mem.dup(item.data.string)); }
+            }
+            i = i + 1;
+        }
+    }
+    or (r.kind == COLOR) {
+        if (v.tag != value.TYPE_STRING || !color_of(v.data.string, str_len(v.data.string), r.at::*color.Color)) {
+            complain(problems, r);
+            ret;
+        }
+    }
+    or {
+        if (v.tag != value.TYPE_STRING || !style_of(v.data.string, r.at::*cell.Style)) {
+            complain(problems, r);
+            ret;
+        }
+    }
+    if (r.own != nil) { @r.own = true; }
+}
+
+# read TOML text over the settings
+# ---
+# c:        the settings
+# src:      the text
+# n:        its length
+# from:     whose file the text is
+# problems: receives what was wrong with it, left alone when nothing was
+# ret:      whether it is TOML at all
+pub fun apply(c: *Config, src: *u8, n: usize, from: Source, problems: *Bytes) bool {
+    var parsed: res[value.Table, TomlError] = parse.parse_bytes(mem.a, src, n);
+    if (sel parsed.err) {
+        mem.puts(problems, "not valid TOML");
+        ret false;
+    }
+    val t: *value.Table = ?parsed.ok;
+
+    var table: [ROWS_MAX]Row;
+    val count: usize = rows(c, ?table);
+    var i:     usize = 0;
+    for (i < count) {
+        read_row(t, ?table[i], from, problems);
+        i = i + 1;
+    }
+
+    # [keys], kept as written
+    val keys: opt[*value.Table] = lookup.get_table(t, "keys");
+    if (sel keys.some) {
+        i = 0;
+        for (i < lookup.table_len(keys.some)) {
+            val key: opt[str]          = lookup.table_key(keys.some, i);
+            val to:  opt[*value.Value] = lookup.table_value(keys.some, i);
+            if (sel key.some) {
+                if (sel to.some) {
+                    val command: *value.Value = to.some;
+                    if (command.tag == value.TYPE_STRING) {
+                        mem.push[Bind](?c.binds, Bind{chord: mem.dup(key.some), command: mem.dup(command.data.string)});
+                    }
+                }
+            }
+            i = i + 1;
+        }
+    }
+    tree.dnit(mem.a, t);
+    derive(c);
+    ret true;
+}
+
+# whether a setting takes a value
+# ---
+# r:        the setting
+# value:    the value as a file would hold it
+# problems: receives what the setting wants when it does not take it
+# ret:      whether it does
+pub fun fits(r: *Row, value: str, problems: *Bytes) bool {
+    var text: Bytes = mem.list[u8]();
+    mem.putc(?text, '[');
+    mem.puts(?text, r.section);
+    mem.puts(?text, "]\n");
+    mem.puts(?text, r.key);
+    mem.puts(?text, " = ");
+    mem.puts(?text, value);
+    mem.putc(?text, '\n');
+    var c: Config;
+    defaults(?c, color.Depth.truecolor{});
+    var said: Bytes = mem.list[u8]();
+    if (!apply(?c, text.data, text.len, YOURS, ?said)) {
+        said.len = 0;
+        complain(?said, r);
+    }
+    mem.put(problems, said.data, said.len);
+    free(?c);
+    mem.drop[u8](?text);
+    val fit: bool = said.len == 0;
+    mem.drop[u8](?said);
+    ret fit;
+}
+
+# read a settings file over the settings, a missing file changing nothing
+# ---
+# c:        the settings
+# path:     the file
+# from:     whose file it is
+# problems: receives what was wrong with it
+pub fun load(c: *Config, path: str, from: Source, problems: *Bytes) {
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
+    if (sel got.err) { ret; }
+    val before: usize = problems.len;
+    apply(c, got.ok.data, got.ok.len, from, problems);
+    if (problems.len > before) {
+        mem.puts(problems, " in ");
+        mem.puts(problems, path);
+    }
+    mem.drop[u8](?got.ok);
+}
+
+# append an environment variable's value
+# ---
+# name: the variable
+# out:  receives its value
+# ret:  whether it is set to something
+pub fun env_text(name: str, out: *Bytes) bool {
+    var buf: [2048]u8;
+    val got: res[opt[usize], env.EnvError] = env.get(name, ?buf[0], 2048);
+    if (sel got.err)     { ret false; }
+    if (sel got.ok.none) { ret false; }
+    val n: usize = got.ok.some;
+    if (n == 0 || n >= 2048) { ret false; }
+    mem.put(out, ?buf[0], n);
+    ret true;
+}
+
+# the user's settings file, owned by the caller, or nil when no home is known
+pub fun user_path() str {
+    var out: Bytes = mem.list[u8]();
+    if (!env_text("XDG_CONFIG_HOME", ?out)) {
+        if (!env_text("HOME", ?out)) {
+            mem.drop[u8](?out);
+            ret nil;
+        }
+        mem.puts(?out, "/.config");
+    }
+    mem.puts(?out, "/mide/config.toml");
+    val path: str = mem.dup(mem.z(?out));
+    mem.drop[u8](?out);
+    ret path;
+}
+
+test defaults__give_every_part_text_that_shows_on_what_is_behind_it {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var c: Config;
+    defaults(?c, color.Depth.truecolor{});
+    derive(?c);
+    var i: usize = 0;
+    for (i < PARTS) {
+        # the terminal's own text shows on its own background, though both are no color
+        val unset: bool = sel c.part[i].fg.none;
+        if (PART[i].kind == STYLE && !unset && color.same(c.part[i].fg, c.part[i].bg)) { ret (10 + i)::i32; }
+        i = i + 1;
+    }
+    # with sixteen colors the grays are still not the black a dark page is
+    var few: Config;
+    defaults(?few, color.Depth.ansi{});
+    derive(?few);
+    i = 0;
+    for (i < PARTS) {
+        val unset: bool = sel few.part[i].fg.none;
+        if (PART[i].kind == STYLE && !unset && color.same(few.part[i].fg, few.part[i].bg)) { ret (50 + i)::i32; }
+        i = i + 1;
+    }
+    if (color.same(few.selection, color.BLACK) || color.same(few.theme.bar, color.BLACK)) { ret 4; }
+    # and quiet text shows over a selection and over a popup
+    if (color.same(few.theme.muted, few.selection) || color.same(few.theme.muted, few.theme.raised)) { ret 5; }
+    free(?few);
+    # the note has a hue of its own, apart from the warning's and the error's
+    if (color.same(c.part[P_MARK_NOTE].fg, c.part[P_MARK_WARN].fg))  { ret 2; }
+    if (color.same(c.part[P_MARK_NOTE].fg, c.part[P_MARK_ERROR].fg)) { ret 3; }
+    free(?c);
+}
+
+test apply__layers_settings_styles_and_keys {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var c: Config;
+    defaults(?c, color.Depth.truecolor{});
+    var problems: Bytes = mem.list[u8]();
+    val user:     str   = "[editor]\ntab_width = 2\nspaces = false\n[tools]\ndebugger = [\"lldb-dap\"]\n[syntax]\nkeyword = \"bold #ff8800 on black\"\n[keys]\n\"ctrl+s\" = \"file.save\"\n";
+    apply(?c, user, str_len(user), YOURS, ?problems);
+    if (problems.len != 0 || c.tab != 2 || c.spaces || c.debugger.len != 1) { ret 2; }
+    if (!str_equals(c.debugger.data[0], "lldb-dap") || c.binds.len != 1)    { ret 3; }
+    val kw: cell.Style = c.syntax[syntax.KEYWORD];
+    if (kw.attrs != cell.BOLD || !sel kw.fg.rgb || !sel kw.bg.ansi) { ret 4; }
+
+    # the project's file sets only what it names, and a wrong shape is reported, not taken
+    val project: str = "[editor]\ntab_width = \"wide\"\n[build]\nprofile = \"release\"\n[theme]\nprimary = \"teal\"\n";
+    apply(?c, project, str_len(project), FOLDER, ?problems);
+    if (c.tab != 2 || !str_equals(c.profile, "release") || problems.len == 0) { ret 5; }
+
+    # what is the user's alone to set is not taken from a folder's file, and is from theirs
+    val door: str = "[mcp]\nenabled = true\n";
+    problems.len = 0;
+    apply(?c, door, str_len(door), FOLDER, ?problems);
+    if (c.mcp || problems.len == 0) { ret 7; }
+    problems.len = 0;
+    apply(?c, door, str_len(door), YOURS, ?problems);
+    if (!c.mcp || problems.len != 0) { ret 8; }
+
+    # a value is tried against one setting: its shape, and a number's bounds
+    var table: [ROWS_MAX]Row;
+    rows(?c, ?table);
+    problems.len = 0;
+    if (!fits(?table[0], "8", ?problems) || fits(?table[0], "0", ?problems) || fits(?table[0], "\"x\"", ?problems)) { ret 7; }
+    free(?c);
+
+    # the template names every setting and, uncommented, is read back without complaint
+    var text: Bytes = mem.list[u8]();
+    template(?text);
+    var bare: Bytes = mem.list[u8]();
+    var i:    usize = 0;
+    for (i < text.len) {
+        val starts: bool = i == 0 || text.data[i - 1] == '\n';
+        if (starts && text.data[i] == '#' && i + 2 < text.len && text.data[i + 1] == ' ' && text.data[i + 2] >= 'a' && text.data[i + 2] <= 'z') {
+            var e: usize = i;
+            for (e < text.len && text.data[e] != '\n') { e = e + 1; }
+            var eq: bool  = false;
+            var j:  usize = i;
+            for (j < e) {
+                if (text.data[j] == '=') { eq = true; }
+                j = j + 1;
+            }
+            if (eq) { i = i + 2; }
+        }
+        mem.putc(?bare, text.data[i]);
+        i = i + 1;
+    }
+    var d: Config;
+    defaults(?d, color.Depth.truecolor{});
+    problems.len = 0;
+    apply(?d, bare.data, bare.len, YOURS, ?problems);
+    if (problems.len != 0 || d.tab != 4 || d.debugger.len != 6) { ret 6; }
+    free(?d);
+}

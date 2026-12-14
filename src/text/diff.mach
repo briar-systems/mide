@@ -5,8 +5,8 @@
 # walked line by line, only the runs of lines that differ are replaced, and each of those
 # is cut down again to the bytes that differ.
 
-use mide.mem;
-use mide.mem.Bytes;
+use mide.base.mem;
+use mide.base.mem.Bytes;
 use tb: mide.text.buffer;
 use mide.text.buffer.Pos;
 use mide.text.doc;

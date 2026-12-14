@@ -1,0 +1,118 @@
+# base64 in the standard alphabet: bytes as text a json string carries whole
+
+use mide.base.mem;
+use mide.base.mem.Bytes;
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+#[testing]
+use std.types.error.err;
+use std.types.size.usize;
+
+val ABC: [64]u8 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+# append bytes as base64, padded
+# ---
+# out: receives the text
+# p:   the bytes
+# n:   how many
+pub fun encode(out: *Bytes, p: *u8, n: usize) {
+    var i: usize = 0;
+    for (i + 2 < n) {
+        val v: u32 = (p[i]::u32 << 16) | (p[i + 1]::u32 << 8) | p[i + 2]::u32;
+        mem.putc(out, ABC[(v >> 18) & 63]);
+        mem.putc(out, ABC[(v >> 12) & 63]);
+        mem.putc(out, ABC[(v >> 6) & 63]);
+        mem.putc(out, ABC[v & 63]);
+        i = i + 3;
+    }
+    if (i == n) { ret; }
+    var v: u32 = p[i]::u32 << 16;
+    if (i + 1 < n) { v = v | (p[i + 1]::u32 << 8); }
+    mem.putc(out, ABC[(v >> 18) & 63]);
+    mem.putc(out, ABC[(v >> 12) & 63]);
+    if (i + 1 < n) { mem.putc(out, ABC[(v >> 6) & 63]); }
+    or             { mem.putc(out, '='); }
+    mem.putc(out, '=');
+}
+
+# the six bits a character stands for, or 64 for one that stands for none
+fun bits(c: u8) u32 {
+    if (c >= 'A' && c <= 'Z') { ret (c - 'A')::u32; }
+    if (c >= 'a' && c <= 'z') { ret (c - 'a')::u32 + 26; }
+    if (c >= '0' && c <= '9') { ret (c - '0')::u32 + 52; }
+    if (c == '+' || c == '-') { ret 62; }
+    if (c == '/' || c == '_') { ret 63; }
+    ret 64;
+}
+
+# append the bytes base64 text stands for, its padding there or not
+# ---
+# out: receives the bytes
+# s:   the text
+# n:   how long it is
+# ret: whether it was all base64. what was appended is taken back when it was not
+pub fun decode(out: *Bytes, s: *u8, n: usize) bool {
+    val from: usize = out.len;
+    var len:  usize = n;
+    for (len > 0 && s[len - 1] == '=') { len = len - 1; }
+    var acc:  u32   = 0;
+    var have: u32   = 0;
+    var i:    usize = 0;
+    for (i < len) {
+        val b: u32 = bits(s[i]);
+        if (b == 64) {
+            out.len = from;
+            ret false;
+        }
+        acc  = (acc << 6) | b;
+        have = have + 6;
+        if (have >= 8) {
+            have = have - 8;
+            mem.putc(out, ((acc >> have) & 255)::u8);
+        }
+        i = i + 1;
+    }
+    ret true;
+}
+
+test b64__bytes_come_back_as_they_went_whatever_their_count {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var text: Bytes = mem.list[u8]();
+    var back: Bytes = mem.list[u8]();
+    encode(?text, "any carnal pleas", 16);
+    if (text.len != 24 || text.data[21] != 'w' || text.data[22] != '=' || text.data[23] != '=') { ret 2; }
+    var raw: [5]u8;
+    raw[0] = 0;
+    raw[1] = 255;
+    raw[2] = 16;
+    raw[3] = 128;
+    raw[4] = 7;
+    var n: usize = 0;
+    for (n <= 5) {
+        text.len = 0;
+        back.len = 0;
+        encode(?text, ?raw[0], n);
+        if (!decode(?back, text.data, text.len) || back.len != n) { ret 3; }
+        var i: usize = 0;
+        for (i < n) {
+            if (back.data[i] != raw[i]) { ret 4; }
+            i = i + 1;
+        }
+        n = n + 1;
+    }
+    back.len = 0;
+    if (decode(?back, "ab!d", 4) || back.len != 0) { ret 5; }
+    # the padding may be left off
+    if (!decode(?back, "AP8", 3) || back.len != 2 || back.data[1] != 255) { ret 6; }
+    mem.drop[u8](?text);
+    mem.drop[u8](?back);
+}

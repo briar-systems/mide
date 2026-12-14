@@ -1,0 +1,408 @@
+# the hub agents' asks come to: the door, the asks in the order they came, and their answers
+#
+# asks are taken one at a time, in the order they came, whoever sent them. what an ask's
+# tool leaves in it says what is done with it: input is fed to the editor a chord a frame,
+# as a hand would send it, and it is answered once the frames that caused have run and the
+# screen is still. so an agent never waits a guessed while, and never reads a screen half
+# way to another. an ask with a test of its own is set aside until the test says it is
+# done, and holds nothing up while it waits.
+#
+# a client need not be an agent. one whose first line names a canvas is a program that
+# draws: every line it sends after is a message for that canvas, done as it comes and
+# behind no ask, and what the canvas answers and what the user does in it are sent back.
+#
+# the settings open the door and shut it, and nothing else does.
+
+use loom.core.io;
+use loom.core.session;
+use mide.base.js;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.core.app;
+use mide.core.app.App;
+use mide.mcp.ask;
+use mide.mcp.ask.Ask;
+use mide.mcp.ask.Event;
+use mide.mcp.hands;
+use mide.mcp.link;
+use mide.mcp.paint;
+use mide.mcp.runs;
+use mide.mcp.tools;
+use mide.sys.proc;
+use mide.ui.canvas;
+use mide.ui.panes;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.string.str_len;
+
+val SETTLE_MS: i64 = 400;   # a screen still drawing this long after it was changed is answered as it is
+val TEST_MS:   i64 = 5000;  # how long a test is given when its tool does not say
+
+# door:   the socket and its clients
+# asks:   what was asked and not yet answered, the first being worked on
+# waits:  the asks set aside, each answered when its test says it is done
+# begun:  the first was started
+# left:   what the last frame left, the cursor's place in it
+# loaded: the reading of the settings the door was last set by
+var door:   link.Link;
+var asks:   Vector[Ask];
+var waits:  Vector[Ask];
+var begun:  bool;
+var left:   io.Output;
+var loaded: u64;
+
+# a client that draws
+# ---
+# who:    the client
+# canvas: the canvas its lines are messages for
+rec Stream {
+    who:    usize;
+    canvas: u64;
+}
+
+var streams: Vector[Stream];
+
+# send a client each of the lines some text is
+fun say(a: *App, who: u64, p: *u8, n: usize) {
+    var line: Bytes = mem.list[u8]();
+    var i:    usize = 0;
+    for (i <= n) {
+        if (i == n || p[i] == '\n') {
+            if (line.len > 0) { link.send(?door, who::usize, ?line); }
+            line.len = 0;
+        }
+        or { mem.putc(?line, p[i]); }
+        i = i + 1;
+    }
+    mem.drop[u8](?line);
+}
+
+# take a client as the program of a canvas, which is told the size of it first, or that
+# there is none of that name
+# ---
+# a:   the app
+# who: the client
+# id:  the canvas, or 0 for one made for it
+fun attach(a: *App, who: usize, id: u64) {
+    var first: Bytes = mem.list[u8]();
+    var on:    u64   = id;
+    if (on == 0) {
+        val c: *canvas.Canvas = paint.open(a, panes.NONE);
+        on = c.id;
+    }
+    val there: bool = paint.join(a, on, who::u64, say, nil, 0);
+    if (there) { mem.push[Stream](?streams, Stream{who: who, canvas: on}); }
+    or         { canvas.no(?first, "no canvas has that name"); }
+    say(a, who::u64, first.data, first.len);
+    # one with nothing to draw on is told so and hung up on
+    if (!there) { link.drop(?door, who); }
+    mem.drop[u8](?first);
+}
+
+# do what a line from a client that draws says, when it is one
+fun drew(a: *App, who: usize, line: *Bytes) bool {
+    var i: usize = 0;
+    for (i < streams.len && streams.data[i].who != who) { i = i + 1; }
+    if (i == streams.len) { ret false; }
+    var back: Bytes = mem.list[u8]();
+    var v:    js.Value;
+    if (js.read(line.data, line.len, ?v)) {
+        paint.feed(a, streams.data[i].canvas, ?v, ?back);
+        js.free(?v);
+    }
+    or { canvas.no(?back, "that is not json"); }
+    say(a, who::u64, back.data, back.len);
+    mem.drop[u8](?back);
+    ret true;
+}
+
+# let go of the clients that draw whose canvas is theirs no longer, closed or given to
+# another program or ended by the user, and forget the ones that left
+fun tidy(a: *App) {
+    var i: usize = 0;
+    for (i < streams.len) {
+        val s:    Stream = streams.data[i];
+        val mine: bool   = paint.mine(a, s.canvas, s.who::u64, say);
+        if (mine && link.here(?door, s.who)) {
+            i = i + 1;
+            cnt;
+        }
+        if (!mine) {
+            say(a, s.who::u64, "{\"closed\":true}", 15);
+            link.drop(?door, s.who);
+        }
+        paint.part(a, s.who::u64, say, 0);
+        mem.cut[Stream](?streams, i, 1);
+    }
+}
+
+# send an ask's answer and forget it
+fun answer(a: *App, k: *Ask) {
+    if (!k.failed && k.tell != nil)        { k.tell(a, k); }
+    if (!k.failed && k.then == ask.SCREEN) { hands.read_screen(a, left.cursor, k.styles, ?k.out); }
+    if (k.out.len == 0)                    { mem.puts(?k.out, "done"); }
+    var ok:   bool  = !k.failed;
+    var line: Bytes = mem.list[u8]();
+    var turn: usize = 0;
+    for (turn < 2) {
+        line.len = 0;
+        js.open(?line, '{');
+        js.key(?line, "id");
+        js.num(?line, k.id);
+        js.key(?line, "ok");
+        js.flag(?line, ok);
+        js.key(?line, "text");
+        js.str_n(?line, k.out.data, k.out.len);
+        js.close(?line, '}');
+        if (line.len < link.OUT / 2) { brk; }
+        # an answer the client's line has no room for would drop the client
+        ok        = false;
+        k.out.len = 0;
+        mem.puts(?k.out, "the answer is too long to send. ask for less of it at a time: fewer lines, or a smaller part.");
+        turn = turn + 1;
+    }
+    link.send(?door, k.who, ?line);
+    mem.drop[u8](?line);
+    ask.drop(k);
+}
+
+# take a line a client sent as an ask
+fun take(a: *App, who: usize, line: *Bytes) {
+    var k: Ask;
+    k.who  = who;
+    k.out  = mem.list[u8]();
+    k.feed = mem.list[Event]();
+    var v: js.Value;
+    if (!js.read(line.data, line.len, ?v)) {
+        k.id = -1;
+        ask.refuse(?k, "that is not json", nil);
+        mem.push[Ask](?asks, k);
+        ret;
+    }
+    # a client whose first line names a canvas is no agent: it is the program of that canvas,
+    # or with a command it asks for that to be run as the program, and is answered and let go
+    if (js.get(?v, "call") == nil && js.get(?v, "canvas") != nil) {
+        val id: u64 = js.int(js.get(?v, "canvas"))::u64;
+        if (js.get(?v, "sh") == nil && js.get(?v, "run") == nil) { attach(a, who, id); }
+        or {
+            var back: Bytes = mem.list[u8]();
+            runs.launch(a, line.data, line.len, id, ?back);
+            say(a, who::u64, back.data, back.len);
+            link.drop(?door, who);
+            mem.drop[u8](?back);
+        }
+        js.free(?v);
+        ask.drop(?k);
+        ret;
+    }
+    k.id = js.int(js.get(?v, "id"));
+    # who asks is a guest from its first ask, under the name it gives
+    val g: *app.Guest = app.guest(a, who);
+    if (g.name == nil && js.is_text(js.get(?v, "from"))) { g.name = js.dup(js.get(?v, "from")); }
+    # the line is kept as the ask's text until it is its turn, since its arguments are in it
+    mem.put(?k.out, line.data, line.len);
+    js.free(?v);
+    mem.push[Ask](?asks, k);
+}
+
+# begin the first ask: find its tool and let it say what is to be done
+fun begin(a: *App, k: *Ask) {
+    if (k.failed) { ret; }
+    # what is parsed of the line points into it, so it is kept apart from the answer its
+    # tool writes, and until the last of its arguments has been read
+    var line: Bytes = k.out;
+    k.out = mem.list[u8]();
+    var v: js.Value;
+    if (!js.read(line.data, line.len, ?v)) {
+        ask.refuse(k, "that is not json", nil);
+        mem.drop[u8](?line);
+        ret;
+    }
+    # the call is the client's own message, a tools/call of the model context protocol
+    val params: *js.Value = js.get(js.get(?v, "call"), "params");
+    val name:   str       = js.dup(js.get(params, "name"));
+    var t:      usize     = 0;
+    for (t < tools.COUNT && (tools.TOOLS[t].run == nil || !str_equals(tools.TOOLS[t].name, name))) { t = t + 1; }
+    if (t == tools.COUNT) { ask.refuse(k, "this mide has no such tool, and may be older than what asked: ", name); }
+    or {
+        val row:  *ask.Tool = ?tools.TOOLS[t];
+        val args: *js.Value = js.get(params, "arguments");
+        row.run(a, args, k);
+        if (!k.failed && row.shows != ask.NEVER) { ask.shows(k, args, row.shows == ask.SHOWN); }
+    }
+    mem.free(name);
+    js.free(?v);
+    mem.drop[u8](?line);
+}
+
+# forget every ask in a list, unanswered
+fun forget(list: *Vector[Ask]) {
+    var i: usize = 0;
+    for (i < list.len) {
+        ask.drop(?list.data[i]);
+        i = i + 1;
+    }
+    list.len = 0;
+}
+
+# open the door or shut it, when the settings were read again and say otherwise
+fun sync(a: *App) {
+    if (a.loaded == loaded) { ret; }
+    loaded = a.loaded;
+    if (a.cfg.mcp == door.on) { ret; }
+    if (!a.cfg.mcp) {
+        forget(?asks);
+        forget(?waits);
+        begun = false;
+        for (a.guests.len > 0) { app.guest_gone(a, a.guests.data[0].who); }
+        for (streams.len > 0) {
+            val s:    Stream = streams.data[0];
+            var leaf: usize  = 0;
+            var tab:  usize  = 0;
+            mem.cut[Stream](?streams, 0, 1);
+            if (paint.mine(a, s.canvas, s.who::u64, say)) { paint.stop(a, paint.find(a, s.canvas, ?leaf, ?tab)); }
+        }
+        runs.end(a);
+        link.close(?door);
+        ret;
+    }
+    if (asks.a == nil) {
+        asks    = mem.list[Ask]();
+        waits   = mem.list[Ask]();
+        streams = mem.list[Stream]();
+    }
+    if (!link.open(?door, a.root)) { app.say(a, app.WARNING, "MCP could not be turned on: the socket could not be made", nil); }
+}
+
+# whether mcp is on, and agents can connect
+pub fun on() bool {
+    ret door.on;
+}
+
+# how many agents are connected: every client but the programs that draw
+pub fun count() usize {
+    var n: usize = link.count(?door);
+    var i: usize = 0;
+    for (i < streams.len) {
+        if (n > 0 && link.here(?door, streams.data[i].who)) { n = n - 1; }
+        i = i + 1;
+    }
+    ret n;
+}
+
+# before a frame: take what clients sent, begin the first ask, and feed the editor the next
+# of the input it has waiting. a chord goes alone, and a run of typed characters together
+# ---
+# a: the app
+pub fun before(a: *App) {
+    sync(a);
+    # a run is the editor's own child, looked at whether mcp is on or off: the user
+    # runs the program of a canvas again with the door shut
+    runs.tick(a);
+    if (!door.on) { ret; }
+    var who:  usize = link.NONE;
+    var line: Bytes = mem.list[u8]();
+    for (link.next(?door, ?who, ?line)) {
+        if (!drew(a, who, ?line)) { take(a, who, ?line); }
+    }
+    mem.drop[u8](?line);
+    if (asks.len == 0) { ret; }
+
+    val k: *Ask = ?asks.data[0];
+    if (!begun) {
+        begin(a, k);
+        begun = true;
+    }
+    var sent: usize = 0;
+    for (k.feed.len > 0) {
+        val e:    Event = k.feed.data[0];
+        val text: bool  = e.kind == ask.KEY && io.is_text(e.key);
+        if (sent > 0 && !text)   { brk; }
+        if (e.kind == ask.KEY)   { session.push_key(a.s, e.key); }
+        or (e.kind == ask.MOUSE) { session.push_mouse(a.s, e.mouse); }
+        or {
+            session.push_paste(a.s, e.text, str_len(e.text));
+            mem.free(e.text);
+        }
+        mem.cut[Event](?k.feed, 0, 1);
+        sent = sent + 1;
+        if (!text) { brk; }
+    }
+    if (sent > 0) { ask.did(k); }
+}
+
+# after a frame: answer what is done
+#
+# an ask whose client has gone is dropped unanswered.
+# ---
+# a:   the app
+# out: what the frame left
+# ret: how long the loop may sleep at most before it runs again, in milliseconds, or -1 for
+#      as long as it likes
+pub fun after(a: *App, out: io.Output) i64 {
+    left = out;
+    paint.pass(a);
+    if (!door.on) {
+        if (runs.live()) { ret 100; }
+        ret -1;
+    }
+    tidy(a);
+    val t:    i64   = ask.now();
+    var i:    usize = 0;
+    var work: bool  = false;
+    # a client that has gone takes its place in the documents with it
+    for (i < a.guests.len) {
+        if (link.here(?door, a.guests.data[i].who)) { i = i + 1; }
+        or                                          { app.guest_gone(a, a.guests.data[i].who); }
+    }
+    i = 0;
+    for (i < waits.len) {
+        val w:    *Ask = ?waits.data[i];
+        val here: bool = link.here(?door, w.who);
+        w.busy = false;
+        if (here && !w.done(a, w, t >= w.until)) {
+            if (w.busy) { work = true; }
+            i = i + 1;
+            cnt;
+        }
+        if (here) { answer(a, w); }
+        or        { ask.drop(w); }
+        mem.cut[Ask](?waits, i, 1);
+    }
+    var nap: i64 = -1;
+    if (waits.len > 0) { nap = 50; }
+    if (work)          { nap = 0; }
+    # a run that ends with nothing more to say is seen only by looking
+    if (nap < 0 && runs.live()) { nap = 100; }
+    if (asks.len == 0)          { ret nap; }
+
+    val k: *Ask = ?asks.data[0];
+    if (!link.here(?door, k.who)) {
+        ask.drop(k);
+        mem.cut[Ask](?asks, 0, 1);
+        begun = false;
+        ret 0;
+    }
+    if (!begun || k.feed.len > 0) { ret 0; }
+    if (k.failed)                 { answer(a, k); }
+    or (k.done != nil) {
+        if (k.until == 0) { k.until = t + TEST_MS; }
+        mem.push[Ask](?waits, @k);
+    }
+    or (k.acted && out.redraw && t - k.fed < SETTLE_MS) { ret 0; }
+    or                                                  { answer(a, k); }
+    mem.cut[Ask](?asks, 0, 1);
+    begun = false;
+    ret 0;
+}
+
+# shut the door as the editor ends
+pub fun end(a: *App) {
+    runs.end(a);
+    link.close(?door);
+}

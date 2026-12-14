@@ -1,0 +1,762 @@
+# the settings view: every setting and every command's keys, changed where they are listed
+#
+# the rows are the settings' own table and the command table, so a new setting or a new
+# command shows here with nothing added to this file. a change is one line set in the
+# user's file or the project's, and the settings are then read again, so the view only
+# ever shows what the files say and a hand edit and a change made here are the same thing.
+#
+# a truth flips, a number, a text and a list are typed, a color and a style are picked
+# with the interface taking them on as they are tried, and a key is pressed.
+
+use loom.core.cell;
+use loom.core.color;
+use loom.core.geom;
+use loom.core.io;
+use loom.core.layout;
+use th: loom.core.theme;
+use loom.core.ui;
+use loom.widgets.field;
+use loom.widgets.modal;
+use loom.widgets.rows;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.base.paths;
+use mide.base.store;
+use mide.core.app;
+use mide.core.app.App;
+use mide.core.commands;
+use mide.core.config;
+use mide.core.docs;
+use mide.core.files;
+use mide.core.keymap;
+use mide.core.setfile;
+use tb: mide.text.buffer;
+use mide.text.diff;
+use mide.text.doc;
+use mide.text.doc.Doc;
+use mide.ui.colors;
+use mide.ui.hints;
+use std.collections.vector.Vector;
+use fs: std.filesystem;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+
+val KEYS: str = "keys";  # the table of the file the chords are in
+
+# the file changes go to, owned by the caller, or nil when there is none
+fun target(a: *App) str {
+    if (a.set.local) { ret commands.project_settings(a); }
+    ret config.user_path();
+}
+
+# read the settings as they stand before any file, and under the user's file alone, so a
+# row can say which file its value is from
+fun layers(a: *App) {
+    val s: *app.Settings = ?a.set;
+    if (s.stamp == a.loaded) { ret; }
+    if (s.stamp != 0) {
+        config.free(?s.base);
+        config.free(?s.user);
+    }
+    config.defaults(?s.base, a.depth);
+    config.defaults(?s.user, a.depth);
+    var problems: Bytes = mem.list[u8]();
+    val path:     str   = config.user_path();
+    if (path != nil) { config.load(?s.user, path, config.YOURS, ?problems); }
+    mem.free(path);
+    mem.drop[u8](?problems);
+    s.stamp = a.loaded;
+}
+
+# append the file changes go to as it is shown: under the folder, or under the home as ~
+fun place(a: *App, out: *Bytes) {
+    val path: str = target(a);
+    if (path == nil) { ret; }
+    var home: Bytes = mem.list[u8]();
+    val name: str   = app.name(a, path);
+    if (config.env_text("HOME", ?home) && name[0] == '/') {
+        val rest: str = paths.under(mem.z(?home), name);
+        if (rest != name) { mem.puts(out, "~/"); }
+        mem.puts(out, rest);
+    }
+    or { mem.puts(out, name); }
+    mem.drop[u8](?home);
+    mem.free(path);
+}
+
+fun lower(c: u8) u8 {
+    if (c >= 'A' && c <= 'Z') { ret c + 32; }
+    ret c;
+}
+
+# whether text holds a filter somewhere in it, letters of either case alike
+fun holds(text: *Bytes, f: *Bytes) bool {
+    if (f.len == 0) { ret true; }
+    var i: usize = 0;
+    for (i + f.len <= text.len) {
+        var k: usize = 0;
+        for (k < f.len && lower(text.data[i + k]) == lower(f.data[k])) { k = k + 1; }
+        if (k == f.len) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# append chords as they are shown, parted by commas
+fun name_keys(keys: *Vector[io.Key], out: *Bytes) {
+    val from: usize = out.len;
+    var i:    usize = 0;
+    for (i < keys.len) {
+        if (i > 0) { mem.puts(out, ", "); }
+        keymap.show(keys.data[i], out);
+        i = i + 1;
+    }
+    keymap.pretty(out, from);
+}
+
+# append the keys a command has now, and say whether they are the ones it starts with
+fun keys_of(a: *App, command: usize, out: *Bytes) bool {
+    var now:   Vector[io.Key] = mem.list[io.Key]();
+    var first: Vector[io.Key] = mem.list[io.Key]();
+    commands.chords(a, command, ?now);
+    commands.default_chords(command, ?first);
+    var same: bool  = now.len == first.len;
+    var i:    usize = 0;
+    for (same && i < now.len) {
+        same = now.data[i].code == first.data[i].code && now.data[i].mods == first.data[i].mods;
+        i    = i + 1;
+    }
+    name_keys(?now, out);
+    mem.drop[io.Key](?now);
+    mem.drop[io.Key](?first);
+    ret same;
+}
+
+# list the rows the filter leaves, each table's name over those of it that are left
+fun list(a: *App, table: *[config.ROWS_MAX]config.Row, count: usize) {
+    val s: *app.Settings = ?a.set;
+    s.rows.len = 0;
+    mem.push[app.Entry](?s.rows, app.Entry{what: app.ROW_FILE});
+    # with no filter every row is listed, and none is read to see whether it matches
+    val all:  bool  = s.filter.len == 0;
+    var text: Bytes = mem.list[u8]();
+    var head: str   = nil;
+    var i:    usize = 0;
+    for (i < count) {
+        val r: *config.Row = ?table[0][i];
+        text.len = 0;
+        if (!all) {
+            mem.puts(?text, r.section);
+            mem.putc(?text, '.');
+            mem.puts(?text, r.key);
+            mem.putc(?text, ' ');
+            if (r.about != nil) { mem.puts(?text, r.about); }
+            mem.putc(?text, ' ');
+            config.show(r, ?text);
+        }
+        if (all || holds(?text, ?s.filter)) {
+            if (head == nil || !str_equals(head, r.section)) {
+                head = r.section;
+                mem.push[app.Entry](?s.rows, app.Entry{what: app.ROW_HEAD, name: head});
+            }
+            mem.push[app.Entry](?s.rows, app.Entry{what: app.ROW_SET, i: i});
+        }
+        i = i + 1;
+    }
+    head = nil;
+    i    = 0;
+    for (i < commands.COUNT) {
+        text.len = 0;
+        if (!all) {
+            mem.puts(?text, commands.TABLE[i].title);
+            mem.putc(?text, ' ');
+            mem.puts(?text, commands.TABLE[i].name);
+            mem.putc(?text, ' ');
+            keys_of(a, i, ?text);
+        }
+        if (all || holds(?text, ?s.filter)) {
+            if (head == nil) {
+                head = KEYS;
+                mem.push[app.Entry](?s.rows, app.Entry{what: app.ROW_HEAD, name: head});
+            }
+            mem.push[app.Entry](?s.rows, app.Entry{what: app.ROW_KEY, i: i});
+        }
+        i = i + 1;
+    }
+    mem.drop[u8](?text);
+}
+
+# set a setting in the file changes go to
+fun set(a: *App, r: *config.Row, value: str) {
+    if (r.mine && a.set.local) {
+        app.say(a, app.WARNING, "that one is only set in your own settings, not a folder's", nil);
+        ret;
+    }
+    val path: str = target(a);
+    if (path == nil) {
+        app.say(a, app.ERROR, "no file to keep that in", nil);
+        ret;
+    }
+    if (setfile.put(a, path, r.section, r.key, value)) { commands.reload(a); }
+    mem.free(path);
+}
+
+# put a setting back to what it starts as, in the file changes go to
+# ---
+# a:     the app
+# r:     the setting
+# first: the same setting of the settings every run starts from
+fun unset(a: *App, r: *config.Row, first: *config.Row) {
+    val path: str = target(a);
+    if (path == nil) { ret; }
+    var t:   Bytes = mem.list[u8]();
+    var had: Bytes = mem.list[u8]();
+    val d:   *Doc  = setfile.read(a, path, ?t);
+    if (store.get(?t, r.section, r.key, ?had)) {
+        had.len = 0;
+        config.show(first, ?had);
+        store.put(?t, r.section, r.key, mem.z(?had), false);
+        if (setfile.write(a, path, d, ?t)) { commands.reload(a); }
+    }
+    or { app.say(a, app.INFO, "not set in ", app.name(a, path)); }
+    mem.drop[u8](?t);
+    mem.drop[u8](?had);
+    mem.free(path);
+}
+
+# a chord as the file's table of keys names it
+fun chord_key(k: io.Key, out: *Bytes) {
+    var name: Bytes = mem.list[u8]();
+    keymap.show(k, ?name);
+    config.quote(mem.z(?name), out);
+    mem.drop[u8](?name);
+}
+
+# whether a chord is one a command starts with
+fun starts_on(command: usize, k: io.Key) bool {
+    var first: Vector[io.Key] = mem.list[io.Key]();
+    commands.default_chords(command, ?first);
+    var found: bool  = false;
+    var i:     usize = 0;
+    for (i < first.len) {
+        if (first.data[i].code == k.code && first.data[i].mods == k.mods) { found = true; }
+        i = i + 1;
+    }
+    mem.drop[io.Key](?first);
+    ret found;
+}
+
+# what a change to a command's keys is
+val KEY_ADD:   u8 = 0;  # one more chord for it
+val KEY_NONE:  u8 = 1;  # no chord at all
+val KEY_FIRST: u8 = 2;  # the chords it starts with
+
+# change a command's keys in the file changes go to
+# ---
+# a:       the app
+# command: the command's index
+# how:     a KEY_ value
+# k:       the chord to add
+fun rebind(a: *App, command: usize, how: u8, k: io.Key) {
+    val path: str = target(a);
+    if (path == nil) {
+        app.say(a, app.ERROR, "no file to keep that in", nil);
+        ret;
+    }
+    var t:    Bytes = mem.list[u8]();
+    var key:  Bytes = mem.list[u8]();
+    var name: Bytes = mem.list[u8]();
+    val d:    *Doc  = setfile.read(a, path, ?t);
+    val was:  usize = t.len;
+    config.quote(commands.TABLE[command].name, ?name);
+    var changed: bool = false;
+
+    if (how == KEY_ADD) {
+        chord_key(k, ?key);
+        store.put(?t, KEYS, mem.z(?key), mem.z(?name), true);
+        changed = true;
+    }
+    or (how == KEY_NONE) {
+        # a chord this file gave it is taken back, and one it has from elsewhere is bound to nothing
+        var now: Vector[io.Key] = mem.list[io.Key]();
+        commands.chords(a, command, ?now);
+        var i: usize = 0;
+        for (i < now.len) {
+            key.len = 0;
+            chord_key(now.data[i], ?key);
+            val gone: bool = store.drop(?t, KEYS, mem.z(?key));
+            if (!gone || starts_on(command, now.data[i])) {
+                # a chord another command starts somewhere else is left to that one alone
+                val other: usize = commands.holder(a, now.data[i], command);
+                name.len = 0;
+                if (other != keymap.NONE) { config.quote(commands.TABLE[other].name, ?name); }
+                or                        { mem.puts(?name, "\"\""); }
+                store.put(?t, KEYS, mem.z(?key), mem.z(?name), true);
+            }
+            changed = true;
+            i       = i + 1;
+        }
+        mem.drop[io.Key](?now);
+    }
+    or {
+        # every line that names it goes, and every line that takes a chord it starts with
+        # away: one that unbinds the chord, or leaves it to another command that starts with it
+        changed = store.drop_valued(?t, KEYS, mem.z(?name)) > 0;
+        var first: Vector[io.Key] = mem.list[io.Key]();
+        var has:   Bytes          = mem.list[u8]();
+        commands.default_chords(command, ?first);
+        var i: usize = 0;
+        for (i < first.len) {
+            key.len = 0;
+            has.len = 0;
+            chord_key(first.data[i], ?key);
+            if (store.get(?t, KEYS, mem.z(?key), ?has) && has.len >= 2) {
+                # the value without its quotes
+                has.len = has.len - 1;
+                val to: usize = commands.find(?mem.z(?has)[1]);
+                if (has.len == 1 || to != keymap.NONE && starts_on(to, first.data[i])) {
+                    store.drop(?t, KEYS, mem.z(?key));
+                    changed = true;
+                }
+            }
+            i = i + 1;
+        }
+        mem.drop[io.Key](?first);
+        mem.drop[u8](?has);
+    }
+
+    if (changed && setfile.write(a, path, d, ?t)) { commands.reload(a); }
+    or                                            { app.say(a, app.INFO, "its keys are not set in ", app.name(a, path)); }
+    mem.drop[u8](?t);
+    mem.drop[u8](?key);
+    mem.drop[u8](?name);
+    mem.free(path);
+}
+
+# a setting's name as the file has it, its table before it
+fun path_of(r: *config.Row, out: *Bytes) {
+    mem.puts(out, r.section);
+    mem.putc(out, '.');
+    mem.puts(out, r.key);
+}
+
+# open what changes a row: a truth flips at once, the rest ask
+fun change(a: *App, e: app.Entry, table: *[config.ROWS_MAX]config.Row) {
+    val s: *app.Settings = ?a.set;
+    s.wrong.len = 0;
+    if (e.what == app.ROW_FILE) {
+        if (app.based(a)) { s.local = !s.local; }
+        or                { app.say(a, app.INFO, "no folder is open to keep settings of its own", nil); }
+        ret;
+    }
+    if (e.what == app.ROW_KEY) {
+        s.at   = e;
+        s.mode = app.SET_CAPTURE;
+        ret;
+    }
+    if (e.what != app.ROW_SET) { ret; }
+
+    val r: *config.Row = ?table[0][e.i];
+    s.at = e;
+    if (r.kind == config.BOOL) {
+        if (@(r.at::*bool)) { set(a, r, "false"); }
+        or                  { set(a, r, "true"); }
+        ret;
+    }
+    if (r.kind == config.COLOR || r.kind == config.STYLE) {
+        s.was = cell.Style{};
+        if (r.kind == config.COLOR) { s.was.fg = @(r.at::*color.Color); }
+        or                          { s.was = @(r.at::*cell.Style); }
+        # a setting that follows another is its own while colors are tried in it
+        s.owned = r.own != nil && @r.own;
+        if (r.own != nil) { @r.own = true; }
+        s.mode = app.SET_PICK;
+        colors.begin(?s.pick, s.was.fg);
+        ret;
+    }
+
+    # a text is typed bare, a number and a list as the file holds them
+    var now: Bytes = mem.list[u8]();
+    if (r.kind == config.TEXT) { mem.puts(?now, @(r.at::*str)); }
+    or                         { config.show(r, ?now); }
+    field.set(?s.text, now.data, now.len);
+    field.select_all(?s.text);
+    mem.drop[u8](?now);
+    s.mode = app.SET_EDIT;
+}
+
+# a color or a style being picked
+#
+# the setting itself is changed as a color is tried, so the interface behind the picker
+# shows it. taking it writes it to the file, and leaving puts back what it was.
+fun pick(a: *App, r: *config.Row) {
+    val s:     *app.Settings = ?a.set;
+    var title: Bytes         = mem.list[u8]();
+    path_of(r, ?title);
+    var about: str = r.about;
+    if (about == nil) { about = "text of this kind in a document"; }
+    var st: cell.Style = cell.Style{};
+    if (r.kind == config.COLOR) { st.fg = @(r.at::*color.Color); }
+    or                          { st = @(r.at::*cell.Style); }
+    val done: u8 = colors.view(a.u, ?s.pick, mem.z(?title), about, ?st, r.kind == config.STYLE);
+    mem.drop[u8](?title);
+    if (r.kind == config.COLOR) { @(r.at::*color.Color) = st.fg; }
+    or                          { @(r.at::*cell.Style) = st; }
+    config.derive(?a.cfg);
+    a.u.theme = a.cfg.theme;
+    if (done == colors.OPEN) { ret; }
+
+    # what was there goes back either way: a choice taken comes in again from the file
+    var value: Bytes = mem.list[u8]();
+    config.show(r, ?value);
+    unpick(a, r);
+    s.mode = app.SET_NONE;
+    if (done == colors.TAKEN) { set(a, r, mem.z(?value)); }
+    mem.drop[u8](?value);
+}
+
+# put back what a setting was before a pick tried colors in it
+fun unpick(a: *App, r: *config.Row) {
+    if (r.kind == config.COLOR) { @(r.at::*color.Color) = a.set.was.fg; }
+    or                          { @(r.at::*cell.Style) = a.set.was; }
+    if (r.own != nil)           { @r.own = a.set.owned; }
+    config.derive(?a.cfg);
+    a.u.theme = a.cfg.theme;
+}
+
+# draw what is open over the view: the box a value is typed in, a color is picked in or a
+# key is pressed in
+#
+# it is drawn once every pane is, so it lies over all of them and no pane's edge cuts it.
+# when the view was not drawn, as when its tab gave way to another, it is closed instead, so
+# no box is left holding the keys with nowhere to be shown.
+# ---
+# a: the app, once its panes are drawn
+pub fun over(a: *App) {
+    val s:    *app.Settings = ?a.set;
+    val seen: bool          = s.drawn;
+    s.drawn = false;
+    if (s.mode == app.SET_NONE) { ret; }
+    var table: [config.ROWS_MAX]config.Row;
+    config.rows(?a.cfg, ?table);
+    if (seen) {
+        if (s.mode == app.SET_EDIT) { edit(a, ?table[s.at.i]); }
+        or (s.mode == app.SET_PICK) { pick(a, ?table[s.at.i]); }
+        or                          { capture(a); }
+        ret;
+    }
+    if (s.mode == app.SET_PICK) { unpick(a, ?table[s.at.i]); }
+    s.mode = app.SET_NONE;
+    ui.redraw(a.u);
+}
+
+# a number, a text or a list being typed
+fun edit(a: *App, r: *config.Row) {
+    val u:     *ui.Ui        = a.u;
+    val s:     *app.Settings = ?a.set;
+    var title: Bytes         = mem.list[u8]();
+    path_of(r, ?title);
+    val m: modal.Modal = modal.begin(u, "set.edit", mem.z(?title), 72, 7);
+    mem.drop[u8](?title);
+    var shut: bool = ui.active(u) && (modal.dismissed(u) || modal.outside(u, m));
+
+    ui.print_in(u, geom.rect(m.inner.x, m.inner.y, m.inner.w, 1), r.about, th.muted(?u.theme));
+    layout.push(u, geom.rect(m.inner.x, m.inner.y + 2, m.inner.w, 1), ui.Axis.column{}, 0);
+    val rs: ui.Response = field.field(u, "value", ?s.text, nil, nil);
+    layout.pop(u);
+    if (!rs.focused) { ui.focus(u, rs.id); }
+    if (rs.changed)  { s.wrong.len = 0; }
+
+    val under: geom.Rect = geom.rect(m.inner.x, m.inner.y + 4, m.inner.w, 1);
+    if (s.wrong.len > 0)       { ui.print_in(u, under, mem.z(?s.wrong), th.tint(?u.theme, u.theme.danger)); }
+    or (r.kind == config.LIST) { ui.print_in(u, under, "a list, as [\"one\", \"two\"]", th.muted(?u.theme)); }
+    or (r.late)                { ui.print_in(u, under, "read as mide starts, so it shows at the next start", th.muted(?u.theme)); }
+    modal.end(u, m);
+
+    if (rs.activated) {
+        var value: Bytes = mem.list[u8]();
+        if (r.kind == config.TEXT) { config.quote(s.text.data, ?value); }
+        or                         { mem.put(?value, s.text.data, s.text.len); }
+        s.wrong.len = 0;
+        if (config.fits(r, mem.z(?value), ?s.wrong)) {
+            set(a, r, mem.z(?value));
+            shut = true;
+        }
+        mem.drop[u8](?value);
+    }
+    if (shut) {
+        s.mode = app.SET_NONE;
+        ui.redraw(u);
+    }
+}
+
+# the key bar's place for what is open over the view
+# ---
+# a:   the app
+# ret: a hints.AT_ value
+pub fun bar(a: *App) u8 {
+    val s: *app.Settings = ?a.set;
+    if (s.mode == app.SET_EDIT) { ret hints.AT_TYPE; }
+    if (s.mode != app.SET_PICK) { ret hints.AT_PRESS; }
+    var table: [config.ROWS_MAX]config.Row;
+    config.rows(?a.cfg, ?table);
+    if (table[s.at.i].kind == config.STYLE) { ret hints.AT_STYLE; }
+    ret hints.AT_PICK;
+}
+
+# a key being pressed for a command, and the yes a key another command has waits for
+fun capture(a: *App) {
+    val u:       *ui.Ui        = a.u;
+    val s:       *app.Settings = ?a.set;
+    val command: usize         = s.at.i;
+    val m:       modal.Modal   = modal.begin(u, "set.key", commands.TABLE[command].title, 66, 7);
+    val line:    geom.Rect     = geom.rect(m.inner.x, m.inner.y, m.inner.w, 1);
+    val under:   geom.Rect     = geom.rect(m.inner.x, m.inner.y + 2, m.inner.w, 1);
+    var shut:    bool          = ui.active(u) && modal.outside(u, m);
+    var name:    Bytes         = mem.list[u8]();
+
+    if (s.mode == app.SET_TAKE) {
+        keymap.show(s.key, ?name);
+        keymap.pretty(?name, 0);
+        mem.puts(?name, " runs ");
+        # every command the chord reaches somewhere loses it, so every one is named
+        var held: usize = 0;
+        var c:    usize = 0;
+        for (c < commands.COUNT) {
+            if (c != s.at.i && commands.bound_to(a, s.key, c)) {
+                if (held > 0) { mem.puts(?name, ", and "); }
+                mem.puts(?name, commands.TABLE[c].title);
+                held = held + 1;
+            }
+            c = c + 1;
+        }
+        ui.print_in(u, line, mem.z(?name), th.text(?u.theme));
+        ui.print_in(u, under, "Enter takes it for this command. Esc leaves it.", th.muted(?u.theme));
+        if (ui.active(u)) {
+            if (modal.dismissed(u)) { shut = true; }
+            or (ui.take(u, io.KEY_ENTER)) {
+                rebind(a, command, KEY_ADD, s.key);
+                shut = true;
+            }
+        }
+    }
+    or {
+        ui.print_in(u, line, "Press the key for this command.", th.text(?u.theme));
+        if (s.wrong.len > 0) { ui.print_in(u, under, mem.z(?s.wrong), th.tint(?u.theme, u.theme.danger)); }
+        or                   { ui.print_in(u, under, "Esc cancels. Backspace alone takes its keys away.", th.muted(?u.theme)); }
+        var i: usize = 0;
+        for (!shut && i < u.in.nkeys) {
+            val k: *io.Key = ui.key_at(u, i);
+            i = i + 1;
+            if (k == nil) { cnt; }
+            ui.take_at(u, i - 1);
+            val key: io.Key = keymap.normal(@k);
+            if (key.mods == 0 && key.code == io.KEY_ESCAPE) { shut = true; }
+            or (key.mods == 0 && key.code == io.KEY_BACKSPACE) {
+                rebind(a, command, KEY_NONE, key);
+                shut = true;
+            }
+            or (io.is_text(key)) {
+                s.wrong.len = 0;
+                mem.puts(?s.wrong, "That key types. Hold Ctrl or Alt with it, or use an F key.");
+            }
+            or {
+                val has: usize = commands.holder(a, key, command);
+                if (has != keymap.NONE) {
+                    s.key  = key;
+                    s.mode = app.SET_TAKE;
+                }
+                or (commands.bound_to(a, key, command)) {
+                    app.say(a, app.INFO, "that key is the command's already", nil);
+                    shut = true;
+                }
+                or {
+                    rebind(a, command, KEY_ADD, key);
+                    shut = true;
+                }
+            }
+            brk;
+        }
+    }
+    mem.drop[u8](?name);
+    modal.end(u, m);
+    if (shut) {
+        s.mode = app.SET_NONE;
+        ui.redraw(u);
+    }
+}
+
+# print a color's swatch and its name, or a style as itself and its name
+fun value_of(a: *App, r: *config.Row, box: geom.Rect, st: cell.Style) {
+    val u:    *ui.Ui = a.u;
+    var text: Bytes  = mem.list[u8]();
+    var x:    i32    = box.x;
+    if (r.kind == config.COLOR) {
+        val c: color.Color = @(r.at::*color.Color);
+        if (sel c.none) { ui.print_in(u, geom.rect(x, box.y, geom.min(2, box.w), 1), "\xc2\xb7\xc2\xb7", st); }
+        or              { ui.fill(u, geom.rect(x, box.y, geom.min(2, box.w), 1), cell.style(c, c, 0)); }
+        x = x + 3;
+        config.color_name(c, ?text);
+    }
+    or (r.kind == config.STYLE) {
+        val look: cell.Style = colors.backed(@(r.at::*cell.Style), u.theme.background);
+        ui.print_in(u, geom.rect(x, box.y, geom.min(2, box.w), 1), "Ab", look);
+        x = x + 3;
+        config.style_name(r.at::*cell.Style, ?text);
+    }
+    or (r.kind == config.TEXT) { mem.puts(?text, @(r.at::*str)); }
+    or                         { config.show(r, ?text); }
+    ui.print_in(u, geom.rect(x, box.y, geom.max(box.x + box.w - x, 0), 1), mem.z(?text), st);
+    mem.drop[u8](?text);
+}
+
+# whether two settings of the same row hold the same value
+fun alike(x: *config.Row, y: *config.Row) bool {
+    var p: Bytes = mem.list[u8]();
+    var q: Bytes = mem.list[u8]();
+    config.show(x, ?p);
+    config.show(y, ?q);
+    val same: bool = str_equals(mem.z(?p), mem.z(?q));
+    mem.drop[u8](?p);
+    mem.drop[u8](?q);
+    ret same;
+}
+
+# the settings view
+# ---
+# a:    the app
+# leaf: the pane it is in
+# r:    where it is drawn
+pub fun view(a: *App, leaf: usize, r: geom.Rect) {
+    val u: *ui.Ui        = a.u;
+    val s: *app.Settings = ?a.set;
+    s.drawn = true;
+    layers(a);
+    var now:   [config.ROWS_MAX]config.Row;
+    var user:  [config.ROWS_MAX]config.Row;
+    var first: [config.ROWS_MAX]config.Row;
+    val count: usize = config.rows(?a.cfg, ?now);
+    config.rows(?s.user, ?user);
+    config.rows(?s.base, ?first);
+
+    # what is typed over the list narrows it
+    val id:   u64   = ui.id(u, "settings");
+    val idle: bool  = s.mode == app.SET_NONE && ui.active(u) && ui.focused(u, id);
+    val was:  usize = s.filter.len;
+    if (idle) {
+        if (s.filter.len > 0 && ui.take(u, io.KEY_ESCAPE)) { s.filter.len = 0; }
+        for (s.filter.len > 0 && ui.take(u, io.KEY_BACKSPACE)) { s.filter.len = s.filter.len - 1; }
+        var i: usize = 0;
+        for (i < u.in.nkeys) {
+            val k: *io.Key = ui.key_at(u, i);
+            i = i + 1;
+            if (k == nil || !io.is_text(@k) || k.code > 126) { cnt; }
+            ui.take_at(u, i - 1);
+            mem.putc(?s.filter, k.code::u8);
+        }
+    }
+    list(a, ?now, count);
+    if (s.filter.len != was) {
+        s.row = 0;
+        if (s.rows.len > 2) { s.row = 2; }
+    }
+    if (s.row >= s.rows.len) { s.row = s.rows.len - 1; }
+
+    var area: geom.Rect = r;
+    val top:  geom.Rect = geom.cut_top(?area, 1);
+    var x:    i32       = ui.print_in(u, geom.rect(top.x + 1, top.y, top.w - 1, 1), "Filter ", th.muted(?u.theme));
+    if (s.filter.len > 0) { ui.print_in(u, geom.rect(x, top.y, geom.max(top.x + top.w - x, 0), 1), mem.z(?s.filter), th.title(?u.theme, true)); }
+    or                    { ui.print_in(u, geom.rect(x, top.y, geom.max(top.x + top.w - x, 0), 1), "type to narrow the list", th.muted(?u.theme)); }
+
+    val name_w: i32   = geom.clamp(r.w * 3 / 10, 16, 30);
+    val val_w:  i32   = geom.clamp(r.w * 3 / 10, 12, 36);
+    var go:     usize = s.rows.len;
+    var reset:  bool  = false;
+    var text:   Bytes = mem.list[u8]();
+    layout.push(u, area, ui.Axis.column{}, 0);
+    var rw: rows.Rows = rows.begin_id(u, id, s.rows.len, layout.fill());
+    if (rw.focused) { app.holding(a, leaf, app.LIST); }
+
+    # the selection never rests on a table's name
+    val before: usize = s.row;
+    rows.apply(u, ?rw, ?s.row);
+    if (s.rows.data[s.row].what == app.ROW_HEAD) {
+        if (s.row < before) { s.row = s.row - 1; }
+        or                  { s.row = s.row + 1; }
+        rows.reveal(u, ?rw, s.row);
+    }
+    if (rw.focused && s.mode == app.SET_NONE && ui.take(u, io.KEY_DELETE)) { reset = true; }
+
+    for (rows.next(u, ?rw)) {
+        val e:    app.Entry = s.rows.data[rw.index];
+        val line: geom.Rect = rw.rect;
+        val end:  i32       = line.x + line.w;
+        if (e.what == app.ROW_HEAD) {
+            ui.print_in(u, geom.rect(line.x + 1, line.y, line.w - 1, 1), e.name, th.title(?u.theme, false));
+            cnt;
+        }
+        val rs: ui.Response = rows.select(u, ?rw, ?s.row);
+        if (rs.activated) { go = rw.index; }
+        val st:   cell.Style = rows.style(u, ?rw, s.row);
+        val here: bool       = rw.index == s.row && rw.focused;
+        var dim:  cell.Style = st;
+        if (!here) { dim.fg = u.theme.muted; }
+        val vx: i32 = line.x + 3 + name_w;
+        val tx: i32 = vx + val_w + 1;
+
+        if (e.what == app.ROW_FILE) {
+            var which: str = "your settings";
+            if (s.local) { which = "this folder's settings"; }
+            ui.print_in(u, geom.rect(line.x + 1, line.y, name_w + 1, 1), "Changes go to", st);
+            x        = ui.print_in(u, geom.rect(vx, line.y, geom.max(end - vx, 0), 1), which, st);
+            text.len = 0;
+            place(a, ?text);
+            ui.print_in(u, geom.rect(x + 2, line.y, geom.max(end - x - 2, 0), 1), mem.z(?text), dim);
+            cnt;
+        }
+        if (e.what == app.ROW_KEY) {
+            text.len = 0;
+            val same: bool = keys_of(a, e.i, ?text);
+            ui.print_in(u, geom.rect(line.x + 3, line.y, name_w - 1, 1), commands.TABLE[e.i].title, st);
+            if (same)  { ui.print_in(u, geom.rect(vx, line.y, geom.min(val_w, geom.max(end - vx, 0)), 1), mem.z(?text), dim); }
+            or         { ui.print_in(u, geom.rect(vx, line.y, geom.min(val_w, geom.max(end - vx, 0)), 1), mem.z(?text), st); }
+            if (!same) { ui.print_in(u, geom.rect(tx, line.y, geom.max(end - tx, 0), 1), "changed", dim); }
+            ui.print_in(u, geom.rect(tx + 9, line.y, geom.max(end - tx - 9, 0), 1), commands.TABLE[e.i].name, dim);
+            cnt;
+        }
+
+        # a setting: its name, its value, the file the value is from, and what it does
+        val row:  *config.Row = ?now[e.i];
+        var from: str         = nil;
+        # one that follows the theme is from a file only when a file set it
+        if (row.own != nil && !@row.own)                                    { from = nil; }
+        or (row.own != nil && (!@user[e.i].own || !alike(row, ?user[e.i]))) { from = "folder"; }
+        or (row.own != nil)                                                 { from = "yours"; }
+        or (!alike(row, ?user[e.i]))                                        { from = "folder"; }
+        or (!alike(row, ?first[e.i]))                                       { from = "yours"; }
+        ui.print_in(u, geom.rect(line.x + 3, line.y, name_w - 1, 1), row.key, st);
+        val box: geom.Rect = geom.rect(vx, line.y, geom.min(val_w, geom.max(end - vx, 0)), 1);
+        if (from == nil) { value_of(a, row, box, dim); }
+        or               { value_of(a, row, box, st); }
+        ui.print_in(u, geom.rect(tx, line.y, geom.max(end - tx, 0), 1), from, dim);
+        text.len = 0;
+        if (row.about != nil) { mem.puts(?text, row.about); }
+        if (row.late)         { mem.puts(?text, ", from the next start"); }
+        ui.print_in(u, geom.rect(tx + 9, line.y, geom.max(end - tx - 9, 0), 1), mem.z(?text), dim);
+    }
+    rows.end(u, ?rw);
+    layout.pop(u);
+    mem.drop[u8](?text);
+
+    val e: app.Entry = s.rows.data[s.row];
+    if (go < s.rows.len) {
+        change(a, s.rows.data[go], ?now);
+        ui.redraw(u);
+    }
+    or (reset && e.what == app.ROW_SET) { unset(a, ?now[e.i], ?first[e.i]); }
+    or (reset && e.what == app.ROW_KEY) { rebind(a, e.i, KEY_FIRST, io.Key{}); }
+}

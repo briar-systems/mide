@@ -1,0 +1,889 @@
+# what the editor holds, read as data: its panes and tabs, its documents, what it waits on
+#
+# the screen is what a user sees, and these are what the screen is drawn from. a pane and a
+# document are each named by a number no other is given after it, so a name read here means
+# the same thing later or nothing, never something else. a document's version rises with
+# every change to its text, and an edit that names the version it was read at is refused
+# when the text has moved on.
+#
+# lines and columns count from 1, as the status bar counts them, and a column counts
+# characters.
+#
+# what a kind of view holds as text is a row of TEXT, so a new kind is read by adding one.
+
+use loom.core.io;
+use mide.base.js;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.base.paths;
+use mide.core.app;
+use mide.core.app.App;
+use mide.core.commands;
+use mide.core.docs;
+use mide.core.keymap;
+use mide.lang.code;
+use mide.lang.lsp;
+use mide.lang.problems;
+use mide.mcp.ask;
+use mide.mcp.ask.Ask;
+use mide.term.tape;
+use mide.term.terminal;
+use mide.term.terminal.Terminal;
+use mide.term.vt;
+use tb: mide.text.buffer;
+use mide.text.buffer.Pos;
+use mide.text.doc;
+use mide.text.doc.Doc;
+use mide.ui.canvas;
+use mide.ui.panes;
+use mide.ui.prompt;
+use std.collections.vector.Vector;
+use fs:       std.filesystem;
+use io_error: std.io.error;
+use std.text.utf8;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.string.str_len;
+
+val LINES:    i64   = 400;     # the lines a read gives when it is not told how many
+val ROOM:     usize = 262144;  # the bytes of text one answer holds at most
+val CODE_MS:  i64   = 10000;   # how long the language server is given to answer
+val SELECTED: usize = 4096;    # the bytes of what the user has selected that are said
+
+val ZONES:  [6]str = [6]str{"document", "list", "find", "terminal", "nothing", "canvas"};
+val DEBUGS: [5]str = [5]str{"off", "starting", "loading", "running", "stopped"};
+val LEVELS: [4]str = [4]str{"info", "error", "warning", "note"};
+
+# the column of a place in a line, counted in characters from 1
+# ---
+# ln:  the line
+# at:  the place, in bytes
+# ret: its column
+pub fun col_of(ln: *Bytes, at: usize) i64 {
+    var n: i64   = 1;
+    var i: usize = 0;
+    for (i < at && i < ln.len) {
+        if ((ln.data[i] & 0xC0) != 0x80) { n = n + 1; }
+        i = i + 1;
+    }
+    ret n;
+}
+
+# the place in a line of a column counted in characters from 1, the line's end when past it
+# ---
+# ln:  the line
+# col: the column
+# ret: the place, in bytes
+pub fun byte_of(ln: *Bytes, col: i64) usize {
+    var left: i64   = col - 1;
+    var i:    usize = 0;
+    for (i < ln.len && left > 0) {
+        i = i + 1;
+        for (i < ln.len && (ln.data[i] & 0xC0) == 0x80) { i = i + 1; }
+        left = left - 1;
+    }
+    ret i;
+}
+
+# the place in a document of a line and a column, each from 1, kept inside the text
+# ---
+# d:    the document
+# line: the line
+# col:  the column, in characters
+# ret:  the place
+pub fun place(d: *Doc, line: i64, col: i64) Pos {
+    var l: usize = 0;
+    if (line > 1)              { l = (line - 1)::usize; }
+    if (l >= tb.count(?d.buf)) { ret tb.end(?d.buf); }
+    ret Pos{line: l, col: byte_of(tb.line(?d.buf, l), col)};
+}
+
+# the document with a name, or nil
+pub fun doc_named(a: *App, id: i64) *Doc {
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        if (a.docs.data[i].id::i64 == id) { ret a.docs.data[i]; }
+        i = i + 1;
+    }
+    ret nil;
+}
+
+# the whole path an ask's argument names, owned, or nil when it gives none
+pub fun path_of(a: *App, args: *js.Value) str {
+    val given: str = ask.text_of(args, "path");
+    if (given == nil) { ret nil; }
+    val whole: str = paths.absolute(a.here, given);
+    mem.free(given);
+    ret whole;
+}
+
+# the document an ask names: by `doc`, by `path`, or with neither the one shown
+#
+# a path that is a file and not open yet is opened in a tab, without showing it, when the
+# ask is to change it, so what an agent touches is there for the user to see.
+# ---
+# a:    the app
+# args: the ask's arguments
+# k:    the ask, refused when it names none
+# hold: open a file that is not open
+# ret:  the document, or nil
+pub fun doc_for(a: *App, args: *js.Value, k: *Ask, hold: bool) *Doc {
+    val named: *js.Value = js.get(args, "doc");
+    if (named != nil) {
+        val d: *Doc = doc_named(a, js.int(named));
+        if (d == nil) { ask.refuse(k, "no open document has that name: `state` lists the ones there are", nil); }
+        ret d;
+    }
+    val path: str = path_of(a, args);
+    if (path == nil) {
+        val d: *Doc = app.shown(a);
+        if (d == nil) { ask.refuse(k, "no document is shown: name one with `path` or `doc`", nil); }
+        ret d;
+    }
+    var d: *Doc = docs.doc_at(a, path);
+    if (d == nil && hold) {
+        val there: res[bool, io_error.Error] = fs.exists(path);
+        if (sel there.ok && there.ok) { d = docs.hold(a, path); }
+        if (d == nil)                 { ask.refuse(k, "no file to read there, and `open` makes a new one: ", app.name(a, path)); }
+    }
+    or (d == nil) { ask.refuse(k, "that file is not open: ", app.name(a, path)); }
+    mem.free(path);
+    ret d;
+}
+
+# write the line that says which document some text is of, and at which version
+pub fun header(a: *App, d: *Doc, out: *Bytes) {
+    mem.puts(out, "doc ");
+    mem.puti(out, d.id::i64);
+    mem.puts(out, "  ");
+    mem.puts(out, app.name(a, d.path));
+    mem.puts(out, "  version ");
+    mem.puti(out, d.version);
+    mem.puts(out, "  lines ");
+    mem.puti(out, tb.count(?d.buf)::i64);
+    if (doc.dirty(d)) { mem.puts(out, "  unsaved"); }
+}
+
+fun place_out(b: *Bytes, d: *Doc, line: str, col: str, p: Pos) {
+    js.key(b, line);
+    js.num(b, p.line::i64 + 1);
+    js.key(b, col);
+    js.num(b, col_of(tb.line(?d.buf, p.line), p.col));
+}
+
+fun tab_out(a: *App, t: *panes.Tab, b: *Bytes) {
+    js.open(b, '{');
+    js.key(b, "kind");
+    js.string(b, app.VIEWS[t.kind].name);
+    if (t.kind == app.DOC) {
+        val v: *doc.View = t.item;
+        val d: *Doc      = v.doc;
+        js.key(b, "doc");
+        js.num(b, d.id::i64);
+        js.key(b, "path");
+        js.string(b, app.name(a, d.path));
+        js.key(b, "cursors");
+        js.open(b, '[');
+        var i: usize = 0;
+        for (i < v.sels.len) {
+            val s: *doc.Sel = ?v.sels.data[i];
+            js.open(b, '{');
+            place_out(b, d, "line", "col", s.head);
+            if (!doc.empty(s)) { place_out(b, d, "from_line", "from_col", s.anchor); }
+            js.close(b, '}');
+            i = i + 1;
+        }
+        js.close(b, ']');
+    }
+    if (t.kind == app.CANVAS) {
+        val c: *canvas.Canvas = t.item;
+        js.key(b, "canvas");
+        js.num(b, c.id::i64);
+        if (c.title.len > 0) {
+            js.key(b, "title");
+            js.str_n(b, c.title.data, c.title.len);
+        }
+        js.key(b, "w");
+        js.num(b, c.w::i64);
+        js.key(b, "h");
+        js.num(b, c.h::i64);
+        if (c.prog != canvas.IDLE) {
+            js.key(b, "program");
+            if (c.prog == canvas.LIVE) { js.string(b, "running"); }
+            or                         { js.string(b, "ended"); }
+        }
+    }
+    js.close(b, '}');
+}
+
+fun pane_out(a: *App, leaf: usize, b: *Bytes) {
+    val p: *panes.Node = panes.at(?a.lay, leaf);
+    js.open(b, '{');
+    js.key(b, "pane");
+    js.num(b, p.id::i64);
+    js.key(b, "x");
+    js.num(b, p.r.x::i64);
+    js.key(b, "y");
+    js.num(b, p.r.y::i64);
+    js.key(b, "w");
+    js.num(b, p.r.w::i64);
+    js.key(b, "h");
+    js.num(b, p.r.h::i64);
+    if (p.folded) {
+        js.key(b, "folded");
+        js.flag(b, true);
+    }
+    js.key(b, "shown");
+    js.num(b, p.tab::i64);
+    js.key(b, "tabs");
+    js.open(b, '[');
+    var i: usize = 0;
+    for (i < p.tabs.len) {
+        tab_out(a, ?p.tabs.data[i], b);
+        i = i + 1;
+    }
+    js.close(b, ']');
+    js.close(b, '}');
+}
+
+# write what has the keyboard over the panes and waits to be answered, or null
+#
+# these are answered as a user answers them, with `keys` and `type`.
+# ---
+# a: the app
+# b: receives it, as a json value
+pub fun waiting(a: *App, b: *Bytes) {
+    if (a.ask) {
+        js.open(b, '{');
+        js.key(b, "kind");
+        js.string(b, "question");
+        js.key(b, "text");
+        js.str_n(b, a.question.data, a.question.len);
+        js.key(b, "answer");
+        js.string(b, "keys y or n, or esc to leave things as they are");
+        js.close(b, '}');
+        ret;
+    }
+    if (a.prompt.open) {
+        val p: *prompt.Prompt = ?a.prompt;
+        js.open(b, '{');
+        js.key(b, "kind");
+        js.string(b, "prompt");
+        js.key(b, "title");
+        js.string(b, p.title);
+        js.key(b, "typed");
+        js.str_n(b, p.text.data, p.text.len);
+        js.key(b, "choices");
+        js.open(b, '[');
+        var i: usize = 0;
+        for (i < p.hits.len && i < 20) {
+            js.string(b, p.items.data[p.hits.data[i].item].label);
+            i = i + 1;
+        }
+        js.close(b, ']');
+        js.key(b, "more");
+        js.num(b, (p.hits.len - i)::i64);
+        js.key(b, "chosen");
+        js.num(b, p.row::i64);
+        js.key(b, "answer");
+        js.string(b, "`type` to narrow or to give a name, keys up and down to choose, enter to take it, esc to leave");
+        js.close(b, '}');
+        ret;
+    }
+    var kind: str = nil;
+    if (a.menu.open)                { kind = "menu"; }
+    or (a.set.mode != app.SET_NONE) { kind = "setting"; }
+    or (a.comp.open)                { kind = "completion"; }
+    if (kind == nil) {
+        js.raw(b, "null");
+        ret;
+    }
+    js.open(b, '{');
+    js.key(b, "kind");
+    js.string(b, kind);
+    js.key(b, "answer");
+    js.string(b, "read the `screen` for what it offers. keys up and down choose, enter takes, esc leaves");
+    js.close(b, '}');
+}
+
+pub fun state(a: *App, args: *js.Value, k: *Ask) {
+    val b: *Bytes = ?k.out;
+    js.open(b, '{');
+    js.key(b, "folder");
+    js.string(b, a.here);
+    js.key(b, "focus");
+    js.num(b, panes.at(?a.lay, a.lay.focus).id::i64);
+    js.key(b, "keyboard");
+    js.string(b, ZONES[a.zone]);
+
+    js.key(b, "panes");
+    js.open(b, '[');
+    var leaves: Vector[usize] = mem.list[usize]();
+    panes.leaves(?a.lay, a.lay.root, ?leaves);
+    var i: usize = 0;
+    for (i < leaves.len) {
+        pane_out(a, leaves.data[i], b);
+        i = i + 1;
+    }
+    mem.drop[usize](?leaves);
+    js.close(b, ']');
+
+    js.key(b, "docs");
+    js.open(b, '[');
+    i = 0;
+    for (i < a.docs.len) {
+        val d: *Doc = a.docs.data[i];
+        js.open(b, '{');
+        js.key(b, "doc");
+        js.num(b, d.id::i64);
+        js.key(b, "path");
+        js.string(b, app.name(a, d.path));
+        js.key(b, "version");
+        js.num(b, d.version);
+        js.key(b, "lines");
+        js.num(b, tb.count(?d.buf)::i64);
+        js.key(b, "unsaved");
+        js.flag(b, doc.dirty(d));
+        js.close(b, '}');
+        i = i + 1;
+    }
+    js.close(b, ']');
+
+    js.key(b, "agents");
+    js.open(b, '[');
+    i = 0;
+    for (i < a.guests.len) {
+        val g: *app.Guest = ?a.guests.data[i];
+        js.open(b, '{');
+        js.key(b, "agent");
+        js.num(b, g.who::i64);
+        if (g.who == k.who) {
+            js.key(b, "you");
+            js.flag(b, true);
+        }
+        if (g.name != nil) {
+            js.key(b, "name");
+            js.string(b, g.name);
+        }
+        if (g.view != nil) {
+            val s: *doc.Sel = ?g.view.sels.data[0];
+            js.key(b, "doc");
+            js.num(b, g.view.doc.id::i64);
+            js.key(b, "path");
+            js.string(b, app.name(a, g.view.doc.path));
+            place_out(b, g.view.doc, "line", "col", s.head);
+            if (!doc.empty(s)) { place_out(b, g.view.doc, "from_line", "from_col", s.anchor); }
+        }
+        js.close(b, '}');
+        i = i + 1;
+    }
+    js.close(b, ']');
+    js.key(b, "following");
+    js.flag(b, a.follow);
+    js.key(b, "waiting");
+    waiting(a, b);
+    js.key(b, "note");
+    js.str_n(b, a.note.data, a.note.len);
+    js.key(b, "building");
+    js.flag(b, a.build.running);
+    js.key(b, "running");
+    js.flag(b, a.runner.live);
+    js.key(b, "debugger");
+    js.string(b, DEBUGS[a.dbg.state]);
+    js.key(b, "errors");
+    js.num(b, problems.count(?a.problems, problems.ERROR)::i64);
+    js.key(b, "warnings");
+    js.num(b, problems.count(?a.problems, problems.WARNING)::i64);
+    js.close(b, '}');
+}
+
+# whether some text holds another, whatever the case of either's letters
+fun holds(text: str, part: *Bytes) bool {
+    if (part.len == 0) { ret true; }
+    val n: usize = str_len(text);
+    var i: usize = 0;
+    for (i + part.len <= n) {
+        var j: usize = 0;
+        for (j < part.len && (text[i + j] | 0x20) == (part.data[j] | 0x20)) { j = j + 1; }
+        if (j == part.len) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+pub fun commands_list(a: *App, args: *js.Value, k: *Ask) {
+    var part: Bytes = mem.list[u8]();
+    js.text(js.get(args, "filter"), ?part);
+    var keys: Vector[io.Key] = mem.list[io.Key]();
+    var why:  Bytes          = mem.list[u8]();
+    var i:    usize          = 0;
+    for (i < commands.COUNT) {
+        val c: *commands.Command = ?commands.TABLE[i];
+        i = i + 1;
+        if (!holds(c.name, ?part) && !holds(c.title, ?part)) { cnt; }
+        mem.puts(?k.out, c.name);
+        mem.puts(?k.out, "  ");
+        mem.puts(?k.out, c.title);
+        keys.len = 0;
+        commands.chords(a, i - 1, ?keys);
+        var j: usize = 0;
+        for (j < keys.len) {
+            if (j == 0) { mem.puts(?k.out, "  ["); }
+            or          { mem.puts(?k.out, ", "); }
+            keymap.show(keys.data[j], ?k.out);
+            j = j + 1;
+        }
+        if (keys.len > 0) { mem.putc(?k.out, ']'); }
+        why.len = 0;
+        if (!commands.applies(a, i - 1, ?why)) { mem.puts(?k.out, "  (not where the keyboard is now)"); }
+        mem.putc(?k.out, '\n');
+    }
+    if (k.out.len == 0) { mem.puts(?k.out, "no command has that in its name or its title\n"); }
+    mem.drop[io.Key](?keys);
+    mem.drop[u8](?why);
+    mem.drop[u8](?part);
+}
+
+# write lines of text each under its number, as many as were asked for and there is room for
+# ---
+# out:   receives them
+# total: how many lines there are
+# from:  the first to write, from 1
+# count: how many to write
+# line:  gives a line's text by its index from 0
+# ctx:   handed to it
+fun numbered(out: *Bytes, total: usize, from: i64, count: i64, line: fun(ptr, usize, *Bytes), ctx: ptr) {
+    var first: usize = 0;
+    if (from > 1) { first = (from - 1)::usize; }
+    var n: i64 = count;
+    if (n <= 0) { n = LINES; }
+    val start: usize = out.len;
+    var l:     usize = first;
+    for (l < total && (l - first)::i64 < n && out.len - start < ROOM) {
+        mem.puti(out, l::i64 + 1);
+        mem.putc(out, '\t');
+        line(ctx, l, out);
+        mem.putc(out, '\n');
+        l = l + 1;
+    }
+    if (l < total) {
+        mem.puts(out, "... ");
+        mem.puti(out, (total - l)::i64);
+        mem.puts(out, " more lines, from ");
+        mem.puti(out, l::i64 + 1);
+        mem.putc(out, '\n');
+    }
+}
+
+fun doc_line(ctx: ptr, l: usize, out: *Bytes) {
+    val d:  *Doc   = ctx;
+    val ln: *Bytes = tb.line(?d.buf, l);
+    mem.put(out, ln.data, ln.len);
+}
+
+# a file's text as it is on disk, for one that is not open
+rec Disk {
+    text:  Bytes;
+    lines: Vector[usize];
+}
+
+fun disk_line(ctx: ptr, l: usize, out: *Bytes) {
+    val f:    *Disk = ctx;
+    val from: usize = f.lines.data[l];
+    var to:   usize = f.text.len;
+    if (l + 1 < f.lines.len)                      { to = f.lines.data[l + 1] - 1; }
+    if (to > from && f.text.data[to - 1] == '\r') { to = to - 1; }
+    mem.put(out, ?f.text.data[from], to - from);
+}
+
+fun glyphs(out: *Bytes, g: *vt.Glyph, n: usize) {
+    var end: usize = n;
+    for (end > 0 && (g[end - 1].cp == ' ' || g[end - 1].cp == 0)) { end = end - 1; }
+    var i: usize = 0;
+    for (i < end) {
+        var enc: [4]u8;
+        if (g[i].cp != 0) { mem.put(out, ?enc[0], utf8.encode(g[i].cp, ?enc[0], 4)); }
+        i = i + 1;
+    }
+}
+
+fun term_line(ctx: ptr, l: usize, out: *Bytes) {
+    val t: *Terminal = ctx;
+    if (l < t.vt.history.len) {
+        glyphs(out, t.vt.history.data[l].data, t.vt.history.data[l].len);
+        ret;
+    }
+    glyphs(out, vt.at(?t.vt, 0, (l - t.vt.history.len)::i32), t.vt.cols::usize);
+}
+
+# a terminal's lines: what has scrolled away, then what it shows, less the blank rows under
+fun term_text(t: *Terminal, from: i64, count: i64, runs: bool, out: *Bytes) {
+    var rows: usize = t.vt.rows::usize;
+    for (rows > 0) {
+        var blank: bool = true;
+        var x:     i32  = 0;
+        for (x < t.vt.cols) {
+            val cp: u32 = vt.at(?t.vt, x, (rows - 1)::i32).cp;
+            if (cp != ' ' && cp != 0) { blank = false; }
+            x = x + 1;
+        }
+        if (!blank) { brk; }
+        rows = rows - 1;
+    }
+    val total: usize = t.vt.history.len + rows;
+    mem.puts(out, "lines ");
+    mem.puti(out, total::i64);
+    # a terminal with a program of its own says whether it still runs
+    if (runs && t.live) { mem.puts(out, "  running"); }
+    or (runs)           { mem.puts(out, "  ended"); }
+    mem.putc(out, '\n');
+    # with no place to start from, a terminal is read from its end, where what is new is
+    var first: i64 = from;
+    var n:     i64 = count;
+    if (n <= 0)                       { n = LINES; }
+    if (first <= 0 && total::i64 > n) { first = total::i64 - n + 1; }
+    numbered(out, total, first, n, term_line, t);
+}
+
+fun doc_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
+    val d: *Doc = app.doc_of(t);
+    header(a, d, out);
+    mem.putc(out, '\n');
+    numbered(out, tb.count(?d.buf), from, count, doc_line, d);
+}
+
+fun shell_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
+    val sh: *Terminal = t.item;
+    term_text(sh, from, count, true, out);
+}
+
+fun output_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
+    term_text(?a.runner, from, count, true, out);
+}
+
+fun problems_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
+    problems_out(a, nil, out);
+}
+
+fun canvas_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
+    val c: *canvas.Canvas = t.item;
+    canvas.header(c, out);
+    mem.puts(out, "  lines ");
+    mem.puti(out, canvas.lines(c)::i64);
+    mem.putc(out, '\n');
+    numbered(out, canvas.lines(c), from, count, canvas_line, c);
+}
+
+fun canvas_line(ctx: ptr, l: usize, out: *Bytes) {
+    val c: *canvas.Canvas = ctx;
+    canvas.line(c, l, out);
+}
+
+fun runs_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
+    val tp: *tape.Tape = t.item;
+    term_text(?tp.term, from, count, false, out);
+}
+
+# what a tab holds as text, by its kind, nil for a kind that is read from the screen
+val TEXT: [app.KINDS]fun(*App, *panes.Tab, i64, i64, *Bytes) = [app.KINDS]fun(*App, *panes.Tab, i64, i64, *Bytes){
+    doc_text,
+    nil,
+    nil,
+    problems_text,
+    shell_text,
+    output_text,
+    nil,
+    nil,
+    canvas_text,
+    runs_text
+};
+
+pub fun read(a: *App, args: *js.Value, k: *Ask) {
+    val from:  i64 = js.int(js.get(args, "from"));
+    val count: i64 = js.int(js.get(args, "count"));
+
+    # a kind of view is read by its name, whether a pane shows it or not
+    val view: str = ask.text_of(args, "view");
+    if (view != nil) {
+        var kind: usize = 0;
+        for (kind < app.KINDS && !str_equals(app.VIEWS[kind].name, view)) { kind = kind + 1; }
+        mem.free(view);
+        if (kind == app.KINDS || kind == app.DOC::usize || TEXT[kind] == nil) {
+            ask.refuse(k, "view is output, problems, terminal, canvas or runs. a document is read by `path` or `doc`, and the rest from the `screen`", nil);
+            ret;
+        }
+        var tab: panes.Tab = panes.Tab{kind: kind::u8, item: nil};
+        if (app.VIEWS[kind].widget == nil) {
+            # a kind there can be several of: the first there is, as the panes lie
+            var leaves: Vector[usize] = mem.list[usize]();
+            panes.leaves(?a.lay, a.lay.root, ?leaves);
+            var i: usize = 0;
+            for (i < leaves.len && tab.item == nil) {
+                val p: *panes.Node = panes.at(?a.lay, leaves.data[i]);
+                var j: usize       = 0;
+                for (j < p.tabs.len && tab.item == nil) {
+                    if (p.tabs.data[j].kind == kind::u8) { tab.item = p.tabs.data[j].item; }
+                    j = j + 1;
+                }
+                i = i + 1;
+            }
+            mem.drop[usize](?leaves);
+            if (tab.item == nil) {
+                ask.refuse(k, "none is open. `commands` with terminal finds what opens a terminal, and `canvas` makes a canvas: ", app.VIEWS[kind].name);
+                ret;
+            }
+        }
+        TEXT[kind](a, ?tab, from, count, ?k.out);
+        ret;
+    }
+
+    val in: *js.Value = js.get(args, "pane");
+    if (in != nil) {
+        val leaf: usize = panes.named(?a.lay, js.int(in)::usize);
+        if (leaf == panes.NONE) {
+            ask.refuse(k, "no pane has that name: `state` lists the ones there are", nil);
+            ret;
+        }
+        val p: *panes.Node = panes.at(?a.lay, leaf);
+        var t: usize       = p.tab;
+        if (js.get(args, "tab") != nil) { t = js.int(js.get(args, "tab"))::usize; }
+        if (t >= p.tabs.len) {
+            ask.refuse(k, "that pane has no such tab", nil);
+            ret;
+        }
+        val tab: *panes.Tab = ?p.tabs.data[t];
+        if (TEXT[tab.kind] == nil) {
+            ask.refuse(k, "that kind of view is read from the `screen`: ", app.VIEWS[tab.kind].name);
+            ret;
+        }
+        TEXT[tab.kind](a, tab, from, count, ?k.out);
+        ret;
+    }
+
+    # a file that is not open is read as it is on disk, and stays not open, unless the user
+    # follows the agent and so is to see what it reads
+    val path: str = path_of(a, args);
+    if (path != nil && js.get(args, "doc") == nil && docs.doc_at(a, path) == nil && !a.follow) {
+        var f:   Disk                        = Disk{text: mem.list[u8](), lines: mem.list[usize]()};
+        var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
+        if (sel got.err) {
+            ask.refuse(k, "cannot read ", app.name(a, path));
+            mem.free(path);
+            ret;
+        }
+        f.text = got.ok;
+        mem.push[usize](?f.lines, 0);
+        var i: usize = 0;
+        for (i < f.text.len) {
+            # as a document counts them: the text after a last newline is a line, an empty one
+            if (f.text.data[i] == '\n') { mem.push[usize](?f.lines, i + 1); }
+            i = i + 1;
+        }
+        mem.puts(?k.out, "not open  ");
+        mem.puts(?k.out, app.name(a, path));
+        mem.puts(?k.out, "  lines ");
+        mem.puti(?k.out, f.lines.len::i64);
+        mem.putc(?k.out, '\n');
+        numbered(?k.out, f.lines.len, from, count, disk_line, ?f);
+        mem.drop[u8](?f.text);
+        mem.drop[usize](?f.lines);
+        mem.free(path);
+        ret;
+    }
+    if (path != nil) { mem.free(path); }
+
+    val d: *Doc = doc_for(a, args, k, a.follow);
+    if (d == nil) { ret; }
+    header(a, d, ?k.out);
+    mem.putc(?k.out, '\n');
+    numbered(?k.out, tb.count(?d.buf), from, count, doc_line, d);
+    # the agent is where it reads, for whoever watches it
+    var at: Pos = Pos{line: 0, col: 0};
+    if (from > 0) { at.line = (from - 1)::usize; }
+    app.guest_at(a, app.guest(a, k.who), d, at, at);
+}
+
+# write the problems of a file, or of every file, a line each
+fun problems_out(a: *App, path: str, out: *Bytes) {
+    var n: usize = 0;
+    var i: usize = 0;
+    for (i < a.problems.len) {
+        val p: *problems.Problem = ?a.problems.data[i];
+        i = i + 1;
+        if (path != nil && !str_equals(p.path, path)) { cnt; }
+        mem.puts(out, app.name(a, p.path));
+        mem.putc(out, ':');
+        mem.puti(out, p.from.line::i64 + 1);
+        mem.putc(out, ':');
+        mem.puti(out, p.from.col::i64 + 1);
+        mem.puts(out, ": ");
+        mem.puts(out, LEVELS[p.level]);
+        mem.puts(out, ": ");
+        mem.puts(out, p.text);
+        if (p.code != nil && p.code[0] != 0) {
+            mem.puts(out, " [");
+            mem.puts(out, p.code);
+            mem.putc(out, ']');
+        }
+        if (p.source == problems.BUILD) { mem.puts(out, " (build)"); }
+        mem.putc(out, '\n');
+        n = n + 1;
+    }
+    if (n == 0) { mem.puts(out, "no problems\n"); }
+}
+
+pub fun problems_list(a: *App, args: *js.Value, k: *Ask) {
+    val path: str = path_of(a, args);
+    problems_out(a, path, ?k.out);
+    if (path != nil) { mem.free(path); }
+}
+
+# write where the user is, with what they have selected or the line they are on
+fun where_out(a: *App, out: *Bytes) {
+    val t: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
+    mem.puts(out, "pane ");
+    mem.puti(out, panes.at(?a.lay, a.lay.focus).id::i64);
+    val d: *Doc = app.doc_of(t);
+    if (d == nil) {
+        mem.puts(out, "  the keyboard is in ");
+        if (t == nil) { mem.puts(out, "an empty pane"); }
+        or            { mem.puts(out, app.VIEWS[t.kind].name); }
+        mem.putc(out, '\n');
+        ret;
+    }
+    mem.puts(out, "  ");
+    header(a, d, out);
+    mem.putc(out, '\n');
+    val s: *doc.Sel = doc.primary(d);
+    mem.puts(out, "cursor ");
+    mem.puti(out, s.head.line::i64 + 1);
+    mem.putc(out, ':');
+    mem.puti(out, col_of(tb.line(?d.buf, s.head.line), s.head.col));
+    if (d.v.sels.len > 1) {
+        mem.puts(out, "  and ");
+        mem.puti(out, d.v.sels.len::i64 - 1);
+        mem.puts(out, " more");
+    }
+    mem.putc(out, '\n');
+    if (doc.empty(s)) {
+        val ln: *Bytes = tb.line(?d.buf, s.head.line);
+        mem.puts(out, "line: ");
+        mem.put(out, ln.data, ln.len);
+        mem.putc(out, '\n');
+        ret;
+    }
+    val lo: Pos = doc.lo(s);
+    val hi: Pos = doc.hi(s);
+    mem.puts(out, "selected ");
+    mem.puti(out, lo.line::i64 + 1);
+    mem.putc(out, ':');
+    mem.puti(out, col_of(tb.line(?d.buf, lo.line), lo.col));
+    mem.puts(out, " to ");
+    mem.puti(out, hi.line::i64 + 1);
+    mem.putc(out, ':');
+    mem.puti(out, col_of(tb.line(?d.buf, hi.line), hi.col));
+    mem.puts(out, ":\n");
+    var text: Bytes = mem.list[u8]();
+    tb.copy(?d.buf, lo, hi, ?text);
+    if (text.len > SELECTED) {
+        mem.put(out, text.data, SELECTED);
+        mem.puts(out, "\n... and more: `read` the lines");
+    }
+    or { mem.put(out, text.data, text.len); }
+    mem.putc(out, '\n');
+    mem.drop[u8](?text);
+}
+
+fun unacted(p: ptr) {
+    val n: *u64 = p;
+    mem.del[u64](n);
+}
+
+# whether the user has moved or changed something since an ask began to wait on them
+fun moved(a: *App, k: *Ask, late: bool) bool {
+    val was: *u64 = k.hold;
+    if (a.acted == @was && !late) { ret false; }
+    if (a.acted == @was)          { mem.puts(?k.out, "the user has not moved\n"); }
+    where_out(a, ?k.out);
+    ret true;
+}
+
+pub fun user(a: *App, args: *js.Value, k: *Ask) {
+    var ms: i64 = js.int(js.get(args, "wait"));
+    if (ms <= 0) {
+        where_out(a, ?k.out);
+        ret;
+    }
+    if (ms > 60000) { ms = 60000; }
+    val was: *u64 = mem.new[u64]();
+    @was    = a.acted;
+    k.hold  = was;
+    k.free  = unacted;
+    k.done  = moved;
+    k.until = ask.now() + ms;
+}
+
+# a question the language server was asked for an ask
+rec Asked {
+    tag: i64;
+}
+
+fun unasked(p: ptr) {
+    val q: *Asked = p;
+    mem.del[Asked](q);
+}
+
+fun answered(a: *App, k: *Ask, late: bool) bool {
+    val q: *Asked = k.hold;
+    if (code.answer_of(q.tag, ?k.out)) { ret true; }
+    if (late)                          { ask.refuse(k, "the language server has not answered. it may be busy or still starting: ask again", nil); }
+    ret late;
+}
+
+pub fun code_ask(a: *App, args: *js.Value, k: *Ask) {
+    val what: str      = ask.text_of(args, "what");
+    var q:    lsp.What = lsp.INITIALIZE;
+    if (what == nil)                    {}
+    or (str_equals(what, "hover"))      { q = lsp.HOVER; }
+    or (str_equals(what, "definition")) { q = lsp.DEFINITION; }
+    or (str_equals(what, "references")) { q = lsp.REFERENCES; }
+    or (str_equals(what, "symbols"))    { q = lsp.SYMBOLS; }
+    if (what != nil)                    { mem.free(what); }
+    if (q == lsp.INITIALIZE || q != lsp.SYMBOLS && js.get(args, "line") == nil) {
+        ask.refuse(k, "what is hover, definition or references, each of a line and col, or symbols, of a whole file", nil);
+        ret;
+    }
+    val d: *Doc = doc_for(a, args, k, true);
+    if (d == nil) { ret; }
+    var at: Pos = Pos{line: 0, col: 0};
+    if (q != lsp.SYMBOLS) {
+        var col: i64 = js.int(js.get(args, "col"));
+        if (col < 1) { col = 1; }
+        at = place(d, js.int(js.get(args, "line")), col);
+    }
+    val tag: i64 = code.ask_for(a, q, d, at);
+    if (tag == 0) {
+        ask.refuse(k, "no language server answers for that file, or it is still starting: ", app.name(a, d.path));
+        ret;
+    }
+    val held: *Asked = mem.new[Asked]();
+    held.tag = tag;
+    k.hold   = held;
+    k.free   = unasked;
+    k.done   = answered;
+    k.until  = ask.now() + CODE_MS;
+}
+
+test columns__count_characters_from_one_and_come_back_to_the_same_byte {
+    var ln: Bytes;
+    ln.data = "a\xc3\xa9z";
+    ln.len  = 4;
+    if (col_of(?ln, 0) != 1 || col_of(?ln, 1) != 2 || col_of(?ln, 3) != 3)    { ret 1; }
+    if (byte_of(?ln, 1) != 0 || byte_of(?ln, 2) != 1 || byte_of(?ln, 3) != 3) { ret 2; }
+    if (byte_of(?ln, 4) != 4 || byte_of(?ln, 99) != 4)                        { ret 3; }
+}

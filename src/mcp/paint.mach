@@ -1,0 +1,390 @@
+# what is done with a canvas: one is made, drawn in, asked what the user did in it, and given
+# a program
+#
+# a canvas belongs to the tab that shows it and to no agent, so any agent draws in one by its
+# name, it outlives the agent that made it, and it ends when its tab is closed, by the user
+# as by an agent.
+#
+# a program is whatever draws on a canvas of itself: a command the editor runs, or a client
+# of the door. a canvas has one at most, the last that joined it. whoever carries a program
+# asks whether its canvas is still its own, and ends the program when it is not: the canvas
+# was closed, another program joined it, or the user ended it.
+
+use loom.core.geom;
+use loom.core.ui;
+use mide.base.js;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.core.app;
+use mide.core.app.App;
+use mide.mcp.ask;
+use mide.mcp.ask.Ask;
+use mide.ui.canvas;
+use mide.ui.canvas.Canvas;
+use mide.ui.panes;
+use mide.ui.views;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+val WAIT_MAX: i64 = 60000;  # the longest an ask waits on the user, in milliseconds
+
+# the canvas of a name
+# ---
+# a:    the app
+# id:   the name
+# leaf: receives the pane it is in
+# tab:  receives its tab there
+# ret:  the canvas, or nil when there is none of that name
+pub fun find(a: *App, id: u64, leaf: *usize, tab: *usize) *Canvas {
+    var i: usize = 0;
+    for (i < a.lay.nodes.len) {
+        var k: usize = 0;
+        for (panes.leaf(?a.lay, i) && k < panes.at(?a.lay, i).tabs.len) {
+            val t: *panes.Tab = ?panes.at(?a.lay, i).tabs.data[k];
+            if (t.kind == app.CANVAS) {
+                val c: *Canvas = t.item;
+                if (c.id == id) {
+                    @leaf = i;
+                    @tab  = k;
+                    ret c;
+                }
+            }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    ret nil;
+}
+
+# the canvas an ask names, refusing when it names none
+fun named(a: *App, args: *js.Value, k: *Ask, leaf: *usize, tab: *usize) *Canvas {
+    val c: *Canvas = find(a, js.int(js.get(args, "canvas"))::u64, leaf, tab);
+    if (c == nil) { ask.refuse(k, "no canvas has that name. `state` lists the ones there are, and `canvas` without a name makes one", nil); }
+    ret c;
+}
+
+# make a canvas and give it a tab
+#
+# it is shown in its pane, unless the user is at work in that pane: it never takes the keyboard.
+# ---
+# a:    the app
+# leaf: the pane, or NONE for where one opens, beside the terminal
+# ret:  the canvas
+pub fun open(a: *App, leaf: usize) *Canvas {
+    val c:  *Canvas   = canvas.make(0, 0);
+    val in: usize     = views.lodge(a, leaf, app.CANVAS, c, false);
+    val r:  geom.Rect = panes.at(?a.lay, in).r;
+    # the size a new one says is its pane's less the row of tabs, until it is drawn
+    c.w = geom.max(r.w, 1);
+    c.h = geom.max(r.h - 1, 1);
+    ret c;
+}
+
+# the program of a canvas, which is told at once what the user does there
+# ---
+# canvas: the canvas, by its name
+# who:    the program, as what carries it knows it
+# tell:   what gives it the news, messages a line each, and with who says which it is
+# met:    it has been told the size of the canvas, which is the first thing it is told
+rec Ear {
+    canvas: u64;
+    who:    u64;
+    tell:   fun(*App, u64, *u8, usize);
+    met:    bool;
+}
+
+var ears: Vector[Ear];
+
+# the program of a canvas, as an index into the list, or the length of it for none
+fun ear(id: u64) usize {
+    var i: usize = 0;
+    for (i < ears.len && ears.data[i].canvas != id) { i = i + 1; }
+    ret i;
+}
+
+# make a program the one that draws on a canvas, in place of the one before it
+#
+# it is told the size of the canvas after the frame it joins in, and then what the user
+# does there: a canvas made in that frame has no size until it has been laid out.
+# ---
+# a:    the app
+# id:   the canvas
+# who:  the program
+# tell: what gives it the news
+# how:  the command it is, as the message that asks for it, or nil for one the editor did
+#       not run, which it cannot run again
+# n:    the length of that
+# ret:  whether there is such a canvas
+pub fun join(a: *App, id: u64, who: u64, tell: fun(*App, u64, *u8, usize), how: *u8, n: usize) bool {
+    var leaf: usize   = 0;
+    var tab:  usize   = 0;
+    val c:    *Canvas = find(a, id, ?leaf, ?tab);
+    if (c == nil)           { ret false; }
+    if (ears.a == nil)      { ears = mem.list[Ear](); }
+    if (ear(id) < ears.len) { mem.cut[Ear](?ears, ear(id), 1); }
+    mem.push[Ear](?ears, Ear{canvas: id, who: who, tell: tell});
+    c.prog    = canvas.LIVE;
+    c.again   = false;
+    c.how.len = 0;
+    if (how != nil) { mem.put(?c.how, how, n); }
+    # what the user did was news for the one before
+    c.heard    = 0;
+    c.news.len = 0;
+    ui.redraw(a.u);
+    ret true;
+}
+
+# whether a program is still the one that draws on a canvas
+pub fun mine(a: *App, id: u64, who: u64, tell: fun(*App, u64, *u8, usize)) bool {
+    var leaf: usize = 0;
+    var tab:  usize = 0;
+    val e:    usize = ear(id);
+    ret e < ears.len && ears.data[e].who == who && ears.data[e].tell == tell && find(a, id, ?leaf, ?tab) != nil;
+}
+
+# a program has ended: a canvas it still drew on says so, and the user is told
+# ---
+# a:    the app
+# who:  the program
+# tell: what gave it the news
+# code: what it exited with
+pub fun part(a: *App, who: u64, tell: fun(*App, u64, *u8, usize), code: i32) {
+    var i: usize = 0;
+    for (i < ears.len) {
+        if (ears.data[i].who != who || ears.data[i].tell != tell) {
+            i = i + 1;
+            cnt;
+        }
+        var leaf: usize   = 0;
+        var tab:  usize   = 0;
+        val c:    *Canvas = find(a, ears.data[i].canvas, ?leaf, ?tab);
+        mem.cut[Ear](?ears, i, 1);
+        if (c == nil) { cnt; }
+        c.prog = canvas.ENDED;
+        c.code = code;
+        var note: Bytes = mem.list[u8]();
+        mem.puts(?note, "the program of canvas ");
+        mem.puti(?note, c.id::i64);
+        mem.puts(?note, " ended");
+        if (code != 0) {
+            mem.puts(?note, " with code ");
+            mem.puti(?note, code::i64);
+        }
+        if (c.how.len > 0) { mem.puts(?note, ": Canvas: Run Its Program Again starts it over"); }
+        if (code != 0)     { app.say(a, app.WARNING, mem.z(?note), nil); }
+        or                 { app.say(a, app.INFO, mem.z(?note), nil); }
+        mem.drop[u8](?note);
+    }
+}
+
+# end the program of a canvas as the user asks, which what carries it finds when it looks.
+# nothing is said of it, as it is of a program that ends of itself: the user knows
+# ---
+# a:   the app
+# c:   the canvas, or nil
+# ret: whether one was running
+pub fun stop(a: *App, c: *Canvas) bool {
+    if (c == nil || c.prog != canvas.LIVE) { ret false; }
+    if (ear(c.id) < ears.len)              { mem.cut[Ear](?ears, ear(c.id), 1); }
+    c.prog = canvas.ENDED;
+    c.code = 0;
+    ui.redraw(a.u);
+    ret true;
+}
+
+# ask for the program of a canvas to be run again
+# ---
+# a:   the app
+# c:   the canvas
+# ret: whether it has one the editor ran, which is all it can run again
+pub fun again(a: *App, c: *Canvas) bool {
+    if (c.how.len == 0) { ret false; }
+    c.again = true;
+    ui.redraw(a.u);
+    ret true;
+}
+
+# the next canvas whose program is to be run again, which is asked of it no longer
+pub fun wish(a: *App) *Canvas {
+    var i: usize = 0;
+    for (i < a.lay.nodes.len) {
+        var k: usize = 0;
+        for (panes.leaf(?a.lay, i) && k < panes.at(?a.lay, i).tabs.len) {
+            val t: *panes.Tab = ?panes.at(?a.lay, i).tabs.data[k];
+            k = k + 1;
+            if (t.kind != app.CANVAS) { cnt; }
+            val c: *Canvas = t.item;
+            if (c.again) {
+                c.again = false;
+                ret c;
+            }
+        }
+        i = i + 1;
+    }
+    ret nil;
+}
+
+# after a frame: tell the program of each canvas the size of it, when it has just joined,
+# or what the user did there
+pub fun pass(a: *App) {
+    var i: usize = 0;
+    for (i < a.lay.nodes.len) {
+        var k: usize = 0;
+        for (panes.leaf(?a.lay, i) && k < panes.at(?a.lay, i).tabs.len) {
+            val t: *panes.Tab = ?panes.at(?a.lay, i).tabs.data[k];
+            k = k + 1;
+            if (t.kind != app.CANVAS) { cnt; }
+            val c: *Canvas = t.item;
+            val e: usize   = ear(c.id);
+            c.heard = 0;
+            if (e == ears.len) {
+                c.news.len = 0;
+                cnt;
+            }
+            c.heard = 1;
+            if (!ears.data[e].met) {
+                # one not drawn yet says the size its pane has now, less the row of tabs
+                val r: geom.Rect = panes.at(?a.lay, i).r;
+                if (!c.seen) {
+                    c.w = geom.max(r.w, 1);
+                    c.h = geom.max(r.h - 1, 1);
+                }
+                c.news.len = 0;
+                canvas.size(c, ?c.news);
+                ears.data[e].met = true;
+            }
+            if (c.news.len > 0) { ears.data[e].tell(a, ears.data[e].who, c.news.data, c.news.len); }
+            c.news.len = 0;
+        }
+        i = i + 1;
+    }
+}
+
+# do what a message says to a canvas, as a program that draws sends it
+# ---
+# a:   the app
+# id:  the canvas
+# v:   the message, as it was parsed
+# out: receives what it answers, a line each
+# ret: whether all of it was done
+pub fun feed(a: *App, id: u64, v: *js.Value, out: *Bytes) bool {
+    var leaf: usize   = 0;
+    var tab:  usize   = 0;
+    val c:    *Canvas = find(a, id, ?leaf, ?tab);
+    if (c == nil) { ret canvas.no(out, "no canvas has that name"); }
+    val ok: bool = canvas.apply(c, v, out);
+    ui.redraw(a.u);
+    ret ok;
+}
+
+# an ask keeps the name of its canvas and never the canvas, which its tab may end first
+fun hold(k: *Ask, c: *Canvas) {
+    val id: *u64 = mem.new[u64]();
+    @id    = c.id;
+    k.hold = id;
+    k.free = unhold;
+}
+
+fun unhold(p: ptr) {
+    val id: *u64 = p;
+    mem.del[u64](id);
+}
+
+fun held(a: *App, k: *Ask, leaf: *usize) *Canvas {
+    val id:  *u64  = k.hold;
+    var tab: usize = 0;
+    ret find(a, @id, leaf, ?tab);
+}
+
+# say what a canvas is once it has been drawn, so the size is the one it has
+fun told(a: *App, k: *Ask) {
+    var leaf: usize   = 0;
+    val c:    *Canvas = held(a, k, ?leaf);
+    if (c == nil) { ret; }
+    canvas.header(c, ?k.out);
+    mem.puts(?k.out, "  pane ");
+    mem.puti(?k.out, panes.at(?a.lay, leaf).id::i64);
+    mem.putc(?k.out, '\n');
+    if (!c.seen) { mem.puts(?k.out, "not on screen yet: it is a tab behind the one the user is at work in, so its size is a guess until they go to it. what is drawn is kept. name a pane they are not in to have it seen at once\n"); }
+}
+
+pub fun draw(a: *App, args: *js.Value, k: *Ask) {
+    var leaf: usize   = 0;
+    var tab:  usize   = 0;
+    var c:    *Canvas = nil;
+    if (js.get(args, "canvas") != nil) {
+        c = named(a, args, k, ?leaf, ?tab);
+        if (c == nil) { ret; }
+    }
+    or (ask.flag(args, "close", false)) {
+        ask.refuse(k, "canvas is the one to close, by its name", nil);
+        ret;
+    }
+    or {
+        # a new one opens beside the terminal, or in the pane asked for
+        leaf = panes.NONE;
+        if (js.get(args, "pane") != nil) {
+            leaf = panes.named(?a.lay, js.int(js.get(args, "pane"))::usize);
+            if (leaf == panes.NONE) {
+                ask.refuse(k, "no pane has that name: `state` lists them", nil);
+                ret;
+            }
+        }
+        c = open(a, leaf);
+    }
+
+    if (ask.flag(args, "close", false)) {
+        views.close_tab(a, leaf, tab);
+        mem.puts(?k.out, "closed\n");
+        ui.redraw(a.u);
+        ask.did(k);
+        ret;
+    }
+    val title: str = ask.text_of(args, "title");
+    if (title != nil) {
+        c.title.len = 0;
+        mem.puts(?c.title, title);
+        mem.free(title);
+    }
+    # what a read finds comes back, and so does why a thing was not drawn, after what was
+    if (js.get(args, "draw") != nil && !canvas.apply(c, js.get(args, "draw"), ?k.out)) { k.failed = true; }
+    hold(k, c);
+    k.tell = told;
+    ui.redraw(a.u);
+    ask.did(k);
+}
+
+# whether the user has done anything in the canvas an ask waits on
+fun came(a: *App, k: *Ask, late: bool) bool {
+    var leaf: usize   = 0;
+    val c:    *Canvas = held(a, k, ?leaf);
+    if (c == nil) {
+        mem.puts(?k.out, "the canvas was closed\n");
+        ret true;
+    }
+    if (!canvas.any(c) && !late) { ret false; }
+    if (!canvas.any(c))          { mem.puts(?k.out, "nothing\n"); }
+    canvas.take(c, ?k.out);
+    ret true;
+}
+
+pub fun input(a: *App, args: *js.Value, k: *Ask) {
+    var leaf: usize   = 0;
+    var tab:  usize   = 0;
+    val c:    *Canvas = named(a, args, k, ?leaf, ?tab);
+    if (c == nil) { ret; }
+    var ms: i64 = js.int(js.get(args, "wait"));
+    if (ms > WAIT_MAX) { ms = WAIT_MAX; }
+    if (canvas.any(c) || ms <= 0) {
+        if (!canvas.any(c)) { mem.puts(?k.out, "nothing\n"); }
+        canvas.take(c, ?k.out);
+        ret;
+    }
+    hold(k, c);
+    k.done  = came;
+    k.until = ask.now() + ms;
+}

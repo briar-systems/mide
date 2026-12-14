@@ -5,8 +5,8 @@
 # target, and an edit is a loop of doc.edit over the selections.
 
 use loom.core.width;
-use mide.mem;
-use mide.mem.Bytes;
+use mide.base.mem;
+use mide.base.mem.Bytes;
 use mide.text.buffer;
 use mide.text.buffer.Pos;
 use mide.text.doc;

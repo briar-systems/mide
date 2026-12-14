@@ -1,0 +1,323 @@
+# the open documents: opened, found, shown, renamed and saved
+#
+# a document is held once however many tabs show it. opening a path that is open shows the
+# document there is, and the file it came from is written and followed here.
+
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.core.app;
+use mide.core.app.App;
+use mide.core.disk;
+use mide.lang.lsp;
+use tb: mide.text.buffer;
+use mide.text.buffer.Pos;
+use mide.text.doc;
+use mide.text.doc.Doc;
+use mide.text.doc.Sel;
+use mide.ui.panes;
+use mide.ui.views;
+use std.collections.vector.Vector;
+use fs:       std.filesystem;
+use io_error: std.io.error;
+use std.memory;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.string.str_len;
+use std.types.string.str_starts_with;
+
+# a new empty document in a tab of a pane
+fun blank(a: *App, leaf: usize) *Doc {
+    val d: *Doc = mem.new[Doc]();
+    doc.init(d);
+    mem.push[*Doc](?a.docs, d);
+    views.add(a, leaf, app.DOC, d.v);
+    ret d;
+}
+
+# a new empty document, shown
+pub fun fresh(a: *App) *Doc {
+    val leaf: usize = views.home(a);
+    val d:    *Doc  = blank(a, leaf);
+    app.focus(a, leaf);
+    ret d;
+}
+
+# give a document another path, as when it is saved under a new name or its file is moved
+#
+# the language server knows a document by its path, so it is closed there and opened again
+# under the new one by the next sync.
+# ---
+# a:    the app
+# d:    the document
+# path: the new path, copied
+pub fun repath(a: *App, d: *Doc, path: str) {
+    lsp.closed(?a.lsp, d);
+    mem.free(d.path);
+    d.path = mem.dup(path);
+    # under a new name there is nothing yet that it has to agree with
+    val stale: bool = d.stale;
+    disk.matched(d);
+    d.stale = stale && d.disk.there;
+}
+
+# follow a file or a folder to where it was moved: the documents open from it, and the
+# breakpoints set in it
+# ---
+# a:    the app
+# from: where it was
+# to:   where it is
+pub fun moved(a: *App, from: str, to: str) {
+    val n:   usize = str_len(from);
+    var now: Bytes = mem.list[u8]();
+    var i:   usize = 0;
+    for (i < a.docs.len) {
+        val d: *Doc = a.docs.data[i];
+        if (d.path != nil && str_starts_with(d.path, from) && (d.path[n] == 0 || d.path[n] == '/')) {
+            now.len = 0;
+            mem.puts(?now, to);
+            mem.puts(?now, ?d.path[n]);
+            repath(a, d, mem.z(?now));
+        }
+        i = i + 1;
+    }
+    i = 0;
+    for (i < a.dbg.breaks.len) {
+        val b: *app.Break = ?a.dbg.breaks.data[i];
+        if (str_starts_with(b.path, from) && (b.path[n] == 0 || b.path[n] == '/')) {
+            now.len = 0;
+            mem.puts(?now, to);
+            mem.puts(?now, ?b.path[n]);
+            mem.free(b.path);
+            b.path = mem.dup(mem.z(?now));
+        }
+        i = i + 1;
+    }
+    mem.drop[u8](?now);
+}
+
+# the open document with a path, or nil
+pub fun doc_at(a: *App, path: str) *Doc {
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        val p: str = a.docs.data[i].path;
+        if (p != nil && str_equals(p, path)) { ret a.docs.data[i]; }
+        i = i + 1;
+    }
+    ret nil;
+}
+
+# have a file open in a tab, reading it when it is not, without showing it
+#
+# a path that names no file opens empty, and the file is made when it is saved.
+# ---
+# a:    the app
+# path: the file's absolute path
+# ret:  its document, or nil when it is there and cannot be read
+pub fun hold(a: *App, path: str) *Doc {
+    val has: *Doc = doc_at(a, path);
+    if (has != nil) { ret has; }
+
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
+    if (sel got.err) {
+        val there: res[bool, io_error.Error] = fs.exists(path);
+        if (sel there.ok && there.ok) {
+            app.say(a, app.ERROR, "cannot read ", app.name(a, path));
+            ret nil;
+        }
+    }
+
+    # an untouched empty tab is the one a first file replaces
+    val leaf: usize = views.home(a);
+    val was:  usize = panes.at(?a.lay, leaf).tab;
+    var d:    *Doc  = app.doc_of(panes.shown(?a.lay, leaf));
+    if (d == nil || d.path != nil || doc.dirty(d) || d.views.len > 1 || tb.count(?d.buf) > 1 || tb.line(?d.buf, 0).len > 0) {
+        d = blank(a, leaf);
+        if (panes.at(?a.lay, leaf).tabs.len > 1) { panes.at(?a.lay, leaf).tab = was; }
+    }
+    d.path = mem.dup(path);
+    if (sel got.ok) {
+        tb.load(?d.buf, got.ok.data, got.ok.len);
+        mem.drop[u8](?got.ok);
+    }
+    disk.matched(d);
+    ret d;
+}
+
+# the tab a document has in a pane, or panes.NONE
+fun tab_of(a: *App, d: *Doc, leaf: usize) usize {
+    val p: *panes.Node = panes.at(?a.lay, leaf);
+    var i: usize       = 0;
+    for (i < p.tabs.len) {
+        if (p.tabs.data[i].kind == app.DOC) {
+            val v: *doc.View = p.tabs.data[i].item;
+            if (v.doc == d) { ret i; }
+        }
+        i = i + 1;
+    }
+    ret panes.NONE;
+}
+
+# a pane that shows a document now, the one documents open in before any other
+# ---
+# a:   the app
+# d:   the document
+# ret: the pane, NONE when none shows it
+pub fun seen(a: *App, d: *Doc) usize {
+    val to:   usize = views.home(a);
+    var leaf: usize = panes.NONE;
+    var i:    usize = 0;
+    for (i < a.lay.nodes.len) {
+        if (panes.leaf(?a.lay, i) && app.doc_of(panes.shown(?a.lay, i)) == d && (leaf == panes.NONE || i == to)) { leaf = i; }
+        i = i + 1;
+    }
+    ret leaf;
+}
+
+# have a document be the tab shown where documents open, the keyboard left where it is
+# ---
+# a:   the app
+# d:   the document
+# ret: the pane it is shown in
+pub fun show(a: *App, d: *Doc) usize {
+    val leaf: usize = views.home(a);
+    val tab:  usize = tab_of(a, d, leaf);
+    if (tab == panes.NONE) { views.add(a, leaf, app.DOC, doc.view(d)); }
+    or                     { panes.at(?a.lay, leaf).tab = tab; }
+    ret leaf;
+}
+
+# open a file where documents open, in a view of its own when that pane does not show it
+# ---
+# a:    the app
+# path: the file, which need not exist yet
+# ret:  the document, acting through that view, or nil when it cannot be read
+pub fun open(a: *App, path: str) *Doc {
+    val d: *Doc = hold(a, path);
+    if (d == nil) { ret nil; }
+    val leaf: usize = show(a, d);
+    app.focus(a, leaf);
+    ret app.doc_of(panes.shown(?a.lay, leaf));
+}
+
+# go to a file something points into, by a view it already has when there is one
+# ---
+# a:    the app
+# path: the file
+# ret:  the document, acting through that view, or nil when it cannot be read
+pub fun visit(a: *App, path: str) *Doc {
+    val d: *Doc = hold(a, path);
+    if (d == nil) { ret nil; }
+
+    # the view where documents open, else any
+    val to:   usize = views.home(a);
+    var leaf: usize = panes.NONE;
+    var tab:  usize = 0;
+    var i:    usize = 0;
+    for (i < d.views.len) {
+        var k:  usize = 0;
+        val in: usize = panes.find(?a.lay, app.DOC, d.views.data[i], ?k);
+        if (in != panes.NONE && (leaf == panes.NONE || in == to)) {
+            leaf = in;
+            tab  = k;
+        }
+        i = i + 1;
+    }
+    panes.at(?a.lay, leaf).tab = tab;
+    app.focus(a, leaf);
+    ret app.doc_of(panes.shown(?a.lay, leaf));
+}
+
+# put the cursor at a place in the shown document, a third of the way down the view
+pub fun jump(a: *App, d: *Doc, p: Pos) {
+    val at: Pos = tb.clamp(?d.buf, p);
+    doc.place(d, at);
+    doc.settle(d);
+    d.v.jumped = true;
+}
+
+# drop the blanks that end each line, as one undo step
+fun trim(d: *Doc) {
+    doc.group(d, doc.OTHER);
+    var l: usize = 0;
+    for (l < tb.count(?d.buf)) {
+        val ln: *Bytes = tb.line(?d.buf, l);
+        var e:  usize  = ln.len;
+        for (e > 0 && (ln.data[e - 1] == ' ' || ln.data[e - 1] == '\t')) { e = e - 1; }
+        if (e < ln.len) { doc.edit(d, Pos{line: l, col: e}, Pos{line: l, col: ln.len}, nil, 0); }
+        l = l + 1;
+    }
+    doc.settle(d);
+}
+
+# write a document to its path
+#
+# the file is written in place rather than swapped for a new one, so a path that is a
+# link stays a link and the file keeps its owner and mode.
+# ---
+# a:   the app
+# d:   the document, which has a path
+# ret: whether it was written
+pub fun save(a: *App, d: *Doc) bool {
+    # a file something else changed is not written over without a yes, which the save command asks for
+    if (d.stale) {
+        app.say(a, app.WARNING, "not saved, it changed on disk: ", app.name(a, d.path));
+        ret false;
+    }
+    if (a.cfg.trim_on_save) { trim(d); }
+    val end: Pos = tb.end(?d.buf);
+    if (a.cfg.final_newline && end.col > 0) {
+        # the cursors stay where they are: nothing before the end moved
+        var kept: Vector[Sel] = mem.list[Sel]();
+        mem.put_all[Sel](?kept, d.v.sels.data, d.v.sels.len);
+        doc.group(d, doc.OTHER);
+        doc.edit(d, end, end, "\n", 1);
+        doc.settle(d);
+        memory.copy[Sel](d.v.sels.data, kept.data, kept.len);
+        mem.drop[Sel](?kept);
+    }
+
+    # the folders above a new file are made with it
+    var up:   Bytes = mem.list[u8]();
+    var last: usize = 0;
+    var i:    usize = 0;
+    for (d.path[i] != 0) {
+        if (d.path[i] == '/') { last = i; }
+        i = i + 1;
+    }
+    if (last > 0) {
+        mem.put(?up, d.path, last);
+        val made: err[fs.FsError] = fs.create_dir_all(mem.a, mem.z(?up), 0o755);
+    }
+    mem.drop[u8](?up);
+
+    var out: Bytes = mem.list[u8]();
+    tb.save(?d.buf, ?out);
+    val wrote: err[fs.FsError] = fs.write_bytes(d.path, out.data, out.len, 0o644);
+    mem.drop[u8](?out);
+    if (sel wrote.err) {
+        app.say(a, app.ERROR, "cannot write ", app.name(a, d.path));
+        ret false;
+    }
+    d.saved = d.rev;
+    disk.matched(d);
+    lsp.saved(?a.lsp, d);
+    app.say(a, app.INFO, "saved ", app.name(a, d.path));
+    ret true;
+}
+
+# how many documents hold changes not on disk
+pub fun unsaved(a: *App) usize {
+    var n: usize = 0;
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        if (doc.dirty(a.docs.data[i])) { n = n + 1; }
+        i = i + 1;
+    }
+    ret n;
+}

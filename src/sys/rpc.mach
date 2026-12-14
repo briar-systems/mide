@@ -1,0 +1,165 @@
+# json messages over a child's pipes, each behind a Content-Length header
+#
+# the language server and the debug adapter both speak this framing. a Peer is the child
+# and what it has written that is not a whole message yet. next hands over one message at
+# a time, parsed, and valid until the next call.
+
+use mide.base.js;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.sys.proc;
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+#[testing]
+use std.types.error.err;
+use std.types.size.usize;
+use std.types.string.str;
+#[testing]
+use std.types.string.str_len;
+
+# a child spoken to in messages
+# ---
+# child: the process
+# live:  it was started and has not been stopped
+# raw:   what it wrote that is not yet read as messages
+# body:  the bytes of the message last handed over, which its tree points into
+# msg:   that message
+# held:  msg holds a tree to release
+# junk:  what it wrote to its error stream, read so the stream never fills, and dropped
+pub rec Peer {
+    child: proc.Child;
+    live:  bool;
+    raw:   Bytes;
+    body:  Bytes;
+    msg:   js.Value;
+    held:  bool;
+    junk:  Bytes;
+}
+
+# set up with no child
+pub fun init(p: *Peer) {
+    p.live = false;
+    p.held = false;
+    p.raw  = mem.list[u8]();
+    p.body = mem.list[u8]();
+    p.junk = mem.list[u8]();
+}
+
+# start the child
+# ---
+# p:    the peer
+# argv: its command line
+# n:    how many arguments
+# cwd:  the directory it runs in, or nil
+# ret:  whether it started
+pub fun start(p: *Peer, argv: *str, n: usize, cwd: str) bool {
+    p.raw.len = 0;
+    p.live    = proc.start(?p.child, argv, n, nil, cwd, false);
+    ret p.live;
+}
+
+# end the child
+pub fun stop(p: *Peer) {
+    if (p.held) { js.free(?p.msg); }
+    p.held = false;
+    if (p.live) { proc.stop(?p.child); }
+    p.live = false;
+}
+
+# whether the child has gone and everything it wrote was read
+pub fun gone(p: *Peer) bool {
+    ret !p.live || proc.exited(?p.child) && proc.over(p.child.out) && p.raw.len == 0;
+}
+
+# send one message
+# ---
+# p:    the peer
+# body: the message's json
+pub fun send(p: *Peer, body: *Bytes) {
+    if (!p.live) { ret; }
+    var head: Bytes = mem.list[u8]();
+    mem.puts(?head, "Content-Length: ");
+    mem.puti(?head, body.len::i64);
+    mem.puts(?head, "\r\n\r\n");
+    proc.send(?p.child, head.data, head.len);
+    proc.send(?p.child, body.data, body.len);
+    mem.drop[u8](?head);
+}
+
+# cut one whole message off the front of what was read
+# ---
+# raw:  what was read
+# body: receives the message's bytes
+# ret:  whether there was a whole one
+pub fun cut(raw: *Bytes, body: *Bytes) bool {
+    # the header ends at a blank line and names the body's length
+    var end: usize = 0;
+    for (end + 3 < raw.len && !(raw.data[end] == '\r' && raw.data[end + 1] == '\n' && raw.data[end + 2] == '\r' && raw.data[end + 3] == '\n')) {
+        end = end + 1;
+    }
+    if (end + 3 >= raw.len) { ret false; }
+
+    var n:   usize = 0;
+    var i:   usize = 0;
+    var key: str   = "content-length:";
+    for (i < end) {
+        var k: usize = 0;
+        for (key[k] != 0 && i + k < end && (raw.data[i + k] | 0x20) == key[k]) { k = k + 1; }
+        if (key[k] == 0) {
+            i = i + k;
+            for (i < end && raw.data[i] == ' ') { i = i + 1; }
+            for (i < end && raw.data[i] >= '0' && raw.data[i] <= '9') {
+                n = n * 10 + (raw.data[i] - '0')::usize;
+                i = i + 1;
+            }
+            brk;
+        }
+        for (i < end && raw.data[i] != '\n') { i = i + 1; }
+        i = i + 1;
+    }
+    if (raw.len < end + 4 + n) { ret false; }
+    body.len = 0;
+    mem.put(body, ?raw.data[end + 4], n);
+    mem.cut[u8](raw, 0, end + 4 + n);
+    ret true;
+}
+
+# the next message the child sent, or nil when none is whole yet
+#
+# the tree is the peer's and lasts until the next call.
+pub fun next(p: *Peer) *js.Value {
+    if (p.held) { js.free(?p.msg); }
+    p.held = false;
+    if (!p.live) { ret nil; }
+    proc.take(p.child.out, ?p.raw);
+    p.junk.len = 0;
+    proc.take(p.child.errs, ?p.junk);
+    for (cut(?p.raw, ?p.body)) {
+        if (js.read(p.body.data, p.body.len, ?p.msg)) {
+            p.held = true;
+            ret ?p.msg;
+        }
+    }
+    ret nil;
+}
+
+test cut__takes_whole_messages_and_waits_for_the_rest {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var raw:  Bytes = mem.list[u8]();
+    var body: Bytes = mem.list[u8]();
+    val a:    str   = "Content-Length: 2\r\nContent-Type: x\r\n\r\n{}Content-Length: 7\r\n\r\n{\"a\"";
+    mem.put(?raw, a, str_len(a));
+    if (!cut(?raw, ?body) || body.len != 2 || body.data[0] != '{') { ret 2; }
+    if (cut(?raw, ?body))                                          { ret 3; }
+    mem.puts(?raw, ":1}");
+    if (!cut(?raw, ?body) || body.len != 7 || raw.len != 0) { ret 4; }
+}
