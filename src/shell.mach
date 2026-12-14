@@ -882,13 +882,15 @@ pub fun frame(a: *App) {
 
     a.cx = -1;
     pane(a, a.lay.root);
-    settings.settle(a);
     rules(a);
     pull(a);
     status(a, foot);
     if (keys.h > 0) { keybar(a, keys); }
     completion(a);
     hover(a);
+
+    # what lies over the panes is drawn after all of them
+    settings.over(a);
 
     commands.answer(a, prompt.view(u, ?a.prompt));
     val said: confirm.Answer = confirm.confirm(u, "ask", "mide", mem.z(?a.question), ?a.ask);

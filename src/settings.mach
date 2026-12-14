@@ -428,20 +428,28 @@ fun unpick(a: *App, r: *config.Row) {
     a.u.theme = a.cfg.theme;
 }
 
-# close what is open over the view when the view was not drawn, as when its tab gave way
-# to another, so no box is left holding the keys with nowhere to be shown
+# draw what is open over the view: the box a value is typed in, a color is picked in or a
+# key is pressed in
+#
+# it is drawn once every pane is, so it lies over all of them and no pane's edge cuts it.
+# when the view was not drawn, as when its tab gave way to another, it is closed instead, so
+# no box is left holding the keys with nowhere to be shown.
 # ---
 # a: the app, once its panes are drawn
-pub fun settle(a: *App) {
+pub fun over(a: *App) {
     val s:    *app.Settings = ?a.set;
     val seen: bool          = s.drawn;
     s.drawn = false;
-    if (seen || s.mode == app.SET_NONE) { ret; }
-    if (s.mode == app.SET_PICK) {
-        var table: [config.ROWS_MAX]config.Row;
-        config.rows(?a.cfg, ?table);
-        unpick(a, ?table[s.at.i]);
+    if (s.mode == app.SET_NONE) { ret; }
+    var table: [config.ROWS_MAX]config.Row;
+    config.rows(?a.cfg, ?table);
+    if (seen) {
+        if (s.mode == app.SET_EDIT) { edit(a, ?table[s.at.i]); }
+        or (s.mode == app.SET_PICK) { pick(a, ?table[s.at.i]); }
+        or                          { capture(a); }
+        ret;
     }
+    if (s.mode == app.SET_PICK) { unpick(a, ?table[s.at.i]); }
     s.mode = app.SET_NONE;
     ui.redraw(a.u);
 }
@@ -751,7 +759,4 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     }
     or (reset && e.what == app.ROW_SET) { unset(a, ?now[e.i], ?first[e.i]); }
     or (reset && e.what == app.ROW_KEY) { rebind(a, e.i, KEY_FIRST, io.Key{}); }
-    or (s.mode == app.SET_EDIT)         { edit(a, ?now[s.at.i]); }
-    or (s.mode == app.SET_PICK)         { pick(a, ?now[s.at.i]); }
-    or (s.mode != app.SET_NONE)         { capture(a); }
 }
