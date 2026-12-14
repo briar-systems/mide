@@ -95,6 +95,8 @@ Two files in the same format, the project's read over the user's:
 
 The first row says which of the two files changes go to, and `Enter` on it switches. Each value is marked `yours` or `folder` for the file it comes from, so a change in your file that a folder's file overrides does not look like nothing happened. A setting read only as mide starts (`ui.mouse`, `tools.lsp`) says so.
 
+Colors are in two tables. `[theme]` is the handful the whole interface is drawn from: the background, the text, the accent, the bars. `[interface]` is each part on its own: the pane headers, the shown tab with the keyboard and without, the rules between panes, the selected row of a list with the keyboard and without, the parts of the status bar, the key bar, the popups, the open file in the tree, a view's heading, and the marks of errors, warnings and notes. A part follows the theme until it is set, so changing the accent changes every part that uses it, and one part given a color of its own keeps it. `Delete` on a part sends it back to following.
+
 A change is one line of the file, rewritten where it stands, with every other line left as it was written. A file open in a tab is changed through the tab and saved. So the view and a hand edit are the same thing, and either can follow the other.
 
 ### The files

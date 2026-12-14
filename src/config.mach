@@ -74,6 +74,8 @@ pub rec Bind {
 # args:           arguments the program is run with
 # syntax:         the style of each syntax class
 # theme:          the colors of the interface
+# part:           the look of each part of the interface, as the theme gives it or a file set it
+# own:            which parts a file set, the rest following the theme
 # selection:      the background of selected text
 # gutter:         line numbers
 # gutter_now:     the cursor's line number
@@ -104,6 +106,8 @@ pub rec Config {
     args:           Vector[str];
     syntax:         [syntax.CLASSES]cell.Style;
     theme:          th.Theme;
+    part:           [PARTS]cell.Style;
+    own:            [PARTS]bool;
     selection:      color.Color;
     gutter:         cell.Style;
     gutter_now:     cell.Style;
@@ -132,6 +136,7 @@ pub val STYLE: Kind = 5;
 # lo:      the least a number may be
 # hi:      the most it may be
 # late:    it is read as mide starts, so a change shows at the next start
+# own:     for a setting that follows another until it is set, whether it was set, else nil
 pub rec Row {
     section: str;
     key:     str;
@@ -141,9 +146,127 @@ pub rec Row {
     lo:      i64;
     hi:      i64;
     late:    bool;
+    own:     *bool;
 }
 
-pub val ROWS_MAX: usize = 64;
+# a color of the theme, by where it is in the record
+def Role: u8;
+val R_BACKGROUND: Role = 0;
+val R_OVERLAY:    Role = 1;
+val R_RAISED:     Role = 2;
+val R_PRIMARY:    Role = 3;
+val R_ON_PRIMARY: Role = 4;
+val R_TEXT:       Role = 5;
+val R_MUTED:      Role = 6;
+val R_BORDER:     Role = 7;
+val R_BAR:        Role = 8;
+val R_ON_BAR:     Role = 9;
+val R_SUCCESS:    Role = 10;
+val R_WARNING:    Role = 11;
+val R_DANGER:     Role = 12;
+
+# a part of the interface with a look of its own
+#
+# a part follows the theme until a file sets it: its text and background are two of the
+# theme's colors, so a theme changed is a part changed. once set it is its own. a new part
+# is a row here and the place that draws with it.
+# ---
+# key:   its name in the file's [interface] table
+# kind:  COLOR for one that is a single color, STYLE for text on a background
+# fg:    the theme color it takes for its text, or for the one color it is
+# bg:    the one it takes for its background
+# attrs: how the text is drawn
+# about: what it is, in a line
+pub rec Part {
+    key:   str;
+    kind:  Kind;
+    fg:    Role;
+    bg:    Role;
+    attrs: u8;
+    about: str;
+}
+
+pub val P_LIST:          usize = 0;
+pub val P_LIST_TEXT:     usize = 1;
+pub val P_LIST_IDLE:     usize = 2;
+pub val P_HEADER:        usize = 3;
+pub val P_TAB_ACTIVE:    usize = 4;
+pub val P_TAB_SHOWN:     usize = 5;
+pub val P_RULE:          usize = 6;
+pub val P_RULE_HELD:     usize = 7;
+pub val P_DROP:          usize = 8;
+pub val P_TITLE:         usize = 9;
+pub val P_OPEN_FILE:     usize = 10;
+pub val P_POPUP:         usize = 11;
+pub val P_STATUS:        usize = 12;
+pub val P_STATUS_BUSY:   usize = 13;
+pub val P_STATUS_PAUSED: usize = 14;
+pub val P_STATUS_ERROR:  usize = 15;
+pub val P_STATUS_WARN:   usize = 16;
+pub val P_KEY:           usize = 17;
+pub val P_KEY_LABEL:     usize = 18;
+pub val P_MARK_ERROR:    usize = 19;
+pub val P_MARK_WARN:     usize = 20;
+pub val P_MARK_NOTE:     usize = 21;
+
+pub val PARTS: usize       = 22;
+val     PART:  [PARTS]Part = [PARTS]Part{
+    Part{key: "list_selected", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "behind the selected row of the list that has the keyboard"},
+    Part{key: "list_selected_text", kind: COLOR, fg: R_ON_PRIMARY, bg: R_ON_PRIMARY, attrs: 0, about: "the text of that row"},
+    Part{key: "list_selected_idle", kind: COLOR, fg: R_RAISED, bg: R_RAISED, attrs: 0, about: "behind the selected row of a list without the keyboard"},
+    Part{key: "pane_header", kind: STYLE, fg: R_ON_BAR, bg: R_BAR, attrs: 0, about: "the row of tabs over a pane, and the tabs not shown"},
+    Part{key: "tab_active", kind: STYLE, fg: R_ON_PRIMARY, bg: R_PRIMARY, attrs: cell.BOLD, about: "the shown tab of the pane with the keyboard"},
+    Part{key: "tab_shown", kind: STYLE, fg: R_TEXT, bg: R_BACKGROUND, attrs: cell.BOLD, about: "the shown tab of a pane without it"},
+    Part{key: "rule", kind: STYLE, fg: R_ON_BAR, bg: R_BAR, attrs: 0, about: "the rule between two panes side by side"},
+    Part{key: "rule_held", kind: STYLE, fg: R_ON_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "a rule under the pointer, or being dragged"},
+    Part{key: "drop_target", kind: STYLE, fg: R_TEXT, bg: R_RAISED, attrs: cell.BOLD, about: "where a dragged tab would land"},
+    Part{key: "view_title", kind: STYLE, fg: R_PRIMARY, bg: R_BACKGROUND, attrs: cell.BOLD, about: "a view's heading while the view has the keyboard"},
+    Part{key: "tree_open_file", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "the file being worked on, in the file tree"},
+    Part{key: "popup", kind: STYLE, fg: R_TEXT, bg: R_RAISED, attrs: 0, about: "the list of completions, and what is said of the thing under the cursor"},
+    Part{key: "status_bar", kind: STYLE, fg: R_ON_BAR, bg: R_BAR, attrs: 0, about: "the status bar"},
+    Part{key: "status_running", kind: STYLE, fg: R_ON_PRIMARY, bg: R_PRIMARY, attrs: cell.BOLD, about: "what is running, at the left of the status bar"},
+    Part{key: "status_paused", kind: STYLE, fg: R_ON_PRIMARY, bg: R_WARNING, attrs: cell.BOLD, about: "the same place while a debugged program is stopped"},
+    Part{key: "status_error", kind: STYLE, fg: R_ON_PRIMARY, bg: R_DANGER, attrs: cell.BOLD, about: "an error said on the status bar"},
+    Part{key: "status_warning", kind: STYLE, fg: R_WARNING, bg: R_BAR, attrs: cell.BOLD, about: "a warning said on the status bar"},
+    Part{key: "key_bar_key", kind: STYLE, fg: R_TEXT, bg: R_BACKGROUND, attrs: cell.BOLD, about: "a key's name on the key bar"},
+    Part{key: "key_bar_label", kind: STYLE, fg: R_MUTED, bg: R_BACKGROUND, attrs: 0, about: "what the key does"},
+    Part{key: "problem_error", kind: COLOR, fg: R_DANGER, bg: R_DANGER, attrs: 0, about: "an error: its underline in a document and its word in the list of problems"},
+    Part{key: "problem_warning", kind: COLOR, fg: R_WARNING, bg: R_WARNING, attrs: 0, about: "a warning, in the same places"},
+    Part{key: "problem_note", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "a note, in the same places"}
+};
+
+fun role(t: *th.Theme, r: Role) color.Color {
+    if (r == R_BACKGROUND) { ret t.background; }
+    if (r == R_OVERLAY)    { ret t.overlay; }
+    if (r == R_RAISED)     { ret t.raised; }
+    if (r == R_PRIMARY)    { ret t.primary; }
+    if (r == R_ON_PRIMARY) { ret t.on_primary; }
+    if (r == R_TEXT)       { ret t.text; }
+    if (r == R_MUTED)      { ret t.muted; }
+    if (r == R_BORDER)     { ret t.border; }
+    if (r == R_BAR)        { ret t.bar; }
+    if (r == R_ON_BAR)     { ret t.on_bar; }
+    if (r == R_SUCCESS)    { ret t.success; }
+    if (r == R_WARNING)    { ret t.warning; }
+    ret t.danger;
+}
+
+# give every part no file set the look the theme gives it, and the theme the parts that are
+# colors of its own. run after anything changes the theme or a part
+# ---
+# c: the settings
+pub fun derive(c: *Config) {
+    var i: usize = 0;
+    for (i < PARTS) {
+        if (!c.own[i]) { c.part[i] = cell.style(role(?c.theme, PART[i].fg), role(?c.theme, PART[i].bg), PART[i].attrs); }
+        i = i + 1;
+    }
+    c.theme.selected    = c.part[P_LIST].fg;
+    c.theme.on_selected = c.part[P_LIST_TEXT].fg;
+    c.theme.idle        = c.part[P_LIST_IDLE].fg;
+}
+
+pub val ROWS_MAX: usize = 96;
 
 fun row(out: *[ROWS_MAX]Row, n: *usize, r: Row) {
     out[0][@n] = r;
@@ -197,6 +320,14 @@ pub fun rows(c: *Config, out: *[ROWS_MAX]Row) usize {
     row(out, ?n, Row{section: "theme", key: "line_number", kind: STYLE, at: (?c.gutter)::ptr, about: "line numbers"});
     row(out, ?n, Row{section: "theme", key: "line_number_current", kind: STYLE, at: (?c.gutter_now)::ptr, about: "the cursor's line number"});
     var k: usize = 0;
+    for (k < PARTS) {
+        # a part that is one color keeps it as its text
+        var at: ptr = (?c.part[k])::ptr;
+        if (PART[k].kind == COLOR) { at = (?c.part[k].fg)::ptr; }
+        row(out, ?n, Row{section: "interface", key: PART[k].key, kind: PART[k].kind, at: at, about: PART[k].about, own: ?c.own[k]});
+        k = k + 1;
+    }
+    k = 0;
     for (k < syntax.CLASSES) {
         row(out, ?n, Row{section: "syntax", key: syntax.CLASS_NAMES[k], kind: STYLE, at: (?c.syntax[k])::ptr});
         k = k + 1;
@@ -269,6 +400,12 @@ pub fun defaults(c: *Config) {
     c.syntax[syntax.ATTRIBUTE] = cell.ink(color.BRIGHT_BLACK);
     c.syntax[syntax.COMPTIME]  = cell.ink(color.RED);
     c.syntax[syntax.PUNCT]     = cell.Style{};
+    var i: usize = 0;
+    for (i < PARTS) {
+        c.own[i] = false;
+        i        = i + 1;
+    }
+    derive(c);
 }
 
 # release everything the record owns
@@ -486,6 +623,7 @@ pub fun template(out: *Bytes) {
     mem.puts(out, "# a project's .mide.toml is read over the user's file.\n");
     mem.puts(out, "# a color is a name (red, bright-blue, gray, default), a palette number or \"#rrggbb\".\n");
     mem.puts(out, "# a style is a color with bold, dim, italic, underline or reverse, and \"on\" a background.\n");
+    mem.puts(out, "# a line of [interface] follows [theme] until it is set, so most looks change there.\n");
 
     var table: [ROWS_MAX]Row;
     val count: usize = rows(?c, ?table);
@@ -579,11 +717,16 @@ fun read_row(t: *value.Table, r: *Row, problems: *Bytes) {
     or (r.kind == COLOR) {
         if (v.tag != value.TYPE_STRING || !color_of(v.data.string, str_len(v.data.string), r.at::*color.Color)) {
             complain(problems, r);
+            ret;
         }
     }
     or {
-        if (v.tag != value.TYPE_STRING || !style_of(v.data.string, r.at::*cell.Style)) { complain(problems, r); }
+        if (v.tag != value.TYPE_STRING || !style_of(v.data.string, r.at::*cell.Style)) {
+            complain(problems, r);
+            ret;
+        }
     }
+    if (r.own != nil) { @r.own = true; }
 }
 
 # read TOML text over the settings
@@ -628,6 +771,7 @@ pub fun apply(c: *Config, src: *u8, n: usize, problems: *Bytes) bool {
         }
     }
     tree.dnit(mem.a, t);
+    derive(c);
     ret true;
 }
 

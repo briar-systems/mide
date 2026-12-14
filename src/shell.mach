@@ -26,6 +26,7 @@ use mide.app.App;
 use mide.arrange;
 use mide.code;
 use mide.commands;
+use mide.config;
 use mide.dap;
 use mide.debug;
 use mide.editor;
@@ -75,7 +76,7 @@ fun label(a: *App, t: *panes.Tab, out: *Bytes) {
 fun header(a: *App, leaf: usize, r: geom.Rect) {
     val u:    *ui.Ui      = a.u;
     val p:    *panes.Node = panes.at(?a.lay, leaf);
-    val bar:  cell.Style  = th.bar(?u.theme);
+    val bar:  cell.Style  = a.cfg.part[config.P_HEADER];
     val here: bool        = leaf == a.lay.focus;
     ui.fill(u, r, bar);
     if (p.tabs.len == 0) { ui.print_in(u, geom.rect(r.x + 1, r.y, r.w - 1, 1), "empty", bar); }
@@ -103,8 +104,8 @@ fun header(a: *App, leaf: usize, r: geom.Rect) {
         val w:   i32        = ui.text_width(mem.z(?name)) + 2;
         val box: geom.Rect  = geom.intersect(r, geom.rect(x, r.y, w, 1));
         var st:  cell.Style = bar;
-        if (i == p.tab && here)      { st = th.selected(?u.theme, true); }
-        or (i == p.tab && !p.folded) { st = cell.style(u.theme.text, u.theme.background, cell.BOLD); }
+        if (i == p.tab && here)      { st = a.cfg.part[config.P_TAB_ACTIVE]; }
+        or (i == p.tab && !p.folded) { st = a.cfg.part[config.P_TAB_SHOWN]; }
         ui.fill(u, box, st);
         ui.print_in(u, geom.rect(box.x + 1, box.y, box.w - 1, 1), mem.z(?name), st);
         val press: *io.Mouse = ui.pressed(u, box, io.BUTTON_LEFT);
@@ -126,7 +127,7 @@ fun header(a: *App, leaf: usize, r: geom.Rect) {
     }
     mem.drop[u8](?name);
     # a pane over the whole screen says so, since nothing else on screen does
-    if (leaf == a.lay.zoom && r.w > 12) { ui.print_in(u, geom.rect(r.x + r.w - 6, r.y, 6, 1), " full ", cell.style(u.theme.on_bar, u.theme.bar, cell.BOLD)); }
+    if (leaf == a.lay.zoom && r.w > 12) { ui.print_in(u, geom.rect(r.x + r.w - 6, r.y, 6, 1), " full ", cell.style(bar.fg, bar.bg, cell.BOLD)); }
     if (shut != panes.NONE)             { commands.shut(a, leaf, shut); }
 }
 
@@ -134,7 +135,7 @@ fun header(a: *App, leaf: usize, r: geom.Rect) {
 fun strip(a: *App, leaf: usize, r: geom.Rect) {
     val u:   *ui.Ui      = a.u;
     val p:   *panes.Node = panes.at(?a.lay, leaf);
-    val bar: cell.Style  = th.bar(?u.theme);
+    val bar: cell.Style  = a.cfg.part[config.P_HEADER];
     ui.fill(u, r, bar);
     var name: Bytes = mem.list[u8]();
     var y:    i32   = r.y;
@@ -142,7 +143,7 @@ fun strip(a: *App, leaf: usize, r: geom.Rect) {
     for (i < p.tabs.len) {
         label(a, ?p.tabs.data[i], ?name);
         var st: cell.Style = bar;
-        if (leaf == a.lay.focus && i == p.tab) { st = th.selected(?u.theme, true); }
+        if (leaf == a.lay.focus && i == p.tab) { st = a.cfg.part[config.P_TAB_ACTIVE]; }
         var k: usize = 0;
         for (k < name.len && y < r.y + r.h) {
             # one character a row, its continuation bytes with it
@@ -159,20 +160,31 @@ fun strip(a: *App, leaf: usize, r: geom.Rect) {
     if (ui.pressed(u, r, io.BUTTON_LEFT) != nil) { app.focus(a, leaf); }
 }
 
+# a view's heading, told apart by whether its pane has the keyboard
+fun title(a: *App, leaf: usize) cell.Style {
+    if (leaf == a.lay.focus) { ret a.cfg.part[config.P_TITLE]; }
+    ret th.title(?a.u.theme, false);
+}
+
 # the file tree under its folder's name
 fun files_view(a: *App, leaf: usize, r: geom.Rect) {
     val u:    *ui.Ui    = a.u;
     var area: geom.Rect = r;
     val head: geom.Rect = geom.cut_top(?area, 1);
-    ui.print_in(u, geom.rect(head.x + 1, head.y, head.w - 1, 1), paths.leaf(a.root), th.title(?u.theme, leaf == a.lay.focus));
+    ui.print_in(u, geom.rect(head.x + 1, head.y, head.w - 1, 1), paths.leaf(a.root), title(a, leaf));
 
     val d: *Doc = app.shown(a);
     files.mark(?a.tree, nil);
     if (a.cfg.mark_open && d != nil) { files.mark(?a.tree, d.path); }
     var src: tw.Source = files.source(?a.tree);
+    # the tree draws the marked file in the accent, which in here is the part for it
+    var dressed: th.Theme = u.theme;
+    dressed.primary = a.cfg.part[config.P_OPEN_FILE].fg;
+    ui.push_theme(u, dressed);
     layout.push(u, area, ui.Axis.column{}, 0);
     val rs: ui.Response = tw.view(u, "tree", ?src, ?a.picked, layout.fill());
     layout.pop(u);
+    ui.pop_theme(u);
     if (rs.focused) { app.holding(a, leaf, app.LIST); }
 
     if (rs.activated || rs.clicked) {
@@ -235,9 +247,11 @@ fun doc_view(a: *App, leaf: usize, r: geom.Rect) {
     look.selection  = a.cfg.selection;
     look.gutter     = a.cfg.gutter;
     look.gutter_now = a.cfg.gutter_now;
-    look.levels     = [4]color.Color{u.theme.muted, u.theme.danger, u.theme.warning, u.theme.primary};
-    look.numbers    = a.cfg.numbers;
-    look.margin     = geom.max(a.cfg.scroll_margin::i32, 0)::usize;
+    look.levels     = [4]color.Color{
+        u.theme.muted, a.cfg.part[config.P_MARK_ERROR].fg, a.cfg.part[config.P_MARK_WARN].fg, a.cfg.part[config.P_MARK_NOTE].fg
+    };
+    look.numbers = a.cfg.numbers;
+    look.margin  = geom.max(a.cfg.scroll_margin::i32, 0)::usize;
 
     var o: edit.Opts = app.opts(a, d);
     # this file's problems, as the marks the view draws
@@ -271,7 +285,7 @@ fun doc_view(a: *App, leaf: usize, r: geom.Rect) {
 # the foot of the screen: the note or the file, and where the cursor is
 fun status(a: *App, r: geom.Rect) {
     val u:   *ui.Ui     = a.u;
-    val bar: cell.Style = th.bar(?u.theme);
+    val bar: cell.Style = a.cfg.part[config.P_STATUS];
     ui.fill(u, r, bar);
     val d: *Doc = app.shown(a);
 
@@ -309,13 +323,13 @@ fun status(a: *App, r: geom.Rect) {
 
     # what is running has a place of its own, which no message covers
     var doing: str        = nil;
-    var tone:  cell.Style = th.selected(?u.theme, true);
+    var tone:  cell.Style = a.cfg.part[config.P_STATUS_BUSY];
     if (a.build.running)                  { doing = " building "; }
     or (a.dbg.state == app.DEBUG_STOPPED) { doing = " paused "; }
     or (a.dbg.state == app.DEBUG_RUNNING) { doing = " debugging "; }
     or (debug.on(a))                      { doing = " starting "; }
     or (a.runner.live)                    { doing = " running "; }
-    if (a.dbg.state == app.DEBUG_STOPPED) { tone = cell.style(u.theme.on_primary, u.theme.warning, cell.BOLD); }
+    if (a.dbg.state == app.DEBUG_STOPPED) { tone = a.cfg.part[config.P_STATUS_PAUSED]; }
     var lx: i32 = r.x;
     if (doing != nil) {
         lx = lx + ui.text_width(doing);
@@ -325,15 +339,16 @@ fun status(a: *App, r: geom.Rect) {
     val left: geom.Rect = geom.rect(lx + 1, r.y, geom.max(r.w - rw - 4 - (lx - r.x), 0), 1);
     if (a.note.len > 0) {
         var st: cell.Style = bar;
-        if (a.level == app.ERROR)   { st = cell.style(u.theme.on_primary, u.theme.danger, cell.BOLD); }
-        if (a.level == app.WARNING) { st = cell.style(u.theme.warning, u.theme.bar, cell.BOLD); }
+        if (a.level == app.ERROR)   { st = a.cfg.part[config.P_STATUS_ERROR]; }
+        if (a.level == app.WARNING) { st = a.cfg.part[config.P_STATUS_WARN]; }
         ui.print_in(u, left, mem.z(?a.note), st);
     }
     or (d != nil && problems.on_line(?a.problems, d.path, doc.primary(d).head.line) != nil) {
         # the cursor's line has a problem: say what it is
         val p:  *problems.Problem = problems.on_line(?a.problems, d.path, doc.primary(d).head.line);
-        var st: cell.Style        = cell.style(u.theme.warning, u.theme.bar, 0);
-        if (p.level == problems.ERROR) { st = cell.style(u.theme.on_primary, u.theme.danger, 0); }
+        var st: cell.Style        = a.cfg.part[config.P_STATUS_WARN];
+        if (p.level == problems.ERROR) { st = a.cfg.part[config.P_STATUS_ERROR]; }
+        st.attrs = 0;
         ui.print_in(u, left, p.text, st);
     }
     or (d != nil) {
@@ -367,14 +382,14 @@ fun problems_view(a: *App, leaf: usize, r: geom.Rect) {
         val st:   cell.Style = rows.style(u, ?list, a.problem);
         var mark: cell.Style = st;
         var sign: str        = "note ";
-        mark.fg = u.theme.primary;
+        mark.fg = a.cfg.part[config.P_MARK_NOTE].fg;
         if (p.level == problems.ERROR) {
             sign    = "error";
-            mark.fg = u.theme.danger;
+            mark.fg = a.cfg.part[config.P_MARK_ERROR].fg;
         }
         if (p.level == problems.WARNING) {
             sign    = "warn ";
-            mark.fg = u.theme.warning;
+            mark.fg = a.cfg.part[config.P_MARK_WARN].fg;
         }
         if (list.index == a.problem && list.focused) { mark = st; }
         var where: Bytes = mem.list[u8]();
@@ -508,7 +523,7 @@ fun outline_view(a: *App, leaf: usize, r: geom.Rect) {
 fun chooser(a: *App, leaf: usize, r: geom.Rect) {
     val u:    *ui.Ui    = a.u;
     var area: geom.Rect = geom.pad(r, geom.Edges{top: 1, right: 1, bottom: 0, left: 1});
-    ui.print_in(u, geom.cut_top(?area, 2), "Show here", th.title(?u.theme, leaf == a.lay.focus));
+    ui.print_in(u, geom.cut_top(?area, 2), "Show here", title(a, leaf));
 
     # the first choice is the document being worked on, when there is one
     var from: usize = commands.PICK_AGAIN;
@@ -599,9 +614,8 @@ fun rules(a: *App) {
         val lit: bool = ui.captured(u, id) || ui.hovered(u, grab);
         var y:   i32  = grab.y;
         for (y < grab.y + grab.h) {
-            # the rule is a column of the bar the headers are, filled with the accent under the pointer
-            if (lit) { buffer.put(?u.buf, grab.x, y, ' ', th.selected(?u.theme, true)); }
-            or       { buffer.put(?u.buf, grab.x, y, ' ', th.bar(?u.theme)); }
+            if (lit) { buffer.put(?u.buf, grab.x, y, ' ', a.cfg.part[config.P_RULE_HELD]); }
+            or       { buffer.put(?u.buf, grab.x, y, ' ', a.cfg.part[config.P_RULE]); }
             y = y + 1;
         }
     }
@@ -654,8 +668,8 @@ fun pull(a: *App) {
     var name: Bytes = mem.list[u8]();
     label(a, ?a.pulled, ?name);
     val w: i32 = ui.text_width(mem.z(?name));
-    ui.fill(u, box, th.selected(?u.theme, false));
-    ui.print_in(u, geom.rect(box.x + geom.max((box.w - w) / 2, 0), box.y + box.h / 2, box.w, 1), mem.z(?name), th.selected(?u.theme, true));
+    ui.fill(u, box, a.cfg.part[config.P_DROP]);
+    ui.print_in(u, geom.rect(box.x + geom.max((box.w - w) / 2, 0), box.y + box.h / 2, box.w, 1), mem.z(?name), a.cfg.part[config.P_DROP]);
     mem.drop[u8](?name);
 }
 
@@ -672,9 +686,9 @@ fun named(a: *App, at: u8, r: geom.Rect, from: i32) i32 {
         if (h.at != at || !hints.key(a, h, ?name)) { cnt; }
         val kw: i32 = ui.text_width(mem.z(?name));
         if (x + kw + ui.text_width(h.label) + 3 > r.x + r.w) { brk; }
-        ui.print_in(u, geom.rect(x, r.y, kw, 1), mem.z(?name), cell.style(u.theme.text, u.theme.background, cell.BOLD));
+        ui.print_in(u, geom.rect(x, r.y, kw, 1), mem.z(?name), a.cfg.part[config.P_KEY]);
         x = x + kw + 1;
-        ui.print_in(u, geom.rect(x, r.y, r.x + r.w - x, 1), h.label, th.muted(?u.theme));
+        ui.print_in(u, geom.rect(x, r.y, r.x + r.w - x, 1), h.label, a.cfg.part[config.P_KEY_LABEL]);
         x = x + ui.text_width(h.label) + 3;
     }
     mem.drop[u8](?name);
@@ -683,7 +697,7 @@ fun named(a: *App, at: u8, r: geom.Rect, from: i32) i32 {
 
 # the key bar: the keys that matter where the keyboard is, and for what is going on
 fun keybar(a: *App, r: geom.Rect) {
-    ui.fill(a.u, r, th.text(?a.u.theme));
+    ui.fill(a.u, r, a.cfg.part[config.P_KEY_LABEL]);
     var x: i32 = r.x + 1;
     if (a.ask) {
         named(a, hints.AT_ASK, r, x);
@@ -761,7 +775,7 @@ fun completion(a: *App) {
     if (y + h > u.screen.h - 1) { y = a.cy - h; }
     a.comp.box = geom.rect(x, y, w, h);
 
-    val base: cell.Style = cell.style(u.theme.text, u.theme.raised, 0);
+    val base: cell.Style = a.cfg.part[config.P_POPUP];
     var row:  i32        = 0;
     for (row < h) {
         val it:   *app.Item  = ?a.comp.items.data[a.comp.shown.data[from + row::usize]];
@@ -807,7 +821,7 @@ fun hover(a: *App) {
     var y: i32 = a.cy - lines;
     if (y < 0) { y = a.cy + 1; }
 
-    val st: cell.Style = cell.style(u.theme.text, u.theme.raised, 0);
+    val st: cell.Style = a.cfg.part[config.P_POPUP];
     ui.fill(u, geom.rect(x, y, w, lines), st);
     var row: i32 = 0;
     from = 0;

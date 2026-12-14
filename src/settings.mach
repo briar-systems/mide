@@ -427,6 +427,9 @@ fun change(a: *App, e: app.Entry, table: *[config.ROWS_MAX]config.Row) {
         s.was = cell.Style{};
         if (r.kind == config.COLOR) { s.was.fg = @(r.at::*color.Color); }
         or                          { s.was = @(r.at::*cell.Style); }
+        # a setting that follows another is its own while colors are tried in it
+        s.owned = r.own != nil && @r.own;
+        if (r.own != nil) { @r.own = true; }
         s.mode = app.SET_PICK;
         colors.begin(?s.pick, s.was.fg);
         ret;
@@ -459,6 +462,7 @@ fun pick(a: *App, r: *config.Row) {
     mem.drop[u8](?title);
     if (r.kind == config.COLOR) { @(r.at::*color.Color) = st.fg; }
     or                          { @(r.at::*cell.Style) = st; }
+    config.derive(?a.cfg);
     a.u.theme = a.cfg.theme;
     if (done == colors.OPEN) { ret; }
 
@@ -475,6 +479,8 @@ fun pick(a: *App, r: *config.Row) {
 fun unpick(a: *App, r: *config.Row) {
     if (r.kind == config.COLOR) { @(r.at::*color.Color) = a.set.was.fg; }
     or                          { @(r.at::*cell.Style) = a.set.was; }
+    if (r.own != nil)           { @r.own = a.set.owned; }
+    config.derive(?a.cfg);
     a.u.theme = a.cfg.theme;
 }
 
@@ -764,8 +770,12 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
         # a setting: its name, its value, the file the value is from, and what it does
         val row:  *config.Row = ?now[e.i];
         var from: str         = nil;
-        if (!alike(row, ?user[e.i]))  { from = "folder"; }
-        or (!alike(row, ?first[e.i])) { from = "yours"; }
+        # one that follows the theme is from a file only when a file set it
+        if (row.own != nil && !@row.own)                                    { from = nil; }
+        or (row.own != nil && (!@user[e.i].own || !alike(row, ?user[e.i]))) { from = "folder"; }
+        or (row.own != nil)                                                 { from = "yours"; }
+        or (!alike(row, ?user[e.i]))                                        { from = "folder"; }
+        or (!alike(row, ?first[e.i]))                                       { from = "yours"; }
         ui.print_in(u, geom.rect(line.x + 3, line.y, name_w - 1, 1), row.key, st);
         val box: geom.Rect = geom.rect(vx, line.y, geom.min(val_w, geom.max(end - vx, 0)), 1);
         if (from == nil) { value_of(a, row, box, dim); }

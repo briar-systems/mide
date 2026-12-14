@@ -317,6 +317,7 @@ pub rec Settings {
     text:   field.Text;
     wrong:  Bytes;
     was:    cell.Style;
+    owned:  bool;
     pick:   colors.Pick;
     key:    io.Key;
     base:   config.Config;
