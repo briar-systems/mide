@@ -268,7 +268,7 @@ The registry has the languages (Mach, mevl, C, C++, C#, Go, Java, Rust, Zig, Pyt
 
 ## Source
 
-Everything is under `src/`, one module a file, a folder for each layer. A layer uses the ones above it in this table and none below.
+Everything is under `src/`, one module a file, a folder for each part.
 
 | | |
 |---|---|
