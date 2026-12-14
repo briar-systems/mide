@@ -34,7 +34,9 @@ A press of the right button opens a menu of what can be done with what it is on:
 
 A pane that closes gives its room to one pane beside it, the one after it in its row before the one before, and every other pane keeps its size. A pane held at a size, as the file tree is, is never the one that grows while another can. A tab moved away leaves its pane open and empty.
 
-Drag a rule or a header to resize, click a folded pane to open it, middle click a tab or double click the shown one to close it. A file opens where documents were last used.
+Drag a rule or a header to resize, double click a rule to fit it, click a folded pane to open it, middle click a tab or double click the shown one to close it. A file opens where documents were last used.
+
+A rule that is fit goes where the pane beside it shows all it holds and no more: the file tree its widest open row, the outline and the problems their longest, a document its longest line. The pane that fits is the one held at a size, else the one on the left, and the one on the right when the left has no width of its own, as a terminal has none.
 
 ### Keeping an arrangement
 
@@ -170,6 +172,7 @@ Everything is under `src/`, one module a file, none much over 900 lines.
 | `panes` | the tree of splits and tabs, which knows nothing of what a tab shows |
 | `shell` | one frame: the panes, each view's drawing, the status bar, the popups |
 | `menu` | the right button's menus: a table of command names for each kind of place |
+| `fit` | the width each kind of view takes to show all it holds, and a rule put there |
 | `layout`, `setfile` | the panes as one line of text, kept in a settings file, and a settings file read and written through the tab it is open in |
 | `arrange`, `editing`, `search` | what the pane and tab commands do, what the document commands do, and find and replace |
 | `disk` | a document against its file: whether the file changed, and reading it again |

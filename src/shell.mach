@@ -32,6 +32,7 @@ use mide.debug;
 use mide.docs;
 use mide.editor;
 use mide.files;
+use mide.fit;
 use mide.hints;
 use mide.lsp;
 use mide.mem;
@@ -627,8 +628,22 @@ fun rules(a: *App) {
         val below: geom.Rect = panes.at(?a.lay, p.b).r;
         val id:    u64       = ui.id_int(u, 0x70000 + s::u64);
         var grab:  geom.Rect = geom.rect(p.r.x, below.y, p.r.w, 1);
-        if (p.axis == panes.ROW)                        { grab = geom.rect(first.x + first.w, p.r.y, 1, p.r.h); }
-        if (ui.pressed(u, grab, io.BUTTON_LEFT) != nil) { ui.capture(u, id); }
+        if (p.axis == panes.ROW) { grab = geom.rect(first.x + first.w, p.r.y, 1, p.r.h); }
+        var held:  bool = false;
+        var twice: bool = false;
+        for {
+            val press: *io.Mouse = ui.pressed(u, grab, io.BUTTON_LEFT);
+            if (press == nil) { brk; }
+            held  = true;
+            twice = twice || press.clicks == 2;
+        }
+        # the second press of a double click fits the rule to the pane beside it, and holds nothing
+        if (twice && p.axis == panes.ROW) {
+            fit.rule(a, s - 1);
+            ui.redraw(u);
+            cnt;
+        }
+        if (held) { ui.capture(u, id); }
         var to: *io.Mouse = nil;
         for {
             val m: *io.Mouse = ui.drag(u, id);

@@ -110,8 +110,29 @@ fun digits(n: usize) i32 {
 
 # the columns the gutter takes
 fun gutter_width(d: *Doc, look: *Look) i32 {
-    if (!look.numbers) { ret 2; }
+    ret gutter(d, look.numbers);
+}
+
+# the columns a gutter takes, with line numbers or without
+fun gutter(d: *Doc, numbers: bool) i32 {
+    if (!numbers) { ret 2; }
     ret geom.max(digits(tb.count(?d.buf)), 3) + 3;
+}
+
+# the columns a document takes to show its longest line whole, its gutter with it
+# ---
+# d:       the document
+# tab:     the columns of a tab
+# numbers: line numbers are shown
+pub fun wide(d: *Doc, tab: i32, numbers: bool) i32 {
+    var w: i32   = 0;
+    var l: usize = 0;
+    for (l < tb.count(?d.buf)) {
+        val ln: *Bytes = tb.line(?d.buf, l);
+        w = geom.max(w, edit.x_of(ln, ln.len, tab));
+        l = l + 1;
+    }
+    ret gutter(d, numbers) + w;
 }
 
 # the position under a cell of the text area

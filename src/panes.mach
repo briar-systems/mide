@@ -559,6 +559,35 @@ fun slack(l: *Layout, n: usize, axis: Axis, end: bool) i32 {
     ret geom.min(slack(l, near, axis, end), slack(l, far, axis, end));
 }
 
+# the leaves of a node that lie along one of its edges
+# ---
+# l:    the tree
+# n:    the node
+# axis: the axis the edge is an end of
+# end:  the edge is the node's far one
+# out:  receives the leaves
+pub fun along(l: *Layout, n: usize, axis: Axis, end: bool, out: *Vector[usize]) {
+    val p: *Node = at(l, n);
+    if (p.axis == LEAF) {
+        mem.push[usize](out, n);
+        ret;
+    }
+    if (p.axis != axis) {
+        along(l, p.a, axis, end, out);
+        along(l, p.b, axis, end, out);
+        ret;
+    }
+    var near: usize = p.a;
+    var far:  usize = p.b;
+    if (end) {
+        near = p.b;
+        far  = p.a;
+    }
+    # a folded pane at the edge is a strip, and the one past it takes the change
+    if (thin(l, near) && !thin(l, far)) { near = far; }
+    along(l, near, axis, end, out);
+}
+
 # keep the cuts under a node where they are as an edge of it moves, so that only the panes
 # lying along that edge take up the change
 # ---
