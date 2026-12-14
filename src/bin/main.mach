@@ -41,12 +41,17 @@ val VERSION: str = "0.1.0";
 val USAGE:   str =
     \\usage: mide [--settings] [path]
     \\       mide mcp
+    \\       mide canvas <number> [editor]
     \\
     \\  path  a folder to open with its file tree, or a file to edit.
     \\        with no path an empty document is opened.
     \\
     \\  mcp   be the server an agent's client starts to drive the editors
     \\        that are running and let agents in ([agent] enabled)
+    \\
+    \\  canvas  join a program to a canvas an agent made in a running editor:
+    \\          the messages on its input are drawn, and what the user does
+    \\          there comes out. editor is an editor's id, when there are several
     \\
     \\  --settings  open on the settings view
     \\  --help      show this
@@ -88,6 +93,12 @@ fun main(argc: i64, argv: **u8) i64 {
 
     # an agent's client starts this to reach the editors that are running
     if (argc > 1 && str_equals(argv[1], "mcp")) { ret bridge.run(VERSION); }
+    # a program that draws is joined to a canvas by this
+    if (argc > 2 && str_equals(argv[1], "canvas")) {
+        var which: str = nil;
+        if (argc > 3) { which = argv[3]; }
+        ret bridge.canvas(argv[2], which);
+    }
 
     var target: str  = nil;
     var tune:   bool = false;

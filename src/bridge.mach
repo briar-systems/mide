@@ -1,4 +1,5 @@
 # mide mcp: the server an agent's client starts, which carries what it asks to a running editor
+# mide canvas: what a program that draws is joined to a canvas by
 #
 # an editor has the terminal it is drawn on, so it cannot also be a server spoken to over its
 # input and output. this is that server: a small process the client starts, which speaks the
@@ -8,6 +9,10 @@
 # it holds nothing between calls but the connections it has made. which editor a call goes
 # to is said by the call, or found from the folder this was started in, so it does not
 # matter which editors come and go while it runs. what tools there are is the table in tools.
+#
+# a program that draws needs none of that. `mide canvas N` connects to the editor, says which
+# canvas, and from there is a pipe: the messages on its input go to the canvas, and what the
+# canvas answers and what the user does in it come out, a line each.
 
 use mide.ask.Tool;
 use mide.js;
@@ -21,6 +26,7 @@ use fs:       std.filesystem;
 use io_error: std.io.error;
 use std.io.lifecycle;
 use std.net.local;
+use std.sync.thread;
 use std.system.os;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -36,7 +42,7 @@ use std.types.string.str_starts_with;
 # the versions of the protocol this speaks as the client's own, the newest first
 val SPOKEN: [4]str = [4]str{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"};
 
-val ABOUT: str = "mide is a terminal IDE, and these tools work in one the user has running and is watching. Everything you do with them the user sees, can undo, and can take over from. When the user asks you to work in mide, or to pair with them, do the whole task with these tools and not with file or shell tools of your own, which the user cannot see. To learn where things stand: `state` (panes, open documents, where the user and every agent is), `user` (what the user is looking at and has selected, and with wait what they do next), `files` and `search` (the folder), `read` (a file, a view, a terminal), `problems` and `code` (what the compiler and the language server know). To change things: `replace` for part of a file, `write` for all of it, `edit` by place, each with save to put it on disk, as a change is in the editor and unsaved until then. Changes carry the version you read, so read before you write. To run things: `run` for the editor's own commands, as build.build and build.test, and `shell` for any other command line. To show things: `cursor` puts your own cursor, which the user sees beside theirs and can follow, where you are reading or about to change, and `canvas` gives you a pane to draw in. `screen`, `keys`, `type`, `paste` and `mouse` are the user's own eyes and hands, for what nothing above reaches: read the screen first, ctrl+p lists every command, esc closes a box. Lines and columns in documents count from 1. Rows and columns of the screen count from 0.";
+val ABOUT: str = "mide is a terminal IDE, and these tools work in one the user has running and is watching. Everything you do with them the user sees, can undo, and can take over from. When the user asks you to work in mide, or to pair with them, do the whole task with these tools and not with file or shell tools of your own, which the user cannot see. To learn where things stand: `state` (panes, open documents, where the user and every agent is), `user` (what the user is looking at and has selected, and with wait what they do next), `files` and `search` (the folder), `read` (a file, a view, a terminal), `problems` and `code` (what the compiler and the language server know). To change things: `replace` for part of a file, `write` for all of it, `edit` by place, each with save to put it on disk, as a change is in the editor and unsaved until then. Changes carry the version you read, so read before you write. To run things: `run` for the editor's own commands, as build.build and build.test, and `shell` for any other command line. To show things: `cursor` puts your own cursor, which the user sees beside theirs and can follow, where you are reading or about to change, and `canvas` gives you a pane to draw in, a grid of cells and of pixels, which a program you run with `shell` can draw on too. `screen`, `keys`, `type`, `paste` and `mouse` are the user's own eyes and hands, for what nothing above reaches: read the screen first, ctrl+p lists every command, esc closes a box. Lines and columns in documents count from 1. Rows and columns of the screen count from 0.";
 
 val INSTANCE: str = "\"instance\":{\"type\":\"integer\",\"description\":\"The id of the editor to ask, from `instances`. Without it, the one whose folder holds the working directory, or the only one running.\"}";
 
@@ -380,6 +386,128 @@ fun carry(p: *Peer, line: *Bytes, text: *Bytes, ok: *bool) bool {
     }
     hang_up(p);
     ret false;
+}
+
+# write all of some bytes to an editor, saying whether they went
+fun put(p: *Peer, data: *u8, n: usize) bool {
+    var at: usize = 0;
+    for (at < n) {
+        val w: res[usize, io_error.Error] = local.stream_write(?p.stream, ?data[at], n - at);
+        if (sel w.err) { ret false; }
+        if (w.ok == 0) { ret false; }
+        at = at + w.ok;
+    }
+    ret true;
+}
+
+# write all of some bytes to this one's output or its errors
+fun out(fd: usize, data: *u8, n: usize) bool {
+    var at: usize = 0;
+    for (at < n) {
+        val w: i64 = os.write(fd, ?data[at], n - at);
+        if (w <= 0) { ret false; }
+        at = at + w::usize;
+    }
+    ret true;
+}
+
+# copy what an editor says to this one's output until it hangs up, which ends this
+fun echo(arg: *u8) {
+    val p:     *Peer = arg::*Peer;
+    var chunk: [16384]u8;
+    for {
+        val r: res[usize, io_error.Error] = local.stream_read(?p.stream, ?chunk[0], 16384);
+        if (sel r.err)                          { brk; }
+        if (r.ok == 0)                          { brk; }
+        if (!out(os.stdout(), ?chunk[0], r.ok)) { brk; }
+    }
+    # its canvas was closed or the editor ended, or nobody reads this any more
+    os.exit(0);
+}
+
+# join a program that draws to a canvas
+#
+# the first line the editor answers is the size of the canvas, or why there is none to
+# draw on, which is said as an error and ends this.
+# ---
+# name:  the canvas, as the editor names it
+# which: the editor's id, or nil for the one this folder is in
+# ret:   the process's exit code
+pub fun canvas(name: str, which: str) i64 {
+    os.ignore_sigpipe();
+    peers  = mem.list[Peer]();
+    client = mem.list[u8]();
+    var why:  Bytes = mem.list[u8]();
+    var args: Bytes = mem.list[u8]();
+    var v:    js.Value;
+    if (!js.read(name, str_len(name), ?v) || js.int(?v) < 1) {
+        mem.puts(?why, "mide canvas: a canvas is named by its number, which `canvas` and `state` say\n");
+        out(os.stderr(), why.data, why.len);
+        ret 2;
+    }
+    val id: i64 = js.int(?v);
+    js.free(?v);
+    mem.puts(?args, "{");
+    if (which != nil) {
+        mem.puts(?args, "\"instance\":");
+        mem.puts(?args, which);
+    }
+    mem.puts(?args, "}");
+    if (!js.read(args.data, args.len, ?v)) {
+        mem.puts(?why, "mide canvas: an editor is named by its id, a number\n");
+        out(os.stderr(), why.data, why.len);
+        ret 2;
+    }
+    mem.puts(?why, "mide canvas: ");
+    val p: *Peer = pick(?v, ?why);
+    js.free(?v);
+    if (p == nil) {
+        mem.putc(?why, '\n');
+        out(os.stderr(), why.data, why.len);
+        ret 1;
+    }
+    args.len = 0;
+    js.open(?args, '{');
+    js.key(?args, "canvas");
+    js.num(?args, id);
+    js.close(?args, '}');
+    mem.putc(?args, '\n');
+    var first: Bytes = mem.list[u8]();
+    var ok:    bool  = put(p, args.data, args.len);
+    var chunk: [16384]u8;
+    for (ok && (first.len == 0 || first.data[first.len - 1] != '\n')) {
+        val r: res[usize, io_error.Error] = local.stream_read(?p.stream, ?chunk[0], 1);
+        if (sel r.err) {
+            ok = false;
+            cnt;
+        }
+        if (r.ok == 0) { ok = false; }
+        or             { mem.putc(?first, chunk[0]); }
+    }
+    if (!ok) {
+        mem.puts(?why, "the editor hung up\n");
+        out(os.stderr(), why.data, why.len);
+        ret 1;
+    }
+    if (first.len > 8 && str_starts_with(mem.z(?first), "{\"error\"")) {
+        mem.put(?why, first.data, first.len);
+        out(os.stderr(), why.data, why.len);
+        ret 1;
+    }
+    out(os.stdout(), first.data, first.len);
+
+    var t:       thread.Thread;
+    val started: thread.Operation = thread.spawn_with(echo, p::*u8, ?t);
+    if (sel started.err) { ret 1; }
+    for {
+        val n: i64 = os.read(os.stdin(), ?chunk[0], 16384);
+        if (n <= 0)                       { brk; }
+        if (!put(p, ?chunk[0], n::usize)) { brk; }
+    }
+    # nothing more is to be drawn: what the editor has yet to answer is waited for
+    val told:   err[io_error.Error] = local.stream_shutdown_write(?p.stream);
+    val joined: thread.Operation    = thread.join(?t);
+    ret 0;
 }
 
 fun initialize(out: *Bytes, id: *js.Value, params: *js.Value, version: str) {

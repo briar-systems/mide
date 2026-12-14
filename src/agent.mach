@@ -7,6 +7,10 @@
 # way to another. an ask with a test of its own is set aside until the test says it is
 # done, and holds nothing up while it waits.
 #
+# a client need not be an agent. one whose first line names a canvas is a program that
+# draws: every line it sends after is a message for that canvas, done as it comes and
+# behind no ask, and what the canvas answers and what the user does in it are sent back.
+#
 # the settings open the door and shut it, and nothing else does.
 
 use loom.core.io;
@@ -16,6 +20,7 @@ use mide.app.App;
 use mide.ask;
 use mide.ask.Ask;
 use mide.ask.Event;
+use mide.canvas;
 use mide.hands;
 use mide.js;
 use mide.link;
@@ -49,6 +54,85 @@ var waits:  Vector[Ask];
 var begun:  bool;
 var left:   io.Output;
 var loaded: u64;
+
+# a client that draws
+# ---
+# who:    the client
+# canvas: the canvas its lines are messages for
+rec Stream {
+    who:    usize;
+    canvas: u64;
+}
+
+var streams: Vector[Stream];
+
+# send a client each of the lines some text is
+fun say(a: *App, who: u64, p: *u8, n: usize) {
+    var line: Bytes = mem.list[u8]();
+    var i:    usize = 0;
+    for (i <= n) {
+        if (i == n || p[i] == '\n') {
+            if (line.len > 0) { link.send(?door, who::usize, ?line); }
+            line.len = 0;
+        }
+        or { mem.putc(?line, p[i]); }
+        i = i + 1;
+    }
+    mem.drop[u8](?line);
+}
+
+# take a client as one that draws on a canvas, telling it the size of it
+fun attach(a: *App, who: usize, id: u64) {
+    var first: Bytes = mem.list[u8]();
+    val there: bool  = paint.size(a, id, ?first);
+    if (there) {
+        mem.push[Stream](?streams, Stream{who: who, canvas: id});
+        paint.listen(id, who::u64, say);
+    }
+    or { canvas.no(?first, "no canvas has that name"); }
+    say(a, who::u64, first.data, first.len);
+    # one with nothing to draw on is told so and hung up on
+    if (!there) { link.drop(?door, who); }
+    mem.drop[u8](?first);
+}
+
+# do what a line from a client that draws says, when it is one
+fun drew(a: *App, who: usize, line: *Bytes) bool {
+    var i: usize = 0;
+    for (i < streams.len && streams.data[i].who != who) { i = i + 1; }
+    if (i == streams.len) { ret false; }
+    var back: Bytes = mem.list[u8]();
+    var v:    js.Value;
+    if (js.read(line.data, line.len, ?v)) {
+        paint.feed(a, streams.data[i].canvas, ?v, ?back);
+        js.free(?v);
+    }
+    or { canvas.no(?back, "that is not json"); }
+    say(a, who::u64, back.data, back.len);
+    mem.drop[u8](?back);
+    ret true;
+}
+
+# let go of the clients that draw whose canvas was closed, and forget the ones that left
+fun tidy(a: *App) {
+    var i: usize = 0;
+    for (i < streams.len) {
+        val s:     Stream = streams.data[i];
+        var probe: Bytes  = mem.list[u8]();
+        val there: bool   = paint.size(a, s.canvas, ?probe);
+        mem.drop[u8](?probe);
+        if (there && link.here(?door, s.who)) {
+            i = i + 1;
+            cnt;
+        }
+        if (!there) {
+            say(a, s.who::u64, "{\"closed\":true}", 15);
+            link.drop(?door, s.who);
+        }
+        paint.deaf(s.who::u64, say);
+        mem.cut[Stream](?streams, i, 1);
+    }
+}
 
 # send an ask's answer and forget it
 fun answer(a: *App, k: *Ask) {
@@ -91,6 +175,13 @@ fun take(a: *App, who: usize, line: *Bytes) {
         k.id = -1;
         ask.refuse(?k, "that is not json", nil);
         mem.push[Ask](?asks, k);
+        ret;
+    }
+    # a client whose first line names a canvas is a program that draws, and no agent
+    if (js.get(?v, "call") == nil && js.get(?v, "canvas") != nil) {
+        attach(a, who, js.int(js.get(?v, "canvas"))::u64);
+        js.free(?v);
+        ask.drop(?k);
         ret;
     }
     k.id = js.int(js.get(?v, "id"));
@@ -148,13 +239,18 @@ fun sync(a: *App) {
         forget(?waits);
         begun = false;
         for (a.guests.len > 0) { app.guest_gone(a, a.guests.data[0].who); }
+        for (streams.len > 0) {
+            paint.deaf(streams.data[0].who::u64, say);
+            mem.cut[Stream](?streams, 0, 1);
+        }
         runs.end();
         link.close(?door);
         ret;
     }
     if (asks.a == nil) {
-        asks  = mem.list[Ask]();
-        waits = mem.list[Ask]();
+        asks    = mem.list[Ask]();
+        waits   = mem.list[Ask]();
+        streams = mem.list[Stream]();
     }
     if (!link.open(?door, a.root)) { app.say(a, app.WARNING, "agents are not let in: the socket could not be made", nil); }
 }
@@ -164,9 +260,15 @@ pub fun on() bool {
     ret door.on;
 }
 
-# how many agents are connected
+# how many agents are connected: every client but the programs that draw
 pub fun count() usize {
-    ret link.count(?door);
+    var n: usize = link.count(?door);
+    var i: usize = 0;
+    for (i < streams.len) {
+        if (n > 0 && link.here(?door, streams.data[i].who)) { n = n - 1; }
+        i = i + 1;
+    }
+    ret n;
 }
 
 # before a frame: take what clients sent, begin the first ask, and feed the editor the next
@@ -179,7 +281,9 @@ pub fun before(a: *App) {
     runs.tick(a);
     var who:  usize = link.NONE;
     var line: Bytes = mem.list[u8]();
-    for (link.next(?door, ?who, ?line)) { take(a, who, ?line); }
+    for (link.next(?door, ?who, ?line)) {
+        if (!drew(a, who, ?line)) { take(a, who, ?line); }
+    }
     mem.drop[u8](?line);
     if (asks.len == 0) { ret; }
 
@@ -218,6 +322,7 @@ pub fun after(a: *App, out: io.Output) i64 {
     left = out;
     if (!door.on) { ret -1; }
     paint.pass(a);
+    tidy(a);
     val t:    i64   = ask.now();
     var i:    usize = 0;
     var work: bool  = false;

@@ -38,6 +38,7 @@ pub val CLIENTS: usize = 8;        # how many may be connected at once
 pub val NONE:    usize = 0;        # no client: ids count from 1
 pub val OUT:     usize = 1048576;  # bytes a client may have waiting to be written to it
 val     CHUNK:   usize = 16384;    # bytes written at a time
+val     RAW:     usize = 4194304;  # the longest line a client may send
 
 # a connected client
 # ---
@@ -367,6 +368,11 @@ pub fun next(l: *Link, who: *usize, line: *Bytes) bool {
         proc.take(c.in, ?c.raw);
         var end: usize = 0;
         for (end < c.raw.len && c.raw.data[end] != '\n') { end = end + 1; }
+        if (end == c.raw.len && end > RAW) {
+            # a line with no end to it is not one: what sends it is let go of
+            c.raw.len = 0;
+            hush(c);
+        }
         if (end < c.raw.len) {
             line.len = 0;
             mem.put(line, c.raw.data, end);
@@ -405,6 +411,12 @@ pub fun send(l: *Link, who: usize, line: *Bytes) {
     }
     mutex.unlock(?c.lock);
     condition.signal(?c.more);
+}
+
+# let go of a client: what is waiting to be written to it is, and then it is hung up on
+pub fun drop(l: *Link, who: usize) {
+    val c: *Client = find(l, who);
+    if (c != nil) { hush(c); }
 }
 
 # whether a client is still connected

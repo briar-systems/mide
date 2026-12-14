@@ -1,6 +1,6 @@
 # mide
 
-A terminal IDE for Mach. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger, settings), a build with problems, the language server and a debugger, in one static binary of about 935 KB. Opened on a single file it is a plain text editor with none of that in the way.
+A terminal IDE for Mach. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger, settings), a build with problems, the language server and a debugger, in one static binary of about 975 KB. Opened on a single file it is a plain text editor with none of that in the way.
 
 ```
 mide            an empty document
@@ -200,7 +200,7 @@ The rest read what the screen is drawn from, and act on it by name.
 | `code` | ask the language server what a name is, where it is declared, where it is used, or what a file declares, with nothing shown to you |
 | `cursor` | put its own cursor in a document, or select text with it |
 | `user` | where you are, what you have selected or the line you are on, and with `wait` the same when you next move |
-| `canvas` | make a pane of its own to draw in, write to it, clear it, name it, close it |
+| `canvas` | make a pane of its own to draw in, and draw: text, fills, pixels, whole rectangles of cells, and read them back |
 | `canvas_input` | what you typed and clicked in a canvas, and with `wait` the next thing you do there |
 | `files` | the files of the folder, all of them or the ones a pattern names |
 | `search` | the lines of the folder's files that hold some text, open documents searched as the editor holds them |
@@ -215,11 +215,28 @@ A change an agent makes never moves what you are looking at. Your cursor keeps t
 
 "Agent: Follow the Agent, or Stop" has your view go where an agent's cursor goes: its document is scrolled to it in a pane that shows it, or shown where documents open, with the keyboard left in the pane it is in and your own cursor where it was. The status bar says `following` while it is on. Following ends when you move or type in a document, so nothing you type goes somewhere you were taken to. The other way round is `user` with `wait`, which answers an agent when you next move, select, type or go to another pane, so it can follow you as you work. What an agent changes by name does not count as you moving.
 
-With those an agent needs no tools of its own. It finds files and text with `files` and `search`, changes them with `replace`, `write` and `edit`, and runs what it must with `shell`, and all of it happens in the editor where you see it: a file it reads has its cursor in it, a change is a step you can undo and is unsaved until it saves it, and a command runs on a canvas named Runs with its output kept whole for the agent. While you follow an agent, a file it reads is opened so that you see it. To hold an agent to the editor, start it with its own file and shell tools off and tell it to work in mide. For Claude Code that is `claude --disallowedTools "Read,Edit,Write,Glob,Grep,Bash"`.
+With those an agent needs no tools of its own. It finds files and text with `files` and `search`, changes them with `replace`, `write` and `edit`, and runs what it must with `shell`, and all of it happens in the editor where you see it: a file it reads has its cursor in it, a change is a step you can undo and is unsaved until it saves it, and a command runs in a view named Runs with its output kept whole for the agent. While you follow an agent, a file it reads is opened so that you see it. To hold an agent to the editor, start it with its own file and shell tools off and tell it to work in mide. For Claude Code that is `claude --disallowedTools "Read,Edit,Write,Glob,Grep,Bash"`.
 
 A search and a listing are taken a few milliseconds a frame, so a large folder never holds the editor up, and they skip what the file finder skips.
 
-A canvas is a pane an agent draws in for you to look at: a diagram, a table, a plan, a board it keeps up to date. It is a terminal's screen with no program of its own, so what is written to it is read as a terminal reads it, colors and cursor moves and all, and on Linux it has a tty that a program started anywhere draws on directly. It opens beside the terminal unless the agent names a pane, takes the keyboard from nobody (in the pane you are at work in it is a tab behind yours), and is a tab like any other: you move it, fold it and close it, and it lasts until it is closed, whether or not the agent that made it is still there. What you type and click in one is kept for the agent to ask for, so what it draws can be something you work, and every command of the editor keeps its key there. A kept arrangement does not name canvases, and going back to one leaves them open.
+A canvas is a pane an agent draws in for you to look at: a diagram, a table, a plan, a board it keeps up to date, a picture that moves. It is a grid of cells, each a character with its colors, counted from 0, 0 at the top left, and each cell is also two pixels, one over the other, so a canvas of 80 by 24 cells is a screen of 80 by 48 pixels in full color. What is drawn past the edge of its pane is kept, up to 512 by 256 cells.
+
+Everything about one is said in JSON messages, a line each, with no meaning in any control byte:
+
+| Message | Does |
+|---|---|
+| `{"text":"two\nlines","at":[2,1],"fg":"#ff00ff","bold":true}` | writes text, each new line under the first |
+| `{"fill":[x,y,w,h],"bg":"#202020","ch":"."}` | makes a rectangle of cells the same |
+| `{"px":"<base64 RGB>","at":[x,y],"size":[w,h]}` | sets pixels, three bytes each |
+| `{"cells":{"at":[x,y],"size":[w,h],"text":"...","fg":"...","bg":"...","attrs":"..."}}` | sets a rectangle of cells whole, any of the four |
+| `{"read":[x,y,w,h]}` | answers with those cells as the `cells` message that would draw them |
+| `{"clear":true}`, `{"title":"..."}` | empties it, names its tab |
+
+What you do in one comes back as messages too: `{"text":"abc"}`, `{"key":"enter"}`, `{"paste":"..."}`, `{"press":"left","at":[12,3]}`, `{"release":...}`, `{"drag":...}`, `{"wheel":"up","at":[12,3]}` and `{"size":[80,24]}`.
+
+The same messages go three ways. The `canvas` tool takes a list of them and `canvas_input` gives back what you did. A command run by `shell` with a canvas named draws by printing them, and gets its canvas's size and then what you do there on its input, so a program an agent writes animates with no call for each frame. And `mide canvas 3` joins any program to canvas 3 of a running editor: the messages on its input are drawn, and what the canvas answers and what you do there come out. A program that never reads its input holds nothing up. It is told how many messages it missed when it reads again.
+
+A canvas opens beside the terminal unless the agent names a pane, takes the keyboard from nobody (in the pane you are at work in it is a tab behind yours), and is a tab like any other: you move it, fold it and close it, and it lasts until it is closed, whether or not the agent that made it is still there. What you type and click in one is kept for the agent to ask for, so what it draws can be something you work, and every command of the editor keeps its key there. A kept arrangement does not name canvases, and going back to one leaves them open.
 
 With several editors running, a call goes to the one whose folder holds the folder the agent works in, or to the only one, and `instance` names one outright.
 
@@ -247,15 +264,16 @@ Everything is under `src/`, one module a file, the longest about 1000 lines.
 | `arrange`, `editing`, `search` | what the pane and tab commands do, what the document commands do, and find and replace |
 | `disk` | a document against its file: whether the file changed, and reading it again |
 | `prompt`, `files`, `filing` | the one popup every question uses, the file tree's model, and making, moving and deleting what is in it |
-| `proc`, `rpc` | a child on pipes with a reader thread, and Content-Length JSON over one |
+| `proc`, `rpc` | a child on pipes with a reader thread, and a writer thread for input it may never read, and Content-Length JSON over one |
 | `link` | the door agents come in by: a local socket, its clients, and the threads that carry their lines |
 | `agent` | the hub: the asks taken one at a time, fed to the editor, and answered when the screen is still or their own test says |
 | `ask`, `tools` | what an ask is and what a tool leaves in it, and the table of tools |
 | `hands` | the tools that press keys, use the pointer and read the screen |
 | `sight`, `acts` | the tools that read panes, documents and views as data, and that run commands and change documents by name |
-| `canvas`, `paint` | a pane an agent draws in, a terminal's screen with no program of its own, and the tools that draw in one |
-| `hunt`, `runs` | the tools that list and search the folder's files a little each frame, and that run command lines on pipes |
-| `bridge` | `mide mcp`: the model context protocol on its own input and output, carried to an editor's socket |
+| `canvas`, `paint` | a pane an agent draws in, a grid of cells and of pixels drawn by JSON messages, and the tools and listeners of one |
+| `tape`, `b64` | the log an agent's commands write to, and base64 for the bytes a message carries |
+| `hunt`, `runs` | the tools that list and search the folder's files a little each frame, and that run command lines on pipes, drawing on a canvas when given one |
+| `bridge` | `mide mcp`: the model context protocol on its own input and output, carried to an editor's socket. `mide canvas`: a program's input and output joined to a canvas |
 | `build`, `problems`, `tasks` | the compiler and its JSON report, the problems list, and what runs when |
 | `pty`, `vt`, `terminal` | a pseudo terminal, a terminal emulator and the view of one |
 | `lsp`, `code` | the language server's protocol, and what the editor does with it |
@@ -268,7 +286,7 @@ Adding a command is a row in `commands.TABLE` and a function. Adding a setting i
 - An agent has one cursor where you can have many.
 - `search` finds text as it is written. It reads no pattern.
 - A command an agent runs with `shell` has no input and writes to no terminal, but it is not cut off from the editor's own: one that opens the terminal itself, as `sudo` and `ssh` do to ask for a password, writes over the editor or waits for ever until it is killed. A child in a session of its own is what std's spawn has no switch for yet.
-- A canvas has a tty for a program to draw on only on Linux, as terminals are only there. Elsewhere it is drawn by `canvas` alone.
+- A canvas is made by an agent. `mide canvas` joins a program to one that is there and makes none.
 - The terminal view has no selection or copy of its own.
 - Paste from the system clipboard comes through the terminal's own paste. Copy reaches it through OSC 52.
 - No pty outside Linux yet, so no terminal there, and a debugged program's output comes through the adapter.
