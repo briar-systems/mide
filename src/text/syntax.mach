@@ -59,10 +59,12 @@ pub def State: u16;
 # nest:   its open inside it opens another, which its close ends first
 # level:  a byte that stands any number of times where open and close have a %, the close
 #         taking as many as the open had, as lua's [==[ and rust's r##" do. 0 for none
-# most:   the most bytes there may be between its marks, 0 for any number. text that
+# most:   the most characters there may be between its marks, 0 for any number. text that
 #         starts as one and has no close that near is not one, as rust's 'a is no character
 # apart:  it opens only at the start of a line or after a blank, as a shell's # does
 # first:  it opens only as the first thing on its line
+# flush:  it opens only where its line starts, with not so much as a blank before it
+# twice:  its close written twice is not its close, as '' is a ' inside sql's quotes
 pub rec Region {
     open:   str;
     close:  str;
@@ -74,32 +76,62 @@ pub rec Region {
     most:   u8;
     apart:  bool;
     first:  bool;
+    flush:  bool;
+    twice:  bool;
 }
 
 # how far a mark's class runs
 pub def Span: u8;
 pub val WORD: Span = 0;  # over the mark and the word that follows it, and only when one does
 pub val LINE: Span = 1;  # to the end of the line
+pub val LONE: Span = 2;  # over the mark alone, whatever follows it
 
 # a mark that starts something of another kind: a decorator, a directive, a heading
 # ---
-# lead:  the mark
-# class: what it and what it leads are
-# span:  how far that runs
-# first: only as the first thing on its line
+# lead:   the mark
+# class:  what it and what it leads are
+# span:   how far that runs
+# first:  only as the first thing on its line
+# flush:  only where its line starts, with not so much as a blank before it
+# apart:  only at the start of a line or after a blank
+# blanks: blanks may stand between the mark and the word it leads, as in c's #  define
+# named:  the word it leads starts as a name does, not with a digit
 pub rec Mark {
-    lead:  str;
-    class: Class;
-    span:  Span;
-    first: bool;
+    lead:   str;
+    class:  Class;
+    span:   Span;
+    first:  bool;
+    flush:  bool;
+    apart:  bool;
+    blanks: bool;
+    named:  bool;
 }
 
 # what a word is when a mark follows it, as a rust macro is a word before !(
 # ---
-# mark:   the mark
+# mark:   the mark. a blank at its end stands for the end of the line too
 # class:  what the word is
 # blanks: blanks may stand between the word and the mark
+# first:  only for a word that is the first thing on its line, as a key is
+# over:   it holds for a word the language lists too, as on: is a key and no constant
 pub rec Follow {
+    mark:   str;
+    class:  Class;
+    blanks: bool;
+    first:  bool;
+    over:   bool;
+}
+
+# what a word is when a mark comes before it, as a name is after def and a field after a dot
+#
+# it is tried before the words the language lists, so a field named as a keyword is is a
+# field. one of class PLAIN says only that the word is no listed word and no type by its
+# shape. it is still a function before a ( where the language has calls.
+# ---
+# mark:   the mark, which a word of it does not end in the middle of
+# class:  what the word is
+# blanks: blanks may stand between the mark and the word
+pub rec Lead {
     mark:   str;
     class:  Class;
     blanks: bool;
@@ -110,6 +142,7 @@ rec Word {
     text:  str;
     len:   usize;
     class: Class;
+    first: bool;
 }
 
 # how one language is colored
@@ -118,6 +151,8 @@ rec Word {
 # regions:  its comments and strings
 # marks:    its marks
 # follows:  what a word is by the mark after it, tried before the shape of the word
+# leads:    what a word is by the mark before it, tried before the words it colors
+# numbers:  a word that starts with a digit is a number
 # fold:     its words are the same in capitals and small letters, and are added in small
 # extra:    bytes that are part of a word beside letters, digits and _, or nil
 # capitals: a Capitalized word is a type
@@ -129,6 +164,8 @@ pub rec Syntax {
     regions:  Vector[Region];
     marks:    Vector[Mark];
     follows:  Vector[Follow];
+    leads:    Vector[Lead];
+    numbers:  bool;
     fold:     bool;
     extra:    str;
     capitals: bool;
@@ -143,6 +180,8 @@ pub fun init(sx: *Syntax) {
     sx.regions  = mem.list[Region]();
     sx.marks    = mem.list[Mark]();
     sx.follows  = mem.list[Follow]();
+    sx.leads    = mem.list[Lead]();
+    sx.numbers  = true;
     sx.fold     = false;
     sx.extra    = nil;
     sx.capitals = false;
@@ -174,6 +213,12 @@ pub fun free(sx: *Syntax) {
         mem.free(sx.follows.data[i].mark);
         i = i + 1;
     }
+    i = 0;
+    for (i < sx.leads.len) {
+        mem.free(sx.leads.data[i].mark);
+        i = i + 1;
+    }
+    mem.drop[Lead](?sx.leads);
     mem.drop[Word](?sx.words);
     mem.drop[Region](?sx.regions);
     mem.drop[Mark](?sx.marks);
@@ -210,7 +255,9 @@ fun more(a: *u8, an: usize, b: *u8, bn: usize, fold: bool) bool {
 }
 
 # add a word of a class, kept in order. one added twice keeps its first class
-pub fun word(sx: *Syntax, text: str, class: Class) {
+# ---
+# first: it is that only as the first thing on its line
+pub fun word(sx: *Syntax, text: str, class: Class, first: bool) {
     val n: usize = str_len(text);
     if (n == 0) { ret; }
     var lo: usize = 0;
@@ -221,7 +268,7 @@ pub fun word(sx: *Syntax, text: str, class: Class) {
         or                                                                         { hi = mid; }
     }
     if (lo < sx.words.len && sx.words.data[lo].len == n && !less(text, n, sx.words.data[lo].text, n, false)) { ret; }
-    mem.insert[Word](?sx.words, lo, Word{text: mem.dup(text), len: n, class: class});
+    mem.insert[Word](?sx.words, lo, Word{text: mem.dup(text), len: n, class: class, first: first});
 }
 
 # add every word of a space-separated list
@@ -235,7 +282,7 @@ pub fun words(sx: *Syntax, list: str, class: Class) {
             i = i + 1;
         }
         for (list[i] == ' ') { i = i + 1; }
-        word(sx, mem.z(?one), class);
+        word(sx, mem.z(?one), class, false);
     }
     mem.drop[u8](?one);
 }
@@ -270,6 +317,14 @@ pub fun follow(sx: *Syntax, f: Follow) {
     var own: Follow = f;
     own.mark = mem.dup(f.mark);
     mem.push[Follow](?sx.follows, own);
+}
+
+# add what a word is when a mark comes before it, the mark copied
+pub fun lead(sx: *Syntax, l: Lead) {
+    if (l.mark == nil || l.mark[0] == 0) { ret; }
+    var own: Lead = l;
+    own.mark = mem.dup(l.mark);
+    mem.push[Lead](?sx.leads, own);
 }
 
 # the bytes beside letters, digits and _ that are part of a word, copied
@@ -354,6 +409,10 @@ fun inside(r: *Region, s: *u8, n: usize, at: usize, aux: *i32, ended: *bool) usi
         val shut: usize = meets(s, n, i, r.close, r.level, need, ?none);
         if (shut > 0) {
             i = i + shut;
+            if (r.twice && meets(s, n, i, r.close, r.level, need, ?none) > 0) {
+                i = i + shut;
+                cnt;
+            }
             if (r.nest && @aux > 0) {
                 @aux = @aux - 1;
                 cnt;
@@ -374,8 +433,76 @@ fun inside(r: *Region, s: *u8, n: usize, at: usize, aux: *i32, ended: *bool) usi
     ret n;
 }
 
-# the class of a word by the language's list and its shape
-fun word_class(sx: *Syntax, s: *u8, n: usize, at: usize, len: usize) Class {
+# whether a mark is at an offset, a blank at its end standing for the end of the line too
+fun after(s: *u8, n: usize, at: usize, mark: str) bool {
+    var none: i32 = 0;
+    if (meets(s, n, at, mark, 0, -1, ?none) > 0) { ret true; }
+    val m: usize = str_len(mark);
+    if (m < 2 || mark[m - 1] != ' ' || at + m - 1 != n) { ret false; }
+    var k: usize = 0;
+    for (k < m - 1) {
+        if (s[at + k] != mark[k]) { ret false; }
+        k = k + 1;
+    }
+    ret true;
+}
+
+# whether a mark ends just before an offset
+#
+# where blanks may stand between, the blanks the mark ends in are the fewest there must be.
+fun before(sx: *Syntax, s: *u8, at: usize, l: *Lead) bool {
+    var m: usize = str_len(l.mark);
+    var e: usize = at;
+    if (l.blanks) {
+        var least: usize = 0;
+        for (m > 0 && l.mark[m - 1] == ' ') {
+            m     = m - 1;
+            least = least + 1;
+        }
+        for (e > 0 && (s[e - 1] == ' ' || s[e - 1] == '\t')) { e = e - 1; }
+        if (at - e < least) { ret false; }
+    }
+    if (m == 0 || m > e) { ret false; }
+    var k: usize = 0;
+    for (k < m) {
+        if (s[e - m + k] != l.mark[k]) { ret false; }
+        k = k + 1;
+    }
+    # a mark that starts as a word does is a word, not the end of a longer one
+    ret !is_word(sx, l.mark[0]) || e == m || !is_word(sx, s[e - m - 1]);
+}
+
+# what a word is by a mark after it, or CLASSES when no such rule holds
+fun followed(sx: *Syntax, s: *u8, n: usize, end: usize, lead: bool, over: bool) usize {
+    var f: usize = 0;
+    for (f < sx.follows.len) {
+        val fo: *Follow = ?sx.follows.data[f];
+        f = f + 1;
+        if (fo.over != over || (fo.first && !lead)) { cnt; }
+        var e: usize = end;
+        for (fo.blanks && e < n && (s[e] == ' ' || s[e] == '\t')) { e = e + 1; }
+        if (after(s, n, e, fo.mark)) { ret fo.class::usize; }
+    }
+    ret CLASSES;
+}
+
+# the class of a word by what stands around it, the language's list and its shape
+# ---
+# lead: the word is the first thing on its line
+fun word_class(sx: *Syntax, s: *u8, n: usize, at: usize, len: usize, lead: bool) Class {
+    val call: bool  = sx.calls && at + len < n && s[at + len] == '(';
+    var l:    usize = 0;
+    for (l < sx.leads.len) {
+        if (before(sx, s, at, ?sx.leads.data[l])) {
+            if (sx.leads.data[l].class != PLAIN) { ret sx.leads.data[l].class; }
+            if (call)                            { ret FUNCTION; }
+            ret PLAIN;
+        }
+        l = l + 1;
+    }
+    val over: usize = followed(sx, s, n, at + len, lead, true);
+    if (over != CLASSES) { ret over::Class; }
+
     var lo: usize = 0;
     var hi: usize = sx.words.len;
     for (lo < hi) {
@@ -383,17 +510,10 @@ fun word_class(sx: *Syntax, s: *u8, n: usize, at: usize, len: usize) Class {
         if (more(sx.words.data[mid].text, sx.words.data[mid].len, ?s[at], len, sx.fold)) { lo = mid + 1; }
         or                                                                               { hi = mid; }
     }
-    if (lo < sx.words.len && sx.words.data[lo].len == len && !less(?s[at], len, sx.words.data[lo].text, len, sx.fold)) { ret sx.words.data[lo].class; }
+    if (lo < sx.words.len && sx.words.data[lo].len == len && !less(?s[at], len, sx.words.data[lo].text, len, sx.fold) && (lead || !sx.words.data[lo].first)) { ret sx.words.data[lo].class; }
 
-    var f: usize = 0;
-    for (f < sx.follows.len) {
-        val fo:   *Follow = ?sx.follows.data[f];
-        var e:    usize   = at + len;
-        var none: i32     = 0;
-        for (fo.blanks && e < n && (s[e] == ' ' || s[e] == '\t')) { e = e + 1; }
-        if (meets(s, n, e, fo.mark, 0, -1, ?none) > 0) { ret fo.class; }
-        f = f + 1;
-    }
+    val by: usize = followed(sx, s, n, at + len, lead, false);
+    if (by != CLASSES) { ret by::Class; }
 
     val c: u8 = s[at];
     if (c >= 'A' && c <= 'Z' && (sx.capitals || sx.shouts)) {
@@ -408,8 +528,39 @@ fun word_class(sx: *Syntax, s: *u8, n: usize, at: usize, len: usize) Class {
         if (sx.capitals && (low || !sx.shouts)) { ret TYPE; }
         if (sx.capitals && len == 1)            { ret TYPE; }
     }
-    if (sx.calls && at + len < n && s[at + len] == '(') { ret FUNCTION; }
+    if (call) { ret FUNCTION; }
     ret PLAIN;
+}
+
+# how many characters bytes hold, a byte that goes on a character not counted
+fun chars(s: *u8, from: usize, to: usize) usize {
+    var count: usize = 0;
+    var i:     usize = from;
+    for (i < to) {
+        if ((s[i] & 0xc0) != 0x80) { count = count + 1; }
+        i = i + 1;
+    }
+    ret count;
+}
+
+# where a number that starts at an offset ends
+fun number_end(s: *u8, n: usize, at: usize) usize {
+    val hex: bool  = s[at] == '0' && at + 1 < n && (s[at + 1] == 'x' || s[at + 1] == 'X');
+    var e:   usize = at + 1;
+    for (e < n) {
+        val d: u8 = s[e];
+        # a sign belongs to a number after its exponent mark, which in hex is p, and a dot before a digit
+        val mark: bool = (!hex && (s[e - 1] == 'e' || s[e - 1] == 'E')) || (hex && (s[e - 1] == 'p' || s[e - 1] == 'P'));
+        val exp:  bool = (d == '+' || d == '-') && mark && e + 1 < n && is_digit(s[e + 1]);
+        val dot:  bool = d == '.' && e + 1 < n && (is_digit(s[e + 1]) || (hex && is_hex(s[e + 1])));
+        if (!is_digit(d) && !((d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z') || d == '_') && !exp && !dot) { brk; }
+        e = e + 1;
+    }
+    ret e;
+}
+
+fun is_hex(c: u8) bool {
+    ret is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 }
 
 # give every byte of one line its class
@@ -425,8 +576,9 @@ pub fun scan(sx: *Syntax, s: *u8, n: usize, state: State, out: *Class) State {
         paint(out, 0, n, PLAIN);
         ret 0;
     }
-    var i:     usize = 0;
-    var first: bool  = true;
+    var i:      usize = 0;
+    var first:  bool  = true;
+    var signed: bool  = false;
 
     # a region the line before left open goes on from the line's start
     if (state != 0 && ((state & 0xff)::usize - 1) < sx.regions.len) {
@@ -449,7 +601,9 @@ pub fun scan(sx: *Syntax, s: *u8, n: usize, state: State, out: *Class) State {
         }
         val lead: bool = first;
         first = false;
-        val inword: bool = i > 0 && is_word(sx, s[i - 1]);
+        # a digit after a sign that was split from it starts a number, though the sign is a byte of words
+        val inword: bool = i > 0 && is_word(sx, s[i - 1]) && !signed;
+        signed = false;
 
         # the region that opens here with the longest mark
         var best: usize = sx.regions.len;
@@ -462,13 +616,13 @@ pub fun scan(sx: *Syntax, s: *u8, n: usize, state: State, out: *Class) State {
             val m:   usize   = meets(s, n, i, r.open, r.level, -1, ?run);
             # a mark that starts with a letter is not found in the middle of a word
             val edge: bool = i == 0 || s[i - 1] == ' ' || s[i - 1] == '\t';
-            if (m > took && !(inword && is_word(sx, r.open[0])) && (!r.apart || edge) && (!r.first || lead)) {
+            if (m > took && !(inword && is_word(sx, r.open[0])) && (!r.apart || edge) && (!r.first || lead) && (!r.flush || i == 0)) {
                 var fits: bool = true;
                 if (r.most != 0) {
                     var a:     i32   = run;
                     var ended: bool  = false;
                     val e:     usize = inside(r, s, n, i + m, ?a, ?ended);
-                    fits = ended && e - i - m <= r.most::usize + str_len(r.close);
+                    fits = ended && chars(s, i + m, e - str_len(r.close)) <= r.most::usize;
                 }
                 if (fits) {
                     best = k;
@@ -497,12 +651,17 @@ pub fun scan(sx: *Syntax, s: *u8, n: usize, state: State, out: *Class) State {
             var none: i32   = 0;
             val len:  usize = meets(s, n, i, m.lead, 0, -1, ?none);
             k = k + 1;
-            if (len == 0 || (m.first && !lead)) { cnt; }
+            if (len == 0 || (m.first && !lead) || (m.flush && i != 0))    { cnt; }
+            if (m.apart && i != 0 && s[i - 1] != ' ' && s[i - 1] != '\t') { cnt; }
             var e: usize = n;
+            if (m.span == LONE) { e = i + len; }
             if (m.span == WORD) {
                 e = i + len;
+                for (m.blanks && e < n && (s[e] == ' ' || s[e] == '\t')) { e = e + 1; }
+                val from: usize = e;
+                if (m.named && e < n && is_digit(s[e])) { cnt; }
                 for (e < n && is_word(sx, s[e])) { e = e + 1; }
-                if (e == i + len) { cnt; }
+                if (e == from) { cnt; }
             }
             paint(out, i, e, m.class);
             i      = e;
@@ -510,24 +669,25 @@ pub fun scan(sx: *Syntax, s: *u8, n: usize, state: State, out: *Class) State {
         }
         if (marked) { cnt; }
 
-        if (is_digit(c) && !inword) {
-            var e: usize = i + 1;
-            for (e < n) {
-                val d: u8 = s[e];
-                # a sign belongs to a number after its exponent mark, and a dot before a digit
-                val exp: bool = (d == '+' || d == '-') && (s[e - 1] == 'e' || s[e - 1] == 'E') && e + 1 < n && is_digit(s[e + 1]);
-                val dot: bool = d == '.' && e + 1 < n && is_digit(s[e + 1]);
-                if (!is_digit(d) && !((d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z') || d == '_') && !exp && !dot) { brk; }
-                e = e + 1;
-            }
+        val dotted: bool = c == '.' && i + 1 < n && is_digit(s[i + 1]) && !inword && (i == 0 || (s[i - 1] != ')' && s[i - 1] != ']' && s[i - 1] != '.'));
+        if (sx.numbers && !inword && (is_digit(c) || dotted)) {
+            val e: usize = number_end(s, n, i);
             paint(out, i, e, NUMBER);
             i = e;
             cnt;
         }
         if (is_word(sx, c)) {
+            # a byte that is one of words only by the language's leave is a sign before a digit
+            val core: bool = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || is_digit(c) || c == '_' || c >= 0x80;
+            if (sx.numbers && !core && i + 1 < n && is_digit(s[i + 1]) && (i == 0 || !is_word(sx, s[i - 1]) || is_digit(s[i - 1]))) {
+                paint(out, i, i + 1, PUNCT);
+                i      = i + 1;
+                signed = true;
+                cnt;
+            }
             var e: usize = i + 1;
             for (e < n && is_word(sx, s[e])) { e = e + 1; }
-            paint(out, i, e, word_class(sx, s, n, i, e - i));
+            paint(out, i, e, word_class(sx, s, n, i, e - i, lead));
             i = e;
             cnt;
         }
@@ -681,4 +841,68 @@ test scan__follows_fold_and_regions_that_open_only_in_some_places {
     if (scan(?sx, ?d[0], $length_of(d), 0, ?c[0]) != 0 || c[2] != PUNCT) { ret 4; }
     val e: [_]u8 = "  =begin x";
     if (scan(?sx, ?e[0], $length_of(e), 0, ?c[0]) == 0 || c[2] != COMMENT) { ret 5; }
+}
+
+# one line's classes as letters, for the tests: the letters mide ext paint writes
+#[testing]
+fun shows(sx: *Syntax, line: str, want: str) bool {
+    val n: usize = str_len(line);
+    var c: [128]Class;
+    scan(sx, line, n, 0, ?c[0]);
+    val LETTERS: str   = " ktfcns#a$.";
+    var i:       usize = 0;
+    for (i < n) {
+        if (want[i] == 0 || LETTERS[c[i]::usize] != want[i]) { ret false; }
+        i = i + 1;
+    }
+    ret want[n] == 0;
+}
+
+test scan__numbers_signs_and_what_a_word_is_by_what_stands_before_it {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var sx: Syntax;
+    init(?sx);
+    fin { free(?sx); }
+    words(?sx, "type class if on", KEYWORD);
+    word(?sx, "FROM", KEYWORD, true);
+    sx.capitals = true;
+    sx.calls    = true;
+    extra(?sx, "-");
+    lead(?sx, Lead{mark: ".", class: PLAIN});
+    lead(?sx, Lead{mark: "def ", class: FUNCTION, blanks: true});
+    follow(?sx, Follow{mark: ": ", class: ATTRIBUTE, first: true, over: true});
+    region(?sx, Region{open: "'", close: "'", class: STRING, twice: true});
+    region(?sx, Region{open: "\"", close: "\"", class: STRING, most: 1});
+    region(?sx, Region{open: "+", close: "", class: COMMENT, flush: true});
+    mark(?sx, Mark{lead: "#", class: COMPTIME, span: WORD, blanks: true, first: true});
+    mark(?sx, Mark{lead: "$?", class: CONSTANT, span: LONE});
+    mark(?sx, Mark{lead: "[", class: ATTRIBUTE, span: WORD, named: true});
+    mark(?sx, Mark{lead: "&", class: CONSTANT, span: WORD, apart: true});
+
+    # a sign after a hex digit e is no exponent, and after p in hex it is. a dot leads a number
+    if (!shows(?sx, "0xFE+1 0x1p-3 1e-5 .5 a.5", "nnnn.n nnnnnn nnnn nn  .n")) { ret 2; }
+    # a byte of words by leave is a sign before a digit, and stays in a word
+    if (!shows(?sx, "x -12 2024-01-15 col-2", "  .nn nnnn.nn.nn      ")) { ret 3; }
+    # a word after a dot is no keyword and no type, and still a call
+    if (!shows(?sx, "a.type b.Name c.class(x) type", " .      .      .fffff. . kkkk")) { ret 4; }
+    # a word after a word mark, with any blanks, and not after a longer word
+    if (!shows(?sx, "def  go undef go", "     ff         ")) { ret 5; }
+    # a follow that holds over a listed word, only first on a line, a blank standing for the end
+    if (!shows(?sx, "on: on", "aa. kk") || !shows(?sx, "  key:", "  aaa.") || !shows(?sx, "a b: c", "   .  ")) { ret 6; }
+    # a close written twice is not the close
+    if (!shows(?sx, "'it''s' x", "sssssss  ")) { ret 7; }
+    # most counts characters, so one of three bytes is one
+    if (!shows(?sx, "\"\xe2\x86\x92\" \"ab\"", "sssss .  .")) { ret 8; }
+    # a region and a word only where the line starts
+    if (!shows(?sx, "+ added", "#######") || !shows(?sx, " + not", " .    ")) { ret 9; }
+    if (!shows(?sx, "FROM a FROM", "kkkk   tttt"))                            { ret 10; }
+    # a mark with blanks before its word, one alone, one whose word is a name, one apart
+    if (!shows(?sx, "#  define X", "$$$$$$$$$ t") || !shows(?sx, "a $? b", "  cc  ")) { ret 11; }
+    if (!shows(?sx, "[x [1", "aa .n") || !shows(?sx, "&a b&c", "cc  . "))             { ret 12; }
+    # with numbers off a digit starts a word
+    sx.numbers = false;
+    if (!shows(?sx, "3rd 12", "      ")) { ret 13; }
 }

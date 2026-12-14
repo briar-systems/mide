@@ -10,30 +10,51 @@ def region as {
     nest:   bool            # its open inside it opens another, which its close ends first
     level:  str             # a byte that stands any number of times where open and close
                             # have a %, the close taking as many as the open had
-    most:   num             # the most bytes there may be between its marks, 0 for any
+    most:   num             # the most characters there may be between its marks, 0 for any
     apart:  bool            # it opens only at the start of a line or after a blank
     first:  bool            # it opens only as the first thing on its line
+    flush:  bool            # it opens only where its line starts, with no blank before it
+    twice:  bool            # its close written twice is not its close, as '' in sql's quotes
 }
 
 # a mark that starts something of another kind: a decorator, a directive, a heading
 def mark as {
     lead:  str                 # the mark
     class: str = "attribute"   # what it and what it leads are colored as
-    line:  bool                # it leads the rest of its line, and not only the word after it
-    first: bool                # only as the first thing on its line
+    line:   bool               # it leads the rest of its line, and not only the word after it
+    lone:   bool               # it is colored alone, whatever follows it, as a shell's $?
+    first:  bool               # only as the first thing on its line
+    flush:  bool               # only where its line starts, with no blank before it
+    apart:  bool               # only at the start of a line or after a blank
+    blanks: bool               # blanks may stand between it and the word it leads
+    named:  bool               # the word it leads starts as a name does, not with a digit
 }
 
 # what a word is when a mark follows it, as a rust macro is a word before !(
 def follow as {
-    mark:   str                # the mark
+    mark:   str                # the mark. a blank at its end stands for the line's end too
     class:  str = "function"  # what the word is colored as
     blanks: bool               # blanks may stand between the word and the mark
+    first:  bool               # only for a word that is the first thing on its line
+    over:   bool               # it holds for a word the language lists too
+}
+
+# what a word is when a mark comes before it, as a name is after "def " and a field after "."
+#
+# leads are tried before the words a language lists, so a field named as a keyword is is
+# a field. with class "plain" the word is only kept from being a listed word or a type by
+# its shape, and is still a function before a ( where the language has calls.
+def lead as {
+    mark:   str                # the mark, as "." or "def ". a word mark is not the end of a longer word
+    class:  str = "plain"     # what the word is colored as
+    blanks: bool               # blanks may stand between the mark and the word
 }
 
 # words colored as one class
 def words as {
     class: str
     words: []str
+    first: bool                # they are that only as the first thing on their line
 }
 
 # how a language is colored
@@ -46,6 +67,8 @@ def syntax as {
     regions:   []region  # tried in order. of two that open at one place the longer mark wins
     marks:     []mark
     follows:   []follow  # tried before the shape of a word is
+    leads:     []lead    # tried before the words above
+    numbers:   bool = true  # a word that starts with a digit is a number
     fold:      bool      # its words are the same in capitals and small letters. write them small
     extra:     str       # bytes that are part of a word beside letters, digits and _
     capitals:  bool      # a Capitalized word is a type

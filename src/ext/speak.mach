@@ -35,11 +35,11 @@ fun class_of(c: *vm.Call, name: str) usize {
     ret k;
 }
 
-fun put_words(m: *vm.Vm, sx: *syntax.Syntax, of: vm.Value, key: str, class: syntax.Class) {
+fun put_words(m: *vm.Vm, sx: *syntax.Syntax, of: vm.Value, key: str, class: syntax.Class, first: bool) {
     val n: usize = read.len(m, of, key);
     var i: usize = 0;
     for (i < n) {
-        syntax.word(sx, read.item_text(m, of, key, i), class);
+        syntax.word(sx, read.item_text(m, of, key, i), class, first);
         i = i + 1;
     }
 }
@@ -47,19 +47,21 @@ fun put_words(m: *vm.Vm, sx: *syntax.Syntax, of: vm.Value, key: str, class: synt
 # fill a syntax from a script's
 fun put_syntax(c: *vm.Call, sx: *syntax.Syntax, of: vm.Value) bool {
     val m: *vm.Vm = c.vm;
-    put_words(m, sx, of, "keywords", syntax.KEYWORD);
-    put_words(m, sx, of, "types", syntax.TYPE);
-    put_words(m, sx, of, "constants", syntax.CONSTANT);
-    put_words(m, sx, of, "functions", syntax.FUNCTION);
+    # the words of the other classes come first, as one that is a word only first on its
+    # line is not to lose to the same word listed plainly
     var n: usize = read.len(m, of, "others");
     var i: usize = 0;
     for (i < n) {
         val w: vm.Value = read.item(m, of, "others", i);
         val k: usize    = class_of(c, read.text(m, w, "class"));
         if (k == syntax.CLASSES) { ret false; }
-        put_words(m, sx, w, "words", k::syntax.Class);
+        put_words(m, sx, w, "words", k::syntax.Class, read.flag(m, w, "first"));
         i = i + 1;
     }
+    put_words(m, sx, of, "keywords", syntax.KEYWORD, false);
+    put_words(m, sx, of, "types", syntax.TYPE, false);
+    put_words(m, sx, of, "constants", syntax.CONSTANT, false);
+    put_words(m, sx, of, "functions", syntax.FUNCTION, false);
     n = read.len(m, of, "regions");
     i = 0;
     for (i < n) {
@@ -78,7 +80,9 @@ fun put_syntax(c: *vm.Call, sx: *syntax.Syntax, of: vm.Value) bool {
             level:  read.byte(m, r, "level"),
             most:   read.count(m, r, "most", 255)::u8,
             apart:  read.flag(m, r, "apart"),
-            first:  read.flag(m, r, "first")
+            first:  read.flag(m, r, "first"),
+            flush:  read.flag(m, r, "flush"),
+            twice:  read.flag(m, r, "twice")
         });
         i = i + 1;
     }
@@ -90,7 +94,19 @@ fun put_syntax(c: *vm.Call, sx: *syntax.Syntax, of: vm.Value) bool {
         if (cl == syntax.CLASSES) { ret false; }
         var span: syntax.Span = syntax.WORD;
         if (read.flag(m, k, "line")) { span = syntax.LINE; }
-        syntax.mark(sx, syntax.Mark{lead: read.text(m, k, "lead"), class: cl::syntax.Class, span: span, first: read.flag(m, k, "first")});
+        if (read.flag(m, k, "lone")) { span = syntax.LONE; }
+        syntax.mark(
+            sx,
+            syntax.Mark{
+            lead:   read.text(m, k, "lead"),
+            class:  cl::syntax.Class,
+            span:   span,
+            first:  read.flag(m, k, "first"),
+            flush:  read.flag(m, k, "flush"),
+            apart:  read.flag(m, k, "apart"),
+            blanks: read.flag(m, k, "blanks"),
+            named:  read.flag(m, k, "named")
+        });
         i = i + 1;
     }
     n = read.len(m, of, "follows");
@@ -99,9 +115,19 @@ fun put_syntax(c: *vm.Call, sx: *syntax.Syntax, of: vm.Value) bool {
         val f:  vm.Value = read.item(m, of, "follows", i);
         val cl: usize    = class_of(c, read.text(m, f, "class"));
         if (cl == syntax.CLASSES) { ret false; }
-        syntax.follow(sx, syntax.Follow{mark: read.text(m, f, "mark"), class: cl::syntax.Class, blanks: read.flag(m, f, "blanks")});
+        syntax.follow(sx, syntax.Follow{mark: read.text(m, f, "mark"), class: cl::syntax.Class, blanks: read.flag(m, f, "blanks"), first: read.flag(m, f, "first"), over: read.flag(m, f, "over")});
         i = i + 1;
     }
+    n = read.len(m, of, "leads");
+    i = 0;
+    for (i < n) {
+        val l:  vm.Value = read.item(m, of, "leads", i);
+        val cl: usize    = class_of(c, read.text(m, l, "class"));
+        if (cl == syntax.CLASSES) { ret false; }
+        syntax.lead(sx, syntax.Lead{mark: read.text(m, l, "mark"), class: cl::syntax.Class, blanks: read.flag(m, l, "blanks")});
+        i = i + 1;
+    }
+    sx.numbers = read.flag(m, of, "numbers");
     syntax.extra(sx, read.text(m, of, "extra"));
     sx.fold     = read.flag(m, of, "fold");
     sx.capitals = read.flag(m, of, "capitals");
