@@ -70,12 +70,12 @@ git = "https://github.com/briar-systems/mach-toml"
 version = "^0.1.2"
 pin = "72add30933391e6b4392577661c3c698781e8e21"
 
-[dep.mevl]
-git = "https://github.com/briar-systems/mevl"
-version = "^0.2.0"
-pin = "791a0a67959d2a34d4e9ad82ed311f94df7f008b"
-
 [dep.loom]
 git = "https://github.com/briar-systems/loom"
 version = "^0.2.0"
 pin = "8ec4948dcbb266f5ea871966014b683040fb371e"
+
+[dep.mevl]
+git = "https://github.com/briar-systems/mevl"
+version = "^0.3.1"
+pin = "bf45405fb1856b643ba5736404afc67c08820077"
