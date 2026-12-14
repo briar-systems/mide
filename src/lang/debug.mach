@@ -11,6 +11,8 @@ use mide.core.app;
 use mide.core.app.App;
 use mide.core.docs;
 use mide.lang.dap;
+use mide.lang.language;
+use mide.lang.tools;
 use mide.term.terminal;
 use tb: mide.text.buffer;
 use mide.text.buffer.Pos;
@@ -163,18 +165,38 @@ fun tty_at(arg: str) usize {
     ret i;
 }
 
+# the program to debug: the one set, else what the build wrote, or nil
+pub fun program(a: *App) str {
+    if (a.cfg.program[0] != 0) { ret a.cfg.program; }
+    ret a.build.out;
+}
+
 # the adapter's command line, and the output terminal made ready for the program
 #
 # an adapter told where to put the program gets a terminal for it, {tty} in its command
 # line naming it. the program then reads and writes there like any other the editor runs.
 # without one the program's output is what the adapter reports of it.
 fun command(a: *App, argv: *Vector[str]) {
+    # the adapter of the language being debugged, else the one the editor is set to use
+    var from: Vector[str] = mem.list[str]();
+    fin { tools.release(?from); }
+    val l: *language.Language = language.at(a.tooled);
+    if (l != nil && tools.has(?l.debug)) {
+        var f: tools.Fill = tools.Fill{cfg: ?a.cfg, home: l.home, root: a.build.root, out: program(a), tty: "{tty}"};
+        tools.command(?l.debug, ?f, nil, ?from);
+    }
+    val own: bool  = from.len > 0;
+    var k:   usize = 0;
+    for (!own && k < a.cfg.debugger.len) {
+        mem.push[str](?from, mem.dup(a.cfg.debugger.data[k]));
+        k = k + 1;
+    }
     val rows: i32   = a.cfg.panel_height::i32 - 1;
     var tty:  Bytes = mem.list[u8]();
     var uses: bool  = false;
     var i:    usize = 0;
-    for (i < a.cfg.debugger.len) {
-        val arg: str = a.cfg.debugger.data[i];
+    for (i < from.len) {
+        val arg: str = from.data[i];
         if (arg[tty_at(arg)] != 0) { uses = true; }
         i = i + 1;
     }
@@ -182,8 +204,8 @@ fun command(a: *App, argv: *Vector[str]) {
     if (!a.dbg.tty) { terminal.blank(?a.runner, rows, a.u.screen.w); }
 
     i = 0;
-    for (i < a.cfg.debugger.len) {
-        val arg: str   = a.cfg.debugger.data[i];
+    for (i < from.len) {
+        val arg: str   = from.data[i];
         val at:  usize = tty_at(arg);
         i = i + 1;
         if (arg[at] == 0) {
@@ -213,22 +235,16 @@ fun command(a: *App, argv: *Vector[str]) {
 # a:   the app
 # cwd: the folder the program runs in
 pub fun launch(a: *App, cwd: str) {
-    if (a.build.out == nil) {
-        app.say(a, app.WARNING, "the build wrote nothing to debug", nil);
+    if (program(a) == nil) {
+        app.say(a, app.WARNING, "nothing to debug: the build wrote nothing, and run.program is not set", nil);
         ret;
     }
     var argv: Vector[str] = mem.list[str]();
     command(a, ?argv);
-    val started: bool  = dap.start(?a.dbg.dap, argv.data, argv.len, cwd);
-    var i:       usize = 0;
-    for (i < argv.len) {
-        mem.free(argv.data[i]);
-        i = i + 1;
-    }
-    mem.drop[str](?argv);
-    if (!started) {
+    fin { tools.release(?argv); }
+    if (!dap.start(?a.dbg.dap, argv.data, argv.len, cwd)) {
         var name: str = "no debugger is set";
-        if (a.cfg.debugger.len > 0) { name = a.cfg.debugger.data[0]; }
+        if (argv.len > 0) { name = argv.data[0]; }
         app.say(a, app.ERROR, "cannot start the debugger: ", name);
         terminal.stop(?a.runner);
         ret;
@@ -237,7 +253,7 @@ pub fun launch(a: *App, cwd: str) {
     a.dbg.state = app.DEBUG_STARTING;
     a.dbg.code  = -1;
     views.raise(a, app.OUTPUT, false);
-    app.say(a, app.INFO, "debugging ", app.name(a, a.build.out));
+    app.say(a, app.INFO, "debugging ", app.name(a, program(a)));
 }
 
 # run on, or step, from where the program stopped
@@ -366,7 +382,7 @@ fun reply(a: *App, ev: *dap.Event, cwd: str) {
         or (ev.what != dap.DISCONNECT) { failed(a, ev); }
         ret;
     }
-    if (ev.what == dap.INITIALIZE)                                 { dap.launch(?a.dbg.dap, a.build.out, cwd, a.cfg.args.data, a.cfg.args.len); }
+    if (ev.what == dap.INITIALIZE)                                 { dap.launch(?a.dbg.dap, program(a), cwd, a.cfg.args.data, a.cfg.args.len); }
     or (ev.what == dap.LAUNCH && a.dbg.state == app.DEBUG_LOADING) { a.dbg.state = app.DEBUG_RUNNING; }
     or (ev.what == dap.STACK) {
         dap.frames(ev.body, ?a.dbg.frames);

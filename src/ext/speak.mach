@@ -2,6 +2,7 @@
 use mide.base.js;
 use mevl.vm;
 use mide.base.mem;
+use mide.core.config;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.read;
@@ -129,6 +130,108 @@ fun refuse(c: *vm.Call, program: str) vm.Value {
     ret v;
 }
 
+# whether a word is one hole and nothing else, its name put in a buffer
+fun lone(text: str, name: *mem.Bytes) bool {
+    val n: usize = str_len(text);
+    if (n < 3 || text[0] != '{' || text[n - 1] != '}') { ret false; }
+    var i: usize = 1;
+    for (i < n - 1) {
+        if (text[i] == '{' || text[i] == '}') { ret false; }
+        i = i + 1;
+    }
+    mem.put(name, ?text[1], n - 2);
+    ret true;
+}
+
+# whether an extension may start the program a command line names
+#
+# the program is a word its manifest lists, what the build wrote, or a setting only a
+# person's own file sets whose first value its manifest lists. so a folder's settings
+# never choose a program, and an extension starts none it did not say it would.
+fun program(c: *vm.Call, x: *Ext, word: str) bool {
+    var name: mem.Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?name); }
+    if (lone(word, ?name)) {
+        val key: str = mem.z(?name);
+        if (str_equals(key, "out")) { ret true; }
+        val e: *config.Extra = config.declared(x.id, key);
+        if (e == nil || e.kind != config.TEXT || !e.mine) {
+            vm.fail(c, "a setting that names a program is a text setting declared before with mine");
+            ret false;
+        }
+        if (!host.may_run(x, e.start.s)) {
+            refuse(c, e.start.s);
+            ret false;
+        }
+        ret true;
+    }
+    var i: usize = 0;
+    for (word[i] != 0 && word[i] != '{') { i = i + 1; }
+    if (word[i] != 0) {
+        vm.fail(c, "the program of a command line is a plain word, {out}, or one setting alone");
+        ret false;
+    }
+    if (!host.may_run(x, word)) {
+        refuse(c, word);
+        ret false;
+    }
+    ret true;
+}
+
+# read a tool: its command line and how what it writes is read
+# ---
+# ret: false when it was refused, the call failed
+fun put_tool(c: *vm.Call, x: *Ext, t: *language.Tool, of: vm.Value) bool {
+    val m: *vm.Vm = c.vm;
+    if (vm.is_nil(of)) { ret true; }
+    val n:     usize = read.len(m, of, "run");
+    var group: u16   = 0;
+    var i:     usize = 0;
+    for (i < n) {
+        val one: vm.Value = read.item(m, of, "run", i);
+        i = i + 1;
+        if (!vm.is_array(one)) {
+            mem.push[language.Arg](?t.run, language.Arg{text: mem.dup(read.value_text(one)), group: 0});
+            cnt;
+        }
+        group = group + 1;
+        var k: u64 = 0;
+        for (k < vm.len(one)) {
+            mem.push[language.Arg](?t.run, language.Arg{text: mem.dup(read.value_text(vm.item(one, k))), group: group});
+            k = k + 1;
+        }
+    }
+    if (t.run.len == 0 || t.run.data[0].group != 0) {
+        vm.fail(c, "a command line starts with its program: run");
+        ret false;
+    }
+    if (!program(c, x, t.run.data[0].text)) { ret false; }
+    val r: vm.Value = vm.at(m, of, "problems");
+    if (vm.is_nil(r)) { ret true; }
+    put_texts(m, ?t.reader.lines, r, "lines");
+    t.reader.json = read.flag(m, r, "json");
+    put_path(m, ?t.reader.when, r, "when");
+    put_path(m, ?t.reader.file, r, "file");
+    put_path(m, ?t.reader.line, r, "line");
+    put_path(m, ?t.reader.column, r, "column");
+    put_path(m, ?t.reader.end_line, r, "end_line");
+    put_path(m, ?t.reader.end_column, r, "end_column");
+    put_path(m, ?t.reader.level, r, "level");
+    put_path(m, ?t.reader.message, r, "message");
+    put_path(m, ?t.reader.code, r, "code");
+    put_path(m, ?t.reader.help, r, "help");
+    put_path(m, ?t.reader.manifest, r, "manifest");
+    put_path(m, ?t.reader.built_when, r, "built_when");
+    put_path(m, ?t.reader.built, r, "built");
+    ret true;
+}
+
+# keep a field that is text, nil when it is left out
+fun put_path(m: *vm.Vm, at: *str, of: vm.Value, key: str) {
+    val text: str = read.text(m, of, key);
+    if (text[0] != 0) { language.set(at, text); }
+}
+
 fun add(c: *vm.Call) vm.Value {
     val x:  *Ext     = vm.host(c);
     val m:  *vm.Vm   = c.vm;
@@ -148,11 +251,15 @@ fun add(c: *vm.Call) vm.Value {
     or (str_equals(indent, "tabs"))   { l.indent = 2; }
     or (indent[0] != 0)               { ret vm.fail(c, "a language is indented with \"spaces\" or \"tabs\""); }
     put_texts(m, ?l.roots, of, "roots");
+    language.set(?l.home, x.id);
+    if (!put_tool(c, x, ?l.build, vm.at(m, of, "build")))   { ret vm.NIL; }
+    if (!put_tool(c, x, ?l.run, vm.at(m, of, "run")))       { ret vm.NIL; }
+    if (!put_tool(c, x, ?l.test, vm.at(m, of, "test")))     { ret vm.NIL; }
+    if (!put_tool(c, x, ?l.format, vm.at(m, of, "format"))) { ret vm.NIL; }
+    if (!put_tool(c, x, ?l.debug, vm.at(m, of, "debug")))   { ret vm.NIL; }
     val sv: vm.Value = vm.at(m, of, "server");
     if (!vm.is_nil(sv)) {
-        put_texts(m, ?l.server, sv, "run");
-        if (l.server.len == 0)                  { ret vm.fail(c, "a language server needs a command line: run"); }
-        if (!host.may_run(x, l.server.data[0])) { ret refuse(c, l.server.data[0]); }
+        if (!put_tool(c, x, ?l.server, sv)) { ret vm.NIL; }
         language.set(?l.speaks, read.text(m, sv, "id"));
         val options: str = read.text(m, sv, "options");
         if (options[0] != 0) {

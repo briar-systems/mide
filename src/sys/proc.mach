@@ -78,12 +78,29 @@ pub rec Spout {
     gone: bool;
 }
 
+# all of a child's input, written by a thread and then closed, so that a program that
+# writes before it has read all of it holds up nobody
+# ---
+# fd:   the writing end
+# data: the input
+# len:  how long it is
+# lock: guards gone
+# gone: the thread has ended and the end is closed
+pub rec Meal {
+    fd:   usize;
+    data: *u8;
+    len:  usize;
+    lock: mutex.Mutex;
+    gone: bool;
+}
+
 # a running process
 # ---
 # run:   its handle
 # stdin: the writing end of its input
 # fed:   its input is still open, and is written to from here
 # feed:  what writes its input when that is not written from here, or nil
+# meal:  all of its input, being written by a thread, or nil
 # out:   its output
 # errs:  its error stream, or nil when that goes to out
 # live:  it has not been seen to exit
@@ -93,6 +110,7 @@ pub rec Child {
     stdin: usize;
     fed:   bool;
     feed:  *Spout;
+    meal:  *Meal;
     out:   *Pipe;
     errs:  *Pipe;
     live:  bool;
@@ -316,6 +334,7 @@ pub fun start(c: *Child, argv: *str, n: usize, env: *str, cwd: str, merged: bool
     c.stdin = in_w;
     c.fed   = true;
     c.feed  = nil;
+    c.meal  = nil;
     c.out   = listen(out_r);
     if (!merged) { c.errs = listen(err_r); }
     c.live = true;
@@ -435,6 +454,79 @@ fun cork(c: *Child) {
     }
 }
 
+fun serve(arg: *u8) {
+    val m:  *Meal = arg::*Meal;
+    var at: usize = 0;
+    for (at < m.len) {
+        val w: i64 = os.write(m.fd, ?m.data[at], m.len - at);
+        if (w <= 0) { brk; }
+        at = at + w::usize;
+    }
+    os.close(m.fd);
+    mutex.lock(?m.lock);
+    m.gone = true;
+    mutex.unlock(?m.lock);
+    wake();
+}
+
+# hand a child all of its input, which a thread writes and then closes
+# ---
+# c:   the child, whose input is still open
+# p:   the input, copied
+# n:   how long it is
+# ret: whether the thread started. the input is open as before when it did not
+pub fun give(c: *Child, p: *u8, n: usize) bool {
+    if (!c.fed || c.feed != nil || c.meal != nil) { ret false; }
+    val got: res[*Meal, A.Error] = A.allocate[Meal](mem.a, 1);
+    if (sel got.err) { ret false; }
+    val m:    *Meal             = got.ok;
+    val held: res[*u8, A.Error] = A.allocate[u8](mem.a, n + 1);
+    if (sel held.err) {
+        val gone: err[A.Error] = A.deallocate[Meal](mem.a, m, 1);
+        ret false;
+    }
+    m.fd   = c.stdin;
+    m.data = held.ok;
+    m.len  = n;
+    m.lock = mutex.make();
+    m.gone = false;
+    memory.copy[u8](m.data, p, n);
+    var t:       thread.Thread;
+    val started: thread.Operation = thread.spawn_with(serve, m::*u8, ?t);
+    if (sel started.err) {
+        val gone: err[A.Error] = A.deallocate[u8](mem.a, m.data, n + 1);
+        val over: err[A.Error] = A.deallocate[Meal](mem.a, m, 1);
+        ret false;
+    }
+    val loose: thread.Operation = thread.detach(?t);
+    c.meal = m;
+    c.fed  = false;
+    ret true;
+}
+
+# let go of a child's input that a thread wrote
+#
+# the thread ends when the input is read or its reader is gone. one that has not after a
+# moment is left with the input, which costs that and nothing else.
+fun clear(c: *Child) {
+    val m: *Meal = c.meal;
+    if (m == nil) { ret; }
+    c.meal = nil;
+    var tries: usize = 0;
+    for (tries < 200) {
+        mutex.lock(?m.lock);
+        val done: bool = m.gone;
+        mutex.unlock(?m.lock);
+        if (done) {
+            val gone: err[A.Error] = A.deallocate[u8](mem.a, m.data, m.len + 1);
+            val over: err[A.Error] = A.deallocate[Meal](mem.a, m, 1);
+            ret;
+        }
+        os.sleep(1000000);
+        tries = tries + 1;
+    }
+}
+
 # write to a child's input, all of it
 # ---
 # c:   the child
@@ -456,6 +548,7 @@ pub fun hush(c: *Child) {
     if (c.out != nil && c.fed) { os.close(c.stdin); }
     c.fed = false;
     cork(c);
+    clear(c);
 }
 
 # whether a child has exited, its code kept once it has

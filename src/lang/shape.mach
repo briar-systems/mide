@@ -1,0 +1,96 @@
+# a formatter: a language's format tool, handed a document's text and read for it formatted
+#
+# the tool is given the text on its input and writes it formatted on its output. what it
+# writes replaces the document's text only when it ended well and the document is as it
+# was when the tool was started, so nothing typed meanwhile is lost.
+
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.sys.proc;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.string.str;
+
+# what a poll found
+pub def State: u8;
+pub val IDLE:   State = 0;  # nothing is being formatted
+pub val BUSY:   State = 1;  # the tool has not ended
+pub val DONE:   State = 2;  # it ended well, and out holds the text formatted
+pub val FAILED: State = 3;  # it ended badly, and said holds why
+
+# a document being formatted
+# ---
+# child: the tool
+# on:    it has not ended
+# out:   what it wrote on its output
+# said:  what it wrote on its error stream
+# path:  the document's file, owned
+# rev:   the document's revision when the tool was started
+# save:  the document is to be written to its file once it is formatted
+pub rec Shaper {
+    child: proc.Child;
+    on:    bool;
+    out:   Bytes;
+    said:  Bytes;
+    path:  str;
+    rev:   u64;
+    save:  bool;
+}
+
+pub fun init(s: *Shaper) {
+    s.on   = false;
+    s.out  = mem.list[u8]();
+    s.said = mem.list[u8]();
+    s.path = nil;
+}
+
+# start formatting a document
+# ---
+# s:    the formatter, with nothing under way
+# argv: the tool's command line
+# root: the folder it runs in
+# text: the document's text
+# path: the document's file, copied
+# rev:  the document's revision
+# save: write the document once it is formatted
+# ret:  whether the tool started
+pub fun start(s: *Shaper, argv: *Vector[str], root: str, text: *Bytes, path: str, rev: u64, save: bool) bool {
+    if (s.on)                                                         { ret false; }
+    if (!proc.start(?s.child, argv.data, argv.len, nil, root, false)) { ret false; }
+    if (!proc.give(?s.child, text.data, text.len)) {
+        proc.stop(?s.child);
+        ret false;
+    }
+    s.out.len  = 0;
+    s.said.len = 0;
+    if (s.path != nil) { mem.free(s.path); }
+    s.path = mem.dup(path);
+    s.rev  = rev;
+    s.save = save;
+    s.on   = true;
+    ret s.on;
+}
+
+# read what the tool wrote since the last poll
+pub fun poll(s: *Shaper) State {
+    if (!s.on) { ret IDLE; }
+    proc.take(s.child.out, ?s.out);
+    proc.take(s.child.errs, ?s.said);
+    if (!proc.exited(?s.child) || !proc.over(s.child.out) || !proc.over(s.child.errs)) { ret BUSY; }
+    proc.take(s.child.out, ?s.out);
+    proc.take(s.child.errs, ?s.said);
+    val code: i32 = s.child.code;
+    proc.stop(?s.child);
+    s.on = false;
+    if (code == 0) { ret DONE; }
+    ret FAILED;
+}
+
+# end a formatter under way, its document left as it is
+pub fun stop(s: *Shaper) {
+    if (!s.on) { ret; }
+    proc.stop(?s.child);
+    s.on = false;
+}

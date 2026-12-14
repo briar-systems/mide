@@ -12,7 +12,9 @@ use mide.core.app.App;
 use mide.lang.language;
 use mide.lang.language.Language;
 use mide.lang.lsp;
+use mide.lang.tools;
 use mide.text.doc.Doc;
+use std.collections.vector.Vector;
 use fs:       std.filesystem;
 use io_error: std.io.error;
 use std.types.bool.false;
@@ -56,17 +58,22 @@ fun settle(a: *App, d: *Doc) {
     val was: usize     = d.served;
     var now: usize     = NONE;
     val l:   *Language = language.at(d.lang);
-    if (a.cfg.lsp && d.path != nil && l != nil && l.server.len > 0) {
-        val root: str   = root_of(a, l, d.path);
-        var i:    usize = 0;
-        for (i < a.servers.len && !lsp.is(a.servers.data[i], ?l.server, root)) { i = i + 1; }
-        if (i == a.servers.len) {
-            val s: *lsp.Server = mem.new[lsp.Server]();
-            lsp.init(s);
-            mem.push[*lsp.Server](?a.servers, s);
-            if (!lsp.start(s, ?l.server, root, l.options)) { app.say(a, app.WARNING, "cannot start the language server: ", l.server.data[0]); }
+    if (a.cfg.lsp && d.path != nil && l != nil && tools.has(?l.server)) {
+        val root: str         = root_of(a, l, d.path);
+        var f:    tools.Fill  = tools.Fill{cfg: ?a.cfg, home: l.home, file: d.path, root: root};
+        var argv: Vector[str] = mem.list[str]();
+        if (tools.command(?l.server, ?f, nil, ?argv)) {
+            var i: usize = 0;
+            for (i < a.servers.len && !lsp.is(a.servers.data[i], ?argv, root)) { i = i + 1; }
+            if (i == a.servers.len) {
+                val s: *lsp.Server = mem.new[lsp.Server]();
+                lsp.init(s);
+                mem.push[*lsp.Server](?a.servers, s);
+                if (!lsp.start(s, ?argv, root, l.options)) { app.say(a, app.WARNING, "cannot start the language server: ", argv.data[0]); }
+            }
+            now = i;
         }
-        now = i;
+        tools.release(?argv);
         mem.free(root);
     }
     if (was == now)          { ret; }

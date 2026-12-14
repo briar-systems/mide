@@ -11,9 +11,12 @@ use mide.base.mem.Bytes;
 use mide.core.app;
 use mide.core.app.App;
 use mide.core.docs;
+use mide.lang.language;
 use mide.lang.lsp;
 use mide.lang.problems;
 use mide.lang.servers;
+use mide.lang.shape;
+use mide.lang.tools;
 use tb: mide.text.buffer;
 use mide.text.buffer.Pos;
 use mide.text.diff;
@@ -298,6 +301,21 @@ pub fun ask(a: *App, what: lsp.What, text: str) {
 pub fun format(a: *App, save: bool) bool {
     val d: *Doc = app.shown(a);
     if (d == nil) { ret false; }
+    # a language with a formatter of its own is formatted by that, and any other by its server
+    val l: *language.Language = language.at(d.lang);
+    if (l != nil && d.path != nil && tools.has(?l.format)) {
+        val root: str         = servers.root_of(a, l, d.path);
+        var f:    tools.Fill  = tools.Fill{cfg: ?a.cfg, home: l.home, file: d.path, root: root};
+        var argv: Vector[str] = mem.list[str]();
+        var text: Bytes       = mem.list[u8]();
+        tb.copy(?d.buf, Pos{line: 0, col: 0}, tb.end(?d.buf), ?text);
+        val on: bool = tools.command(?l.format, ?f, nil, ?argv) && shape.start(?a.shaper, ?argv, root, ?text, d.path, d.rev, save);
+        if (!on && argv.len > 0 && !a.shaper.on) { app.say(a, app.WARNING, "cannot start the formatter: ", argv.data[0]); }
+        mem.drop[u8](?text);
+        tools.release(?argv);
+        mem.free(root);
+        ret on;
+    }
     var tag: i64 = 0;
     if (save)                                                          { tag = SAVE_AFTER; }
     if (request(a, lsp.FORMAT, d, doc.primary(d).head, nil, tag) == 0) { ret false; }
@@ -842,10 +860,33 @@ fun reply(a: *App, ev: *lsp.Event) {
     }
 }
 
+# take what the formatter wrote, when it has ended
+fun shaped(a: *App) {
+    val s:    *shape.Shaper = ?a.shaper;
+    val what: shape.State   = shape.poll(s);
+    if (what == shape.IDLE || what == shape.BUSY) { ret; }
+    val d: *Doc = docs.doc_at(a, s.path);
+    if (d == nil) { ret; }
+    if (what == shape.FAILED) {
+        # the first line of what it said is why
+        var n: usize = 0;
+        for (n < s.said.len && s.said.data[n] != '\n') { n = n + 1; }
+        s.said.len = n;
+        app.say(a, app.WARNING, "not formatted: ", mem.z(?s.said));
+    }
+    or (d.rev != s.rev) { app.say(a, app.INFO, "not formatted: it changed while the formatter ran", nil); }
+    or {
+        doc.group(d, doc.OTHER);
+        diff.replace(d, Pos{line: 0, col: 0}, tb.end(?d.buf), s.out.data, s.out.len);
+    }
+    if (s.save) { docs.save(a, d); }
+}
+
 # keep the servers the open documents need running, and act on what each sent
 # ---
 # a: the app
 pub fun tick(a: *App) {
+    shaped(a);
     var i: usize = 0;
     for (i < a.docs.len) {
         if (a.docs.data[i].respoke) { servers.of(a, a.docs.data[i]); }

@@ -14,6 +14,7 @@ def spec as {
     list:   []str           # what a list holds until it is set
     least:  num             # the least a number may be
     most:   num = 1000000   # the most a number may be
+    mine:   bool            # only a person's own settings file sets it, never a folder's
 }
 
 # declare a setting, or put one this extension declared before back as it is now

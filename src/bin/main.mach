@@ -17,7 +17,6 @@ use mide.core.tasks;
 use mide.ext.host;
 use mide.ext.load;
 use mide.ext.tool;
-use mide.lang.builtin;
 use mide.lang.servers;
 use mide.mcp.agent;
 use mide.mcp.bridge;
@@ -80,25 +79,6 @@ var live: *session.Session = nil;
 
 fun restore() {
     if (live != nil) { session.leave(live); }
-}
-
-# the nearest folder at or above one that holds a mach.toml, owned, or nil
-fun project_of(dir: str) str {
-    var at: str = mem.dup(dir);
-    for {
-        val manifest: str                       = paths.absolute(at, "mach.toml");
-        val there:    res[bool, io_error.Error] = fs.is_file(manifest);
-        mem.free(manifest);
-        if (sel there.ok && there.ok) { ret at; }
-        if (at[0] == '/' && at[1] == 0) {
-            mem.free(at);
-            ret nil;
-        }
-        val up: str = paths.absolute(at, "..");
-        mem.free(at);
-        at = up;
-    }
-    ret nil;
 }
 
 #[symbol("main")]
@@ -197,20 +177,20 @@ fun main(argc: i64, argv: **u8) i64 {
             file   = path;
         }
     }
-    a.project = project_of(a.root);
-    if (!a.folder && a.project != nil) {
-        mem.free(a.root);
-        a.root = mem.dup(a.project);
-    }
-    files.init(?a.tree, a.root);
+    # the extensions come first, since what a project is is theirs to say
     commands.begin();
-    builtin.add();
     host.settings = ?a.cfg;
     val home: str = config.extensions_path();
     if (home != nil) {
         load.all(home);
         mem.free(home);
     }
+    docs.place(?a);
+    if (!a.folder && a.project != nil) {
+        mem.free(a.root);
+        a.root = mem.dup(a.project);
+    }
+    files.init(?a.tree, a.root);
     commands.reload(?a);
     # a folder opens as its kept arrangement has it, the keyboard in the file tree when that is there
     if (a.folder && layout.start(?a)) {}

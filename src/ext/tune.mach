@@ -25,6 +25,7 @@ fun add(c: *vm.Call) vm.Value {
     e.key     = key;
     e.about   = read.text(m, of, "about");
     e.owner   = x.owner;
+    e.mine    = read.flag(m, of, "mine");
     e.lo      = vm.as_num(vm.at(m, of, "least"))::i64;
     e.hi      = vm.as_num(vm.at(m, of, "most"))::i64;
     e.start.n = vm.as_num(vm.at(m, of, "number"))::i64;
@@ -51,10 +52,19 @@ fun add(c: *vm.Call) vm.Value {
 }
 
 fun get(c: *vm.Call) vm.Value {
-    val x: *Ext         = vm.host(c);
-    val m: *vm.Vm       = c.vm;
+    val x: *Ext   = vm.host(c);
+    val m: *vm.Vm = c.vm;
     var k: config.Kind;
-    val s: *config.Slot = config.extra(x.cfg, x.id, read.arg_text(c, 0), ?k);
+    # with no settings read, as when an extension is only checked, a setting holds its first value
+    var s: *config.Slot = nil;
+    if (x.cfg != nil) { s = config.extra(x.cfg, x.id, read.arg_text(c, 0), ?k); }
+    or {
+        val e: *config.Extra = config.declared(x.id, read.arg_text(c, 0));
+        if (e != nil) {
+            k = e.kind;
+            s = ?e.start;
+        }
+    }
     if (s == nil)         { ret vm.NIL; }
     if (k == config.INT)  { ret vm.num(s.n::f64); }
     if (k == config.BOOL) { ret vm.bool(s.b); }

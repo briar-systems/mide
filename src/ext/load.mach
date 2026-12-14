@@ -351,4 +351,59 @@ test start__a_program_adds_a_language_and_takes_it_away_and_a_bad_one_says_why {
     stop(x);
     var kind: config.Kind;
     if (config.extra(?cfg, "lua", "path", ?kind) != nil) { ret 19; }
+
+    # a tool is a command line with holes and groups, and how a build's lines are read
+    write(
+        dir,
+        \\use mide.language
+        \\use mide.setting
+        \\setting.add(setting.spec{key: "path", text: "stylua", mine: true})
+        \\setting.add(setting.spec{key: "width", text: ""})
+        \\language.add(language.spec{
+        \\    id: "lua",
+        \\    files: [".lua"],
+        \\    roots: [".luarc.json"],
+        \\    server: language.server{run: ["stylua", "--lsp"]},
+        \\    build: language.tool{
+        \\        run: ['{path}', "--check", ["--width", '{width}'], '{file}'],
+        \\        problems: language.reader{lines: ['{file}:{line}:{column}: {level}: {message}']},
+        \\    },
+        \\    run: language.tool{run: ['{out}', '{args}']},
+        \\})
+        );
+    if (!start(x)) { ret 20; }
+    val tl: *language.Language = language.at(language.find("lua"));
+    if (tl == nil || tl.build.run.len != 5 || tl.build.run.data[2].group != 1 || tl.build.run.data[4].group != 0) { ret 21; }
+    if (tl.build.reader.lines.len != 1 || tl.run.run.len != 2 || tl.server.run.len != 2 || tl.test.run.len != 0)  { ret 22; }
+
+    # a program is one the manifest lists, and a setting that names one is the person's own to set
+    write(
+        dir,
+        \\use mide.language
+        \\language.add(language.spec{id: "lua", files: [".lua"], test: language.tool{run: ["sh", "-c", "true"]}})
+        );
+    if (start(x) || language.find("lua") != language.NONE) { ret 23; }
+    write(
+        dir,
+        \\use mide.language
+        \\use mide.setting
+        \\setting.add(setting.spec{key: "path", text: "stylua"})
+        \\language.add(language.spec{id: "lua", files: [".lua"], test: language.tool{run: ['{path}']}})
+        );
+    if (start(x) || language.find("lua") != language.NONE) { ret 24; }
+    write(
+        dir,
+        \\use mide.language
+        \\use mide.setting
+        \\setting.add(setting.spec{key: "path", text: "sh", mine: true})
+        \\language.add(language.spec{id: "lua", files: [".lua"], test: language.tool{run: ['{path}']}})
+        );
+    if (start(x) || language.find("lua") != language.NONE) { ret 25; }
+    write(
+        dir,
+        \\use mide.language
+        \\language.add(language.spec{id: "lua", files: [".lua"], test: language.tool{run: ['{file}']}})
+        );
+    if (start(x) || language.find("lua") != language.NONE) { ret 26; }
+    stop(x);
 }

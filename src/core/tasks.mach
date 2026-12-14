@@ -15,7 +15,11 @@ use mide.core.files;
 use mide.lang.build;
 use mide.lang.dap;
 use mide.lang.debug;
+use mide.lang.language;
+use mide.lang.language.Language;
 use mide.lang.problems;
+use mide.lang.servers;
+use mide.lang.tools;
 use mide.mcp.ask;
 use looks: mide.sys.watch;
 use mide.term.terminal;
@@ -71,39 +75,85 @@ fun save_all(a: *App) {
     }
 }
 
-# start the compiler on the project
+# the project the tools run on, and the language whose tools they are: the shown
+# document's, when its language has tools, else the folder's
+# ---
+# a:    the app
+# root: receives the project's folder, owned by the caller, when there is a language
+# ret:  the language, or nil when nothing here has tools
+fun project(a: *App, root: *str) *Language {
+    val d: *Doc = app.shown(a);
+    if (d != nil && d.path != nil) {
+        val l: *Language = language.at(d.lang);
+        if (l != nil && (tools.has(?l.build) || tools.has(?l.run) || tools.has(?l.test))) {
+            @root = servers.root_of(a, l, d.path);
+            ret l;
+        }
+    }
+    val l: *Language = language.at(a.speaks);
+    if (a.project == nil || l == nil) { ret nil; }
+    @root = mem.dup(a.project);
+    ret l;
+}
+
+# what fills the holes of a tool's command line now
+fun fill(a: *App, l: *Language, root: str) tools.Fill {
+    var f: tools.Fill = tools.Fill{cfg: ?a.cfg, home: l.home, root: root, out: a.build.out};
+    if (a.cfg.program[0] != 0) { f.out = a.cfg.program; }
+    val d: *Doc = app.shown(a);
+    if (d != nil) { f.file = d.path; }
+    ret f;
+}
+
+# build the project, or go straight to what follows when its language has nothing to build
 # ---
 # a:    the app
 # then: what follows when it succeeds, a THEN_ value
 pub fun compile(a: *App, then: u8) {
-    if (a.project == nil) {
-        app.say(a, app.WARNING, "no mach project here: no mach.toml at or above this folder", nil);
+    var root: str       = nil;
+    val l:    *Language = project(a, ?root);
+    if (l == nil) {
+        app.say(a, app.WARNING, "nothing here to build: no language of this file or folder has tools", nil);
         ret;
     }
+    fin { mem.free(root); }
     if (a.build.running) {
         app.say(a, app.INFO, "a build is already running", nil);
         ret;
     }
     save_all(a);
+    a.tooled = language.find(l.id);
+    if (!tools.has(?l.build)) {
+        if (then == app.THEN_RUN)   { run_in(a, l, root); }
+        or (then == app.THEN_DEBUG) { debug.launch(a, root); }
+        or                          { app.say(a, app.INFO, "there is nothing to build for ", l.name); }
+        ret;
+    }
     problems.clear(?a.problems, problems.BUILD, nil);
     a.problem = 0;
     a.then    = then;
-    if (!build.start(?a.build, ?a.cfg, a.project)) {
-        app.say(a, app.ERROR, "cannot run the compiler: ", a.cfg.mach);
-        ret;
+    var f:    tools.Fill  = fill(a, l, root);
+    var argv: Vector[str] = mem.list[str]();
+    tools.command(?l.build, ?f, nil, ?argv);
+    if (!build.start(?a.build, ?argv, root, ?l.build.reader)) {
+        var name: str = "";
+        if (argv.len > 0) { name = argv.data[0]; }
+        app.say(a, app.ERROR, "cannot run ", name);
     }
-    app.say(a, app.INFO, "building...", nil);
+    or { app.say(a, app.INFO, "building...", nil); }
+    tools.release(?argv);
 }
 
 # run a command line in the run terminal
 # ---
 # a:    the app
 # argv: the command line
+# cwd:  the folder it runs in
 # what: what it is called while it runs
-fun launch(a: *App, argv: *Vector[str], what: str) {
+fun launch(a: *App, argv: *Vector[str], cwd: str, what: str) {
     debug.stop(a);
     # the view sizes the terminal once it is drawn
-    if (!terminal.start(?a.runner, argv.data, argv.len, app.base(a), a.cfg.panel_height::i32 - 1, a.u.screen.w)) {
+    if (!terminal.start(?a.runner, argv.data, argv.len, cwd, a.cfg.panel_height::i32 - 1, a.u.screen.w)) {
         app.say(a, app.ERROR, "cannot start ", argv.data[0]);
         ret;
     }
@@ -111,30 +161,43 @@ fun launch(a: *App, argv: *Vector[str], what: str) {
     app.say(a, app.INFO, "running ", what);
 }
 
-# run what the last build wrote
-pub fun run(a: *App) {
-    if (a.build.out == nil) {
-        app.say(a, app.WARNING, "the build wrote nothing to run", nil);
+# run a project: its language's run tool, or with none what the build wrote
+fun run_in(a: *App, l: *Language, root: str) {
+    var f:    tools.Fill  = fill(a, l, root);
+    var argv: Vector[str] = mem.list[str]();
+    fin { tools.release(?argv); }
+    if (tools.has(?l.run)) { tools.command(?l.run, ?f, ?a.cfg.args, ?argv); }
+    or (f.out != nil) {
+        mem.push[str](?argv, mem.dup(f.out));
+        var i: usize = 0;
+        for (i < a.cfg.args.len) {
+            mem.push[str](?argv, mem.dup(a.cfg.args.data[i]));
+            i = i + 1;
+        }
+    }
+    if (argv.len == 0) {
+        app.say(a, app.WARNING, "nothing to run: the build wrote nothing, and run.program is not set", nil);
         ret;
     }
-    var argv: Vector[str] = mem.list[str]();
-    mem.push[str](?argv, a.build.out);
-    mem.put_all[str](?argv, a.cfg.args.data, a.cfg.args.len);
-    launch(a, ?argv, app.name(a, a.build.out));
-    mem.drop[str](?argv);
+    launch(a, ?argv, root, app.name(a, argv.data[0]));
 }
 
 # run the project's tests
 pub fun test(a: *App) {
-    if (a.project == nil) {
-        app.say(a, app.WARNING, "no mach project here: no mach.toml at or above this folder", nil);
+    var root: str       = nil;
+    val l:    *Language = project(a, ?root);
+    if (l == nil || !tools.has(?l.test)) {
+        if (l != nil) { mem.free(root); }
+        app.say(a, app.WARNING, "nothing here to test: no language of this file or folder has a test tool", nil);
         ret;
     }
     save_all(a);
+    var f:    tools.Fill  = fill(a, l, root);
     var argv: Vector[str] = mem.list[str]();
-    build.command(?a.cfg, "test", false, ?argv);
-    launch(a, ?argv, "the tests");
-    mem.drop[str](?argv);
+    tools.command(?l.test, ?f, nil, ?argv);
+    launch(a, ?argv, root, "the tests");
+    tools.release(?argv);
+    mem.free(root);
 }
 
 # build, then run what was built under the debugger, or run on when it has stopped
@@ -167,8 +230,9 @@ fun built(a: *App) {
             mem.counted(?note, a.build.warnings, "warning");
         }
         app.say(a, app.INFO, mem.z(?note), nil);
-        if (a.then == app.THEN_RUN)   { run(a); }
-        if (a.then == app.THEN_DEBUG) { debug.launch(a, app.base(a)); }
+        val l: *Language = language.at(a.tooled);
+        if (a.then == app.THEN_RUN && l != nil) { run_in(a, l, a.build.root); }
+        if (a.then == app.THEN_DEBUG)           { debug.launch(a, a.build.root); }
     }
     or {
         mem.puts(?note, "build failed: ");
@@ -184,7 +248,7 @@ fun built(a: *App) {
 # ---
 # a: the app
 pub fun tick(a: *App) {
-    if (build.poll(?a.build, ?a.problems, a.project)) { built(a); }
+    if (build.poll(?a.build, ?a.problems)) { built(a); }
     # nothing on disk is looked at until the system says to, or its turn comes round
     val owed: bool = looks.pump(ask.now());
     watch(a);

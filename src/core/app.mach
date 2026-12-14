@@ -25,6 +25,7 @@ use mide.lang.dap;
 use mide.lang.language;
 use mide.lang.lsp;
 use mide.lang.problems;
+use mide.lang.shape;
 use mide.sys.watch;
 use mide.term.terminal;
 use tb: mide.text.buffer;
@@ -406,7 +407,7 @@ pub rec Where {
 # root:      the folder the tree shows: the one opened, or the project or folder around the file that was
 # folder:    a folder was opened, so the editor stays when its last document closes
 # here:      the folder paths are named under and typed against: the one opened, else the working directory
-# project:   the mach project around it, the nearest folder up holding a mach.toml, or nil
+# project:   the project around it, the nearest folder up holding a root mark of a language, or nil
 # docs:      the open documents
 # spoken:    the count of changes to the languages the documents' languages were found at
 # lay:       the panes, and which holds the keyboard
@@ -440,6 +441,8 @@ pub rec Where {
 # problem:   the problem selected in the panel
 # build:     the compiler, when it runs
 # then:      what follows the build under way, a THEN_ value
+# tooled:    the place of the language whose tools the build under way and what follows it are
+# speaks:    the place of the language the folder's project is in
 # runner:    the terminal the project's program and its tests run in
 # servers:   every language server started, each at an address and a place it keeps
 # comp:      the completion popup
@@ -509,7 +512,10 @@ pub rec App {
     problems:  problems.List;
     problem:   usize;
     build:     build.Build;
+    shaper:    shape.Shaper;
     then:      u8;
+    tooled:    usize;
+    speaks:    usize;
     runner:    terminal.Terminal;
     servers:   Vector[*lsp.Server];
     comp:      Completion;
@@ -571,7 +577,10 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.problems = mem.list[problems.Problem]();
     a.problem  = 0;
     a.then     = THEN_NOTHING;
+    a.tooled   = 0 - 1;
+    a.speaks   = 0 - 1;
     build.init(?a.build);
+    shape.init(?a.shaper);
     terminal.init(?a.runner);
     a.servers      = mem.list[*lsp.Server]();
     a.comp.open    = false;

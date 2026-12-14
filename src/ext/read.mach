@@ -20,6 +20,13 @@ pub fun arg_text(c: *vm.Call, i: u32) str {
     ret v.data;
 }
 
+# a value that is text, as the vm holds it. never nil
+pub fun value_text(v: vm.Value) str {
+    val s: View = vm.as_str(v);
+    if (s.len == 0 || s.data == nil) { ret ""; }
+    ret s.data;
+}
+
 # the length of a text in bytes, 0 for nil
 pub fun size(s: str) usize {
     if (s == nil) { ret 0; }

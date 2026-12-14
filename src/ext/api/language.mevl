@@ -53,10 +53,61 @@ def syntax as {
     calls:     bool      # a word followed by ( is a function
 }
 
+# a command line: the words a program is started with, the program first
+#
+# a word may have holes, each a name in braces, filled when the program is started:
+#   {file}   the document being worked on
+#   {root}   the project's folder, which the program is started in
+#   {out}    the program the build wrote, or run.program when that is set
+#   {tty}    for a debug adapter, the terminal the debugged program is given
+#   {name}   the setting of that name this extension declared with mide.setting
+# a word that is only {args} becomes the words of run.args, as many as there are. a word
+# with a hole that comes out empty is left out, and a list among the words is a group left
+# out whole when a hole in any word of it comes out empty, as ["--target", "{target}"]. write
+# words with holes in raw text, '{file}', since "{file}" reads file as a name of the script.
+#
+# the program is a plain word the manifest's runs lists, or one hole alone: {out}, or a
+# text setting declared with mine, whose first value the manifest's runs lists.
+
+# how the lines a build writes are read for problems
+#
+# lines holds patterns, tried in order, each a whole line with holes for what it reports,
+# as '{file}:{line}:{column}: {level}: {message}'. the holes are {file}, {line}, {column},
+# {level}, {message}, {code} and {} for text that is passed over. a hole takes as little
+# as lets the rest of the line fit, and the last takes what is left.
+#
+# with json set each line is a json record instead, and the rest are paths into it: names
+# joined by dots, [n] for an item of a list, as "spans[0].line_start". lines and columns
+# are counted from 1. a level starting err or fat is an error, war a warning, and any
+# other a note. the build failed when the program ended with a status other than 0.
+def reader as {
+    lines:      []str
+    json:       bool
+    when:       str    # a path, =, and the text there that makes a record a problem. left out, every record
+    file:       str
+    line:       str
+    column:     str
+    end_line:   str
+    end_column: str
+    level:      str
+    message:    str
+    code:       str
+    help:       str    # a list of texts said after the message
+    manifest:   str    # the file a problem that names none is about, as "Cargo.toml"
+    built_when: str    # as when, for the record that says what was built
+    built:      str    # where in that record the program it built is
+}
+
+# a program run on a project
+def tool as {
+    run:      []any    # its command line
+    problems: reader   # for a build, how what it writes is read
+}
+
 # a language server: a program that knows a language's code and speaks the language
 # server protocol on its input and output
 def server as {
-    run:     []str   # its command line: the program, which the manifest's runs must list, and its arguments
+    run:     []any   # its command line
     id:      str     # what it calls the language. left out, the language's id
     options: str     # what it is handed as it starts, as json
 }
@@ -73,6 +124,11 @@ def spec as {
     syntax:  syntax
     roots:   []str      # files that mark the top folder of a project in it, as "Cargo.toml"
     server:  server
+    build:   tool       # builds a project, its problems listed. run and debug build first
+    run:     tool       # runs one in the run terminal. left out, what the build wrote is run
+    test:    tool       # runs its tests there
+    format:  tool       # reads a document on its input and writes it formatted on its output
+    debug:   tool       # the debug adapter for it. left out, the one tools.debugger names
 }
 
 # add a language, or put one this extension added before back as it is now

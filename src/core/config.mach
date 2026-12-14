@@ -54,7 +54,7 @@ pub rec Bind {
 # spaces:          indent with spaces rather than tabs
 # numbers:         show line numbers
 # wrap:            cut a line too long for its view into rows
-# format_on_save:  format a mach file with the compiler as it is saved
+# format_on_save:  format a file as it is saved, where its language has a formatter
 # trim_on_save:    drop trailing blanks from every line as a file is saved
 # final_newline:   end a file with a newline as it is saved
 # auto_complete:   offer completions as a word is typed, not only when asked
@@ -69,14 +69,11 @@ pub rec Bind {
 # views_open:      a view opens by itself when something happens in it
 # layout:          the panes a folder opens with, as the layout module writes them, owned
 # skip:            folder names the file finder never enters, separated by spaces
-# mach:            the compiler's command
 # lsp:             run the compiler's language server
 # shell:           the terminal's shell, empty for $SHELL
 # debugger:        the debug adapter's command line, {tty} in it standing for the terminal the program is put on
-# target:          the target built and run, empty for the manifest's default
-# profile:         the profile built and run, empty for the manifest's default
-# artifact:        the artifact built and run, empty for the manifest's default
 # args:            arguments the program is run with
+# program:         the program run and debugged when a build does not say what it wrote
 # syntax:          the style of each syntax class
 # theme:           the colors of the interface
 # part:            the look of each part of the interface, as the theme gives it or a file set it
@@ -108,14 +105,11 @@ pub rec Config {
     views_open:      bool;
     layout:          str;
     skip:            str;
-    mach:            str;
     lsp:             bool;
     shell:           str;
     debugger:        Vector[str];
-    target:          str;
-    profile:         str;
-    artifact:        str;
     args:            Vector[str];
+    program:         str;
     syntax:          [syntax.CLASSES]cell.Style;
     theme:           th.Theme;
     part:            [PARTS]cell.Style;
@@ -147,6 +141,7 @@ pub rec Slot {
 # start:   what it holds until a file sets it
 # lo:      the least a number may be
 # hi:      the most it may be
+# mine:    only the user's own file sets it
 # owner:   the extension
 # off:     its owner took it away. its place is kept, for its owner to give it back
 pub rec Extra {
@@ -157,6 +152,7 @@ pub rec Extra {
     start:   Slot;
     lo:      i64;
     hi:      i64;
+    mine:    bool;
     owner:   u16;
     off:     bool;
 }
@@ -229,6 +225,17 @@ pub fun undeclare(owner: u16) {
         }
         i = i + 1;
     }
+}
+
+# a setting an extension declared, or nil when there is none of that name
+pub fun declared(section: str, key: str) *Extra {
+    var i: usize = 0;
+    for (extras.a != nil && i < extras.len) {
+        val e: *Extra = ?extras.data[i];
+        if (!e.off && str_equals(e.section, section) && str_equals(e.key, key)) { ret e; }
+        i = i + 1;
+    }
+    ret nil;
 }
 
 # what a setting an extension declared holds now, or nil when there is none of that name
@@ -470,7 +477,7 @@ pub fun rows(c: *Config, out: *Rows) usize {
     row(out, ?n, Row{section: "editor", key: "spaces", kind: BOOL, at: (?c.spaces)::ptr, about: "indent with spaces, not tabs"});
     row(out, ?n, Row{section: "editor", key: "line_numbers", kind: BOOL, at: (?c.numbers)::ptr, about: "show line numbers"});
     row(out, ?n, Row{section: "editor", key: "word_wrap", kind: BOOL, at: (?c.wrap)::ptr, about: "wrap a line too long for its view onto more rows"});
-    row(out, ?n, Row{section: "editor", key: "format_on_save", kind: BOOL, at: (?c.format_on_save)::ptr, about: "format a mach file with the compiler as it is saved"});
+    row(out, ?n, Row{section: "editor", key: "format_on_save", kind: BOOL, at: (?c.format_on_save)::ptr, about: "format a file as it is saved, where its language has a formatter"});
     row(out, ?n, Row{section: "editor", key: "trim_on_save", kind: BOOL, at: (?c.trim_on_save)::ptr, about: "drop trailing blanks from every line as a file is saved"});
     row(out, ?n, Row{section: "editor", key: "final_newline", kind: BOOL, at: (?c.final_newline)::ptr, about: "end a file with a newline as it is saved"});
     row(out, ?n, Row{section: "editor", key: "auto_complete", kind: BOOL, at: (?c.auto_complete)::ptr, about: "offer completions as a word is typed, not only when asked"});
@@ -485,14 +492,11 @@ pub fun rows(c: *Config, out: *Rows) usize {
     row(out, ?n, Row{section: "ui", key: "views_open_themselves", kind: BOOL, at: (?c.views_open)::ptr, about: "Output opens for a run or the tests, the Debugger where a program stops and Problems for a failed build. off, one already on screen comes forward and the panes stay as they are"});
     row(out, ?n, Row{section: "ui", key: "layout", kind: TEXT, at: (?c.layout)::ptr, about: "the panes a folder opens with, written by Layout: Keep This Arrangement. empty for files beside an empty pane"});
     row(out, ?n, Row{section: "ui", key: "finder_skip", kind: TEXT, at: (?c.skip)::ptr, about: "folder names the file finder never enters, separated by spaces"});
-    row(out, ?n, Row{section: "tools", key: "mach", kind: TEXT, at: (?c.mach)::ptr, about: "the compiler's command"});
-    row(out, ?n, Row{section: "tools", key: "lsp", kind: BOOL, at: (?c.lsp)::ptr, about: "run the compiler's language server", late: true});
-    row(out, ?n, Row{section: "tools", key: "shell", kind: TEXT, at: (?c.shell)::ptr, about: "the terminal's shell, empty for $SHELL"});
-    row(out, ?n, Row{section: "tools", key: "debugger", kind: LIST, at: (?c.debugger)::ptr, about: "the debug adapter's command line, {tty} standing for the program's terminal"});
-    row(out, ?n, Row{section: "build", key: "target", kind: TEXT, at: (?c.target)::ptr, about: "the target built and run, empty for the manifest's default"});
-    row(out, ?n, Row{section: "build", key: "profile", kind: TEXT, at: (?c.profile)::ptr, about: "the profile built and run, empty for the manifest's default"});
-    row(out, ?n, Row{section: "build", key: "artifact", kind: TEXT, at: (?c.artifact)::ptr, about: "the artifact built and run, empty for the manifest's default"});
-    row(out, ?n, Row{section: "build", key: "args", kind: LIST, at: (?c.args)::ptr, about: "arguments the program is run with"});
+    row(out, ?n, Row{section: "tools", key: "lsp", kind: BOOL, at: (?c.lsp)::ptr, about: "run the language servers the languages name", late: true});
+    row(out, ?n, Row{section: "tools", key: "shell", kind: TEXT, at: (?c.shell)::ptr, about: "the terminal's shell, empty for $SHELL", mine: true});
+    row(out, ?n, Row{section: "tools", key: "debugger", kind: LIST, at: (?c.debugger)::ptr, about: "the debug adapter's command line, {tty} standing for the program's terminal", mine: true});
+    row(out, ?n, Row{section: "run", key: "args", kind: LIST, at: (?c.args)::ptr, about: "arguments the program is run with"});
+    row(out, ?n, Row{section: "run", key: "program", kind: TEXT, at: (?c.program)::ptr, about: "the program run and debugged, for a build that does not say what it wrote. empty for what the build wrote"});
     row(out, ?n, Row{section: "mcp", key: "enabled", kind: BOOL, at: (?c.mcp)::ptr, about: "let an agent drive this editor over MCP, through `mide mcp`: its keys, its pointer and its screen", mine: true});
     row(out, ?n, Row{section: "theme", key: "background", kind: COLOR, at: (?c.theme.background)::ptr, about: "behind everything"});
     row(out, ?n, Row{section: "theme", key: "overlay", kind: COLOR, at: (?c.theme.overlay)::ptr, about: "behind popups and dialogs"});
@@ -536,7 +540,7 @@ pub fun rows(c: *Config, out: *Rows) usize {
         if (e.kind == BOOL) { at = (?s.b)::ptr; }
         if (e.kind == TEXT) { at = (?s.s)::ptr; }
         if (e.kind == LIST) { at = (?s.l)::ptr; }
-        row(out, ?n, Row{section: e.section, key: e.key, kind: e.kind, at: at, about: e.about, lo: e.lo, hi: e.hi});
+        row(out, ?n, Row{section: e.section, key: e.key, kind: e.kind, at: at, about: e.about, lo: e.lo, hi: e.hi, mine: e.mine});
     }
     ret n;
 }
@@ -577,7 +581,6 @@ pub fun defaults(c: *Config, depth: color.Depth) {
     c.mcp            = false;
     c.layout         = mem.dup("");
     c.skip           = mem.dup("out dep target build node_modules");
-    c.mach           = mem.dup("mach");
     c.lsp            = true;
     c.shell          = mem.dup("");
     c.debugger       = mem.list[str]();
@@ -587,11 +590,9 @@ pub fun defaults(c: *Config, depth: color.Depth) {
     mem.push[str](?c.debugger, mem.dup("dap"));
     mem.push[str](?c.debugger, mem.dup("-iex"));
     mem.push[str](?c.debugger, mem.dup("set inferior-tty {tty}"));
-    c.target   = mem.dup("");
-    c.profile  = mem.dup("");
-    c.artifact = mem.dup("");
-    c.args     = mem.list[str]();
-    c.binds    = mem.list[Bind]();
+    c.args    = mem.list[str]();
+    c.program = mem.dup("");
+    c.binds   = mem.list[Bind]();
 
     # a dark look. every gray is one of the six named above, the one accent is mach's magenta,
     # and a hue that means something is one of the terminal's sixteen, so it stays that
@@ -637,13 +638,10 @@ pub fun defaults(c: *Config, depth: color.Depth) {
 
 # release everything the record owns
 pub fun free(c: *Config) {
-    mem.free(c.mach);
+    mem.free(c.program);
     mem.free(c.skip);
     mem.free(c.layout);
     mem.free(c.shell);
-    mem.free(c.target);
-    mem.free(c.profile);
-    mem.free(c.artifact);
     list_clear(?c.debugger);
     list_clear(?c.args);
     mem.drop[str](?c.debugger);
@@ -1204,9 +1202,9 @@ test apply__layers_settings_styles_and_keys {
     if (kw.attrs != cell.BOLD || !sel kw.fg.rgb || !sel kw.bg.ansi) { ret 4; }
 
     # the project's file sets only what it names, and a wrong shape is reported, not taken
-    val project: str = "[editor]\ntab_width = \"wide\"\n[build]\nprofile = \"release\"\n[theme]\nprimary = \"teal\"\n";
+    val project: str = "[editor]\ntab_width = \"wide\"\n[run]\nprogram = \"out/app\"\n[theme]\nprimary = \"teal\"\n";
     apply(?c, project, str_len(project), FOLDER, ?problems);
-    if (c.tab != 2 || !str_equals(c.profile, "release") || problems.len == 0) { ret 5; }
+    if (c.tab != 2 || !str_equals(c.program, "out/app") || problems.len == 0) { ret 5; }
 
     # what is the user's alone to set is not taken from a folder's file, and is from theirs
     val door: str = "[mcp]\nenabled = true\n";
