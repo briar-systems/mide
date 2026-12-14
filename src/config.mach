@@ -113,6 +113,7 @@ pub rec Config {
     part:           [PARTS]cell.Style;
     own:            [PARTS]bool;
     selection:      color.Color;
+    info:           color.Color;
     gutter:         cell.Style;
     gutter_now:     cell.Style;
     binds:          Vector[Bind];
@@ -153,6 +154,18 @@ pub rec Row {
     own:     *bool;
 }
 
+# the grays the defaults are drawn from, of the 256 palette's ramp: what text is drawn over a
+# hue in, the bars, what is lifted off the page, the lines, and two inks
+val INK:    u8 = 232;
+val BAR:    u8 = 233;
+val RAISED: u8 = 235;
+val LINE:   u8 = 238;
+val QUIET:  u8 = 242;
+val SOFT:   u8 = 246;
+
+# mach's magenta
+val ACCENT: u32 = 0xFF00FF;
+
 # a color of the theme, by where it is in the record
 def Role: u8;
 val R_BACKGROUND: Role = 0;
@@ -168,6 +181,7 @@ val R_ON_BAR:     Role = 9;
 val R_SUCCESS:    Role = 10;
 val R_WARNING:    Role = 11;
 val R_DANGER:     Role = 12;
+val R_INFO:       Role = 13;
 
 # a part of the interface with a look of its own
 #
@@ -221,27 +235,28 @@ val     PART:  [PARTS]Part = [PARTS]Part{
     Part{key: "list_selected_idle", kind: COLOR, fg: R_RAISED, bg: R_RAISED, attrs: 0, about: "behind the selected row of a list without the keyboard"},
     Part{key: "pane_header", kind: STYLE, fg: R_ON_BAR, bg: R_BAR, attrs: 0, about: "the row of tabs over a pane, where no tab is"},
     Part{key: "tab", kind: STYLE, fg: R_ON_BAR, bg: R_BAR, attrs: 0, about: "a tab that is not the one shown"},
-    Part{key: "tab_active", kind: STYLE, fg: R_ON_PRIMARY, bg: R_PRIMARY, attrs: cell.BOLD, about: "the shown tab of the pane with the keyboard"},
-    Part{key: "tab_shown", kind: STYLE, fg: R_TEXT, bg: R_BACKGROUND, attrs: cell.BOLD, about: "the shown tab of a pane without it"},
-    Part{key: "rule", kind: STYLE, fg: R_ON_BAR, bg: R_BAR, attrs: 0, about: "the rule between two panes side by side"},
-    Part{key: "rule_held", kind: STYLE, fg: R_ON_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "a rule under the pointer, or being dragged"},
+    Part{key: "tab_active", kind: STYLE, fg: R_PRIMARY, bg: R_BACKGROUND, attrs: cell.BOLD, about: "the shown tab of the pane with the keyboard"},
+    Part{key: "tab_shown", kind: STYLE, fg: R_TEXT, bg: R_BACKGROUND, attrs: 0, about: "the shown tab of a pane without it"},
+    Part{key: "rule", kind: STYLE, fg: R_ON_BAR, bg: R_BORDER, attrs: 0, about: "the rule between two panes side by side"},
+    Part{key: "rule_held", kind: STYLE, fg: R_BAR, bg: R_ON_BAR, attrs: 0, about: "a rule under the pointer, or being dragged"},
     Part{key: "drop_target", kind: STYLE, fg: R_TEXT, bg: R_RAISED, attrs: cell.BOLD, about: "where a dragged tab would land"},
     Part{key: "view_title", kind: STYLE, fg: R_PRIMARY, bg: R_BACKGROUND, attrs: cell.BOLD, about: "a view's heading while the view has the keyboard"},
     Part{key: "tree_open_file", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "the file being worked on, in the file tree"},
     Part{key: "popup", kind: STYLE, fg: R_TEXT, bg: R_RAISED, attrs: 0, about: "the list of completions, and what is said of the thing under the cursor"},
     Part{key: "status_bar", kind: STYLE, fg: R_ON_BAR, bg: R_BAR, attrs: 0, about: "the status bar"},
-    Part{key: "status_running", kind: STYLE, fg: R_ON_PRIMARY, bg: R_PRIMARY, attrs: cell.BOLD, about: "what is running, at the left of the status bar"},
+    Part{key: "status_running", kind: STYLE, fg: R_ON_PRIMARY, bg: R_SUCCESS, attrs: cell.BOLD, about: "what is running, at the left of the status bar"},
     Part{key: "status_paused", kind: STYLE, fg: R_ON_PRIMARY, bg: R_WARNING, attrs: cell.BOLD, about: "the same place while a debugged program is stopped"},
     Part{key: "status_error", kind: STYLE, fg: R_ON_PRIMARY, bg: R_DANGER, attrs: cell.BOLD, about: "an error said on the status bar"},
     Part{key: "status_warning", kind: STYLE, fg: R_WARNING, bg: R_BAR, attrs: cell.BOLD, about: "a warning said on the status bar"},
-    Part{key: "key_bar_key", kind: STYLE, fg: R_TEXT, bg: R_BACKGROUND, attrs: cell.BOLD, about: "a key's name on the key bar"},
+    Part{key: "key_bar_key", kind: STYLE, fg: R_ON_BAR, bg: R_BACKGROUND, attrs: cell.BOLD, about: "a key's name on the key bar"},
     Part{key: "key_bar_label", kind: STYLE, fg: R_MUTED, bg: R_BACKGROUND, attrs: 0, about: "what the key does"},
     Part{key: "problem_error", kind: COLOR, fg: R_DANGER, bg: R_DANGER, attrs: 0, about: "an error: its underline in a document and its word in the list of problems"},
     Part{key: "problem_warning", kind: COLOR, fg: R_WARNING, bg: R_WARNING, attrs: 0, about: "a warning, in the same places"},
-    Part{key: "problem_note", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "a note, in the same places"}
+    Part{key: "problem_note", kind: COLOR, fg: R_INFO, bg: R_INFO, attrs: 0, about: "a note, in the same places"}
 };
 
-fun role(t: *th.Theme, r: Role) color.Color {
+fun role(c: *Config, r: Role) color.Color {
+    val t: *th.Theme = ?c.theme;
     if (r == R_BACKGROUND) { ret t.background; }
     if (r == R_OVERLAY)    { ret t.overlay; }
     if (r == R_RAISED)     { ret t.raised; }
@@ -254,6 +269,7 @@ fun role(t: *th.Theme, r: Role) color.Color {
     if (r == R_ON_BAR)     { ret t.on_bar; }
     if (r == R_SUCCESS)    { ret t.success; }
     if (r == R_WARNING)    { ret t.warning; }
+    if (r == R_INFO)       { ret c.info; }
     ret t.danger;
 }
 
@@ -264,7 +280,7 @@ fun role(t: *th.Theme, r: Role) color.Color {
 pub fun derive(c: *Config) {
     var i: usize = 0;
     for (i < PARTS) {
-        if (!c.own[i]) { c.part[i] = cell.style(role(?c.theme, PART[i].fg), role(?c.theme, PART[i].bg), PART[i].attrs); }
+        if (!c.own[i]) { c.part[i] = cell.style(role(c, PART[i].fg), role(c, PART[i].bg), PART[i].attrs); }
         i = i + 1;
     }
     c.theme.selected    = c.part[P_LIST].fg;
@@ -318,12 +334,13 @@ pub fun rows(c: *Config, out: *[ROWS_MAX]Row) usize {
     row(out, ?n, Row{section: "theme", key: "on_primary", kind: COLOR, at: (?c.theme.on_primary)::ptr, about: "text drawn over the accent"});
     row(out, ?n, Row{section: "theme", key: "text", kind: COLOR, at: (?c.theme.text)::ptr, about: "body text"});
     row(out, ?n, Row{section: "theme", key: "muted", kind: COLOR, at: (?c.theme.muted)::ptr, about: "hints, descriptions and other quiet text"});
-    row(out, ?n, Row{section: "theme", key: "border", kind: COLOR, at: (?c.theme.border)::ptr, about: "box lines of what does not hold the keyboard"});
-    row(out, ?n, Row{section: "theme", key: "bar", kind: COLOR, at: (?c.theme.bar)::ptr, about: "behind pane headers, the rules between panes and the status bar"});
-    row(out, ?n, Row{section: "theme", key: "on_bar", kind: COLOR, at: (?c.theme.on_bar)::ptr, about: "text drawn over the bar"});
+    row(out, ?n, Row{section: "theme", key: "border", kind: COLOR, at: (?c.theme.border)::ptr, about: "the rules between panes, and box lines of what does not hold the keyboard"});
+    row(out, ?n, Row{section: "theme", key: "bar", kind: COLOR, at: (?c.theme.bar)::ptr, about: "behind pane headers and the status bar"});
+    row(out, ?n, Row{section: "theme", key: "on_bar", kind: COLOR, at: (?c.theme.on_bar)::ptr, about: "text drawn over the bar, and the names of keys"});
     row(out, ?n, Row{section: "theme", key: "success", kind: COLOR, at: (?c.theme.success)::ptr, about: "good news"});
     row(out, ?n, Row{section: "theme", key: "warning", kind: COLOR, at: (?c.theme.warning)::ptr, about: "caution, and a program stopped in the debugger"});
     row(out, ?n, Row{section: "theme", key: "danger", kind: COLOR, at: (?c.theme.danger)::ptr, about: "errors"});
+    row(out, ?n, Row{section: "theme", key: "info", kind: COLOR, at: (?c.info)::ptr, about: "a note, the least of what is said of code"});
     row(out, ?n, Row{section: "theme", key: "selection", kind: COLOR, at: (?c.selection)::ptr, about: "behind selected text"});
     row(out, ?n, Row{section: "theme", key: "line_number", kind: STYLE, at: (?c.gutter)::ptr, about: "line numbers"});
     row(out, ?n, Row{section: "theme", key: "line_number_current", kind: STYLE, at: (?c.gutter_now)::ptr, about: "the cursor's line number"});
@@ -392,24 +409,33 @@ pub fun defaults(c: *Config) {
     c.args     = mem.list[str]();
     c.binds    = mem.list[Bind]();
 
-    # the terminal's own sixteen colors, so the look follows the user's palette, under mach's magenta
+    # a dark look. every gray is one of the six named above, the one accent is mach's magenta,
+    # and a hue that means something is one of the terminal's sixteen, so it stays that
+    # terminal's red or green
+    val quiet: color.Color = color.index(QUIET);
     c.theme                    = th.DEFAULT;
-    c.theme.primary            = color.hex(0xFF00FF);
-    c.theme.on_primary         = color.hex(0x000000);
-    c.selection                = color.Color.ansi{8};
-    c.gutter                   = cell.ink(color.Color.ansi{8});
-    c.gutter_now               = cell.ink(color.Color.none{});
+    c.theme.raised             = color.index(RAISED);
+    c.theme.primary            = color.hex(ACCENT);
+    c.theme.on_primary         = color.index(INK);
+    c.theme.muted              = quiet;
+    c.theme.border             = color.index(LINE);
+    c.theme.bar                = color.index(BAR);
+    c.theme.on_bar             = color.index(SOFT);
+    c.info                     = color.BRIGHT_BLUE;
+    c.selection                = color.index(RAISED);
+    c.gutter                   = cell.ink(quiet);
+    c.gutter_now               = cell.style(color.BRIGHT_WHITE, color.DEFAULT, cell.BOLD);
     c.syntax[syntax.PLAIN]     = cell.Style{};
-    c.syntax[syntax.KEYWORD]   = cell.ink(color.MAGENTA);
+    c.syntax[syntax.KEYWORD]   = cell.ink(color.hex(ACCENT));
     c.syntax[syntax.TYPE]      = cell.ink(color.CYAN);
-    c.syntax[syntax.FUNCTION]  = cell.ink(color.BLUE);
-    c.syntax[syntax.CONSTANT]  = cell.ink(color.YELLOW);
+    c.syntax[syntax.FUNCTION]  = cell.ink(color.BRIGHT_YELLOW);
+    c.syntax[syntax.CONSTANT]  = cell.style(color.DEFAULT, color.DEFAULT, cell.BOLD);
     c.syntax[syntax.NUMBER]    = cell.ink(color.YELLOW);
     c.syntax[syntax.STRING]    = cell.ink(color.GREEN);
-    c.syntax[syntax.COMMENT]   = cell.style(color.BRIGHT_BLACK, color.DEFAULT, cell.ITALIC);
-    c.syntax[syntax.ATTRIBUTE] = cell.ink(color.BRIGHT_BLACK);
-    c.syntax[syntax.COMPTIME]  = cell.ink(color.RED);
-    c.syntax[syntax.PUNCT]     = cell.Style{};
+    c.syntax[syntax.COMMENT]   = cell.ink(quiet);
+    c.syntax[syntax.ATTRIBUTE] = cell.ink(color.BRIGHT_RED);
+    c.syntax[syntax.COMPTIME]  = cell.ink(color.BRIGHT_RED);
+    c.syntax[syntax.PUNCT]     = cell.ink(quiet);
     var i: usize = 0;
     for (i < PARTS) {
         c.own[i] = false;
@@ -863,6 +889,28 @@ pub fun user_path() str {
     val path: str = mem.dup(mem.z(?out));
     mem.drop[u8](?out);
     ret path;
+}
+
+test defaults__give_every_part_text_that_shows_on_what_is_behind_it {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var c: Config;
+    defaults(?c);
+    derive(?c);
+    var i: usize = 0;
+    for (i < PARTS) {
+        # the terminal's own text shows on its own background, though both are no color
+        val unset: bool = sel c.part[i].fg.none;
+        if (PART[i].kind == STYLE && !unset && color.same(c.part[i].fg, c.part[i].bg)) { ret (10 + i)::i32; }
+        i = i + 1;
+    }
+    # the note has a hue of its own, apart from the warning's and the error's
+    if (color.same(c.part[P_MARK_NOTE].fg, c.part[P_MARK_WARN].fg))  { ret 2; }
+    if (color.same(c.part[P_MARK_NOTE].fg, c.part[P_MARK_ERROR].fg)) { ret 3; }
+    free(?c);
 }
 
 test apply__layers_settings_styles_and_keys {
