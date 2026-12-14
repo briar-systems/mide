@@ -1,0 +1,180 @@
+# the menu a press of the right button opens: the commands for what was pressed
+#
+# the press first acts as a left press would: the tab is shown, the tree's entry selected,
+# the cursor placed. the menu is then rows of TABLE, each a command by its name, and a row
+# that is chosen runs its command as a key would. so a menu has no doing of its own, and a
+# row added here is all a new entry takes.
+
+use loom.core.cell;
+use loom.core.geom;
+use loom.core.io;
+use loom.core.layout;
+use loom.core.ui;
+use loom.widgets.modal;
+use loom.widgets.rows;
+use mide.app;
+use mide.app.App;
+use mide.commands;
+use mide.keymap;
+use mide.mem;
+use mide.mem.Bytes;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+pub val TAB:   app.Place = 0;  # a tab in a pane's header
+pub val FILES: app.Place = 1;  # an entry of the file tree
+pub val DOC:   app.Place = 2;  # a document's text
+pub val PANE:  app.Place = 3;  # anything else a pane shows
+
+# one row of a menu
+# ---
+# at:      the place whose menu it is in
+# command: the command's name
+# label:   what the row says
+rec Row {
+    at:      app.Place;
+    command: str;
+    label:   str;
+}
+
+val COUNT: usize      = 41;
+val TABLE: [COUNT]Row = [COUNT]Row{
+    Row{at: TAB, command: "file.close", label: "Close Tab"},
+    Row{at: TAB, command: "file.save", label: "Save"},
+    Row{at: TAB, command: "pane.move_left", label: "Move Left"},
+    Row{at: TAB, command: "pane.move_right", label: "Move Right"},
+    Row{at: TAB, command: "pane.move_up", label: "Move Up"},
+    Row{at: TAB, command: "pane.move_down", label: "Move Down"},
+    Row{at: TAB, command: "pane.add", label: "Add a View"},
+    Row{at: TAB, command: "pane.split_right", label: "Split Right"},
+    Row{at: TAB, command: "pane.split_down", label: "Split Down"},
+    Row{at: TAB, command: "pane.zoom", label: "Fill the Screen, or Put Back"},
+    Row{at: TAB, command: "pane.fold", label: "Fold Away, or Open"},
+    Row{at: TAB, command: "pane.close", label: "Close Pane"},
+    Row{at: FILES, command: "files.new", label: "New File Here"},
+    Row{at: FILES, command: "files.new_folder", label: "New Folder Here"},
+    Row{at: FILES, command: "files.rename", label: "Rename or Move"},
+    Row{at: FILES, command: "files.delete", label: "Delete"},
+    Row{at: FILES, command: "view.refresh", label: "Read the Folder Again"},
+    Row{at: FILES, command: "pane.fold", label: "Fold Away"},
+    Row{at: DOC, command: "edit.cut", label: "Cut"},
+    Row{at: DOC, command: "edit.copy", label: "Copy"},
+    Row{at: DOC, command: "edit.paste", label: "Paste"},
+    Row{at: DOC, command: "code.definition", label: "Go to Definition"},
+    Row{at: DOC, command: "code.references", label: "Find References"},
+    Row{at: DOC, command: "code.hover", label: "Describe This"},
+    Row{at: DOC, command: "code.rename", label: "Rename"},
+    Row{at: DOC, command: "code.fix", label: "Apply the Fix Offered Here"},
+    Row{at: DOC, command: "code.format", label: "Format File"},
+    Row{at: DOC, command: "edit.comment", label: "Toggle Comment"},
+    Row{at: DOC, command: "debug.breakpoint", label: "Toggle Breakpoint"},
+    Row{at: DOC, command: "find.open", label: "Find"},
+    Row{at: DOC, command: "file.save", label: "Save"},
+    Row{at: DOC, command: "file.reload", label: "Read Again From Disk"},
+    Row{at: DOC, command: "pane.split_right", label: "Split Right"},
+    Row{at: DOC, command: "pane.split_down", label: "Split Down"},
+    Row{at: PANE, command: "pane.add", label: "Add a View"},
+    Row{at: PANE, command: "pane.split_right", label: "Split Right"},
+    Row{at: PANE, command: "pane.split_down", label: "Split Down"},
+    Row{at: PANE, command: "pane.zoom", label: "Fill the Screen, or Put Back"},
+    Row{at: PANE, command: "pane.fold", label: "Fold Away, or Open"},
+    Row{at: PANE, command: "pane.close", label: "Close Pane"},
+    Row{at: PANE, command: "app.palette_anywhere", label: "Every Command"}
+};
+
+# open the menu of a place where the right button was pressed this frame
+# ---
+# a:  the app, what was pressed already shown, selected or holding the cursor
+# at: the place
+pub fun open(a: *App, at: app.Place) {
+    a.menu.open = true;
+    a.menu.at   = at;
+    a.menu.row  = 0;
+    var i: usize = 0;
+    for (i < a.u.in.nmouse) {
+        val m: *io.Mouse = ?a.u.in.mouse[i];
+        if (m.act == io.PRESS && m.button == io.BUTTON_RIGHT) {
+            a.menu.x = m.x;
+            a.menu.y = m.y;
+        }
+        i = i + 1;
+    }
+    ui.redraw(a.u);
+}
+
+# append the key that starts a command, as the key bar shows it, or nothing when it has none
+fun key_name(a: *App, command: usize, out: *Bytes) {
+    out.len = 0;
+    var k: io.Key;
+    if (!commands.key_of(a, command, ?k)) { ret; }
+    keymap.show(k, out);
+    keymap.pretty(out, 0);
+}
+
+# draw the open menu and run what is chosen in it
+# ---
+# a: the app, once everything under the menu is drawn
+pub fun view(a: *App) {
+    if (!a.menu.open) { ret; }
+    val u: *ui.Ui = a.u;
+
+    # the rows of the place whose commands there are, and the room they take
+    var which: [COUNT]usize;
+    var n:     usize = 0;
+    var wide:  i32   = 0;
+    var keys:  i32   = 0;
+    var name:  Bytes = mem.list[u8]();
+    var i:     usize = 0;
+    for (i < COUNT) {
+        val at: usize = commands.find(TABLE[i].command);
+        if (TABLE[i].at == a.menu.at && at < commands.COUNT) {
+            which[n] = i;
+            n        = n + 1;
+            key_name(a, at, ?name);
+            wide = geom.max(wide, ui.text_width(TABLE[i].label));
+            keys = geom.max(keys, ui.text_width(mem.z(?name)));
+        }
+        i = i + 1;
+    }
+    if (n == 0) {
+        a.menu.open = false;
+        mem.drop[u8](?name);
+        ret;
+    }
+
+    # at the pointer's column, held inside the screen
+    val w: i32 = geom.min(wide + keys + 7, u.screen.w);
+    val h: i32 = geom.min(n::i32 + 2, u.screen.h);
+    val x: i32 = geom.clamp(a.menu.x, 0, geom.max(u.screen.w - w, 0));
+    # under the row that was pressed, so what was pressed stays in sight, or over it at the screen's foot
+    var y: i32 = a.menu.y + 1;
+    if (y + h > u.screen.h) { y = geom.max(a.menu.y - h, 0); }
+
+    val m:    modal.Modal = modal.begin_at(u, "menu", nil, geom.rect(x, y, w, h));
+    var shut: bool        = ui.active(u) && (modal.dismissed(u) || modal.outside(u, m));
+    var go:   usize       = n;
+    var list: rows.Rows   = rows.begin(u, "rows", n, layout.cells(h - 2));
+    for (rows.next(u, ?list)) {
+        val rs: ui.Response = rows.select(u, ?list, ?a.menu.row);
+        if (rs.activated || rs.clicked) { go = list.index; }
+        val r:  *Row       = ?TABLE[which[list.index]];
+        val st: cell.Style = rows.style(u, ?list, a.menu.row);
+        key_name(a, commands.find(r.command), ?name);
+        ui.print_in(u, list.rect, r.label, st);
+        val kw: i32 = ui.text_width(mem.z(?name));
+        ui.print_in(u, geom.rect(list.rect.x + list.rect.w - kw, list.rect.y, kw, 1), mem.z(?name), st);
+    }
+    rows.end(u, ?list);
+    modal.end(u, m);
+    mem.drop[u8](?name);
+
+    if (go < n) {
+        a.menu.open = false;
+        commands.run(a, commands.find(TABLE[which[go]].command));
+    }
+    or (shut)         { a.menu.open = false; }
+    if (!a.menu.open) { ui.redraw(u); }
+}

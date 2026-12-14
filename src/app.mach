@@ -324,6 +324,24 @@ pub rec Settings {
     drawn:  bool;
 }
 
+# what a press of the right button landed on, which says whose menu opens
+pub def Place: u8;
+
+# the menu a press of the right button opened
+# ---
+# open: it is on screen
+# at:   the place that was pressed, a value the menu module names
+# x:    the column the pointer was at
+# y:    its row
+# row:  the row the selection is on
+pub rec Menu {
+    open: bool;
+    at:   Place;
+    x:    i32;
+    y:    i32;
+    row:  usize;
+}
+
 # what a question about a file in the tree is about
 # ---
 # at:    the path acted on, or the folder a new entry goes in, owned, nil before the first
@@ -387,6 +405,7 @@ pub rec Filing {
 # turn:      the keys of this frame, those kept from the last one first
 # set:       the settings view
 # filing:    what the tree's file commands are asking about
+# menu:      the menu a press of the right button opened
 # loaded:    how many times the settings have been read
 # cx:        the column of the screen the cursor was drawn at, -1 when it was not
 # cy:        its row
@@ -443,6 +462,7 @@ pub rec App {
     turn:      Vector[io.Key];
     set:       Settings;
     filing:    Filing;
+    menu:      Menu;
     loaded:    u64;
     cx:        i32;
     cy:        i32;

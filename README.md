@@ -24,11 +24,13 @@ The binary is `out/<target>/release/bin/mide`. It uses whatever `mach` is on `PA
 
 The screen is a tree of panes, each a stack of tabs, and any pane holds any view. Splitting makes an empty pane that lists what it can show: the document being worked on again, a file, a new file, Files, Outline, Problems, Terminal, Output, Debugger or Settings. A view asked for by its key opens where its kind docks (Files and Outline at the left, Settings beside the documents, the rest along the bottom) when it is not already on screen, and from there it goes wherever it is moved. A terminal is a new shell each time. The other views are one each, so picking one that is already shown moves it.
 
-Nothing but a view's own key or a run puts a view on screen. A build that fails and a debug session bring Problems, Output or the Debugger to the front of their pane when they are there, and open nothing when they are not. What is going on shows at the left of the status bar instead: building, running, debugging, or paused at a stop, and what a program exited with.
+Nothing but asking for a view puts one on screen. A run, the tests, a build that fails and a debug session bring Problems, Output or the Debugger to the front of their pane when they are there, and open nothing when they are not. What is going on shows at the left of the status bar instead: building, running, debugging, or paused at a stop, and what a program exited with. `ui.views_open_themselves = true` has those views open for them instead.
 
 Under the status bar a key bar names the keys that matter where the keyboard is: a document, a list, the find bar, a terminal, an empty pane, a prompt, and the stepping keys while a debugged program is stopped. It reads the keys from the bindings, so a key bound anew shows as it is. `ui.key_bar = false` takes it away.
 
 Enter or a press on a symbol in the Outline puts the cursor there and leaves the keyboard in the Outline, to go on to another. With `ui.outline_follows_cursor = true` its row follows the cursor to the symbol it is in.
+
+A press of the right button opens a menu of what can be done with what it is on: a tab, an entry of the file tree, a place or a selection in a document, or the pane itself. It first does what a left press would, so the menu is about the thing under the pointer, and every row is a command that also has a name in the palette and, where it has one, a key shown beside it.
 
 Drag a rule or a header to resize, click a folded pane to open it, middle click a tab or double click the shown one to close it. A file opens where documents were last used.
 
@@ -100,8 +102,6 @@ The mouse does what it does elsewhere: click to place the cursor, drag to select
 
 The file being worked on is drawn in the accent in the file tree, where its folder is open (`ui.mark_open_file`).
 
-Nothing opens a view unasked. A run, the tests, a program stopping in the debugger and a failed build say so in the status bar and bring their view forward when it is already on screen, and the panes stay as they are. `ui.views_open_themselves` has Output, the Debugger and Problems open for them instead.
-
 ## Settings
 
 Two files in the same format, the project's read over the user's:
@@ -166,6 +166,7 @@ Everything is under `src/`, one module a file, none much over 900 lines.
 | `views`, `docs` | which pane a view or a document opens in and its tabs, and the open documents: opened, renamed and saved |
 | `panes` | the tree of splits and tabs, which knows nothing of what a tab shows |
 | `shell` | one frame: the panes, each view's drawing, the status bar, the popups |
+| `menu` | the right button's menus: a table of command names for each kind of place |
 | `layout`, `setfile` | the panes as one line of text, kept in a settings file, and a settings file read and written through the tab it is open in |
 | `arrange`, `editing`, `search` | what the pane and tab commands do, what the document commands do, and find and replace |
 | `disk` | a document against its file: whether the file changed, and reading it again |

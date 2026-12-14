@@ -36,6 +36,7 @@ use mide.hints;
 use mide.lsp;
 use mide.mem;
 use mide.mem.Bytes;
+use mide.menu;
 use mide.panes;
 use mide.paths;
 use mide.problems;
@@ -123,6 +124,11 @@ fun header(a: *App, leaf: usize, r: geom.Rect) {
             a.pull_y  = press.y;
         }
         if (ui.pressed(u, box, io.BUTTON_MIDDLE) != nil) { shut = i; }
+        if (ui.pressed(u, box, io.BUTTON_RIGHT) != nil) {
+            p.tab = i;
+            app.reach(a, leaf);
+            menu.open(a, menu.TAB);
+        }
         x = x + w;
         i = i + 1;
     }
@@ -187,6 +193,10 @@ fun files_view(a: *App, leaf: usize, r: geom.Rect) {
     layout.pop(u);
     ui.pop_theme(u);
     if (rs.focused) { app.holding(a, leaf, app.LIST); }
+    if (rs.menu) {
+        app.focus(a, leaf);
+        menu.open(a, menu.FILES);
+    }
 
     if (rs.activated || rs.clicked) {
         val e: *files.Entry = files.find(?a.tree, a.picked);
@@ -276,7 +286,11 @@ fun doc_view(a: *App, leaf: usize, r: geom.Rect) {
     mem.drop[editor.Mark](?found);
     mem.drop[usize](?stops);
     if (out.gutter != editor.NONE) { debug.toggle(a, d, out.gutter); }
-    if (out.rs.focused)            { app.holding(a, leaf, app.EDITOR); }
+    if (out.menu) {
+        app.focus(a, leaf);
+        menu.open(a, menu.DOC);
+    }
+    if (out.rs.focused) { app.holding(a, leaf, app.EDITOR); }
     if (leaf == a.editor) {
         a.cx = out.cx;
         a.cy = out.cy;
@@ -570,6 +584,15 @@ fun pane(a: *App, n: usize) {
         ret;
     }
 
+    # whether the right button is pressed over the pane, before anything in it takes the press
+    var asked: bool  = false;
+    var i:     usize = 0;
+    for (i < u.in.nmouse) {
+        val m: *io.Mouse = ui.mouse_at(u, i);
+        if (m != nil && m.act == io.PRESS && m.button == io.BUTTON_RIGHT && geom.contains(p.r, m.x, m.y)) { asked = true; }
+        i = i + 1;
+    }
+
     # the one pane of a screen with one thing in it needs no row to say so
     var body: geom.Rect = p.r;
     if (n != a.lay.root || p.tabs.len > 1)          { header(a, n, geom.cut_top(?body, 1)); }
@@ -580,6 +603,13 @@ fun pane(a: *App, n: usize) {
     if (t == nil) { chooser(a, n, body); }
     or            { DRAW[t.kind](a, n, body); }
     ui.pop_clip(u);
+    # a press of the right button that opened no menu of its own opens the pane's, whether a
+    # list took it to select a row or nothing did
+    ui.pressed(u, p.r, io.BUTTON_RIGHT);
+    if (asked && !a.menu.open) {
+        app.focus(a, n);
+        menu.open(a, menu.PANE);
+    }
 }
 
 # the rules between panes, and the pointer dragging a cut along
@@ -704,7 +734,7 @@ fun keybar(a: *App, r: geom.Rect) {
         named(a, hints.AT_ASK, r, x);
         ret;
     }
-    if (a.prompt.open) {
+    if (a.prompt.open || a.menu.open) {
         named(a, hints.AT_PROMPT, r, x);
         ret;
     }
@@ -891,6 +921,7 @@ pub fun frame(a: *App) {
 
     # what lies over the panes is drawn after all of them
     settings.over(a);
+    menu.view(a);
 
     commands.answer(a, prompt.view(u, ?a.prompt));
     val said: confirm.Answer = confirm.confirm(u, "ask", "mide", mem.z(?a.question), ?a.ask);
