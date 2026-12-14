@@ -554,15 +554,11 @@ pub fun start(a: *App) bool {
 pub fun keep(a: *App, path: str) bool {
     var line:   Bytes = mem.list[u8]();
     var quoted: Bytes = mem.list[u8]();
-    var t:      Bytes = mem.list[u8]();
     write(?a.lay, a.editor, ?line);
     config.quote(mem.z(?line), ?quoted);
-    val d: *Doc = setfile.read(a, path, ?t);
-    store.put(?t, "ui", "layout", mem.z(?quoted), true);
-    val ok: bool = setfile.write(a, path, d, ?t);
+    val ok: bool = setfile.put(a, path, "ui", "layout", mem.z(?quoted));
     mem.drop[u8](?line);
     mem.drop[u8](?quoted);
-    mem.drop[u8](?t);
     ret ok;
 }
 

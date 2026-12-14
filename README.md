@@ -166,9 +166,9 @@ An agent can drive a running mide while you watch it: press its keys, use its po
 enabled = true
 ```
 
-"Agent: Let Agents In, or Shut Them Out" in the palette does the same for one run. The status bar says `agents let in` while the door is open, and how many are connected while any is.
+"Agent: Let Agents In, or Shut Them Out" in the palette writes that line for you, and takes effect at once, dropping whoever is connected when it shuts. It is only read from your own settings: a folder's `.mide.toml` that names it is passed over and said so, since a folder you opened is not to decide who drives your editor. The status bar says `agents let in` while the door is open, and how many are connected while any is.
 
-An agent's client starts `mide mcp` as its server, which is the same binary. For Claude Code that is `claude mcp add mide -- mide mcp`. It carries each call to an editor and its answer back, and holds nothing else, so editors can come and go while it runs.
+An agent's client starts `mide mcp` as its server, which is the same binary. For Claude Code that is `claude mcp add --scope user mide -- mide mcp`, or without `--scope user` for the one project. It carries each call to an editor and its answer back, and holds nothing else, so editors can come and go while it runs.
 
 | Tool | |
 |---|---|
@@ -180,7 +180,7 @@ An agent's client starts `mide mcp` as its server, which is the same binary. For
 | `wait` | wait for the screen to show some text or to lose it, or for a time |
 | `instances` | the editors that are running and let agents in |
 
-These are the editor's own hands: they act on the pane you are in, as your keyboard does, and whatever you can do with the keyboard and the mouse an agent can do with them. Input is fed a chord a frame, and a call is answered once the frames it caused have run and the screen is still, so an agent neither guesses how long to wait nor reads a screen half way to another.
+These are the editor's own hands: they act on the pane you are in, as your keyboard does, and whatever you can do with the keyboard and the mouse an agent can do with them. Input is fed a chord a frame, and a call is answered once the frames it caused have run and the screen is still, so an agent neither guesses how long to wait nor reads a screen half way to another. What comes later, as a build's end or a shell's output, is what `wait` is for. Calls that send input are taken one at a time, whoever sent them, and a `wait` holds nothing up, so one agent can watch while another works.
 
 With several editors running, a call goes to the one whose folder holds the folder the agent works in, or to the only one, and `instance` names one outright.
 

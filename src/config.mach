@@ -143,6 +143,7 @@ pub val STYLE: Kind = 5;
 # hi:      the most it may be
 # late:    it is read as mide starts, so a change shows at the next start
 # own:     for a setting that follows another until it is set, whether it was set, else nil
+# mine:    only the user's own file sets it, since a folder is not to decide it for them
 pub rec Row {
     section: str;
     key:     str;
@@ -153,7 +154,14 @@ pub rec Row {
     hi:      i64;
     late:    bool;
     own:     *bool;
+    mine:    bool;
 }
+
+# whose file settings are read from
+pub def Source: u8;
+
+pub val YOURS:  Source = 0;  # the user's own
+pub val FOLDER: Source = 1;  # the open folder's, which came with the folder
 
 # a gray of the look mide starts with
 #
@@ -346,7 +354,7 @@ pub fun rows(c: *Config, out: *[ROWS_MAX]Row) usize {
     row(out, ?n, Row{section: "build", key: "profile", kind: TEXT, at: (?c.profile)::ptr, about: "the profile built and run, empty for the manifest's default"});
     row(out, ?n, Row{section: "build", key: "artifact", kind: TEXT, at: (?c.artifact)::ptr, about: "the artifact built and run, empty for the manifest's default"});
     row(out, ?n, Row{section: "build", key: "args", kind: LIST, at: (?c.args)::ptr, about: "arguments the program is run with"});
-    row(out, ?n, Row{section: "agent", key: "enabled", kind: BOOL, at: (?c.agent)::ptr, about: "let an agent drive this editor through `mide mcp`: its keys, its pointer and its screen"});
+    row(out, ?n, Row{section: "agent", key: "enabled", kind: BOOL, at: (?c.agent)::ptr, about: "let an agent drive this editor through `mide mcp`: its keys, its pointer and its screen", mine: true});
     row(out, ?n, Row{section: "theme", key: "background", kind: COLOR, at: (?c.theme.background)::ptr, about: "behind everything"});
     row(out, ?n, Row{section: "theme", key: "overlay", kind: COLOR, at: (?c.theme.overlay)::ptr, about: "behind popups and dialogs"});
     row(out, ?n, Row{section: "theme", key: "raised", kind: COLOR, at: (?c.theme.raised)::ptr, about: "behind a field, and a selected row without the keyboard"});
@@ -727,12 +735,20 @@ fun complain(problems: *Bytes, r: *Row) {
 }
 
 # read one setting from a table, when the table names it
-fun read_row(t: *value.Table, r: *Row, problems: *Bytes) {
+fun read_row(t: *value.Table, r: *Row, from: Source, problems: *Bytes) {
     val in: opt[*value.Table] = lookup.get_table(t, r.section);
     if (sel in.none) { ret; }
     val got: opt[*value.Value] = lookup.get(in.some, r.key);
     if (sel got.none) { ret; }
     val v: *value.Value = got.some;
+    if (r.mine && from == FOLDER) {
+        if (problems.len > 0) { mem.puts(problems, ", "); }
+        mem.puts(problems, r.section);
+        mem.putc(problems, '.');
+        mem.puts(problems, r.key);
+        mem.puts(problems, " is only set in your own settings, and is passed over");
+        ret;
+    }
 
     if (r.kind == INT) {
         if (v.tag != value.TYPE_INTEGER || v.data.integer < r.lo || v.data.integer > r.hi) {
@@ -792,9 +808,10 @@ fun read_row(t: *value.Table, r: *Row, problems: *Bytes) {
 # c:        the settings
 # src:      the text
 # n:        its length
+# from:     whose file the text is
 # problems: receives what was wrong with it, left alone when nothing was
 # ret:      whether it is TOML at all
-pub fun apply(c: *Config, src: *u8, n: usize, problems: *Bytes) bool {
+pub fun apply(c: *Config, src: *u8, n: usize, from: Source, problems: *Bytes) bool {
     var parsed: res[value.Table, TomlError] = parse.parse_bytes(mem.a, src, n);
     if (sel parsed.err) {
         mem.puts(problems, "not valid TOML");
@@ -806,7 +823,7 @@ pub fun apply(c: *Config, src: *u8, n: usize, problems: *Bytes) bool {
     val count: usize = rows(c, ?table);
     var i:     usize = 0;
     for (i < count) {
-        read_row(t, ?table[i], problems);
+        read_row(t, ?table[i], from, problems);
         i = i + 1;
     }
 
@@ -851,7 +868,7 @@ pub fun fits(r: *Row, value: str, problems: *Bytes) bool {
     var c: Config;
     defaults(?c, color.Depth.truecolor{});
     var said: Bytes = mem.list[u8]();
-    if (!apply(?c, text.data, text.len, ?said)) {
+    if (!apply(?c, text.data, text.len, YOURS, ?said)) {
         said.len = 0;
         complain(?said, r);
     }
@@ -867,12 +884,13 @@ pub fun fits(r: *Row, value: str, problems: *Bytes) bool {
 # ---
 # c:        the settings
 # path:     the file
+# from:     whose file it is
 # problems: receives what was wrong with it
-pub fun load(c: *Config, path: str, problems: *Bytes) {
+pub fun load(c: *Config, path: str, from: Source, problems: *Bytes) {
     var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
     if (sel got.err) { ret; }
     val before: usize = problems.len;
-    apply(c, got.ok.data, got.ok.len, problems);
+    apply(c, got.ok.data, got.ok.len, from, problems);
     if (problems.len > before) {
         mem.puts(problems, " in ");
         mem.puts(problems, path);
@@ -958,7 +976,7 @@ test apply__layers_settings_styles_and_keys {
     defaults(?c, color.Depth.truecolor{});
     var problems: Bytes = mem.list[u8]();
     val user:     str   = "[editor]\ntab_width = 2\nspaces = false\n[tools]\ndebugger = [\"lldb-dap\"]\n[syntax]\nkeyword = \"bold #ff8800 on black\"\n[keys]\n\"ctrl+s\" = \"file.save\"\n";
-    apply(?c, user, str_len(user), ?problems);
+    apply(?c, user, str_len(user), YOURS, ?problems);
     if (problems.len != 0 || c.tab != 2 || c.spaces || c.debugger.len != 1) { ret 2; }
     if (!str_equals(c.debugger.data[0], "lldb-dap") || c.binds.len != 1)    { ret 3; }
     val kw: cell.Style = c.syntax[syntax.KEYWORD];
@@ -966,8 +984,17 @@ test apply__layers_settings_styles_and_keys {
 
     # the project's file sets only what it names, and a wrong shape is reported, not taken
     val project: str = "[editor]\ntab_width = \"wide\"\n[build]\nprofile = \"release\"\n[theme]\nprimary = \"teal\"\n";
-    apply(?c, project, str_len(project), ?problems);
+    apply(?c, project, str_len(project), FOLDER, ?problems);
     if (c.tab != 2 || !str_equals(c.profile, "release") || problems.len == 0) { ret 5; }
+
+    # what is the user's alone to set is not taken from a folder's file, and is from theirs
+    val door: str = "[agent]\nenabled = true\n";
+    problems.len = 0;
+    apply(?c, door, str_len(door), FOLDER, ?problems);
+    if (c.agent || problems.len == 0) { ret 7; }
+    problems.len = 0;
+    apply(?c, door, str_len(door), YOURS, ?problems);
+    if (!c.agent || problems.len != 0) { ret 8; }
 
     # a value is tried against one setting: its shape, and a number's bounds
     var table: [ROWS_MAX]Row;
@@ -1000,7 +1027,7 @@ test apply__layers_settings_styles_and_keys {
     var d: Config;
     defaults(?d, color.Depth.truecolor{});
     problems.len = 0;
-    apply(?d, bare.data, bare.len, ?problems);
+    apply(?d, bare.data, bare.len, YOURS, ?problems);
     if (problems.len != 0 || d.tab != 4 || d.debugger.len != 6) { ret 6; }
     free(?d);
 }

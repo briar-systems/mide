@@ -33,6 +33,7 @@ use mide.paths;
 use mide.problems;
 use mide.prompt;
 use mide.search;
+use mide.setfile;
 use mide.tasks;
 use mide.terminal;
 use tb: mide.text.buffer;
@@ -386,12 +387,12 @@ pub fun reload(a: *App) {
 
     val user: str = config.user_path();
     if (user != nil) {
-        config.load(?a.cfg, user, ?problems);
+        config.load(?a.cfg, user, config.YOURS, ?problems);
         mem.free(user);
     }
     val local: str = project_settings(a);
     if (local != nil) {
-        config.load(?a.cfg, local, ?problems);
+        config.load(?a.cfg, local, config.FOLDER, ?problems);
         mem.free(local);
     }
 
@@ -779,15 +780,25 @@ fun layout_keep(a: *App, arg: i64) {
     mem.free(path);
 }
 
-# arrange the panes as the kept arrangement has them
-# let agents in or shut them out for as long as this run lasts, or until the settings are
-# read again, whatever the settings say
+# let agents in or shut them out, by saying so in the user's own settings: the settings are
+# the one thing that opens the door, so what is chosen here holds until it is chosen again
 fun agent_toggle(a: *App, arg: i64) {
-    a.cfg.agent = !a.cfg.agent;
-    agent.sync(a);
-    if (agent.on())   { app.say(a, app.INFO, "agents are let in: `mide mcp` is their way here", nil); }
-    or (!a.cfg.agent) { app.say(a, app.INFO, "agents are shut out", nil); }
+    val path: str = config.user_path();
+    if (path == nil) {
+        app.say(a, app.WARNING, "no settings file of your own to say that in", nil);
+        ret;
+    }
+    var to: str = "true";
+    if (a.cfg.agent) { to = "false"; }
+    if (setfile.put(a, path, "agent", "enabled", to)) {
+        reload(a);
+        if (agent.on())   { app.say(a, app.INFO, "agents are let in: `mide mcp` is their way here", nil); }
+        or (!a.cfg.agent) { app.say(a, app.INFO, "agents are shut out", nil); }
+    }
+    mem.free(path);
 }
+
+# arrange the panes as the kept arrangement has them
 
 fun layout_back(a: *App, arg: i64) {
     if (a.cfg.layout[0] == 0) { app.say(a, app.INFO, "no arrangement is kept yet", nil); }

@@ -66,7 +66,7 @@ fun layers(a: *App) {
     config.defaults(?s.user, a.depth);
     var problems: Bytes = mem.list[u8]();
     val path:     str   = config.user_path();
-    if (path != nil) { config.load(?s.user, path, ?problems); }
+    if (path != nil) { config.load(?s.user, path, config.YOURS, ?problems); }
     mem.free(path);
     mem.drop[u8](?problems);
     s.stamp = a.loaded;
@@ -192,16 +192,16 @@ fun list(a: *App, table: *[config.ROWS_MAX]config.Row, count: usize) {
 
 # set a setting in the file changes go to
 fun set(a: *App, r: *config.Row, value: str) {
+    if (r.mine && a.set.local) {
+        app.say(a, app.WARNING, "that one is only set in your own settings, not a folder's", nil);
+        ret;
+    }
     val path: str = target(a);
     if (path == nil) {
         app.say(a, app.ERROR, "no file to keep that in", nil);
         ret;
     }
-    var t: Bytes = mem.list[u8]();
-    val d: *Doc  = setfile.read(a, path, ?t);
-    store.put(?t, r.section, r.key, value, true);
-    if (setfile.write(a, path, d, ?t)) { commands.reload(a); }
-    mem.drop[u8](?t);
+    if (setfile.put(a, path, r.section, r.key, value)) { commands.reload(a); }
     mem.free(path);
 }
 

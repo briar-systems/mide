@@ -9,6 +9,7 @@ use mide.files;
 use mide.mem;
 use mide.mem.Bytes;
 use mide.paths;
+use mide.store;
 use tb: mide.text.buffer;
 use mide.text.buffer.Pos;
 use mide.text.diff;
@@ -60,7 +61,7 @@ pub fun write(a: *App, path: str, d: *Doc, t: *Bytes) bool {
     var try:      config.Config;
     var problems: Bytes = mem.list[u8]();
     config.defaults(?try, a.depth);
-    val sound: bool = config.apply(?try, t.data, t.len, ?problems);
+    val sound: bool = config.apply(?try, t.data, t.len, config.YOURS, ?problems);
     config.free(?try);
     mem.drop[u8](?problems);
     if (!sound) {
@@ -88,4 +89,21 @@ pub fun write(a: *App, path: str, d: *Doc, t: *Bytes) bool {
         app.say(a, app.INFO, "saved ", app.name(a, path));
     }
     ret true;
+}
+
+# set one setting in a settings file, leaving the rest of it as it is written
+# ---
+# a:       the app
+# path:    the file
+# section: the table the setting is in
+# key:     its name there
+# value:   its value, as a file holds it
+# ret:     whether it was written
+pub fun put(a: *App, path: str, section: str, key: str, value: str) bool {
+    var t: Bytes = mem.list[u8]();
+    val d: *Doc  = read(a, path, ?t);
+    store.put(?t, section, key, value, true);
+    val ok: bool = write(a, path, d, ?t);
+    mem.drop[u8](?t);
+    ret ok;
 }

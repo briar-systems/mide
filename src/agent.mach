@@ -8,6 +8,7 @@
 # input leaves it in a queue, which is fed to the editor a chord a frame, as a hand would
 # send it, and is answered once the frames it caused have run and the screen is still. so an
 # agent never waits a guessed while, and never reads a screen that is half way to another.
+# an ask that only waits is set aside while it does, and holds nothing up.
 #
 # these tools are the editor's own hands: they press its keys and read its screen, on the
 # pane the user is in.
@@ -115,10 +116,12 @@ val WAIT_MAX:  i64 = 60000;  # and the longest it may be told
 # ---
 # door:  the socket and its clients
 # asks:  what was asked and not yet answered, the first being worked on
+# waits: the asks that only wait, each answered when what it waits for is so
 # begun: the first was started
 # left:  what the last frame left, the cursor's place in it
 var door:  link.Link;
 var asks:  Vector[Ask];
+var waits: Vector[Ask];
 var begun: bool;
 var left:  io.Output;
 
@@ -349,7 +352,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
     },
     Tool{
         name:  "keys",
-        about: "Press keys, in order, as the user's own keyboard would. A chord is modifiers and a key joined by +, as ctrl+p, alt+left, ctrl+shift+k, f5, enter, esc, tab, backspace, delete, up, pageup, home, space, or a single character. Answers once the editor has acted on them and its screen is still. ctrl+p opens the palette of every command, with the keys each one has.",
+        about: "Press keys, in order, as the user's own keyboard would. A chord is modifiers and a key joined by +, as ctrl+p, alt+left, ctrl+shift+k, f5, enter, esc, tab, backspace, delete, up, pageup, home, space, or a single character. Answers once the editor has acted on them and its screen is still, which is before a build, a shell command or the language server has answered: follow with `wait` for what comes later. ctrl+p opens the palette of every command, with the keys each one has.",
         props: "\"keys\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"The chords to press, in order.\"}",
         needs: "\"keys\"",
         shows: true,
@@ -357,7 +360,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
     },
     Tool{
         name:  "type",
-        about: "Type text a character at a time into whatever has the keyboard, as the user would: a document, a prompt, a terminal. A newline is Enter and a tab is Tab, so an editor indents and completes as it does for typing. Use paste to put text in exactly as it is.",
+        about: "Type text a character at a time into whatever has the keyboard, as the user would: a document, a prompt, a terminal. A newline is Enter and a tab is Tab, so an editor indents and completes as it does for typing. Use paste to put text in exactly as it is. In a terminal pane the shell's output comes after this answers: follow with `wait`.",
         props: "\"text\":{\"type\":\"string\",\"description\":\"What to type.\"}",
         needs: "\"text\"",
         shows: true,
@@ -373,7 +376,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
     },
     Tool{
         name:  "mouse",
-        about: "Use the pointer at a cell of the screen. click presses and releases there, and clicks: 2 is a double click. drag presses at x, y and releases at to_x, to_y. A right click opens the menu of what it is on. Needs the editor's mouse setting on.",
+        about: "Use the pointer at a cell of the screen. click presses and releases there, and clicks: 2 is a double click. drag presses at x, y and releases at to_x, to_y. A right click opens the menu of what it is on. It works whether or not the user has the editor's own mouse on.",
         props: "\"x\":{\"type\":\"integer\",\"description\":\"The column, from 0.\"},\"y\":{\"type\":\"integer\",\"description\":\"The row, from 0.\"},\"action\":{\"type\":\"string\",\"enum\":[\"click\",\"press\",\"release\",\"move\",\"drag\",\"scroll_up\",\"scroll_down\"],\"description\":\"Default click.\"},\"button\":{\"type\":\"string\",\"enum\":[\"left\",\"middle\",\"right\"],\"description\":\"Default left.\"},\"clicks\":{\"type\":\"integer\",\"description\":\"How many times to click, 1 to 3. Default 1.\"},\"to_x\":{\"type\":\"integer\",\"description\":\"Where a drag ends.\"},\"to_y\":{\"type\":\"integer\",\"description\":\"Where a drag ends.\"},\"mods\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"enum\":[\"ctrl\",\"alt\",\"shift\"]},\"description\":\"Modifiers held.\"}",
         needs: "\"x\",\"y\"",
         shows: true,
@@ -558,6 +561,16 @@ fun begin(a: *App, k: *Ask) {
     k.fed = now();
 }
 
+# forget every ask in a list, unanswered
+fun forget(list: *Vector[Ask]) {
+    var i: usize = 0;
+    for (i < list.len) {
+        drop(?list.data[i]);
+        i = i + 1;
+    }
+    list.len = 0;
+}
+
 # open the door or shut it, as the settings now say
 # ---
 # a: the app
@@ -565,21 +578,17 @@ pub fun sync(a: *App) {
     # the door's threads wake the loop, so there is none before there is a loop
     if (proc.queue == nil || a.cfg.agent == door.on) { ret; }
     if (!a.cfg.agent) {
-        var i: usize = 0;
-        for (i < asks.len) {
-            drop(?asks.data[i]);
-            i = i + 1;
-        }
-        asks.len = 0;
-        begun    = false;
+        forget(?asks);
+        forget(?waits);
+        begun = false;
         link.close(?door);
         ret;
     }
-    if (asks.a == nil) { asks = mem.list[Ask](); }
-    if (!link.open(?door, a.root)) {
-        a.cfg.agent = false;
-        app.say(a, app.WARNING, "agents are not let in: the socket could not be made", nil);
+    if (asks.a == nil) {
+        asks  = mem.list[Ask]();
+        waits = mem.list[Ask]();
     }
+    if (!link.open(?door, a.root)) { app.say(a, app.WARNING, "agents are not let in: the socket could not be made", nil); }
 }
 
 # whether agents are let in, and how many are connected
@@ -593,6 +602,9 @@ pub fun count() usize {
 
 # before a frame: take what clients sent, and feed the editor the next of the input the
 # first ask has waiting. a chord goes alone, and a run of typed characters together
+#
+# an ask that only waits sends nothing, so it is set aside to wait and the next is begun:
+# one agent watching for a build to end does not hold another's hands still.
 # ---
 # a: the app
 pub fun before(a: *App) {
@@ -601,13 +613,20 @@ pub fun before(a: *App) {
     var line: Bytes = mem.list[u8]();
     for (link.next(?door, ?who, ?line)) { take(who, ?line); }
     mem.drop[u8](?line);
-    if (asks.len == 0) { ret; }
 
-    val k: *Ask = ?asks.data[0];
-    if (!begun) {
-        begin(a, k);
+    for (!begun && asks.len > 0) {
+        val head: *Ask = ?asks.data[0];
+        begin(a, head);
+        if (head.until > 0 && !head.failed) {
+            mem.push[Ask](?waits, @head);
+            mem.cut[Ask](?asks, 0, 1);
+            cnt;
+        }
         begun = true;
     }
+    if (asks.len == 0) { ret; }
+
+    val k:    *Ask  = ?asks.data[0];
     var sent: usize = 0;
     for (k.feed.len > 0) {
         val e:    Event = k.feed.data[0];
@@ -626,10 +645,24 @@ pub fun before(a: *App) {
     if (sent > 0) { k.fed = now(); }
 }
 
-# after a frame: answer the first ask if it is done
+# whether a wait is over: what it waits for is so, or its time is up
+fun over(a: *App, k: *Ask, t: i64) bool {
+    if (k.want == nil && k.gone == nil) { ret t >= k.until; }
+    var met: bool = true;
+    if (k.want != nil && !on_screen(a, k.want)) { met = false; }
+    if (k.gone != nil && on_screen(a, k.gone))  { met = false; }
+    if (!met && t >= k.until) {
+        mem.puts(?k.out, "the time is up\n");
+        ret true;
+    }
+    ret met;
+}
+
+# after a frame: answer what is done
 #
-# it is done when its input is all sent and the screen has gone still, or has gone on
-# drawing for long enough, and a wait when what it waits for is so or its time is up.
+# the first ask is done when its input is all sent and the screen has gone still, or has
+# gone on drawing for long enough. a wait is done when what it waits for is so, or its time
+# is up. an ask whose client has gone is dropped unanswered.
 # ---
 # a:   the app
 # out: what the frame left
@@ -637,7 +670,24 @@ pub fun before(a: *App) {
 #      as long as it likes
 pub fun after(a: *App, out: io.Output) i64 {
     left = out;
-    if (!door.on || asks.len == 0) { ret -1; }
+    if (!door.on) { ret -1; }
+    val t: i64   = now();
+    var i: usize = 0;
+    for (i < waits.len) {
+        val w:    *Ask = ?waits.data[i];
+        val here: bool = link.here(?door, w.who);
+        if (here && !over(a, w, t)) {
+            i = i + 1;
+            cnt;
+        }
+        if (here) { answer(a, w); }
+        or        { drop(w); }
+        mem.cut[Ask](?waits, i, 1);
+    }
+    var nap: i64 = -1;
+    if (waits.len > 0) { nap = 50; }
+    if (asks.len == 0) { ret nap; }
+
     val k: *Ask = ?asks.data[0];
     if (!link.here(?door, k.who)) {
         drop(k);
@@ -645,27 +695,8 @@ pub fun after(a: *App, out: io.Output) i64 {
         begun = false;
         ret 0;
     }
-    if (!begun)         { ret 0; }
-    if (k.feed.len > 0) { ret 0; }
-    val t:    i64  = now();
-    var done: bool = k.failed;
-    if (!done && (k.want != nil || k.gone != nil)) {
-        var met: bool = true;
-        if (k.want != nil && !on_screen(a, k.want)) { met = false; }
-        if (k.gone != nil && on_screen(a, k.gone))  { met = false; }
-        if (met)                                    { done = true; }
-        or (t >= k.until) {
-            mem.puts(?k.out, "the time is up\n");
-            done = true;
-        }
-        if (!done) { ret 50; }
-    }
-    or (!done && k.until > 0) { done = t >= k.until; }
-    or (!done)                { done = !out.redraw || t - k.fed >= SETTLE_MS; }
-    if (!done) {
-        if (k.until > 0) { ret 50; }
-        ret 0;
-    }
+    if (!begun || k.feed.len > 0)                         { ret 0; }
+    if (!k.failed && out.redraw && t - k.fed < SETTLE_MS) { ret 0; }
     answer(a, k);
     mem.cut[Ask](?asks, 0, 1);
     begun = false;

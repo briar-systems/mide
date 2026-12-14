@@ -42,18 +42,22 @@ val INSTANCE: str = "\"instance\":{\"type\":\"integer\",\"description\":\"The id
 # an editor found running
 # ---
 # pid:    its process, which is its id
+# wire:   the version of the wire it speaks
 # root:   the folder it has open, owned
 # socket: its socket's path, owned
 # stream: the connection to it
 # raw:    what it sent that is not a whole line yet
 # live:   the connection is open
+# seen:   its card was there at the last look
 rec Peer {
     pid:    i64;
+    wire:   i64;
     root:   str;
     socket: str;
     stream: local.Stream;
     raw:    Bytes;
     live:   bool;
+    seen:   bool;
 }
 
 var peers: Vector[Peer];
@@ -134,10 +138,35 @@ fun known(pid: i64) *Peer {
     ret nil;
 }
 
-# read the cards editors have left and connect to each not connected to yet
+fun forget(p: *Peer) {
+    hang_up(p);
+    mem.free(p.root);
+    mem.free(p.socket);
+    mem.drop[u8](?p.raw);
+}
+
+# connect to an editor's socket
+# ---
+# p:    the editor
+# dead: receives whether nothing is there to answer, the editor having ended
+fun reach(p: *Peer, dead: *bool) {
+    @dead = false;
+    val at: res[local.Endpoint, io_error.Error] = local.filesystem(p.socket);
+    if (sel at.err) { ret; }
+    val made: res[local.Stream, io_error.Error] = local.connect(at.ok);
+    if (sel made.err) {
+        @dead = made.err.kind == io_error.REFUSED || made.err.kind == io_error.NOT_FOUND;
+        ret;
+    }
+    p.stream = made.ok;
+    p.live   = true;
+}
+
+# read the cards editors have left, so the editors known are the ones running now
 #
-# a card whose editor does not answer is one that ended without taking it away, and it and
-# its socket are removed.
+# each not connected to yet is connected to, unless it speaks another version of the wire,
+# which is kept to be said. a card whose socket has nothing behind it is one its editor
+# ended without taking away, and it and the socket are removed.
 fun look() {
     var dir: Bytes = mem.list[u8]();
     if (!link.home(?dir)) {
@@ -146,76 +175,67 @@ fun look() {
     }
     var i: usize = 0;
     for (i < peers.len) {
-        val gone: res[bool, io_error.Error] = fs.exists(peers.data[i].socket);
-        if (sel gone.ok) {
-            if (!gone.ok) { hang_up(?peers.data[i]); }
-        }
-        i = i + 1;
+        peers.data[i].seen = false;
+        i                  = i + 1;
     }
     var got: res[Vector[fs.Listed], fs.FsError] = fs.read_dir(mem.a, mem.z(?dir));
-    if (sel got.err) {
-        mem.drop[u8](?dir);
-        ret;
-    }
-    i = 0;
-    for (i < got.ok.len) {
-        val item: *fs.Listed = ?got.ok.data[i];
-        i = i + 1;
-        if (!sel item.name) { cnt; }
-        val name: str   = item.name;
-        val n:    usize = str_len(name);
-        if (n < 6 || !str_equals(?name[n - 5], ".json")) { cnt; }
-        val path: str                         = paths.absolute(mem.z(?dir), name);
-        var text: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
-        if (sel text.err) {
-            mem.free(path);
-            cnt;
-        }
-        var card: js.Value;
-        if (js.read(text.ok.data, text.ok.len, ?card)) {
-            val pid:  i64   = js.int(js.get(?card, "pid"));
-            val wire: i64   = js.int(js.get(?card, "wire"));
-            val p:    *Peer = known(pid);
-            if (p != nil && p.live) {}
-            or (wire != link.WIRE)  {}
-            or {
-                var fresh: Peer;
-                fresh.pid    = pid;
-                fresh.root   = js.dup(js.get(?card, "root"));
-                fresh.socket = js.dup(js.get(?card, "socket"));
-                fresh.raw    = mem.list[u8]();
-                fresh.live   = false;
-                val at: res[local.Endpoint, io_error.Error] = local.filesystem(fresh.socket);
-                if (sel at.ok) {
-                    val made: res[local.Stream, io_error.Error] = local.connect(at.ok);
-                    if (sel made.ok) {
-                        fresh.stream = made.ok;
-                        fresh.live   = true;
+    if (sel got.ok) {
+        i = 0;
+        for (i < got.ok.len) {
+            val item: *fs.Listed = ?got.ok.data[i];
+            i = i + 1;
+            if (!sel item.name) { cnt; }
+            val name: str   = item.name;
+            val n:    usize = str_len(name);
+            if (n < 6 || !str_equals(?name[n - 5], ".json")) { cnt; }
+            val path: str                         = paths.absolute(mem.z(?dir), name);
+            var text: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
+            if (sel text.err) {
+                mem.free(path);
+                cnt;
+            }
+            var card: js.Value;
+            if (js.read(text.ok.data, text.ok.len, ?card)) {
+                val pid: i64   = js.int(js.get(?card, "pid"));
+                var p:   *Peer = known(pid);
+                if (p == nil) {
+                    var fresh: Peer;
+                    fresh.pid    = pid;
+                    fresh.wire   = js.int(js.get(?card, "wire"));
+                    fresh.root   = js.dup(js.get(?card, "root"));
+                    fresh.socket = js.dup(js.get(?card, "socket"));
+                    fresh.raw    = mem.list[u8]();
+                    fresh.live   = false;
+                    mem.push[Peer](?peers, fresh);
+                    p = ?peers.data[peers.len - 1];
+                }
+                p.seen = true;
+                if (!p.live && p.wire == link.WIRE) {
+                    var dead: bool = false;
+                    reach(p, ?dead);
+                    if (dead) {
+                        val one: err[io_error.Error] = fs.remove_file(p.socket);
+                        val two: err[io_error.Error] = fs.remove_file(path);
+                        p.seen = false;
                     }
                 }
-                if (fresh.live && p != nil) {
-                    mem.free(p.root);
-                    mem.free(p.socket);
-                    mem.drop[u8](?p.raw);
-                    @p = fresh;
-                }
-                or (fresh.live) { mem.push[Peer](?peers, fresh); }
-                or {
-                    # nothing answers there: the editor is gone and left these behind
-                    val one: err[io_error.Error] = fs.remove_file(fresh.socket);
-                    val two: err[io_error.Error] = fs.remove_file(path);
-                    mem.free(fresh.root);
-                    mem.free(fresh.socket);
-                    mem.drop[u8](?fresh.raw);
-                }
+                js.free(?card);
             }
-            js.free(?card);
+            mem.drop[u8](?text.ok);
+            mem.free(path);
         }
-        mem.drop[u8](?text.ok);
-        mem.free(path);
+        fs.listed_dnit(?got.ok);
     }
-    fs.listed_dnit(?got.ok);
     mem.drop[u8](?dir);
+    i = 0;
+    for (i < peers.len) {
+        if (peers.data[i].seen) {
+            i = i + 1;
+            cnt;
+        }
+        forget(?peers.data[i]);
+        mem.cut[Peer](?peers, i, 1);
+    }
 }
 
 # say which editors are running
@@ -225,15 +245,16 @@ fun list(out: *Bytes) {
     for (i < peers.len) {
         val p: *Peer = ?peers.data[i];
         i = i + 1;
-        if (!p.live) { cnt; }
+        if (!p.live && p.wire == link.WIRE) { cnt; }
         mem.puts(out, "instance ");
         mem.puti(out, p.pid);
         mem.puts(out, "  ");
         mem.puts(out, p.root);
+        if (p.wire != link.WIRE) { mem.puts(out, "  (cannot be asked: it and this `mide mcp` are different versions of mide. make them one build and start it again)"); }
         mem.putc(out, '\n');
         n = n + 1;
     }
-    if (n == 0) { mem.puts(out, "no mide is running that lets agents in. start one, and turn on `enabled` under `[agent]` in its settings, or run \"Agent: Let Agents In\" from its palette (ctrl+p).\n"); }
+    if (n == 0) { mem.puts(out, "no mide is running that lets agents in. start one, and turn on `enabled` under `[agent]` in your settings, or run \"Agent: Let Agents In, or Shut Them Out\" from its palette (ctrl+p).\n"); }
 }
 
 # whether a path is a folder or lies inside it
@@ -257,7 +278,8 @@ fun pick(args: *js.Value, why: *Bytes) *Peer {
     if (named != nil) {
         val p: *Peer = known(js.int(named));
         if (p != nil && p.live) { ret p; }
-        mem.puts(why, "no running mide has that id. the ones running:\n");
+        if (p != nil)           { mem.puts(why, "that mide cannot be asked:\n"); }
+        or                      { mem.puts(why, "no running mide has that id. the ones running:\n"); }
         list(why);
         ret nil;
     }
@@ -285,10 +307,11 @@ fun pick(args: *js.Value, why: *Bytes) *Peer {
         }
     }
     mem.free(here);
-    if (best != nil) { ret best; }
-    if (nin == 1)    { ret in; }
-    if (live == 1)   { ret only; }
-    if (live > 1)    { mem.puts(why, "more than one mide is running and none has this folder open. say which with `instance`:\n"); }
+    if (best != nil)                { ret best; }
+    if (nin == 1)                   { ret in; }
+    if (live == 1)                  { ret only; }
+    if (live > 1)                   { mem.puts(why, "more than one mide is running and none has this folder open. say which with `instance`:\n"); }
+    or (live == 0 && peers.len > 0) { mem.puts(why, "no mide that is running can be asked:\n"); }
     list(why);
     ret nil;
 }
@@ -491,6 +514,8 @@ fun take(line: *Bytes, version: str) {
 # version: mide's version, as the client is told
 # ret:     the process's exit code
 pub fun run(version: str) i64 {
+    # an editor that ends mid call is a write that fails, not the end of this
+    os.ignore_sigpipe();
     peers = mem.list[Peer]();
     var raw:   Bytes = mem.list[u8]();
     var line:  Bytes = mem.list[u8]();
