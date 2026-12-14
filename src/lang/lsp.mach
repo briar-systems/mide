@@ -76,6 +76,7 @@ rec Wait {
 # whole: it takes a changed document as its whole text, and not as what changed
 # waits: requests not answered yet
 # out:   the message being written
+# why:   the last line it wrote to its error stream before it ended
 pub rec Server {
     peer:  rpc.Peer;
     state: State;
@@ -85,6 +86,7 @@ pub rec Server {
     whole: bool;
     waits: Vector[Wait];
     out:   Bytes;
+    why:   Bytes;
 }
 
 # the id of the last request sent to any server, so an id names one request among them all
@@ -144,6 +146,7 @@ pub fun init(s: *Server) {
     s.whole = false;
     s.waits = mem.list[Wait]();
     s.out   = mem.list[u8]();
+    s.why   = mem.list[u8]();
 }
 
 # whether a server is the one a command line on a folder would start
@@ -597,6 +600,8 @@ pub fun next(s: *Server, out: *Event) bool {
         ret true;
     }
     if (rpc.gone(?s.peer)) {
+        s.why.len = 0;
+        rpc.why(?s.peer, ?s.why);
         rpc.stop(?s.peer);
         s.waits.len = 0;
         s.state     = FAILED;

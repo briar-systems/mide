@@ -30,7 +30,7 @@ use std.types.string.str_len;
 # body:  the bytes of the message last handed over, which its tree points into
 # msg:   that message
 # held:  msg holds a tree to release
-# junk:  what it wrote to its error stream, read so the stream never fills, and dropped
+# junk:  the end of what it wrote to its error stream, read so the stream never fills
 pub rec Peer {
     child: proc.Child;
     live:  bool;
@@ -58,9 +58,26 @@ pub fun init(p: *Peer) {
 # cwd:  the directory it runs in, or nil
 # ret:  whether it started
 pub fun start(p: *Peer, argv: *str, n: usize, cwd: str) bool {
-    p.raw.len = 0;
-    p.live    = proc.start(?p.child, argv, n, nil, cwd, false);
+    p.raw.len  = 0;
+    p.junk.len = 0;
+    p.live     = proc.start(?p.child, argv, n, nil, cwd, false);
     ret p.live;
+}
+
+# how much of the end of the child's error stream is kept
+val KEPT: usize = 1024;
+
+# the last line the child wrote to its error stream, which says why one that ended did
+# ---
+# p:   the peer
+# out: receives the line, nothing when it wrote none
+pub fun why(p: *Peer, out: *Bytes) {
+    if (p.live) { proc.take(p.child.errs, ?p.junk); }
+    var e: usize = p.junk.len;
+    for (e > 0 && p.junk.data[e - 1] <= ' ') { e = e - 1; }
+    var b: usize = e;
+    for (b > 0 && p.junk.data[b - 1] != '\n') { b = b - 1; }
+    if (e > b) { mem.put(out, ?p.junk.data[b], e - b); }
 }
 
 # end the child
@@ -137,8 +154,8 @@ pub fun next(p: *Peer) *js.Value {
     p.held = false;
     if (!p.live) { ret nil; }
     proc.take(p.child.out, ?p.raw);
-    p.junk.len = 0;
     proc.take(p.child.errs, ?p.junk);
+    if (p.junk.len > KEPT) { mem.cut[u8](?p.junk, 0, p.junk.len - KEPT); }
     for (cut(?p.raw, ?p.body)) {
         if (js.read(p.body.data, p.body.len, ?p.msg)) {
             p.held = true;

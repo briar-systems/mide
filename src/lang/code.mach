@@ -911,7 +911,14 @@ pub fun tick(a: *App) {
                 }
                 a.outline.wait = 0;
                 dismiss(a);
-                app.say(a, app.WARNING, "the language server stopped: ", from.argv.data[0]);
+                var why: Bytes = mem.list[u8]();
+                mem.puts(?why, from.argv.data[0]);
+                val named: usize = why.len;
+                mem.puts(?why, ": ");
+                mem.put(?why, from.why.data, from.why.len);
+                if (why.len == named + 2) { why.len = named; }
+                app.say(a, app.WARNING, "the language server stopped: ", mem.z(?why));
+                mem.drop[u8](?why);
             }
         }
         which = which + 1;

@@ -182,12 +182,21 @@ fun program(c: *vm.Call, x: *Ext, word: str, kind: Kind) bool {
         val key: str = mem.z(?name);
         if (kind == RUN && str_equals(key, "out")) { ret true; }
         val e: *config.Extra = config.declared(x.id, key);
-        if (e == nil || e.kind != config.TEXT || !e.mine) {
-            vm.fail(c, "a setting that names a program is a text setting declared before with mine");
+        if (e == nil || (e.kind != config.TEXT && e.kind != config.LIST) || !e.mine) {
+            vm.fail(c, "a setting that names a program is a text or a list setting declared before with mine");
             ret false;
         }
-        if (!host.may_run(x, e.start.s)) {
-            refuse(c, e.start.s);
+        # a list starts with its program, and one that starts empty names none to allow
+        var first: str = e.start.s;
+        if (e.kind == config.LIST) {
+            if (e.start.l.len == 0) {
+                vm.fail(c, "a list setting that names a program starts with the program");
+                ret false;
+            }
+            first = e.start.l.data[0];
+        }
+        if (!host.may_run(x, first)) {
+            refuse(c, first);
             ret false;
         }
         ret true;

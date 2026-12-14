@@ -88,17 +88,20 @@ def syntax as {
 #   {tty}    for a debug adapter, the terminal the debugged program is given
 #   {name}   the setting of that name, which this extension declared with mide.setting
 #            before the language was added. a flag fills its hole with nothing, so a
-#            word that is only the flag's hole is a switch for the group it is in
+#            word that is only the flag's hole is a switch for the group it is in. a
+#            word that is only a list's hole becomes the list's words, each its own, and
+#            {file}, {root}, {out} and {tty} in those words are filled as in any other
 # {tty} is for debug alone. in run a word that is only {args} becomes the words of
 # run.args, as many as there are. a hole of any other name is refused. a word
 # with a hole that comes out empty is left out, and a list among the words is a group left
 # out whole when a hole in any word of it comes out empty, as ["--target", "{target}"]. write
 # words with holes in raw text, '{file}', since "{file}" reads file as a name of the script.
 #
-# the program is a plain word the manifest's runs lists, or one hole alone: a text setting
-# declared with mine, whose first value the manifest's runs lists, or for run {out}. a
-# command line whose program comes out empty is not run. so no folder's settings choose
-# a tool, and what Run starts beside a tool is the project's own program.
+# the program is a plain word the manifest's runs lists, or one hole alone: a text or a
+# list setting declared with mine, whose first value (for a list its first word) the
+# manifest's runs lists, or for run {out}. a command line whose program comes out empty
+# is not run, so a person turns a tool off by setting it to "" or []. no folder's
+# settings choose a tool, and what Run starts beside a tool is the project's own program.
 
 # how the lines a build writes are read for problems
 #
@@ -108,7 +111,8 @@ def syntax as {
 # as lets the rest of the line fit, and the last takes what is left.
 #
 # with json set each line is a json record instead, and the rest are paths into it: names
-# joined by dots, [n] for an item of a list, as "spans[0].line_start". lines and columns
+# joined by dots, [n] for an item of a list, as "spans[0].line_start", and [name=text] for
+# the first item that holds that text under that name, as "spans[is_primary=true]". lines and columns
 # are counted from 1. a level starting err or fat is an error, war a warning, and any
 # other a note. the build failed when the program ended with a status other than 0.
 def reader as {

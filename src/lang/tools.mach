@@ -93,6 +93,19 @@ fun word(f: *Fill, text: str, out: *Bytes) bool {
     ret whole;
 }
 
+# the words of a list setting, when a word is that setting's hole and nothing else
+fun many(f: *Fill, text: str) *Vector[str] {
+    val n: usize = str_len(text);
+    if (f.home == nil || n < 3 || text[0] != '{' || text[n - 1] != '}') { ret nil; }
+    var key: Bytes = mem.list[u8]();
+    mem.put(?key, ?text[1], n - 2);
+    var kind: config.Kind;
+    val s:    *config.Slot = config.extra(f.cfg, f.home, mem.z(?key), ?kind);
+    mem.drop[u8](?key);
+    if (s == nil || kind != config.LIST) { ret nil; }
+    ret ?s.l;
+}
+
 # the next hole of a word
 # ---
 # text: the word
@@ -165,6 +178,22 @@ pub fun command(t: *Tool, f: *Fill, args: *Vector[str], out: *Vector[str]) bool 
                     mem.push[str](out, mem.dup(args.data[k]));
                     k = k + 1;
                 }
+                cnt;
+            }
+            # a list setting's hole alone is its words, and with none of them it is empty. the
+            # holes in its words are the tool's own and no other setting's, and a word goes
+            # when one of its holes is empty
+            val words: *Vector[str] = many(f, text);
+            if (words != nil) {
+                var plain: Fill = @f;
+                plain.home = nil;
+                var k: usize = 0;
+                for (k < words.len) {
+                    one.len = 0;
+                    if (word(?plain, words.data[k], ?one) && one.len > 0) { mem.push[str](out, mem.dup(mem.z(?one))); }
+                    k = k + 1;
+                }
+                if (words.len == 0) { whole = false; }
                 cnt;
             }
             one.len = 0;
@@ -306,7 +335,8 @@ fun level_of(text: *Bytes, none: u8) u8 {
     ret problems.NOTE;
 }
 
-# what a path leads to in a json record: names joined by dots, [n] for an item of a list
+# what a path leads to in a json record: names joined by dots, [n] for an item of a list,
+# and [name=text] for the first item of a list that holds that text under that name
 fun at(v: *js.Value, path: str) *js.Value {
     if (path == nil || path[0] == 0) { ret nil; }
     var cur: *js.Value = v;
@@ -320,12 +350,31 @@ fun at(v: *js.Value, path: str) *js.Value {
         if (path[i] == '[') {
             var k: usize = 0;
             i = i + 1;
+            val from: usize = i;
             for (path[i] >= '0' && path[i] <= '9') {
                 k = k * 10 + (path[i] - '0')::usize;
                 i = i + 1;
             }
+            if (path[i] == ']' && i > from) {
+                i   = i + 1;
+                cur = js.at(cur, k);
+                cnt;
+            }
+            # a test in the brackets picks the first item it holds for
+            key.len = 0;
+            i       = from;
+            for (path[i] != 0 && path[i] != ']') {
+                mem.putc(?key, path[i]);
+                i = i + 1;
+            }
             if (path[i] == ']') { i = i + 1; }
-            cur = js.at(cur, k);
+            val list: *js.Value = cur;
+            k   = 0;
+            cur = js.at(list, 0);
+            for (cur != nil && !is(cur, mem.z(?key))) {
+                k   = k + 1;
+                cur = js.at(list, k);
+            }
             cnt;
         }
         key.len = 0;
@@ -351,7 +400,7 @@ fun is(v: *js.Value, test: str) bool {
     var want: str = "";
     if (test[i] == '=') { want = ?test[i + 1]; }
     var have: Bytes = mem.list[u8]();
-    js.text(at(v, mem.z(?path)), ?have);
+    js.said(at(v, mem.z(?path)), ?have);
     val same: bool = str_equals(mem.z(?have), want);
     mem.drop[u8](?path);
     mem.drop[u8](?have);
@@ -554,6 +603,27 @@ test command__fills_holes_and_leaves_out_what_has_none {
     config.declare(config.Extra{section: "c", key: "arch", kind: config.TEXT, about: "", start: late, owner: 7});
     val arch: *config.Slot = config.extra(?cfg, "c", "arch", ?kind);
     if (arch == nil || !str_equals(arch.s, "x86")) { ret 11; }
+
+    # a list's hole alone is its words, and a list with none is a program that is not run
+    var words: config.Slot;
+    words.s = "";
+    words.l = mem.list[str]();
+    mem.push[str](?words.l, mem.dup("srv"));
+    mem.push[str](?words.l, mem.dup("--at={root}"));
+    config.declare(config.Extra{section: "c", key: "server", kind: config.LIST, about: "", start: words, owner: 7});
+    var w: Tool;
+    w.run = mem.list[language.Arg]();
+    mem.push[language.Arg](?w.run, language.Arg{text: "{server}", group: 0});
+    mem.push[language.Arg](?w.run, language.Arg{text: "{file}", group: 0});
+    argv = mem.list[str]();
+    if (!command(?w, ?f, nil, ?argv) || argv.len != 3)                            { ret 12; }
+    if (!str_equals(argv.data[0], "srv") || !str_equals(argv.data[1], "--at=/p")) { ret 13; }
+    release(?argv);
+    val server: *config.Slot = config.extra(?cfg, "c", "server", ?kind);
+    server.l.len = 0;
+    argv         = mem.list[str]();
+    if (command(?w, ?f, nil, ?argv) || argv.len != 0) { ret 14; }
+    release(?argv);
     config.undeclare(7);
 }
 
@@ -599,15 +669,16 @@ test read__problems_by_pattern_and_by_json_path {
     language.reader_init(?r);
     r.json = true;
     language.set(?r.when, "reason=compiler-message");
-    language.set(?r.file, "message.spans[0].file_name");
-    language.set(?r.line, "message.spans[0].line_start");
-    language.set(?r.column, "message.spans[0].column_start");
+    # the span that is the primary one, which need not be the first
+    language.set(?r.file, "message.spans[is_primary=true].file_name");
+    language.set(?r.line, "message.spans[is_primary=true].line_start");
+    language.set(?r.column, "message.spans[is_primary=true].column_start");
     language.set(?r.level, "message.level");
     language.set(?r.message, "message.message");
     language.set(?r.code, "message.code.code");
     language.set(?r.built_when, "reason=compiler-artifact");
     language.set(?r.built, "executable");
-    val j: str = "{\"reason\":\"compiler-message\",\"message\":{\"level\":\"error\",\"message\":\"mismatched types\",\"code\":{\"code\":\"E0308\"},\"spans\":[{\"file_name\":\"src/main.rs\",\"line_start\":4,\"column_start\":18}]}}";
+    val j: str = "{\"reason\":\"compiler-message\",\"message\":{\"level\":\"error\",\"message\":\"mismatched types\",\"code\":{\"code\":\"E0308\"},\"spans\":[{\"file_name\":\"src/lib.rs\",\"line_start\":1,\"column_start\":1,\"is_primary\":false},{\"file_name\":\"src/main.rs\",\"line_start\":4,\"column_start\":18,\"is_primary\":true}]}}";
     read(?r, "/p", j, str_len(j), ?list, ?built);
     if (list.len != 1 || built != nil) { ret 9; }
     p = ?list.data[0];

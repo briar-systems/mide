@@ -116,6 +116,21 @@ pub fun text(v: *Value, out: *Bytes) {
     if (got.ok <= raw) { out.len = out.len + got.ok; }
 }
 
+# append a value as it is written to be compared: a string's text, true or false, a whole number
+pub fun said(v: *Value, out: *Bytes) {
+    if (v == nil) { ret; }
+    if (v.kind == value.BOOL) {
+        if (value.value_bool(v)) { mem.puts(out, "true"); }
+        or                       { mem.puts(out, "false"); }
+        ret;
+    }
+    if (v.kind == value.NUMBER) {
+        mem.puti(out, int(v));
+        ret;
+    }
+    text(v, out);
+}
+
 # a string's text as an owned str, empty for anything else
 pub fun dup(v: *Value) str {
     var out: Bytes = mem.list[u8]();
