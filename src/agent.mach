@@ -261,9 +261,11 @@ fun sync(a: *App) {
         begun = false;
         for (a.guests.len > 0) { app.guest_gone(a, a.guests.data[0].who); }
         for (streams.len > 0) {
-            val who: u64 = streams.data[0].who::u64;
+            val s:    Stream = streams.data[0];
+            var leaf: usize  = 0;
+            var tab:  usize  = 0;
             mem.cut[Stream](?streams, 0, 1);
-            paint.part(a, who, say, 0);
+            if (paint.mine(a, s.canvas, s.who::u64, say)) { paint.stop(a, paint.find(a, s.canvas, ?leaf, ?tab)); }
         }
         runs.end(a);
         link.close(?door);

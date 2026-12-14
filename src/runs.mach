@@ -104,8 +104,10 @@ fun find(id: u64) *Run {
 
 fun free(a: *App, r: *Run) {
     if (r.live) {
+        var leaf: usize = 0;
+        var tab:  usize = 0;
         proc.stop(?r.child);
-        paint.part(a, r.id, heard, 0);
+        if (paint.mine(a, r.canvas, r.id, heard)) { paint.stop(a, paint.find(a, r.canvas, ?leaf, ?tab)); }
     }
     mem.free(r.cmd);
     mem.drop[u8](?r.out);

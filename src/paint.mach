@@ -181,14 +181,15 @@ pub fun part(a: *App, who: u64, tell: fun(*App, u64, *u8, usize), code: i32) {
     }
 }
 
-# end the program of a canvas as the user asks, which what carries it finds when it looks
+# end the program of a canvas as the user asks, which what carries it finds when it looks.
+# nothing is said of it, as it is of a program that ends of itself: the user knows
 # ---
 # a:   the app
-# c:   the canvas
+# c:   the canvas, or nil
 # ret: whether one was running
 pub fun stop(a: *App, c: *Canvas) bool {
-    if (c.prog != canvas.LIVE) { ret false; }
-    if (ear(c.id) < ears.len)  { mem.cut[Ear](?ears, ear(c.id), 1); }
+    if (c == nil || c.prog != canvas.LIVE) { ret false; }
+    if (ear(c.id) < ears.len)              { mem.cut[Ear](?ears, ear(c.id), 1); }
     c.prog = canvas.ENDED;
     c.code = 0;
     ui.redraw(a.u);
