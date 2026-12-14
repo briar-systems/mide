@@ -72,6 +72,9 @@ val USAGE:   str =
     \\  mide ext paint folder file
     \\          show how an extension colors a file: each line, and under it a
     \\          letter for the class of each byte
+    \\  mide ext api folder
+    \\          write what a script can use of the editor there, as mide/view.mevl,
+    \\          for a tool that reads scripts: `mevl check --use folder main.mevl`
     \\
     \\  --settings  open on the settings view
     \\  --help      show this
@@ -133,6 +136,7 @@ fun main(argc: i64, argv: **u8) i64 {
         ret 0;
     }
     if (argc == 5 && str_equals(argv[1], "ext") && str_equals(argv[2], "paint")) { ret tool.paint(argv[3], argv[4]); }
+    if (argc == 4 && str_equals(argv[1], "ext") && str_equals(argv[2], "api"))   { ret tool.api(argv[3]); }
     if (argc > 1 && str_equals(argv[1], "ext")) {
         print.println(USAGE);
         ret 2;
@@ -196,6 +200,12 @@ fun main(argc: i64, argv: **u8) i64 {
     if (home != nil) {
         load.all(home);
         mem.free(home);
+    }
+    # what a script can use is written where a tool that reads scripts finds it
+    val api: str = config.api_path();
+    if (api != nil) {
+        load.declare(api);
+        mem.free(api);
     }
     # what the extensions' programs took while they ran goes back
     heap.trim(?store);

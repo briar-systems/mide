@@ -232,10 +232,10 @@ fun holes(c: *vm.Call, x: *Ext, word: str, kind: Kind) bool {
     var at: usize = 0;
     for (tools.next_hole(word, ?at, ?name)) {
         val key: str = mem.z(?name);
-        if (str_equals(key, "file") || str_equals(key, "root") || str_equals(key, "out")) { cnt; }
-        if (str_equals(key, "tty") && kind == DEBUG)                                      { cnt; }
-        if (str_equals(key, "args") && kind == RUN && str_equals(word, "{args}"))         { cnt; }
-        if (config.declared(x.id, key) != nil)                                            { cnt; }
+        if (str_equals(key, "file") || str_equals(key, "root") || str_equals(key, "out") || str_equals(key, "api")) { cnt; }
+        if (str_equals(key, "tty") && kind == DEBUG)                                                                { cnt; }
+        if (str_equals(key, "args") && kind == RUN && str_equals(word, "{args}"))                                   { cnt; }
+        if (config.declared(x.id, key) != nil)                                                                      { cnt; }
         var why: mem.Bytes = mem.list[u8]();
         mem.puts(?why, "nothing fills the hole {");
         mem.puts(?why, key);

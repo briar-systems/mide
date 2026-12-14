@@ -86,6 +86,8 @@ def syntax as {
 #   {root}   the project's folder, which the program is started in
 #   {out}    the program the build wrote, or run.program when that is set
 #   {tty}    for a debug adapter, the terminal the debugged program is given
+#   {api}    the folder the editor's script modules are declared in, as mide/view.mevl,
+#            for a tool that reads the scripts of extensions
 #   {name}   the setting of that name, which this extension declared with mide.setting
 #            before the language was added. a flag fills its hole with nothing, so a
 #            word that is only the flag's hole is a switch for the group it is in. a

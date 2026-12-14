@@ -52,6 +52,13 @@ fun hole(f: *Fill, name: *u8, n: usize, out: *Bytes) bool {
     or (str_equals(k, "root")) { v = f.root; }
     or (str_equals(k, "out"))  { v = f.out; }
     or (str_equals(k, "tty"))  { v = f.tty; }
+    or (str_equals(k, "api")) {
+        val dir: str = config.api_path();
+        if (dir == nil) { ret false; }
+        mem.puts(out, dir);
+        mem.free(dir);
+        ret true;
+    }
     or (f.home != nil) {
         var kind: config.Kind;
         val s:    *config.Slot = config.extra(f.cfg, f.home, k, ?kind);

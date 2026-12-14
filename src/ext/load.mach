@@ -94,6 +94,45 @@ fun find(ctx: ptr, name: View, out: *View) bool {
     ret false;
 }
 
+# write what a script can use of the editor to a folder, as mide/<module>.mevl, for a tool
+# that reads scripts to find where the editor's own programs do. a file that is there as
+# it should be is left alone
+# ---
+# dir: the folder
+# ret: whether every file is there
+pub fun declare(dir: str) bool {
+    val home: str             = paths.absolute(dir, "mide");
+    val made: err[fs.FsError] = fs.create_dir_all(mem.a, home, 0o755);
+    var ok:   bool            = true;
+    var i:    usize           = 0;
+    for (i < MODULES_N) {
+        var name: mem.Bytes = mem.list[u8]();
+        mem.puts(?name, MODULES[i].name);
+        mem.puts(?name, ".mevl");
+        val file: str = paths.absolute(home, mem.z(?name));
+        mem.drop[u8](?name);
+        var has:   res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, file);
+        var there: bool                        = false;
+        if (sel has.ok) {
+            there = has.ok.len == MODULES[i].len;
+            var k: usize = 0;
+            for (there && k < has.ok.len) {
+                there = has.ok.data[k] == MODULES[i].text[k];
+                k     = k + 1;
+            }
+            mem.drop[u8](?has.ok);
+        }
+        if (!there) {
+            val wrote: err[fs.FsError] = fs.write_bytes(file, MODULES[i].text, MODULES[i].len, 0o644);
+            if (sel wrote.err) { ok = false; }
+        }
+        mem.free(file);
+        i = i + 1;
+    }
+    mem.free(home);
+    ret ok;
+}
+
 # what a program writes is kept for a person to read, never put on the terminal. ctx is the Ext
 fun say(ctx: ptr, text: View) {
     val x: *Ext = ctx;
@@ -195,7 +234,6 @@ use std.allocator.page;
 use std.filesystem.native;
 #[testing]
 use std.system.os;
-#[testing]
 use std.types.error.err;
 
 #[testing]

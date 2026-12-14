@@ -1166,6 +1166,15 @@ pub fun extensions_path() str {
     ret dir;
 }
 
+# the folder the script modules are declared in for tools that read scripts, owned, or nil
+pub fun api_path() str {
+    val file: str = user_path();
+    if (file == nil) { ret nil; }
+    val dir: str = paths.absolute(file, "../api");
+    mem.free(file);
+    ret dir;
+}
+
 # the user's settings file, owned by the caller, or nil when no home is known
 pub fun user_path() str {
     var out: Bytes = mem.list[u8]();

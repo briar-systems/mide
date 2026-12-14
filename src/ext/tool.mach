@@ -42,6 +42,21 @@ fun loaded(dir: str) *Ext {
     ret x;
 }
 
+# write what a script can use of the editor to a folder, for a tool that reads scripts
+# ---
+# dir: the folder
+# ret: 0 when it is written, 1 when not
+pub fun api(dir: str) i64 {
+    val full: str  = paths.absolute(nil, dir);
+    val ok:   bool = load.declare(full);
+    mem.free(full);
+    if (!ok) {
+        print.eprintlnf("mide: could not write to {}", dir);
+        ret 1;
+    }
+    ret 0;
+}
+
 # load an extension and say what it added
 # ---
 # dir: its folder
