@@ -59,7 +59,7 @@ pub fun init(p: *Peer) {
 # ret:  whether it started
 pub fun start(p: *Peer, argv: *str, n: usize, cwd: str) bool {
     p.raw.len = 0;
-    p.live    = proc.start(?p.child, argv, n, cwd, false);
+    p.live    = proc.start(?p.child, argv, n, nil, cwd, false);
     ret p.live;
 }
 

@@ -72,14 +72,17 @@ fun label(a: *App, t: *panes.Tab, out: *Bytes) {
         if (doc.dirty(v.doc)) { mem.puts(out, " \xe2\x97\x8f"); }
         ret;
     }
-    mem.puts(out, app.VIEWS[t.kind].title);
+    # a canvas says before its name whether its program is running or has ended
     if (t.kind == app.CANVAS) {
         val c: *canvas.Canvas = t.item;
+        if (c.prog == canvas.LIVE)  { mem.puts(out, "\xe2\x96\xb8 "); }
+        if (c.prog == canvas.ENDED) { mem.puts(out, "\xe2\x96\xa0 "); }
         if (c.title.len > 0) {
-            out.len = 0;
             mem.put(out, c.title.data, c.title.len);
+            ret;
         }
     }
+    mem.puts(out, app.VIEWS[t.kind].title);
     if (t.kind == app.PROBLEMS && a.problems.len > 0) {
         mem.putc(out, ' ');
         mem.puti(out, a.problems.len::i64);

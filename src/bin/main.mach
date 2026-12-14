@@ -34,6 +34,7 @@ use std.types.bool.true;
 use std.types.error.err;
 use std.types.option.opt;
 use std.types.result.res;
+use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
 
@@ -41,7 +42,7 @@ val VERSION: str = "0.1.0";
 val USAGE:   str =
     \\usage: mide [--settings] [path]
     \\       mide mcp
-    \\       mide canvas <number> [editor]
+    \\       mide canvas <number|new> [editor] [-- command...]
     \\
     \\  path  a folder to open with its file tree, or a file to edit.
     \\        with no path an empty document is opened.
@@ -49,9 +50,12 @@ val USAGE:   str =
     \\  mcp   be the server an agent's client starts to drive the editors
     \\        that are running and let agents in ([agent] enabled)
     \\
-    \\  canvas  join a program to a canvas an agent made in a running editor:
-    \\          the messages on its input are drawn, and what the user does
-    \\          there comes out. editor is an editor's id, when there are several
+    \\  canvas  join a program to a canvas of a running editor, one there by its
+    \\          number or a new one: the messages on its input are drawn, and
+    \\          what the user does there comes out. with a command the editor
+    \\          runs it as the program of the canvas, from here and with this
+    \\          environment, and `mide canvas -- command` does on a new one.
+    \\          editor is an editor's id, when there are several
     \\
     \\  --settings  open on the settings view
     \\  --help      show this
@@ -93,11 +97,24 @@ fun main(argc: i64, argv: **u8) i64 {
 
     # an agent's client starts this to reach the editors that are running
     if (argc > 1 && str_equals(argv[1], "mcp")) { ret bridge.run(VERSION); }
-    # a program that draws is joined to a canvas by this
+    # a program that draws is joined to a canvas by this, or the editor asked to run one
     if (argc > 2 && str_equals(argv[1], "canvas")) {
+        var name:  str = "new";
         var which: str = nil;
-        if (argc > 3) { which = argv[3]; }
-        ret bridge.canvas(argv[2], which);
+        var at:    i64 = 2;
+        if (!str_equals(argv[at], "--")) {
+            name = argv[at];
+            at   = at + 1;
+            if (at < argc && !str_equals(argv[at], "--")) {
+                which = argv[at];
+                at    = at + 1;
+            }
+        }
+        # what follows the two dashes is the command, which is something or this is misused
+        if (at == argc)                                  { ret bridge.canvas(name, which, nil, 0); }
+        if (str_equals(argv[at], "--") && at + 1 < argc) { ret bridge.canvas(name, which, ?argv[at + 1], (argc - at - 1)::usize); }
+        print.println(USAGE);
+        ret 2;
     }
 
     var target: str  = nil;
@@ -186,7 +203,7 @@ fun main(argc: i64, argv: **u8) i64 {
     session.watch(?s, wake.ok);
     proc.queue = events.queue(?src);
     fin {
-        agent.end();
+        agent.end(?a);
         lsp.stop(?a.lsp);
         tasks.close(?a);
     }

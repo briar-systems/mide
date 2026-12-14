@@ -93,7 +93,7 @@ pub fun command(cfg: *config.Config, verb: str, json: bool, out: *Vector[str]) {
 pub fun start(b: *Build, cfg: *config.Config, project: str) bool {
     var argv: Vector[str] = mem.list[str]();
     command(cfg, "build", true, ?argv);
-    b.running  = proc.start(?b.child, argv.data, argv.len, project, true);
+    b.running  = proc.start(?b.child, argv.data, argv.len, nil, project, true);
     b.raw.len  = 0;
     b.ok       = false;
     b.errors   = 0;

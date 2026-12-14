@@ -3,7 +3,8 @@
 # the press first acts as a left press would: the tab is shown, the tree's entry selected,
 # the cursor placed. the menu is then rows of TABLE, each a command by its name, and a row
 # that is chosen runs its command as a key would. so a menu has no doing of its own, and a
-# row added here is all a new entry takes.
+# row added here is all a new entry takes. a command for one kind of view has its row on
+# that kind alone, the press having put the keyboard there.
 
 use loom.core.cell;
 use loom.core.geom;
@@ -40,10 +41,12 @@ rec Row {
     label:   str;
 }
 
-val COUNT: usize      = 42;
+val COUNT: usize      = 44;
 val TABLE: [COUNT]Row = [COUNT]Row{
     Row{at: TAB, command: "file.close", label: "Close Tab"},
     Row{at: TAB, command: "file.save", label: "Save"},
+    Row{at: TAB, command: "canvas.again", label: "Run Its Program Again"},
+    Row{at: TAB, command: "canvas.stop", label: "End Its Program"},
     Row{at: TAB, command: "pane.move_left", label: "Move Left"},
     Row{at: TAB, command: "pane.move_right", label: "Move Right"},
     Row{at: TAB, command: "pane.move_up", label: "Move Up"},
@@ -131,7 +134,7 @@ pub fun view(a: *App) {
     var i:     usize = 0;
     for (i < COUNT) {
         val at: usize = commands.find(TABLE[i].command);
-        if (TABLE[i].at == a.menu.at && at < commands.COUNT) {
+        if (TABLE[i].at == a.menu.at && at < commands.COUNT && commands.offered(a, at)) {
             which[n] = i;
             n        = n + 1;
             key_name(a, at, ?name);

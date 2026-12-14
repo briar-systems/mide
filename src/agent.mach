@@ -27,6 +27,7 @@ use mide.link;
 use mide.mem;
 use mide.mem.Bytes;
 use mide.paint;
+use mide.panes;
 use mide.proc;
 use mide.runs;
 use mide.tools;
@@ -81,15 +82,22 @@ fun say(a: *App, who: u64, p: *u8, n: usize) {
     mem.drop[u8](?line);
 }
 
-# take a client as one that draws on a canvas, telling it the size of it
+# take a client as the program of a canvas, which is told the size of it first, or that
+# there is none of that name
+# ---
+# a:   the app
+# who: the client
+# id:  the canvas, or 0 for one made for it
 fun attach(a: *App, who: usize, id: u64) {
     var first: Bytes = mem.list[u8]();
-    val there: bool  = paint.size(a, id, ?first);
-    if (there) {
-        mem.push[Stream](?streams, Stream{who: who, canvas: id});
-        paint.listen(a, id, who::u64, say);
+    var on:    u64   = id;
+    if (on == 0) {
+        val c: *canvas.Canvas = paint.open(a, panes.NONE);
+        on = c.id;
     }
-    or { canvas.no(?first, "no canvas has that name"); }
+    val there: bool = paint.join(a, on, who::u64, say, nil, 0);
+    if (there) { mem.push[Stream](?streams, Stream{who: who, canvas: on}); }
+    or         { canvas.no(?first, "no canvas has that name"); }
     say(a, who::u64, first.data, first.len);
     # one with nothing to draw on is told so and hung up on
     if (!there) { link.drop(?door, who); }
@@ -113,23 +121,22 @@ fun drew(a: *App, who: usize, line: *Bytes) bool {
     ret true;
 }
 
-# let go of the clients that draw whose canvas was closed, and forget the ones that left
+# let go of the clients that draw whose canvas is theirs no longer, closed or given to
+# another program or ended by the user, and forget the ones that left
 fun tidy(a: *App) {
     var i: usize = 0;
     for (i < streams.len) {
-        val s:     Stream = streams.data[i];
-        var probe: Bytes  = mem.list[u8]();
-        val there: bool   = paint.size(a, s.canvas, ?probe);
-        mem.drop[u8](?probe);
-        if (there && link.here(?door, s.who)) {
+        val s:    Stream = streams.data[i];
+        val mine: bool   = paint.mine(a, s.canvas, s.who::u64, say);
+        if (mine && link.here(?door, s.who)) {
             i = i + 1;
             cnt;
         }
-        if (!there) {
+        if (!mine) {
             say(a, s.who::u64, "{\"closed\":true}", 15);
             link.drop(?door, s.who);
         }
-        paint.deaf(s.who::u64, say);
+        paint.part(a, s.who::u64, say, 0);
         mem.cut[Stream](?streams, i, 1);
     }
 }
@@ -177,9 +184,18 @@ fun take(a: *App, who: usize, line: *Bytes) {
         mem.push[Ask](?asks, k);
         ret;
     }
-    # a client whose first line names a canvas is a program that draws, and no agent
+    # a client whose first line names a canvas is no agent: it is the program of that canvas,
+    # or with a command it asks for that to be run as the program, and is answered and let go
     if (js.get(?v, "call") == nil && js.get(?v, "canvas") != nil) {
-        attach(a, who, js.int(js.get(?v, "canvas"))::u64);
+        val id: u64 = js.int(js.get(?v, "canvas"))::u64;
+        if (js.get(?v, "sh") == nil && js.get(?v, "run") == nil) { attach(a, who, id); }
+        or {
+            var back: Bytes = mem.list[u8]();
+            runs.launch(a, line.data, line.len, id, ?back);
+            say(a, who::u64, back.data, back.len);
+            link.drop(?door, who);
+            mem.drop[u8](?back);
+        }
         js.free(?v);
         ask.drop(?k);
         ret;
@@ -245,10 +261,11 @@ fun sync(a: *App) {
         begun = false;
         for (a.guests.len > 0) { app.guest_gone(a, a.guests.data[0].who); }
         for (streams.len > 0) {
-            paint.deaf(streams.data[0].who::u64, say);
+            val who: u64 = streams.data[0].who::u64;
             mem.cut[Stream](?streams, 0, 1);
+            paint.part(a, who, say, 0);
         }
-        runs.end();
+        runs.end(a);
         link.close(?door);
         ret;
     }
@@ -282,8 +299,10 @@ pub fun count() usize {
 # a: the app
 pub fun before(a: *App) {
     sync(a);
-    if (!door.on) { ret; }
+    # a run is the editor's own child, looked at whether or not agents are let in: the user
+    # runs the program of a canvas again with the door shut
     runs.tick(a);
+    if (!door.on) { ret; }
     var who:  usize = link.NONE;
     var line: Bytes = mem.list[u8]();
     for (link.next(?door, ?who, ?line)) {
@@ -325,8 +344,11 @@ pub fun before(a: *App) {
 #      as long as it likes
 pub fun after(a: *App, out: io.Output) i64 {
     left = out;
-    if (!door.on) { ret -1; }
     paint.pass(a);
+    if (!door.on) {
+        if (runs.live()) { ret 100; }
+        ret -1;
+    }
     tidy(a);
     val t:    i64   = ask.now();
     var i:    usize = 0;
@@ -378,7 +400,7 @@ pub fun after(a: *App, out: io.Output) i64 {
 }
 
 # shut the door as the editor ends
-pub fun end() {
-    runs.end();
+pub fun end(a: *App) {
+    runs.end(a);
     link.close(?door);
 }

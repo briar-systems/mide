@@ -212,6 +212,11 @@ fun tab_out(a: *App, t: *panes.Tab, b: *Bytes) {
         js.num(b, c.w::i64);
         js.key(b, "h");
         js.num(b, c.h::i64);
+        if (c.prog != canvas.IDLE) {
+            js.key(b, "program");
+            if (c.prog == canvas.LIVE) { js.string(b, "running"); }
+            or                         { js.string(b, "ended"); }
+        }
     }
     js.close(b, '}');
 }

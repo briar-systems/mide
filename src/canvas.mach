@@ -11,6 +11,10 @@
 # tool call, a program's output or a client of the door, it comes to apply, which is the
 # only way a cell changes. what the user does in one is kept as messages of the same kind
 # for whoever asks, and is there at once for whoever listens.
+#
+# a canvas has one program at most, the command or the client that draws on it, and says
+# whether that is running or has ended. the command is kept as the message that asked for
+# it, so that it is run again from what the canvas itself holds.
 
 use loom.core.buffer;
 use loom.core.cell;
@@ -90,6 +94,11 @@ rec Event {
 # lost:   how many were dropped for want of room
 # heard:  how many are listening to it
 # news:   what the user did since they were last told, a message a line
+# prog:   its program: none, one that is running, or one that has ended
+# code:   what the one that ended exited with
+# how:    the command its program is, as the message that asks for it, or empty for a program
+#         the editor did not run
+# again:  the user asked for its program to be run again
 pub rec Canvas {
     id:     u64;
     title:  Bytes;
@@ -101,7 +110,15 @@ pub rec Canvas {
     lost:   usize;
     heard:  usize;
     news:   Bytes;
+    prog:   u8;
+    code:   i32;
+    how:    Bytes;
+    again:  bool;
 }
+
+pub val IDLE:  u8 = 0;  # no program draws on it: nothing has, or an agent does by hand
+pub val LIVE:  u8 = 1;
+pub val ENDED: u8 = 2;
 
 var born: u64;
 
@@ -118,6 +135,7 @@ pub fun make(w: i32, h: i32) *Canvas {
     c.rows   = mem.list[Row]();
     c.events = mem.list[Event]();
     c.news   = mem.list[u8]();
+    c.how    = mem.list[u8]();
     c.w      = geom.max(w, 1);
     c.h      = geom.max(h, 1);
     ret c;
@@ -150,6 +168,7 @@ pub fun end(c: *Canvas) {
     mem.drop[Event](?c.events);
     mem.drop[u8](?c.title);
     mem.drop[u8](?c.news);
+    mem.drop[u8](?c.how);
     mem.del[Canvas](c);
 }
 

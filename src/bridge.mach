@@ -21,19 +21,24 @@ use mide.mem;
 use mide.mem.Bytes;
 use mide.paths;
 use mide.tools;
+use A: std.allocator;
 use std.collections.vector.Vector;
 use fs:       std.filesystem;
 use io_error: std.io.error;
 use std.io.lifecycle;
 use std.net.local;
+use std.process.env;
 use std.sync.thread;
 use std.system.os;
+use std.text.utf8;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
 use std.types.error.err;
 use std.types.result.res;
 use std.types.size.usize;
+use std.types.string.OwnedString;
+use std.types.string.owned_dnit;
 use std.types.string.str;
 use std.types.string.str_equals;
 use std.types.string.str_len;
@@ -426,28 +431,36 @@ fun echo(arg: *u8) {
     os.exit(0);
 }
 
-# join a program that draws to a canvas
+# join a program to a canvas, or have the editor run one as the program of it
 #
-# the first line the editor answers is the size of the canvas, or why there is none to
-# draw on, which is said as an error and ends this.
+# with no command this is the program: the messages on its input are sent and what the
+# editor says comes out, the first line of it the size of the canvas. with a command the
+# editor is asked to run it as the program, in the directory and with the environment this
+# was started in, and this ends once it has said which canvas that is. what cannot be done
+# is said as an error and ends this.
 # ---
-# name:  the canvas, as the editor names it
+# name:  the canvas, as the editor names it, or "new" for one made for this
 # which: the editor's id, or nil for the one this folder is in
+# argv:  the command, a program and its arguments, or nil for none
+# n:     how many they are
 # ret:   the process's exit code
-pub fun canvas(name: str, which: str) i64 {
+pub fun canvas(name: str, which: str, argv: *str, n: usize) i64 {
     os.ignore_sigpipe();
     peers  = mem.list[Peer]();
     client = mem.list[u8]();
     var why:  Bytes = mem.list[u8]();
     var args: Bytes = mem.list[u8]();
     var v:    js.Value;
-    if (!js.read(name, str_len(name), ?v) || js.int(?v) < 1) {
-        mem.puts(?why, "mide canvas: a canvas is named by its number, which `canvas` and `state` say\n");
-        out(os.stderr(), why.data, why.len);
-        ret 2;
+    var id:   i64   = 0;
+    if (!str_equals(name, "new")) {
+        if (!js.read(name, str_len(name), ?v) || js.int(?v) < 1) {
+            mem.puts(?why, "mide canvas: a canvas is named by its number, which `canvas` and `state` say, or is new\n");
+            out(os.stderr(), why.data, why.len);
+            ret 2;
+        }
+        id = js.int(?v);
+        js.free(?v);
     }
-    val id: i64 = js.int(?v);
-    js.free(?v);
     mem.puts(?args, "{");
     if (which != nil) {
         mem.puts(?args, "\"instance\":");
@@ -471,6 +484,46 @@ pub fun canvas(name: str, which: str) i64 {
     js.open(?args, '{');
     js.key(?args, "canvas");
     js.num(?args, id);
+    if (n > 0) {
+        js.key(?args, "run");
+        js.open(?args, '[');
+        var i: usize = 0;
+        for (i < n) {
+            if (!utf8.validate(argv[i], str_len(argv[i]))) {
+                mem.puts(?why, "an argument of the command is not utf-8, and cannot be sent\n");
+                out(os.stderr(), why.data, why.len);
+                ret 2;
+            }
+            js.string(?args, argv[i]);
+            i = i + 1;
+        }
+        js.close(?args, ']');
+        # where this was started and with what, which the editor's own may not be. what cannot
+        # be read or sent as text is left to the editor's
+        var here: res[OwnedString, env.EnvError] = env.current_dir(mem.a);
+        if (sel here.ok) {
+            if (utf8.validate(here.ok.data, str_len(here.ok.data))) {
+                js.key(?args, "dir");
+                js.string(?args, here.ok.data);
+            }
+            val gone: err[A.Error] = owned_dnit(?here.ok);
+        }
+        var vars: res[Vector[env.Listed], env.EnvError] = env.environ(mem.a);
+        if (sel vars.ok) {
+            js.key(?args, "env");
+            js.open(?args, '[');
+            i = 0;
+            for (i < vars.ok.len) {
+                val e: env.Listed = vars.ok.data[i];
+                if (sel e.variable) {
+                    if (utf8.validate(e.variable, str_len(e.variable))) { js.string(?args, e.variable); }
+                }
+                i = i + 1;
+            }
+            js.close(?args, ']');
+            env.environ_dnit(?vars.ok);
+        }
+    }
     js.close(?args, '}');
     mem.putc(?args, '\n');
     var first: Bytes = mem.list[u8]();
@@ -490,10 +543,23 @@ pub fun canvas(name: str, which: str) i64 {
         out(os.stderr(), why.data, why.len);
         ret 1;
     }
-    if (first.len > 8 && str_starts_with(mem.z(?first), "{\"error\"")) {
+    # the editor answers the size of the canvas to a program, and the canvas to a command
+    var want: str = "{\"size\"";
+    if (n > 0) { want = "{\"canvas\""; }
+    if (!str_starts_with(mem.z(?first), want)) {
         mem.put(?why, first.data, first.len);
         out(os.stderr(), why.data, why.len);
         ret 1;
+    }
+    if (n > 0) {
+        var said: Bytes = mem.list[u8]();
+        if (js.read(first.data, first.len - 1, ?v)) {
+            mem.puts(?said, "canvas ");
+            mem.puti(?said, js.int(js.get(?v, "canvas")));
+            mem.putc(?said, '\n');
+        }
+        out(os.stdout(), said.data, said.len);
+        ret 0;
     }
     out(os.stdout(), first.data, first.len);
 

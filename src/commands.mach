@@ -14,6 +14,7 @@ use loom.widgets.field;
 use mide.app;
 use mide.app.App;
 use mide.arrange;
+use mide.canvas;
 use mide.code;
 use mide.config;
 use mide.debug;
@@ -27,6 +28,7 @@ use mide.layout;
 use mide.lsp;
 use mide.mem;
 use mide.mem.Bytes;
+use mide.paint;
 use mide.panes;
 use mide.paths;
 use mide.problems;
@@ -56,24 +58,33 @@ pub val EDITOR: Scope = 0;  # while a document holds the keyboard
 pub val APP:    Scope = 1;  # anywhere but a terminal, which wants the keys itself
 pub val ALWAYS: Scope = 2;  # anywhere: the keys that move between panes, which a terminal gives up
 pub val TREE:   Scope = 3;  # while the file tree holds the keyboard
+pub val CANVAS: Scope = 4;  # while the pane the keyboard is in shows a canvas
 
 # the scopes from the widest to the narrowest, the order their commands' chords are bound
 # in, so of two commands on one chord the one for the narrower place is read first
-val SCOPES: usize         = 4;
-val WIDEST: [SCOPES]Scope = [SCOPES]Scope{ALWAYS, APP, EDITOR, TREE};
+val SCOPES: usize         = 5;
+val WIDEST: [SCOPES]Scope = [SCOPES]Scope{ALWAYS, APP, EDITOR, TREE, CANVAS};
 
 # whether a scope holds wherever another does
 fun covers(wide: Scope, narrow: Scope) bool {
     if (wide == ALWAYS || wide == narrow) { ret true; }
-    ret wide == APP && (narrow == EDITOR || narrow == TREE);
+    ret wide == APP && (narrow == EDITOR || narrow == TREE || narrow == CANVAS);
 }
 
 # whether a scope holds where the keyboard is now
 fun holds(a: *App, s: Scope) bool {
     if (s == EDITOR) { ret a.zone == app.EDITOR && app.shown(a) != nil; }
     if (s == TREE)   { ret a.zone == app.LIST && app.holds_shown(a, app.FILES); }
+    if (s == CANVAS) { ret app.holds_shown(a, app.CANVAS); }
     if (s == APP)    { ret a.zone != app.TERM; }
     ret true;
+}
+
+# whether a menu offers a command where the keyboard is: one for a single kind of view is
+# offered on that kind alone
+pub fun offered(a: *App, at: usize) bool {
+    val s: Scope = TABLE[at].scope;
+    ret s == APP || s == ALWAYS || holds(a, s);
 }
 
 # whether a command can be run by its name now, as a key bound to it would run it
@@ -91,6 +102,7 @@ pub fun applies(a: *App, at: usize, why: *Bytes) bool {
     if (holds(a, s)) { ret true; }
     if (s == EDITOR) { mem.puts(why, "that command is for a document, and the keyboard is not in one"); }
     or (s == TREE)   { mem.puts(why, "that command is for the file tree, and the keyboard is not in it"); }
+    or (s == CANVAS) { mem.puts(why, "that command is for a canvas, and the keyboard is not in a pane that shows one"); }
     or               { mem.puts(why, "that command is not for a terminal, which has the keyboard"); }
     ret false;
 }
@@ -187,7 +199,7 @@ pub rec Command {
     arg:   i64;
 }
 
-pub val COUNT: usize          = 134;
+pub val COUNT: usize          = 136;
 pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.save", title: "File: Save", keys: "ctrl+s", scope: APP, run: file_save},
@@ -206,6 +218,8 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "layout.back", title: "Layout: Back to the Kept Arrangement", keys: "", scope: ALWAYS, run: layout_back},
     Command{name: "agent.toggle", title: "Agent: Let Agents In, or Shut Them Out", keys: "", scope: ALWAYS, run: agent_toggle},
     Command{name: "agent.follow", title: "Agent: Follow the Agent, or Stop", keys: "", scope: ALWAYS, run: agent_follow},
+    Command{name: "canvas.again", title: "Canvas: Run Its Program Again", keys: "", scope: CANVAS, run: canvas_program, arg: 0},
+    Command{name: "canvas.stop", title: "Canvas: End Its Program", keys: "", scope: CANVAS, run: canvas_program, arg: 1},
     Command{name: "files.new", title: "Files: New File Here", keys: "ctrl+n", scope: TREE, run: filing.create, arg: 0},
     Command{name: "files.new_folder", title: "Files: New Folder Here", keys: "", scope: TREE, run: filing.create, arg: 1},
     Command{name: "files.rename", title: "Files: Rename or Move", keys: "f2", scope: TREE, run: filing.rename},
@@ -883,6 +897,22 @@ fun agent_toggle(a: *App, arg: i64) {
         or               { app.say(a, app.INFO, "agents are shut out", nil); }
     }
     mem.free(path);
+}
+
+# run the program of the canvas the keyboard is in again, or end it
+# ---
+# a:   the app
+# arg: 1 to end it
+fun canvas_program(a: *App, arg: i64) {
+    val t: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
+    if (t == nil || t.kind != app.CANVAS) { ret; }
+    val c: *canvas.Canvas = t.item;
+    if (arg == 1) {
+        if (paint.stop(a, c)) { app.say(a, app.INFO, "the program of the canvas was ended", nil); }
+        or                    { app.say(a, app.INFO, "no program is running on this canvas", nil); }
+        ret;
+    }
+    if (!paint.again(a, c)) { app.say(a, app.WARNING, "this canvas has no program the editor ran, which is all it can run again", nil); }
 }
 
 # have the view go where an agent goes, or stop

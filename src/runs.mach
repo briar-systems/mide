@@ -1,14 +1,20 @@
-# the commands an agent runs: each a child on pipes, what it writes kept and shown as it comes
+# the commands the editor runs for an agent or for a canvas: each a child on pipes, what it
+# writes kept and shown as it comes
 #
 # a run is nobody's terminal. its output is kept as the bytes they were, to be given back
 # whole whatever the width of a pane, and is written as it comes to a tape the user
 # watches. it has no input: what reads its input finds the end at once.
 #
-# a run given a canvas draws on it. each line it writes that is a message for a canvas is
-# done to that one, and is no part of its output. what the user does in the canvas, and
-# what a message answers, come to its input as messages, a line each, written by a thread
-# so that a program that never reads them holds nothing up. its errors are kept apart from
-# what it writes, and are its output with every line that is not a message.
+# a run given a canvas is the program of that canvas. each line it writes that is a message
+# for a canvas is done to that one, and is no part of its output. what the user does in the
+# canvas, and what a message answers, come to its input as messages, a line each, written by
+# a thread so that a program that never reads them holds nothing up. its errors are kept
+# apart from what it writes, and are its output with every line that is not a message.
+#
+# what a program of a canvas is comes as a message, whoever asks for it: sh, a command line
+# for the shell, or run, a program and its arguments, with dir, the directory it runs in,
+# and env, its environment, a list of name=value, each the editor's own when not said. the
+# canvas keeps the message, and its program is run again from that.
 
 use loom.core.geom;
 use loom.core.ui;
@@ -16,6 +22,7 @@ use mide.app;
 use mide.app.App;
 use mide.ask;
 use mide.ask.Ask;
+use grid: mide.canvas;
 use mide.js;
 use mide.mem;
 use mide.mem.Bytes;
@@ -36,6 +43,7 @@ use std.types.bool.true;
 use std.types.error.err;
 use std.types.size.usize;
 use std.types.string.str;
+use std.types.string.str_len;
 
 val KEEP:     usize = 1048576;  # the bytes kept of what a run wrote, the oldest going first
 val SAID:     usize = 131072;   # the most of them one answer gives
@@ -94,9 +102,11 @@ fun find(id: u64) *Run {
     ret nil;
 }
 
-fun free(r: *Run) {
-    if (r.live) { proc.stop(?r.child); }
-    paint.deaf(r.id, heard);
+fun free(a: *App, r: *Run) {
+    if (r.live) {
+        proc.stop(?r.child);
+        paint.part(a, r.id, heard, 0);
+    }
     mem.free(r.cmd);
     mem.drop[u8](?r.out);
     mem.drop[u8](?r.raw);
@@ -233,7 +243,7 @@ fun over(a: *App, r: *Run, why: str, code: i64) {
     proc.stop(?r.child);
     r.code = r.child.code;
     r.live = false;
-    paint.deaf(r.id, heard);
+    paint.part(a, r.id, heard, r.code);
     if (r.out.len > 0 && r.out.data[r.out.len - 1] != '\n') { show(a, "\n", 1); }
     if (code == EXITED)                                     { note(a, why, r.code::i64); }
     or                                                      { note(a, why, -1); }
@@ -251,6 +261,15 @@ pub fun live() bool {
 
 # take in what the runs wrote since the last frame, and see which have ended
 pub fun tick(a: *App) {
+    # what the user asked to be run again is, the one before it ending as it is looked at
+    for {
+        val c: *grid.Canvas = paint.wish(a);
+        if (c == nil) { brk; }
+        var why: Bytes = mem.list[u8]();
+        mem.puts(?why, "the program of the canvas was not run again: ");
+        if (draws(a, c.how.data, c.how.len, c.id, ?why) == nil) { app.say(a, app.WARNING, mem.z(?why), nil); }
+        mem.drop[u8](?why);
+    }
     var got: Bytes = mem.list[u8]();
     var i:   usize = 0;
     for (i < list.len) {
@@ -262,11 +281,12 @@ pub fun tick(a: *App) {
         proc.take(r.child.errs, ?got);
         keep(a, r, got.data, got.len);
         got.len = 0;
-        # a run that draws ends with what it drew on
+        # a run that draws ends when its canvas is its own no longer
         var leaf: usize = 0;
         var tab:  usize = 0;
-        if (r.canvas != 0 && paint.find(a, r.canvas, ?leaf, ?tab) == nil) {
-            over(a, r, "[ended, as its canvas was closed", 0);
+        if (r.canvas != 0 && !paint.mine(a, r.canvas, r.id, heard)) {
+            if (paint.find(a, r.canvas, ?leaf, ?tab) == nil) { over(a, r, "[ended, as its canvas was closed", 0); }
+            or                                               { over(a, r, "[ended, its canvas being its own no longer", 0); }
             cnt;
         }
         if (!proc.exited(?r.child) || !proc.over(r.child.out) || !proc.over(r.child.errs)) { cnt; }
@@ -276,43 +296,40 @@ pub fun tick(a: *App) {
 }
 
 # end every run, as the editor closes or shuts agents out
-pub fun end() {
+pub fun end(a: *App) {
     var i: usize = 0;
     for (i < list.len) {
-        free(list.data[i]);
+        free(a, list.data[i]);
         i = i + 1;
     }
     list.len = 0;
 }
 
-# start a command line
+# start a process as a run
 # ---
-# a:   the app
-# cmd: the command line, which the run takes
-# ret: the run, or nil when the shell cannot be started
-fun start(a: *App, cmd: str, canvas: u64) *Run {
+# a:      the app
+# argv:   the program and its arguments
+# n:      how many
+# env:    its environment, or nil for the editor's
+# dir:    the directory it runs in
+# said:   the command as it is shown, which the run takes when it starts
+# canvas: the canvas it draws on, or 0
+# ret:    the run, or nil when it could not be started
+fun begin(a: *App, argv: *str, n: usize, env: *str, dir: str, said: str, canvas: u64) *Run {
     if (list.a == nil) { list = mem.list[*Run](); }
-    val r:    *Run   = mem.new[Run]();
-    var argv: [3]str = [3]str{SHELL[0], SHELL[1], cmd};
-    if (!proc.start(?r.child, ?argv[0], 3, a.here, canvas == 0)) {
+    val r: *Run = mem.new[Run]();
+    if (!proc.start(?r.child, argv, n, env, dir, canvas == 0)) {
         mem.del[Run](r);
         ret nil;
     }
     born     = born + 1;
     r.id     = born;
-    r.cmd    = cmd;
+    r.cmd    = said;
     r.out    = mem.list[u8]();
     r.raw    = mem.list[u8]();
     r.live   = true;
     r.canvas = canvas;
-    # a run that draws is told the size of what it draws on, then what the user does there
-    var first: Bytes = mem.list[u8]();
-    if (canvas != 0 && proc.spout(?r.child) && paint.size(a, canvas, ?first)) {
-        tell(r, first.data, first.len);
-        paint.listen(a, canvas, r.id, heard);
-    }
-    or { proc.hush(?r.child); }
-    mem.drop[u8](?first);
+    if (canvas == 0) { proc.hush(?r.child); }
 
     # the oldest that have ended are forgotten
     var ended: usize = 0;
@@ -327,7 +344,7 @@ fun start(a: *App, cmd: str, canvas: u64) *Run {
             i = i + 1;
             cnt;
         }
-        free(list.data[i]);
+        free(a, list.data[i]);
         mem.cut[*Run](?list, i, 1);
         ended = ended - 1;
     }
@@ -347,11 +364,132 @@ fun start(a: *App, cmd: str, canvas: u64) *Run {
     }
     var line: Bytes = mem.list[u8]();
     mem.puts(?line, "\x1b[0;1m$ ");
-    mem.puts(?line, cmd);
+    mem.puts(?line, said);
     mem.puts(?line, "\x1b[0m\n");
     show(a, line.data, line.len);
     mem.drop[u8](?line);
     ret r;
+}
+
+# free the strings of a list and the list
+fun drop_all(v: *Vector[str]) {
+    var i: usize = 0;
+    for (i < v.len) {
+        if (v.data[i] != nil) { mem.free(v.data[i]); }
+        i = i + 1;
+    }
+    mem.drop[str](v);
+}
+
+# run the program of a canvas, as a message says what it is
+# ---
+# a:      the app
+# how:    the message
+# n:      its length
+# canvas: the canvas, or 0 to make one for it
+# why:    receives why not
+# ret:    the run, or nil
+fun draws(a: *App, how: *u8, n: usize, canvas: u64, why: *Bytes) *Run {
+    # what is parsed points into its text, and the text given may be the canvas's own, which
+    # is written anew from this as the program joins it
+    var text: Bytes = mem.list[u8]();
+    mem.put(?text, how, n);
+    var v: js.Value;
+    if (!js.read(text.data, text.len, ?v)) {
+        mem.puts(why, "that is not json");
+        mem.drop[u8](?text);
+        ret nil;
+    }
+    var argv: Vector[str] = mem.list[str]();
+    var env:  Vector[str] = mem.list[str]();
+    var said: Bytes       = mem.list[u8]();
+    val run:  *js.Value   = js.get(?v, "run");
+    val line: bool        = js.is_text(js.get(?v, "sh"));
+    var i:    usize       = 0;
+    if (line) {
+        mem.push[str](?argv, mem.dup(SHELL[0]));
+        mem.push[str](?argv, mem.dup(SHELL[1]));
+        mem.push[str](?argv, js.dup(js.get(?v, "sh")));
+        mem.puts(?said, argv.data[2]);
+    }
+    for (!line && js.is_list(run) && i < js.count(run)) {
+        mem.push[str](?argv, js.dup(js.at(run, i)));
+        if (i > 0) { mem.putc(?said, ' '); }
+        mem.puts(?said, argv.data[i]);
+        i = i + 1;
+    }
+    val vars: *js.Value = js.get(?v, "env");
+    i = 0;
+    for (js.is_list(vars) && i < js.count(vars)) {
+        if (js.is_text(js.at(vars, i))) { mem.push[str](?env, js.dup(js.at(vars, i))); }
+        i = i + 1;
+    }
+    var envp: *str = nil;
+    if (js.is_list(vars)) {
+        mem.push[str](?env, nil);
+        envp = env.data;
+    }
+    var dir: str = ask.text_of(?v, "dir");
+    js.free(?v);
+
+    var r:    *Run  = nil;
+    var made: bool  = false;
+    var leaf: usize = 0;
+    var tab:  usize = 0;
+    if (argv.len == 0 || argv.len > 63 || argv.data[0][0] == 0)   { mem.puts(why, "what to run is sh, a command line, or run, a program and at most 62 arguments"); }
+    or (canvas != 0 && paint.find(a, canvas, ?leaf, ?tab) == nil) { mem.puts(why, "no canvas has that name"); }
+    or {
+        var id: u64 = canvas;
+        if (id == 0) {
+            val c: *grid.Canvas = paint.open(a, panes.NONE);
+            id   = c.id;
+            made = true;
+        }
+        var in: str = dir;
+        if (in == nil) { in = a.here; }
+        r = begin(a, argv.data, argv.len, envp, in, mem.dup(mem.z(?said)), id);
+        if (r == nil) {
+            mem.puts(why, "it could not be started: ");
+            mem.puts(why, argv.data[0]);
+            if (made && paint.find(a, id, ?leaf, ?tab) != nil) { views.close_tab(a, leaf, tab); }
+        }
+    }
+    if (dir != nil) { mem.free(dir); }
+    drop_all(?argv);
+    drop_all(?env);
+    mem.drop[u8](?said);
+    if (r == nil) {
+        mem.drop[u8](?text);
+        ret nil;
+    }
+
+    # it is the canvas's program from here, told the size of it and then what the user does there
+    if (!proc.spout(?r.child)) { proc.hush(?r.child); }
+    paint.join(a, r.canvas, r.id, heard, text.data, text.len);
+    mem.drop[u8](?text);
+    ret r;
+}
+
+# run a command that draws on a canvas, as a client of the door asks
+# ---
+# a:      the app
+# how:    the message that says what it is
+# n:      its length
+# canvas: the canvas, or 0 to make one for it
+# out:    receives the answer, a message: the canvas and the run, or why not
+pub fun launch(a: *App, how: *u8, n: usize, canvas: u64, out: *Bytes) {
+    var why: Bytes = mem.list[u8]();
+    val r:   *Run  = draws(a, how, n, canvas, ?why);
+    if (r == nil) { grid.no(out, mem.z(?why)); }
+    or {
+        js.open(out, '{');
+        js.key(out, "canvas");
+        js.num(out, r.canvas::i64);
+        js.key(out, "run");
+        js.num(out, r.id::i64);
+        js.close(out, '}');
+    }
+    mem.drop[u8](?why);
 }
 
 # append bytes as text: what is not utf-8 is a question mark, so an answer is always text
@@ -476,12 +614,30 @@ pub fun shell(a: *App, args: *js.Value, k: *Ask) {
             mem.free(cmd);
             ret;
         }
-        r = start(a, cmd, canvas);
-        if (r == nil) {
-            ask.refuse(k, "cannot start the shell that runs it: ", SHELL[0]);
+        var why: Bytes = mem.list[u8]();
+        # one that draws is the program of its canvas, asked for as any such is
+        if (canvas != 0) {
+            var how: Bytes = mem.list[u8]();
+            js.open(?how, '{');
+            js.key(?how, "sh");
+            js.str_n(?how, cmd, str_len(cmd));
+            js.close(?how, '}');
+            r = draws(a, how.data, how.len, canvas, ?why);
+            mem.drop[u8](?how);
             mem.free(cmd);
-            ret;
         }
+        or {
+            var argv: [3]str = [3]str{SHELL[0], SHELL[1], cmd};
+            r = begin(a, ?argv[0], 3, nil, a.here, cmd, 0);
+            if (r == nil) {
+                mem.puts(?why, "it could not be started: ");
+                mem.puts(?why, SHELL[0]);
+                mem.free(cmd);
+            }
+        }
+        if (r == nil) { ask.refuse(k, mem.z(?why), nil); }
+        mem.drop[u8](?why);
+        if (r == nil) { ret; }
     }
 
     var ms: i64 = WAIT;

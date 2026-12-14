@@ -1,6 +1,6 @@
 # mide
 
-A terminal IDE for Mach. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger, settings), a build with problems, the language server and a debugger, in one static binary of about 975 KB. Opened on a single file it is a plain text editor with none of that in the way.
+A terminal IDE for Mach. Panes that hold any view (files, documents, an outline, problems, terminals, program output, the debugger, settings), a build with problems, the language server and a debugger, in one static binary of about 1000 KB. Opened on a single file it is a plain text editor with none of that in the way.
 
 ```
 mide            an empty document
@@ -234,9 +234,13 @@ Everything about one is said in JSON messages, a line each, with no meaning in a
 
 What you do in one comes back as messages too: `{"text":"abc"}`, `{"key":"enter"}`, `{"paste":"..."}`, `{"press":"left","at":[12,3]}`, `{"release":...}`, `{"drag":...}`, `{"wheel":"up","at":[12,3]}` and `{"size":[80,24]}`.
 
-The same messages go three ways. The `canvas` tool takes a list of them and `canvas_input` gives back what you did. A command run by `shell` with a canvas named draws by printing them, and gets its canvas's size and then what you do there on its input, so a program an agent writes animates with no call for each frame. And `mide canvas 3` joins any program to canvas 3 of a running editor: the messages on its input are drawn, and what the canvas answers and what you do there come out. A program that never reads its input holds nothing up: one run by `shell` is told how many messages it missed when it reads again, and one joined by `mide canvas` is hung up on once a megabyte is waiting for it.
+The same messages go three ways. The `canvas` tool takes a list of them and `canvas_input` gives back what you did. A command run by `shell` with a canvas named draws by printing them, and gets its canvas's size and then what you do there on its input, so a program an agent writes animates with no call for each frame. And `mide canvas 3` joins any program to canvas 3 of a running editor: the messages on its input are drawn, and what the canvas answers and what you do there come out. `mide canvas new` joins it to one made for it. A program that never reads its input holds nothing up: one run by `shell` is told how many messages it missed when it reads again, and one joined by `mide canvas` is hung up on once a megabyte is waiting for it.
 
-A canvas opens beside the terminal unless the agent names a pane, takes the keyboard from nobody (in the pane you are at work in it is a tab behind yours), and is a tab like any other: you move it, fold it and close it, and it lasts until it is closed, whether or not the agent that made it is still there. What you type and click in one is kept for the agent to ask for, so what it draws can be something you work, and every command of the editor keeps its key there. A kept arrangement does not name canvases, and going back to one leaves them open.
+You start one yourself from any terminal: `mide canvas -- python3 clock.py` makes a canvas and has the editor run the command as its program, in the directory you typed it in and with that shell's environment, and `mide canvas 3 -- python3 clock.py` gives it canvas 3. The command is the editor's from then on: what it writes that is no message is in the Runs view, and it ends with its canvas.
+
+A canvas has one program at a time, the command or the client that draws on it, and its tab says how that stands: `▸` before its name while the program runs, `■` once it has ended, which the status bar says as it happens. A program ends when its canvas is closed, when another is given the canvas, when you end it, and when agents are shut out. "Canvas: Run Its Program Again", in the palette and on the tab's menu with "Canvas: End Its Program", starts a command the editor ran over again as it was first started, whether it is running or not and whether or not agents are let in. A program joined by `mide canvas` with no command is not the editor's to run again.
+
+A canvas opens beside the terminal unless something names a pane, takes the keyboard from nobody (in the pane you are at work in it is a tab behind yours), and is a tab like any other: you move it, fold it and close it, and it lasts until it is closed, whether or not the agent that made it is still there. What you type and click in one is kept for the agent to ask for, so what it draws can be something you work, and every command of the editor keeps its key there. A kept arrangement does not name canvases, and going back to one leaves them open.
 
 With several editors running, a call goes to the one whose folder holds the folder the agent works in, or to the only one, and `instance` names one outright.
 
@@ -273,7 +277,7 @@ Everything is under `src/`, one module a file, the longest about 1000 lines.
 | `canvas`, `paint` | a pane an agent draws in, a grid of cells and of pixels drawn by JSON messages, and the tools and listeners of one |
 | `tape`, `b64` | the log an agent's commands write to, and base64 for the bytes a message carries |
 | `hunt`, `runs` | the tools that list and search the folder's files a little each frame, and that run command lines on pipes, drawing on a canvas when given one |
-| `bridge` | `mide mcp`: the model context protocol on its own input and output, carried to an editor's socket. `mide canvas`: a program's input and output joined to a canvas |
+| `bridge` | `mide mcp`: the model context protocol on its own input and output, carried to an editor's socket. `mide canvas`: a program's input and output joined to a canvas, or a command sent for the editor to run on one |
 | `build`, `problems`, `tasks` | the compiler and its JSON report, the problems list, and what runs when |
 | `pty`, `vt`, `terminal` | a pseudo terminal, a terminal emulator and the view of one |
 | `lsp`, `code` | the language server's protocol, and what the editor does with it |
@@ -286,7 +290,7 @@ Adding a command is a row in `commands.TABLE` and a function. Adding a setting i
 - An agent has one cursor where you can have many.
 - `search` finds text as it is written. It reads no pattern.
 - A command an agent runs with `shell` has no input and writes to no terminal, but it is not cut off from the editor's own: one that opens the terminal itself, as `sudo` and `ssh` do to ask for a password, writes over the editor or waits for ever until it is killed. A child in a session of its own is what std's spawn has no switch for yet.
-- A canvas is made by an agent. `mide canvas` joins a program to one that is there and makes none.
+- `mide canvas` comes by the agents' socket, so it reaches an editor only while agents are let in.
 - The terminal view has no selection or copy of its own.
 - Paste from the system clipboard comes through the terminal's own paste. Copy reaches it through OSC 52.
 - No pty outside Linux yet, so no terminal there, and a debugged program's output comes through the adapter.
