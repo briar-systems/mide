@@ -529,7 +529,7 @@ fun panel_view(a: *App, leaf: usize, r: geom.Rect) {
     val p: *panels.Panel = panes.shown(?a.lay, leaf).item;
     if (p.rows.len == 0) {
         var says: str = p.empty;
-        if (p.owner == 0) { says = "the extension this is of is not running"; }
+        if (!panels.live(p)) { says = "the extension this is of is not running"; }
         ui.print_in(u, geom.rect(r.x + 1, r.y, r.w - 1, 1), says, th.muted(?u.theme));
         val rs: ui.Response = ui.interact(u, app.widget(a, leaf), r);
         if (rs.focused) { app.holding(a, leaf, app.LIST); }
@@ -567,7 +567,9 @@ fun panel_view(a: *App, leaf: usize, r: geom.Rect) {
     rows.end(u, ?list);
     layout.pop(u);
     panels.nudge(p, list.step < 0);
-    if (go < p.rows.len) { panels.choose(p, go); }
+    if (go >= p.rows.len) { ret; }
+    if (p.run != nil)     { commands.want(a, p.run); }
+    or                    { panels.choose(p, go); }
 }
 
 # a shell's terminal

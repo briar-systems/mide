@@ -33,6 +33,8 @@ fun loaded(dir: str) *Ext {
     val full: str  = paths.absolute(nil, dir);
     val x:    *Ext = host.at(full);
     mem.free(full);
+    # the editor's own names are there first, as they are when it runs
+    manage.declare();
     val ok: bool = load.start(x);
     if (x.said.len > 0) { print.eprint(mem.z(?x.said)); }
     if (!ok) {

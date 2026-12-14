@@ -54,7 +54,7 @@ fun add(c: *vm.Call) vm.Value {
     val side: str = read.text(m, of, "side");
     if (!str_equals(side, "left") && !str_equals(side, "bottom")) { ret vm.fail(c, "a view's side is \"left\" or \"bottom\""); }
     val p: *panels.Panel = panels.named(name);
-    if (p.owner != 0 && p.owner != x.owner) { ret vm.fail(c, "there is a view of this name already"); }
+    if (p.run != nil || p.owner != 0 && p.owner != x.owner) { ret vm.fail(c, "there is a view of this name already"); }
     p.owner  = x.owner;
     p.bottom = str_equals(side, "bottom");
     p.pick   = host.hold(x, vm.at(m, of, "pick"));

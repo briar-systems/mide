@@ -12,6 +12,7 @@
 
 use mide.base.mem;
 use mide.base.paths;
+use mide.core.commands;
 use mide.core.config;
 use mide.ext.host;
 use mide.ext.host.Ext;
@@ -24,6 +25,7 @@ use std.types.option.opt;
 use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
+use std.types.string.str_equals;
 use toml.error.TomlError;
 use toml.lookup;
 use toml.parse;
@@ -71,8 +73,9 @@ pub fun read(x: *Ext) bool {
     fin { tree.dnit(mem.a, t); }
 
     set(?x.id, t, "id");
-    if (!named(x.id))             { ret refuse(x, "an extension's id is lowercase letters, digits and dashes: ", x.id); }
-    if (config.own_section(x.id)) { ret refuse(x, "an extension cannot be named as a table of the editor's own settings is: ", x.id); }
+    if (!named(x.id))                                     { ret refuse(x, "an extension's id is lowercase letters, digits and dashes: ", x.id); }
+    if (config.own_section(x.id))                         { ret refuse(x, "an extension cannot be named as a table of the editor's own settings is: ", x.id); }
+    if (commands.names(x.id) || str_equals(x.id, "mide")) { ret refuse(x, "an extension cannot be named as the editor's own commands are: ", x.id); }
     mem.free(x.name);
     x.name = mem.dup(x.id);
     set(?x.name, t, "name");

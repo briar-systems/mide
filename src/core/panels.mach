@@ -60,6 +60,8 @@ pub rec Row {
 # store:  the rows' texts, each ended by a 0
 # at:     the row the cursor is on
 # pick:   the function called with a row's id when it is chosen
+# run:    for a panel the editor fills itself, the command a chosen row runs. nil for an
+#         extension's
 # rev:    counts every change to what it shows
 pub rec Panel {
     name:   str;
@@ -71,6 +73,7 @@ pub rec Panel {
     store:  Bytes;
     at:     usize;
     pick:   u32;
+    run:    str;
     rev:    u64;
 }
 
@@ -105,6 +108,11 @@ pub fun named(name: str) *Panel {
     ret p;
 }
 
+# whether something fills a panel now: an extension that is running, or the editor
+pub fun live(p: *Panel) bool {
+    ret p.owner != 0 || p.run != nil;
+}
+
 # the place of a panel among them all
 pub fun index(p: *Panel) usize {
     var i: usize = 0;
@@ -112,23 +120,23 @@ pub fun index(p: *Panel) usize {
     ret i;
 }
 
-# how many panels an extension fills now
+# how many panels are filled now
 pub fun filled() usize {
     var n: usize = 0;
     var i: usize = 0;
     for (all.a != nil && i < all.len) {
-        if (all.data[i].owner != 0) { n = n + 1; }
+        if (live(all.data[i])) { n = n + 1; }
         i = i + 1;
     }
     ret n;
 }
 
-# the nth of the panels an extension fills, from 0, or nil
+# the nth of the panels that are filled, from 0, or nil
 pub fun nth(n: usize) *Panel {
     var left: usize = n;
     var i:    usize = 0;
     for (all.a != nil && i < all.len) {
-        if (all.data[i].owner != 0) {
+        if (live(all.data[i])) {
             if (left == 0) { ret all.data[i]; }
             left = left - 1;
         }

@@ -254,13 +254,18 @@ Each editor listens on a socket of its own, in `$XDG_RUNTIME_DIR/mide` (or `~/.l
 
 An extension is a folder in `~/.config/mide/extensions/` with an `extension.toml` and a `main.mevl`. `doc/extensions.md` is the guide to writing one, `examples/todo` is a small one, and `src/ext/api/` declares everything a program can use.
 
+`Extensions: Show` opens the Extensions panel. It lists what is installed, then what the registry has besides, the registry being a git repository named by `[extensions] registry`. The registry is read the first time the panel is shown and on `r`, and the rest is done in the panel by key:
+
 | | |
 |---|---|
-| `Extensions: Install From the Registry` | pick one from the registry, a git repository named by `[extensions] registry`. It asks first, naming the programs the extension may start |
-| `Extensions: Bring Up to Date` | take the registry's newer versions of the ones installed from it. One that would start a program it does not now asks first |
-| `Extensions: Remove` | remove one that came from the registry |
-| `Extensions: Show` | every extension, what it adds and what it said, which is where one that did not load says why |
-| `Extensions: Load Again` | load them all again. One whose files change is loaded again by itself |
+| `enter` or a double press | on an extension that is installed, a page of what it adds and what it said, which is where one that did not load says why. On one in the registry, install it |
+| `space` | mark an extension in the registry, to install several with one question |
+| `i` | install what is marked, or the one under the cursor. On one installed that has a newer version, bring it up to date |
+| `u` | bring every extension that came from the registry up to date |
+| `d` | remove one that came from the registry |
+| `r` | read the registry again |
+
+Installing asks first, naming the programs each extension may start, and so does an update that would start a program the extension does not now. A row marked `!` did not load and `^` has a newer version in the registry. `Extensions: Load Again` loads them all again, and one whose files change is loaded again by itself.
 
 An extension starts only the programs its manifest lists, each with its words given one by one and never through a shell. A setting that names a program is read only from your own settings file, never a folder's. A program of an extension runs for two seconds as it loads and a quarter of a second each time it is called, and is cut off past that.
 

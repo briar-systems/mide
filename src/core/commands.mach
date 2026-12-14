@@ -112,10 +112,14 @@ pub fun applies(a: *App, at: usize, why: *Bytes) bool {
     val s: Scope = all.data[at].scope;
     if (holds(a, ?all.data[at])) { ret true; }
     if (s == EDITOR)             { mem.puts(why, "that command is for a document, and the keyboard is not in one"); }
-    or (s == PANEL)              { mem.puts(why, "that command is for one panel, and the keyboard is not in it"); }
-    or (s == TREE)               { mem.puts(why, "that command is for the file tree, and the keyboard is not in it"); }
-    or (s == CANVAS)             { mem.puts(why, "that command is for a canvas, and the keyboard is not in a pane that shows one"); }
-    or                           { mem.puts(why, "that command is not for a terminal, which has the keyboard"); }
+    or (s == PANEL) {
+        mem.puts(why, "that command is for the panel ");
+        mem.puts(why, all.data[at].view.title);
+        mem.puts(why, ", and the keyboard is not in it");
+    }
+    or (s == TREE)   { mem.puts(why, "that command is for the file tree, and the keyboard is not in it"); }
+    or (s == CANVAS) { mem.puts(why, "that command is for a canvas, and the keyboard is not in a pane that shows one"); }
+    or               { mem.puts(why, "that command is not for a terminal, which has the keyboard"); }
     ret false;
 }
 
@@ -264,6 +268,21 @@ pub fun add(c: Command) usize {
     or                { mem.push[Command](?all, own); }
     stale = true;
     ret at;
+}
+
+# whether the editor's own commands are named under a word, as file.open is under file,
+# so no extension may take that word for its id
+pub fun names(word: str) bool {
+    begin();
+    var i: usize = 0;
+    for (i < all.len) {
+        val name: str   = all.data[i].name;
+        var k:    usize = 0;
+        for (word[k] != 0 && name[k] == word[k]) { k = k + 1; }
+        if (all.data[i].owner == 0 && word[k] == 0 && name[k] == '.') { ret true; }
+        i = i + 1;
+    }
+    ret false;
 }
 
 # what a command an extension added does: the function it left is called, in its turn
@@ -1268,4 +1287,16 @@ test table__names_are_unique_and_every_default_chord_parses_and_is_reachable {
         }
         i = i + 1;
     }
+}
+
+test names__the_words_the_editors_own_commands_are_under_are_taken {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 9; }
+    mem.a = ?al;
+    if (!names("file") || !names("view") || !names("code")) { ret 1; }
+    if (names("rust") || names("fil") || names("files.x"))  { ret 2; }
+    # a word an extension's command is under is not the editor's
+    add(Command{name: "lua.run", title: "Lua: Run", keys: "", scope: APP, owner: 3});
+    if (names("lua")) { ret 3; }
 }

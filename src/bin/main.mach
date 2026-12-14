@@ -194,6 +194,7 @@ fun main(argc: i64, argv: **u8) i64 {
     }
     # the extensions come first, since what a project is is theirs to say
     commands.begin();
+    manage.declare();
     host.settings = ?a.cfg;
     host.editor   = ?a;
     val home: str = config.extensions_path();

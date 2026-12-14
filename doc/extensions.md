@@ -28,7 +28,9 @@ The modules are declared in `src/ext/api/`, one file each, and those files are t
 
 ## Where they live
 
-`~/.config/mide/extensions/<id>/`, one folder each. `Extensions: Install From the Registry` puts one there from the registry, a git repository named by `[extensions] registry`, after a question that names the programs it may start. `Extensions: Bring Up to Date` and `Extensions: Remove` act on those, and leave alone a folder put there by hand. `Extensions: Show` lists every extension with what it adds and what it said, which is where a failed load says why.
+`~/.config/mide/extensions/<id>/`, one folder each. The Extensions panel (`Extensions: Show`) installs one there from the registry, a git repository named by `[extensions] registry`, after a question that names the programs it may start. It also brings those up to date and removes them, and leaves alone a folder put there by hand. Enter on an installed extension opens a page of what it adds and what it said, which is where a failed load says why.
+
+An extension's id cannot be the name of a table of the editor's settings, or a word the editor's own commands are named under, such as `file` or `view`.
 
 An extension is loaded again whenever its `extension.toml` or `main.mevl` changes, so writing one is: edit, save, look.
 
