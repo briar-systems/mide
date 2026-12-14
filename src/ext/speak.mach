@@ -7,6 +7,7 @@ use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.read;
 use mide.lang.language;
+use mide.lang.lsp;
 use mide.lang.tools;
 use mide.text.syntax;
 use std.collections.vector.Vector;
@@ -334,6 +335,12 @@ fun add(c: *vm.Call) vm.Value {
     if (!vm.is_nil(sv)) {
         if (!put_tool(c, x, ?l.server, sv, SERVER)) { ret vm.NIL; }
         language.set(?l.speaks, read.text(m, sv, "id"));
+        put_texts(m, ?l.colors, sv, "colors");
+        var k: usize = 0;
+        for (k < l.colors.len) {
+            if (!lsp.rule(l.colors.data[k], nil, nil, nil)) { ret vm.fail(c, "a server's color is a kind, then any modifiers after dots, then = and a class, as \"variable.readonly=constant\""); }
+            k = k + 1;
+        }
         val options: str = read.text(m, sv, "options");
         if (options[0] != 0) {
             var parsed: js.Value;

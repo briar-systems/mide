@@ -323,6 +323,7 @@ fun doc_view(a: *App, leaf: usize, r: geom.Rect) {
     look.other_sel = a.cfg.agent_selection;
     look.numbers   = a.cfg.numbers;
     look.wrap      = a.cfg.wrap;
+    look.named     = a.cfg.semantic;
     look.margin    = geom.max(a.cfg.scroll_margin::i32, 0)::usize;
 
     var o: edit.Opts = app.opts(a, d);

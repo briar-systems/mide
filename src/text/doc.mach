@@ -190,6 +190,23 @@ pub rec Doc {
     changes: Vector[Change];
     synced:  bool;
     sent:    usize;
+    toks:    Vector[Tok];
+    tok_of:  i64;
+    tok_ask: i64;
+    tok_id:  i64;
+}
+
+# a run of a line that a language server named
+# ---
+# line:  the line it is on
+# col:   the byte it starts at
+# len:   how many bytes it is
+# class: what it is colored as
+pub rec Tok {
+    line:  u32;
+    col:   u32;
+    len:   u32;
+    class: syntax.Class;
 }
 
 # another view of a document, starting where the acting one is
@@ -281,6 +298,10 @@ pub fun init(d: *Doc) {
     d.served  = 0 - 1;
     d.syn     = nil;
     d.states  = mem.list[syntax.State]();
+    d.toks    = mem.list[Tok]();
+    d.tok_of  = 0;
+    d.tok_ask = 0;
+    d.tok_id  = 0;
     d.stated  = 0;
     d.version = 1;
     d.changes = mem.list[Change]();
@@ -325,6 +346,61 @@ pub fun speak(d: *Doc, lang: usize, syn: *syntax.Syntax) {
     d.syn     = syn;
     d.stated  = 0;
     d.respoke = true;
+    unnamed(d);
+}
+
+# forget what a language server named, as when another server reads the document
+pub fun unnamed(d: *Doc) {
+    d.toks.len = 0;
+    d.tok_of   = 0;
+    d.tok_ask  = 0;
+    d.tok_id   = 0;
+}
+
+# the first run named on a line or after it
+fun tok_from(d: *Doc, line: usize) usize {
+    var lo: usize = 0;
+    var hi: usize = d.toks.len;
+    for (lo < hi) {
+        val mid: usize = (lo + hi) / 2;
+        if (d.toks.data[mid].line::usize < line) { lo = mid + 1; }
+        or                                       { hi = mid; }
+    }
+    ret lo;
+}
+
+# keep what a server named in step with a change: the runs on the lines changed go, as
+# what they named is not known any more, and those below move with their lines
+fun tok_follow(d: *Doc, from: Pos, to: Pos, stop: Pos) {
+    val lo: usize = tok_from(d, from.line);
+    val hi: usize = tok_from(d, to.line + 1);
+    mem.cut[Tok](?d.toks, lo, hi - lo);
+    var i: usize = lo;
+    for (i < d.toks.len) {
+        d.toks.data[i].line = (d.toks.data[i].line::usize - to.line + stop.line)::u32;
+        i                   = i + 1;
+    }
+}
+
+# color a line's bytes by what a server named on it, over what the scanner made of them
+# ---
+# d:       the document
+# line:    the line
+# classes: a class for each byte of the line, changed where a run is named
+# n:       how many bytes
+pub fun named(d: *Doc, line: usize, classes: *u8, n: usize) {
+    var i: usize = tok_from(d, line);
+    for (i < d.toks.len && d.toks.data[i].line::usize == line) {
+        val t: *Tok  = ?d.toks.data[i];
+        var k: usize = t.col::usize;
+        var e: usize = k + t.len::usize;
+        if (e > n) { e = n; }
+        for (k < e) {
+            classes[k] = t.class;
+            k          = k + 1;
+        }
+        i = i + 1;
+    }
 }
 
 # the state the scanner starts a line in
@@ -350,6 +426,7 @@ pub fun state_at(d: *Doc, line: usize) syntax.State {
 pub fun free(d: *Doc) {
     watch.drop(d.look);
     mem.drop[syntax.State](?d.states);
+    mem.drop[Tok](?d.toks);
     buffer.free(?d.buf);
     mem.free(d.path);
     mem.free(d.title);
@@ -452,6 +529,7 @@ fun apply(d: *Doc, from: Pos, to: Pos, text: *u8, n: usize) Pos {
     val stop: Pos = buffer.replace(?d.buf, from, to, text, n);
     # the lines after the first one changed start in a state not known any more
     if (d.stated > from.line + 1) { d.stated = from.line + 1; }
+    tok_follow(d, from, to, stop);
     follow(d, from, to, stop);
     d.version = d.version + 1;
     ret stop;

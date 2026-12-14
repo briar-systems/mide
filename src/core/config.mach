@@ -69,7 +69,8 @@ pub rec Bind {
 # views_open:      a view opens by itself when something happens in it
 # layout:          the panes a folder opens with, as the layout module writes them, owned
 # skip:            folder names the file finder never enters, separated by spaces
-# lsp:             run the compiler's language server
+# lsp:             run the language servers the languages name
+# semantic:        color names by what a language server says they are
 # shell:           the terminal's shell, empty for $SHELL
 # registry:        the git repository extensions come from
 # debugger:        the debug adapter's command line, {tty} in it standing for the terminal the program is put on
@@ -107,6 +108,7 @@ pub rec Config {
     layout:          str;
     skip:            str;
     lsp:             bool;
+    semantic:        bool;
     shell:           str;
     registry:        str;
     debugger:        Vector[str];
@@ -519,6 +521,7 @@ pub fun rows(c: *Config, out: *Rows) usize {
     row(out, ?n, Row{section: "ui", key: "layout", kind: TEXT, at: (?c.layout)::ptr, about: "the panes a folder opens with, written by Layout: Keep This Arrangement. empty for files beside an empty pane"});
     row(out, ?n, Row{section: "ui", key: "finder_skip", kind: TEXT, at: (?c.skip)::ptr, about: "folder names the file finder never enters, separated by spaces"});
     row(out, ?n, Row{section: "tools", key: "lsp", kind: BOOL, at: (?c.lsp)::ptr, about: "run the language servers the languages name", late: true});
+    row(out, ?n, Row{section: "tools", key: "semantic", kind: BOOL, at: (?c.semantic)::ptr, about: "color names by what a language server says they are, over the colors by their spelling"});
     row(out, ?n, Row{section: "tools", key: "shell", kind: TEXT, at: (?c.shell)::ptr, about: "the terminal's shell, empty for $SHELL", mine: true});
     row(out, ?n, Row{section: "tools", key: "debugger", kind: LIST, at: (?c.debugger)::ptr, about: "the debug adapter's command line, {tty} standing for the program's terminal", mine: true});
     row(out, ?n, Row{section: "extensions", key: "registry", kind: TEXT, at: (?c.registry)::ptr, about: "the git repository extensions are installed from and brought up to date with", mine: true});
@@ -609,6 +612,7 @@ pub fun defaults(c: *Config, depth: color.Depth) {
     c.layout         = mem.dup("");
     c.skip           = mem.dup("out dep target build node_modules");
     c.lsp            = true;
+    c.semantic       = true;
     c.shell          = mem.dup("");
     c.registry       = mem.dup("https://github.com/briar-systems/mevl-ext");
     c.debugger       = mem.list[str]();

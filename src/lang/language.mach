@@ -161,6 +161,7 @@ pub fun tool_free(t: *Tool) {
 # server:  the command line of its language server, empty for none
 # speaks:  what its server calls it, or nil for its id
 # options: what its server is handed as it starts, as json, or nil
+# colors:  what its server's kinds of name are colored as, each "kind=class", before the editor's own
 # home:    the table of the settings file its tools' settings are in, or nil
 # build:   builds a project in it, what it writes read for problems
 # run:     runs one, in the run terminal
@@ -182,6 +183,7 @@ pub rec Language {
     server:  Tool;
     speaks:  str;
     options: str;
+    colors:  Vector[str];
     home:    str;
     build:   Tool;
     run:     Tool;
@@ -222,6 +224,7 @@ fun empty(l: *Language) {
     if (l.speaks != nil)  { mem.free(l.speaks); }
     if (l.options != nil) { mem.free(l.options); }
     if (l.home != nil)    { mem.free(l.home); }
+    strings_free(?l.colors);
     l.speaks  = nil;
     l.options = nil;
     l.home    = nil;
@@ -262,6 +265,7 @@ pub fun make(id: str, owner: u16) *Language {
     l.firsts = mem.list[str]();
     l.roots  = mem.list[str]();
     tool_init(?l.server);
+    l.colors  = mem.list[str]();
     l.speaks  = nil;
     l.options = nil;
     l.home    = nil;

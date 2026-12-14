@@ -5,6 +5,7 @@
 # are the questions themselves, asked for the place the cursor is at.
 
 use loom.core.io;
+use loom.core.ui;
 use mide.base.js;
 use mide.base.mem;
 use mide.base.mem.Bytes;
@@ -639,6 +640,39 @@ fun outline(a: *App) {
     o.wait    = id;
 }
 
+# ask what the names are in each document a server reads that changed since it was asked
+#
+# one question for a document is out at a time, so a server is asked again only once it
+# has answered, however fast the document changes.
+fun name(a: *App) {
+    if (!a.cfg.semantic) { ret; }
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        val d: *Doc = a.docs.data[i];
+        i = i + 1;
+        if (d.tok_id != 0 || d.tok_of == d.version + 1 || d.path == nil || d.served >= a.servers.len) { cnt; }
+        if (!lsp.names(a.servers.data[d.served]))                                                     { cnt; }
+        d.tok_id  = request(a, lsp.TOKENS, d, Pos{line: 0, col: 0}, nil, 0);
+        d.tok_ask = d.version;
+    }
+}
+
+# take a server's answer to what the names in a document are
+fun named(a: *App, ev: *lsp.Event) {
+    var i: usize = 0;
+    for (i < a.docs.len && a.docs.data[i].tok_id != ev.id) { i = i + 1; }
+    if (i == a.docs.len) { ret; }
+    val d: *Doc = a.docs.data[i];
+    d.tok_id = 0;
+    # an answer about a document that has changed since is of no use, and is asked for again
+    if (d.tok_ask != d.version || d.served >= a.servers.len) { ret; }
+    # a version is marked one up, so none at all is never a version
+    d.tok_of = d.version + 1;
+    if (ev.body == nil) { ret; }
+    lsp.named(a.servers.data[d.served], d, ev.body, ?d.toks);
+    ui.redraw(a.u);
+}
+
 # an answer kept for whoever asked from outside the editor's own keys
 # ---
 # tag:  the number their question was given
@@ -757,6 +791,10 @@ fun keep(a: *App, ev: *lsp.Event) {
 
 # act on an answer
 fun reply(a: *App, ev: *lsp.Event) {
+    if (ev.what == lsp.TOKENS) {
+        named(a, ev);
+        ret;
+    }
     if (ev.tag >= ASKED) {
         keep(a, ev);
         ret;
@@ -906,7 +944,10 @@ pub fun tick(a: *App) {
                 problems.clear_of(?a.problems, which);
                 i = 0;
                 for (i < a.docs.len) {
-                    if (a.docs.data[i].served == which) { a.docs.data[i].synced = false; }
+                    if (a.docs.data[i].served == which) {
+                        a.docs.data[i].synced = false;
+                        doc.unnamed(a.docs.data[i]);
+                    }
                     i = i + 1;
                 }
                 a.outline.wait = 0;
@@ -925,6 +966,7 @@ pub fun tick(a: *App) {
     }
     from = nil;
     outline(a);
+    name(a);
 }
 
 test inside__is_the_innermost_symbol_a_place_is_in_and_none_outside_them_all {

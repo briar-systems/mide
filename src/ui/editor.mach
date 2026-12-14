@@ -49,6 +49,7 @@ val SCAN_MAX: usize = 8192;  # bytes of a line that are colored, the rest drawn 
 # levels:     the color of a mark by its level: none, error, warning, note
 # numbers:    show line numbers
 # wrap:       cut a line too long for the view into rows
+# named:      color names by what a language server said they are
 # margin:     rows kept between the cursor and the view's edge
 pub rec Look {
     syntax:     *cell.Style;
@@ -61,6 +62,7 @@ pub rec Look {
     levels:     [4]color.Color;
     numbers:    bool;
     wrap:       bool;
+    named:      bool;
     margin:     usize;
 }
 
@@ -372,6 +374,7 @@ fun draw_row(
             k = k + 1;
         }
         syntax.scan(d.syn, ln.data, n, doc.state_at(d, l), classes.data);
+        if (look.named) { doc.named(d, l, classes.data, n); }
     }
 
     val r:    *wrap.Row = ?at.row;

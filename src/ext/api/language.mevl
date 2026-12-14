@@ -145,6 +145,10 @@ def server as {
     run:     []any   # its command line
     id:      str     # what it calls the language. left out, the language's id
     options: str     # what it is handed as it starts, as json
+    colors:  []str   # what the kinds of name it tells of are colored as, each a kind, any
+                     # modifiers after dots, = and a class, as "variable.readonly=constant".
+                     # the first that fits a name colors it, these before the editor's own
+                     # for the kinds every server has. a kind none fits keeps its color
 }
 
 # a language

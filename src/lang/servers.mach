@@ -13,6 +13,7 @@ use mide.lang.language;
 use mide.lang.language.Language;
 use mide.lang.lsp;
 use mide.lang.tools;
+use mide.text.doc;
 use mide.text.doc.Doc;
 use std.collections.vector.Vector;
 use fs:       std.filesystem;
@@ -69,7 +70,7 @@ fun settle(a: *App, d: *Doc) {
                 val s: *lsp.Server = mem.new[lsp.Server]();
                 lsp.init(s);
                 mem.push[*lsp.Server](?a.servers, s);
-                if (!lsp.start(s, ?argv, root, l.options)) { app.say(a, app.WARNING, "cannot start the language server: ", argv.data[0]); }
+                if (!lsp.start(s, ?argv, root, l.options, ?l.colors)) { app.say(a, app.WARNING, "cannot start the language server: ", argv.data[0]); }
             }
             now = i;
         }
@@ -80,6 +81,7 @@ fun settle(a: *App, d: *Doc) {
     if (was < a.servers.len) { lsp.closed(a.servers.data[was], d); }
     d.synced = false;
     d.served = now;
+    doc.unnamed(d);
 }
 
 # the server that reads a document, started when there was none, or nil
