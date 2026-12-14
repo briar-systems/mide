@@ -30,7 +30,7 @@ Under the status bar a key bar names the keys that matter where the keyboard is:
 
 Enter or a press on a symbol in the Outline puts the cursor there and leaves the keyboard in the Outline, to go on to another. With `ui.outline_follows_cursor = true` its row follows the cursor to the symbol it is in.
 
-Drag a rule or a header to resize, click a folded pane to open it, middle click a tab to close it. A file opens where documents were last used.
+Drag a rule or a header to resize, click a folded pane to open it, middle click a tab or double click the shown one to close it. A file opens where documents were last used.
 
 ## Keys
 
@@ -44,13 +44,15 @@ The keys follow one rule. **Alt arranges the screen**, Ctrl acts on text and fil
 | Move the pane's right or lower edge, so one arrow grows it and the other shrinks it | `Alt+Shift+Arrow` |
 | Move the tab to the pane on a side, or to a new one along that edge of the screen | `Ctrl+Alt+Arrow` |
 | Split right, split down | `Alt+\`, `Alt+-` |
-| Fold the pane away (go to it or click it to unfold) | `Alt+Enter` |
-| Add a view to the pane | `Alt+Insert`, `Alt+=` |
+| Fold the pane away, or open it again. The keyboard stays on it, and going to a folded pane leaves it folded | `Alt+Enter` |
+| Lay the pane over the whole screen, or put it back. Going to another pane puts it back too | `Alt+F`, `Alt+Shift+Enter` |
+| Add a view to the pane | `Alt+N`, `Alt+Insert`, `Alt+=` |
 | Close the tab, close the pane | `Alt+Delete`, `Alt+Shift+Delete` |
 | Tab by number, next, previous | `Alt+1..9`, `Alt+PageDown`, `Alt+PageUp` |
-| Editor, Files, Outline (symbols), Problems, Terminal, Output, Debugger, Settings | `Alt+E`, `Alt+F`, `Alt+S`, `Alt+P`, `Alt+T`, `Alt+O`, `Alt+D`, `Alt+,` |
 
-A terminal takes every key but the ones that arrange panes: Alt with an arrow, Enter, Insert, Delete, a digit, PageUp, PageDown, `\`, `-` or `=`, and the function keys. Alt with a letter and `Alt+Backspace` reach the shell.
+No key jumps to a view by name. A view is reached by going to its pane with `Alt+Arrow`, and one not on screen is shown from the palette (`View: Files` and the rest), where a key can be bound to it.
+
+A terminal takes every key but the ones that arrange panes: Alt with an arrow, Enter, Insert, Delete, a digit, PageUp, PageDown, `\`, `-`, `=`, `F` or `N`, and the function keys. Alt with any other letter and `Alt+Backspace` reach the shell.
 
 | | |
 |---|---|
@@ -84,7 +86,7 @@ Two files in the same format, the project's read over the user's:
 
 ### The Settings view
 
-`Alt+,`, or `mide --settings`, opens every setting and every command's keys as a list, in a tab beside the documents. Typing narrows the list, and `Esc` shows all of it again. `Enter` changes the row the selection is on, and `Delete` puts it back to its default.
+`View: Settings` in the palette, or `mide --settings`, opens every setting and every command's keys as a list, in a tab beside the documents. Typing narrows the list, and `Esc` shows all of it again. `Enter` changes the row the selection is on, and `Delete` puts it back to its default.
 
 - A yes or no flips at once. A number, a text and a list are typed, and a value the setting cannot take is refused with what it wants. A number has a range, held to in a file as well.
 - A color opens a picker: the terminal's own color and its 16 named ones, the 256 palette, and `#` to type one as `#rrggbb`. The arrows or the mouse choose, and the interface takes the color on as it is tried. Code only shows behind the picker when a document is on screen too, so move the Settings tab to a pane of its own (`Ctrl+Alt+Right`) to watch the syntax colors, the selection or the line numbers change. A style (the syntax classes and the line numbers) has `Tab` to switch between its text and its background, and `B`, `D`, `I`, `U`, `R` for bold, dim, italic, underline and reverse.

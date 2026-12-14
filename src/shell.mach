@@ -76,7 +76,7 @@ fun header(a: *App, leaf: usize, r: geom.Rect) {
     val u:    *ui.Ui      = a.u;
     val p:    *panes.Node = panes.at(?a.lay, leaf);
     val bar:  cell.Style  = th.bar(?u.theme);
-    val here: bool        = leaf == a.lay.focus && !p.folded;
+    val here: bool        = leaf == a.lay.focus;
     ui.fill(u, r, bar);
     if (p.tabs.len == 0) { ui.print_in(u, geom.rect(r.x + 1, r.y, r.w - 1, 1), "empty", bar); }
 
@@ -108,7 +108,9 @@ fun header(a: *App, leaf: usize, r: geom.Rect) {
         ui.fill(u, box, st);
         ui.print_in(u, geom.rect(box.x + 1, box.y, box.w - 1, 1), mem.z(?name), st);
         val press: *io.Mouse = ui.pressed(u, box, io.BUTTON_LEFT);
-        if (press != nil) {
+        # the second press of a double click on the shown tab closes it
+        if (press != nil && press.clicks == 2 && p.tab == i) { shut = i; }
+        or (press != nil) {
             p.tab = i;
             app.focus(a, leaf);
             # held from here, the tab is dropped wherever the pointer lets it go
@@ -123,7 +125,9 @@ fun header(a: *App, leaf: usize, r: geom.Rect) {
         i = i + 1;
     }
     mem.drop[u8](?name);
-    if (shut != panes.NONE) { commands.shut(a, leaf, shut); }
+    # a pane over the whole screen says so, since nothing else on screen does
+    if (leaf == a.lay.zoom && r.w > 12) { ui.print_in(u, geom.rect(r.x + r.w - 6, r.y, 6, 1), " full ", cell.style(u.theme.on_bar, u.theme.bar, cell.BOLD)); }
+    if (shut != panes.NONE)             { commands.shut(a, leaf, shut); }
 }
 
 # a folded pane standing on end: its tabs' names written downward, a press opening it
@@ -137,12 +141,14 @@ fun strip(a: *App, leaf: usize, r: geom.Rect) {
     var i:    usize = 0;
     for (i < p.tabs.len) {
         label(a, ?p.tabs.data[i], ?name);
+        var st: cell.Style = bar;
+        if (leaf == a.lay.focus && i == p.tab) { st = th.selected(?u.theme, true); }
         var k: usize = 0;
         for (k < name.len && y < r.y + r.h) {
             # one character a row, its continuation bytes with it
             var n: usize = 1;
             for (k + n < name.len && (name.data[k + n] & 0xC0) == 0x80) { n = n + 1; }
-            ui.print_n(u, r.x, y, ?name.data[k], n, bar);
+            ui.print_n(u, r.x, y, ?name.data[k], n, st);
             y = y + 1;
             k = k + n;
         }
@@ -542,8 +548,9 @@ fun pane(a: *App, n: usize) {
     }
     if (geom.empty(p.r)) { ret; }
     if (p.folded) {
-        if (p.r.h == 1 && p.r.w > 1) { header(a, n, p.r); }
-        or                           { strip(a, n, p.r); }
+        if (ui.interact(u, app.widget(a, n), p.r).focused) { app.holding(a, n, app.IDLE); }
+        if (p.r.h == 1 && p.r.w > 1)                       { header(a, n, p.r); }
+        or                                                 { strip(a, n, p.r); }
         ret;
     }
 
@@ -563,6 +570,7 @@ fun pane(a: *App, n: usize) {
 fun rules(a: *App) {
     val u: *ui.Ui = a.u;
     var s: usize  = 0;
+    if (a.lay.zoom != panes.NONE) { ret; }
     for (s < a.lay.nodes.len) {
         val p: panes.Node = @panes.at(?a.lay, s);
         s = s + 1;
@@ -692,7 +700,8 @@ fun keybar(a: *App, r: geom.Rect) {
     if (a.dbg.state == app.DEBUG_STOPPED)                { x = named(a, hints.AT_PAUSED, r, x); }
     or (debug.on(a) || a.runner.live || a.build.running) { x = named(a, hints.AT_RUNNING, r, x); }
     var at: u8 = hints.AT_EDITOR;
-    if (a.zone == app.FIND)                      { at = hints.AT_FIND; }
+    if (a.zone == app.IDLE)                      { at = hints.AT_FOLDED; }
+    or (a.zone == app.FIND)                      { at = hints.AT_FIND; }
     or (a.zone == app.TERM)                      { at = hints.AT_TERM; }
     or (panes.shown(?a.lay, a.lay.focus) == nil) { at = hints.AT_EMPTY; }
     or (app.holds_shown(a, app.SETTINGS))        { at = hints.AT_SET; }
@@ -841,7 +850,7 @@ pub fun frame(a: *App) {
     var keys: geom.Rect = geom.rect(0, 0, 0, 0);
     if (a.cfg.key_bar && body.h > 8) { keys = geom.cut_bottom(?body, 1); }
     val foot: geom.Rect = geom.cut_bottom(?body, 1);
-    panes.place(?a.lay, a.lay.root, body);
+    panes.place(?a.lay, body);
     if (a.refocus) {
         if (a.to_find) {
             ui.focus(u, ui.id(u, "find"));

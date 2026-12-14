@@ -46,10 +46,14 @@ pub fun clear(a: *App, leaf: usize) {
     if (panes.leaf(?a.lay, leaf)) { drop(a, leaf); }
 }
 
-# move the keyboard to the pane on a side
+# move the keyboard to the pane on a side, which stays folded if it is
 pub fun go(a: *App, arg: i64) {
+    # the panes are beside one another as they lie in their own rooms
+    val full: usize = a.lay.zoom;
+    if (full != panes.NONE) { panes.fill(?a.lay, panes.NONE); }
     val to: usize = panes.beside(?a.lay, a.lay.focus, arg::u8);
-    if (to != panes.NONE) { app.focus(a, to); }
+    if (to != panes.NONE)   { app.reach(a, to); }
+    or (full != panes.NONE) { panes.fill(?a.lay, full); }
 }
 
 # push the focused pane's edge toward a side
@@ -108,20 +112,39 @@ pub fun split(a: *App, arg: i64) {
     app.focus(a, made);
 }
 
-# fold the focused pane away
+# fold the focused pane away, or open it again. the keyboard stays on it either way
 pub fun fold(a: *App, arg: i64) {
-    # the keyboard goes to where documents are, else to any pane still open
     val leaf: usize = a.lay.focus;
-    var to:   usize = panes.NONE;
+    if (panes.at(?a.lay, leaf).folded) {
+        app.focus(a, leaf);
+        ret;
+    }
+    var open: bool  = false;
     var i:    usize = 0;
     for (i < a.lay.nodes.len) {
-        if (i != leaf && panes.leaf(?a.lay, i) && !panes.at(?a.lay, i).folded && (to == panes.NONE || i == a.editor)) { to = i; }
+        if (i != leaf && panes.leaf(?a.lay, i) && !panes.at(?a.lay, i).folded) { open = true; }
         i = i + 1;
     }
-    if (to == panes.NONE) {
+    if (!open) {
         app.say(a, app.INFO, "the only open pane stays open", nil);
         ret;
     }
+    panes.fill(?a.lay, panes.NONE);
     panes.at(?a.lay, leaf).folded = true;
-    app.focus(a, to);
+    app.reach(a, leaf);
+}
+
+# lay the focused pane over the whole screen, or put every pane back in its room
+pub fun zoom(a: *App, arg: i64) {
+    val leaf: usize = a.lay.focus;
+    if (a.lay.zoom != panes.NONE) {
+        panes.fill(?a.lay, panes.NONE);
+        ret;
+    }
+    if (leaf == a.lay.root) {
+        app.say(a, app.INFO, "the only pane has the screen already", nil);
+        ret;
+    }
+    app.focus(a, leaf);
+    panes.fill(?a.lay, leaf);
 }

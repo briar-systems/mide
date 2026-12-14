@@ -54,6 +54,7 @@ pub val EDITOR: Zone = 0;  # a document
 pub val LIST:   Zone = 1;  # a list or a tree
 pub val FIND:   Zone = 2;  # the find bar
 pub val TERM:   Zone = 3;  # a terminal, which takes nearly every key
+pub val IDLE:   Zone = 4;  # a folded pane, which takes none
 
 # what a tab shows
 pub def Kind: u8;
@@ -558,15 +559,18 @@ pub fun based(a: *App) bool {
 # the id of the widget that takes a pane's keyboard
 pub fun widget(a: *App, leaf: usize) u64 {
     val t: *panes.Tab = panes.shown(?a.lay, leaf);
-    if (t == nil)      { ret ui.id_int(a.u, leaf::u64 + 1); }
-    if (t.item != nil) { ret ui.id_int(a.u, t.item::u64); }
+    # a folded pane draws no view, and the keyboard rests on the strip it is
+    if (panes.at(?a.lay, leaf).folded) { ret ui.id_int(a.u, 0x50000 + leaf::u64); }
+    if (t == nil)                      { ret ui.id_int(a.u, leaf::u64 + 1); }
+    if (t.item != nil)                 { ret ui.id_int(a.u, t.item::u64); }
     ret ui.id(a.u, VIEWS[t.kind].widget);
 }
 
 # what holding the keyboard means for a pane
 pub fun zone_of(a: *App, leaf: usize) Zone {
     val t: *panes.Tab = panes.shown(?a.lay, leaf);
-    if (t == nil) { ret LIST; }
+    if (panes.at(?a.lay, leaf).folded) { ret IDLE; }
+    if (t == nil)                      { ret LIST; }
     ret VIEWS[t.kind].zone;
 }
 
@@ -591,8 +595,14 @@ pub fun holds(a: *App, leaf: usize, kind: Kind) bool {
 pub fun focus(a: *App, leaf: usize) {
     if (!panes.leaf(?a.lay, leaf)) { ret; }
     panes.at(?a.lay, leaf).folded = false;
-    a.to_find                     = false;
-    a.refocus                     = true;
+    reach(a, leaf);
+}
+
+# move the keyboard to a pane as it stands, folded or not
+pub fun reach(a: *App, leaf: usize) {
+    if (!panes.leaf(?a.lay, leaf)) { ret; }
+    a.to_find = false;
+    a.refocus = true;
     used(a, leaf);
 }
 
@@ -619,6 +629,8 @@ pub fun holding(a: *App, leaf: usize, z: Zone) {
 
 # note the pane the keyboard is in, and what that makes it for documents
 pub fun used(a: *App, leaf: usize) {
+    # a pane filling the screen gives it back when the keyboard leaves it
+    if (a.lay.zoom != panes.NONE && a.lay.zoom != leaf) { panes.fill(?a.lay, panes.NONE); }
     a.lay.focus = leaf;
     val t: *panes.Tab = panes.shown(?a.lay, leaf);
     if (t == nil || t.kind == DOC) { a.into = leaf; }

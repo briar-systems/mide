@@ -69,7 +69,7 @@ pub rec Command {
 
 val EXTEND: i64 = 256;  # added to a motion to move the selection's end alone
 
-pub val COUNT: usize          = 123;
+pub val COUNT: usize          = 124;
 pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.open", title: "File: Open Path", keys: "ctrl+o", scope: APP, run: file_open},
@@ -96,14 +96,14 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "build.stop", title: "Stop the Build, the Debugger or the Program", keys: "shift+f5", scope: ALWAYS, run: build, arg: 3},
     Command{name: "problems.next", title: "Problems: Go to Next", keys: "f8", scope: APP, run: problem_step, arg: 1},
     Command{name: "problems.prev", title: "Problems: Go to Previous", keys: "shift+f8", scope: APP, run: problem_step, arg: -1},
-    Command{name: "view.editor", title: "View: Editor", keys: "alt+e", scope: APP, run: view, arg: 0},
-    Command{name: "view.files", title: "View: Files", keys: "alt+f", scope: APP, run: view, arg: 1},
-    Command{name: "view.outline", title: "View: Outline", keys: "alt+s", scope: APP, run: view, arg: 2},
-    Command{name: "view.problems", title: "View: Problems", keys: "alt+p", scope: APP, run: view, arg: 3},
-    Command{name: "view.terminal", title: "View: Terminal", keys: "alt+t", scope: APP, run: view, arg: 4},
-    Command{name: "view.output", title: "View: Program Output", keys: "alt+o", scope: APP, run: view, arg: 5},
-    Command{name: "view.debug", title: "View: Debugger", keys: "alt+d", scope: APP, run: view, arg: 6},
-    Command{name: "view.settings", title: "View: Settings", keys: "alt+,", scope: APP, run: view, arg: 7},
+    Command{name: "view.editor", title: "View: Editor", keys: "", scope: APP, run: view, arg: 0},
+    Command{name: "view.files", title: "View: Files", keys: "", scope: APP, run: view, arg: 1},
+    Command{name: "view.outline", title: "View: Outline", keys: "", scope: APP, run: view, arg: 2},
+    Command{name: "view.problems", title: "View: Problems", keys: "", scope: APP, run: view, arg: 3},
+    Command{name: "view.terminal", title: "View: Terminal", keys: "", scope: APP, run: view, arg: 4},
+    Command{name: "view.output", title: "View: Program Output", keys: "", scope: APP, run: view, arg: 5},
+    Command{name: "view.debug", title: "View: Debugger", keys: "", scope: APP, run: view, arg: 6},
+    Command{name: "view.settings", title: "View: Settings", keys: "", scope: APP, run: view, arg: 7},
     Command{name: "pane.left", title: "Pane: Go Left", keys: "alt+left", scope: ALWAYS, run: arrange.go, arg: 0},
     Command{name: "pane.right", title: "Pane: Go Right", keys: "alt+right", scope: ALWAYS, run: arrange.go, arg: 1},
     Command{name: "pane.up", title: "Pane: Go Up", keys: "alt+up", scope: ALWAYS, run: arrange.go, arg: 2},
@@ -118,8 +118,9 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "pane.move_down", title: "Pane: Move Tab Down", keys: "ctrl+alt+down", scope: ALWAYS, run: arrange.move, arg: 3},
     Command{name: "pane.split_right", title: "Pane: Split Right", keys: "alt+\\", scope: ALWAYS, run: arrange.split, arg: 1},
     Command{name: "pane.split_down", title: "Pane: Split Down", keys: "alt+-", scope: ALWAYS, run: arrange.split, arg: 2},
-    Command{name: "pane.fold", title: "Pane: Fold Away", keys: "alt+enter", scope: ALWAYS, run: arrange.fold},
-    Command{name: "pane.add", title: "Pane: Add a View", keys: "alt+insert alt+=", scope: ALWAYS, run: pane_add},
+    Command{name: "pane.fold", title: "Pane: Fold Away, or Open Again", keys: "alt+enter", scope: ALWAYS, run: arrange.fold},
+    Command{name: "pane.zoom", title: "Pane: Fill the Screen, or Put It Back", keys: "alt+f alt+shift+enter", scope: ALWAYS, run: arrange.zoom},
+    Command{name: "pane.add", title: "Pane: Add a View", keys: "alt+n alt+insert alt+=", scope: ALWAYS, run: pane_add},
     Command{name: "pane.close_tab", title: "Pane: Close Tab", keys: "alt+delete", scope: ALWAYS, run: file_close},
     Command{name: "pane.close", title: "Pane: Close", keys: "alt+shift+delete", scope: ALWAYS, run: pane_close},
     Command{name: "debug.start", title: "Debug: Start or Continue", keys: "f5", scope: ALWAYS, run: debug_do, arg: 0},

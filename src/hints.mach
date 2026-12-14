@@ -31,6 +31,7 @@ pub val AT_TYPE:    u8 = 10;  # a setting's value is being typed
 pub val AT_PICK:    u8 = 11;  # a color is being picked
 pub val AT_STYLE:   u8 = 12;  # a style is being picked
 pub val AT_PRESS:   u8 = 13;  # a key is being pressed for a command
+pub val AT_FOLDED:  u8 = 14;  # a folded pane
 
 # one hint on the key bar
 # ---
@@ -45,7 +46,7 @@ pub rec Hint {
     label:   str;
 }
 
-pub val COUNT: usize       = 67;
+pub val COUNT: usize       = 73;
 pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_ASK, key: "Y", label: "Yes"},
     Hint{at: AT_ASK, key: "N", label: "No"},
@@ -67,6 +68,7 @@ pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_EDITOR, command: "pane.split_right", label: "Split"},
     Hint{at: AT_EDITOR, command: "pane.add", label: "Add View"},
     Hint{at: AT_EDITOR, command: "pane.fold", label: "Fold"},
+    Hint{at: AT_EDITOR, command: "pane.zoom", label: "Full"},
     Hint{at: AT_EDITOR, command: "app.palette", label: "Commands"},
     Hint{at: AT_EDITOR, command: "file.find", label: "Open"},
     Hint{at: AT_EDITOR, command: "find.open", label: "Find"},
@@ -76,8 +78,8 @@ pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_EDITOR, command: "app.quit", label: "Quit"},
     Hint{at: AT_LIST, key: "Enter", label: "Open"},
     Hint{at: AT_LIST, command: "pane.left", label: "Panes"},
-    Hint{at: AT_LIST, command: "view.editor", label: "Editor"},
     Hint{at: AT_LIST, command: "pane.fold", label: "Fold"},
+    Hint{at: AT_LIST, command: "pane.zoom", label: "Full"},
     Hint{at: AT_LIST, command: "pane.close_tab", label: "Close"},
     Hint{at: AT_LIST, command: "pane.move_left", label: "Move Tab"},
     Hint{at: AT_LIST, command: "app.palette", label: "Commands"},
@@ -86,6 +88,7 @@ pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_TERM, command: "pane.move_left", label: "Move Tab"},
     Hint{at: AT_TERM, command: "pane.split_right", label: "Split"},
     Hint{at: AT_TERM, command: "pane.fold", label: "Fold"},
+    Hint{at: AT_TERM, command: "pane.zoom", label: "Full"},
     Hint{at: AT_TERM, command: "pane.add", label: "Add View"},
     Hint{at: AT_TERM, command: "view.next_tab", label: "Next Tab"},
     Hint{at: AT_TERM, command: "pane.close_tab", label: "Close"},
@@ -113,7 +116,11 @@ pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_STYLE, key: "Enter", label: "Save"},
     Hint{at: AT_STYLE, key: "Esc", label: "Cancel"},
     Hint{at: AT_PRESS, key: "Esc", label: "Cancel"},
-    Hint{at: AT_PRESS, key: "Backspace", label: "No Key"}
+    Hint{at: AT_PRESS, key: "Backspace", label: "No Key"},
+    Hint{at: AT_FOLDED, command: "pane.fold", label: "Open"},
+    Hint{at: AT_FOLDED, command: "pane.left", label: "Panes"},
+    Hint{at: AT_FOLDED, command: "pane.close", label: "Close Pane"},
+    Hint{at: AT_FOLDED, command: "app.palette", label: "Commands"}
 };
 
 # append the name of a hint's key as it is read on the bar
