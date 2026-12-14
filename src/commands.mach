@@ -16,9 +16,10 @@ use mide.app.App;
 use mide.arrange;
 use mide.code;
 use mide.config;
-use mide.dap;
 use mide.debug;
 use mide.disk;
+use mide.docs;
+use mide.editing;
 use mide.files;
 use mide.filing;
 use mide.keymap;
@@ -37,6 +38,7 @@ use mide.text.buffer.Pos;
 use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.text.edit;
+use mide.views;
 use std.collections.vector.Vector;
 use std.text.utf8;
 use std.types.bool.bool;
@@ -164,16 +166,14 @@ pub rec Command {
     arg:   i64;
 }
 
-val EXTEND: i64 = 256;  # added to a motion to move the selection's end alone
-
 pub val COUNT: usize          = 128;
 pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.save", title: "File: Save", keys: "ctrl+s", scope: APP, run: file_save},
     Command{name: "file.save_as", title: "File: Save As", keys: "", scope: APP, run: file_save_as},
     Command{name: "file.reload", title: "File: Read Again From Disk", keys: "", scope: APP, run: file_reload},
-    Command{name: "file.close", title: "File: Close Tab", keys: "ctrl+w", scope: APP, run: file_close},
-    Command{name: "app.quit", title: "Quit", keys: "ctrl+q", scope: APP, run: quit},
+    Command{name: "file.close", title: "File: Close Tab", keys: "ctrl+w", scope: APP, run: arrange.close},
+    Command{name: "app.quit", title: "Quit", keys: "ctrl+q", scope: APP, run: arrange.quit},
     Command{name: "app.palette", title: "Palette: Commands, Files and Paths", keys: "ctrl+p", scope: APP, run: palette},
     Command{name: "app.palette_anywhere", title: "Palette, From a Terminal Too", keys: "f1 ctrl+shift+p", scope: ALWAYS, run: palette},
     Command{name: "app.settings", title: "Settings: Open Your Settings File", keys: "", scope: APP, run: settings, arg: 0},
@@ -183,28 +183,28 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "files.new_folder", title: "Files: New Folder Here", keys: "", scope: TREE, run: filing.create, arg: 1},
     Command{name: "files.rename", title: "Files: Rename or Move", keys: "f2", scope: TREE, run: filing.rename},
     Command{name: "files.delete", title: "Files: Delete", keys: "delete", scope: TREE, run: filing.delete},
-    Command{name: "view.next_tab", title: "View: Next Tab", keys: "alt+pagedown ctrl+pagedown", scope: ALWAYS, run: tab_step, arg: 1},
-    Command{name: "view.prev_tab", title: "View: Previous Tab", keys: "alt+pageup ctrl+pageup", scope: ALWAYS, run: tab_step, arg: -1},
+    Command{name: "view.next_tab", title: "View: Next Tab", keys: "alt+pagedown ctrl+pagedown", scope: ALWAYS, run: arrange.tab_step, arg: 1},
+    Command{name: "view.prev_tab", title: "View: Previous Tab", keys: "alt+pageup ctrl+pageup", scope: ALWAYS, run: arrange.tab_step, arg: -1},
     Command{name: "find.open", title: "Find", keys: "ctrl+f", scope: APP, run: search.open, arg: 0},
     Command{name: "find.replace", title: "Find and Replace", keys: "ctrl+r", scope: APP, run: search.open, arg: 1},
     Command{name: "find.next", title: "Find Next", keys: "f3", scope: APP, run: search.step, arg: 0},
     Command{name: "find.prev", title: "Find Previous", keys: "shift+f3", scope: APP, run: search.step, arg: 1},
     Command{name: "find.replace_all", title: "Replace All", keys: "alt+shift+r ctrl+shift+r", scope: APP, run: search.replace_all},
-    Command{name: "goto.line", title: "Go to Line", keys: "ctrl+g", scope: APP, run: goto_line},
-    Command{name: "build.build", title: "Build", keys: "f7", scope: ALWAYS, run: build, arg: 0},
-    Command{name: "build.run", title: "Build and Run", keys: "ctrl+f5", scope: ALWAYS, run: build, arg: 1},
-    Command{name: "build.test", title: "Run Tests", keys: "f6", scope: ALWAYS, run: build, arg: 2},
-    Command{name: "build.stop", title: "Stop the Build, the Debugger or the Program", keys: "shift+f5", scope: ALWAYS, run: build, arg: 3},
-    Command{name: "problems.next", title: "Problems: Go to Next", keys: "f8", scope: APP, run: problem_step, arg: 1},
-    Command{name: "problems.prev", title: "Problems: Go to Previous", keys: "shift+f8", scope: APP, run: problem_step, arg: -1},
-    Command{name: "view.editor", title: "View: Editor", keys: "", scope: APP, run: view, arg: 0},
-    Command{name: "view.files", title: "View: Files", keys: "", scope: APP, run: view, arg: 1},
-    Command{name: "view.outline", title: "View: Outline", keys: "", scope: APP, run: view, arg: 2},
-    Command{name: "view.problems", title: "View: Problems", keys: "", scope: APP, run: view, arg: 3},
-    Command{name: "view.terminal", title: "View: Terminal", keys: "", scope: APP, run: view, arg: 4},
-    Command{name: "view.output", title: "View: Program Output", keys: "", scope: APP, run: view, arg: 5},
-    Command{name: "view.debug", title: "View: Debugger", keys: "", scope: APP, run: view, arg: 6},
-    Command{name: "view.settings", title: "View: Settings", keys: "", scope: APP, run: view, arg: 7},
+    Command{name: "goto.line", title: "Go to Line", keys: "ctrl+g", scope: APP, run: editing.goto_line},
+    Command{name: "build.build", title: "Build", keys: "f7", scope: ALWAYS, run: tasks.command, arg: 0},
+    Command{name: "build.run", title: "Build and Run", keys: "ctrl+f5", scope: ALWAYS, run: tasks.command, arg: 1},
+    Command{name: "build.test", title: "Run Tests", keys: "f6", scope: ALWAYS, run: tasks.command, arg: 2},
+    Command{name: "build.stop", title: "Stop the Build, the Debugger or the Program", keys: "shift+f5", scope: ALWAYS, run: tasks.command, arg: 3},
+    Command{name: "problems.next", title: "Problems: Go to Next", keys: "f8", scope: APP, run: tasks.step, arg: 1},
+    Command{name: "problems.prev", title: "Problems: Go to Previous", keys: "shift+f8", scope: APP, run: tasks.step, arg: -1},
+    Command{name: "view.editor", title: "View: Editor", keys: "", scope: APP, run: arrange.view, arg: 0},
+    Command{name: "view.files", title: "View: Files", keys: "", scope: APP, run: arrange.view, arg: 1},
+    Command{name: "view.outline", title: "View: Outline", keys: "", scope: APP, run: arrange.view, arg: 2},
+    Command{name: "view.problems", title: "View: Problems", keys: "", scope: APP, run: arrange.view, arg: 3},
+    Command{name: "view.terminal", title: "View: Terminal", keys: "", scope: APP, run: arrange.view, arg: 4},
+    Command{name: "view.output", title: "View: Program Output", keys: "", scope: APP, run: arrange.view, arg: 5},
+    Command{name: "view.debug", title: "View: Debugger", keys: "", scope: APP, run: arrange.view, arg: 6},
+    Command{name: "view.settings", title: "View: Settings", keys: "", scope: APP, run: arrange.view, arg: 7},
     Command{name: "pane.left", title: "Pane: Go Left", keys: "alt+left", scope: ALWAYS, run: arrange.go, arg: 0},
     Command{name: "pane.right", title: "Pane: Go Right", keys: "alt+right", scope: ALWAYS, run: arrange.go, arg: 1},
     Command{name: "pane.up", title: "Pane: Go Up", keys: "alt+up", scope: ALWAYS, run: arrange.go, arg: 2},
@@ -222,80 +222,80 @@ pub val TABLE: [COUNT]Command = [COUNT]Command{
     Command{name: "pane.fold", title: "Pane: Fold Away, or Open Again", keys: "alt+enter", scope: ALWAYS, run: arrange.fold},
     Command{name: "pane.zoom", title: "Pane: Fill the Screen, or Put It Back", keys: "alt+f alt+shift+enter", scope: ALWAYS, run: arrange.zoom},
     Command{name: "pane.add", title: "Pane: Add a View", keys: "alt+n alt+insert alt+=", scope: ALWAYS, run: pane_add},
-    Command{name: "pane.close_tab", title: "Pane: Close Tab", keys: "alt+delete", scope: ALWAYS, run: file_close},
-    Command{name: "pane.close", title: "Pane: Close", keys: "alt+shift+delete", scope: ALWAYS, run: pane_close},
-    Command{name: "debug.start", title: "Debug: Start or Continue", keys: "f5", scope: ALWAYS, run: debug_do, arg: 0},
-    Command{name: "debug.step_over", title: "Debug: Step Over", keys: "f10", scope: ALWAYS, run: debug_do, arg: 1},
-    Command{name: "debug.step_in", title: "Debug: Step Into", keys: "f11", scope: ALWAYS, run: debug_do, arg: 2},
-    Command{name: "debug.step_out", title: "Debug: Step Out", keys: "shift+f11", scope: ALWAYS, run: debug_do, arg: 3},
-    Command{name: "debug.pause", title: "Debug: Pause", keys: "", scope: ALWAYS, run: debug_do, arg: 4},
-    Command{name: "debug.breakpoint", title: "Debug: Toggle Breakpoint", keys: "f9", scope: EDITOR, run: debug_do, arg: 5},
-    Command{name: "code.complete", title: "Code: Complete", keys: "ctrl+space", scope: EDITOR, run: code_ask, arg: 1},
-    Command{name: "code.hover", title: "Code: Describe What Is Under the Cursor", keys: "ctrl+k", scope: EDITOR, run: code_ask, arg: 2},
-    Command{name: "code.definition", title: "Code: Go to Definition", keys: "f12", scope: EDITOR, run: code_ask, arg: 3},
-    Command{name: "code.references", title: "Code: Find References", keys: "shift+f12", scope: EDITOR, run: code_ask, arg: 4},
-    Command{name: "code.rename", title: "Code: Rename", keys: "f2", scope: EDITOR, run: code_ask, arg: 5},
-    Command{name: "code.format", title: "Code: Format File", keys: "alt+shift+f ctrl+shift+f", scope: EDITOR, run: code_ask, arg: 6},
-    Command{name: "code.symbols", title: "Code: Go to Symbol in File", keys: "ctrl+t ctrl+shift+o", scope: EDITOR, run: code_ask, arg: 7},
-    Command{name: "code.fix", title: "Code: Apply the Fix Offered Here", keys: "f4 ctrl+.", scope: EDITOR, run: code_ask, arg: 8},
-    Command{name: "goto.back", title: "Go Back", keys: "ctrl+b", scope: APP, run: go_back},
+    Command{name: "pane.close_tab", title: "Pane: Close Tab", keys: "alt+delete", scope: ALWAYS, run: arrange.close},
+    Command{name: "pane.close", title: "Pane: Close", keys: "alt+shift+delete", scope: ALWAYS, run: arrange.close_pane},
+    Command{name: "debug.start", title: "Debug: Start or Continue", keys: "f5", scope: ALWAYS, run: tasks.debug_do, arg: 0},
+    Command{name: "debug.step_over", title: "Debug: Step Over", keys: "f10", scope: ALWAYS, run: tasks.debug_do, arg: 1},
+    Command{name: "debug.step_in", title: "Debug: Step Into", keys: "f11", scope: ALWAYS, run: tasks.debug_do, arg: 2},
+    Command{name: "debug.step_out", title: "Debug: Step Out", keys: "shift+f11", scope: ALWAYS, run: tasks.debug_do, arg: 3},
+    Command{name: "debug.pause", title: "Debug: Pause", keys: "", scope: ALWAYS, run: tasks.debug_do, arg: 4},
+    Command{name: "debug.breakpoint", title: "Debug: Toggle Breakpoint", keys: "f9", scope: EDITOR, run: tasks.debug_do, arg: 5},
+    Command{name: "code.complete", title: "Code: Complete", keys: "ctrl+space", scope: EDITOR, run: editing.code_ask, arg: 1},
+    Command{name: "code.hover", title: "Code: Describe What Is Under the Cursor", keys: "ctrl+k", scope: EDITOR, run: editing.code_ask, arg: 2},
+    Command{name: "code.definition", title: "Code: Go to Definition", keys: "f12", scope: EDITOR, run: editing.code_ask, arg: 3},
+    Command{name: "code.references", title: "Code: Find References", keys: "shift+f12", scope: EDITOR, run: editing.code_ask, arg: 4},
+    Command{name: "code.rename", title: "Code: Rename", keys: "f2", scope: EDITOR, run: editing.code_ask, arg: 5},
+    Command{name: "code.format", title: "Code: Format File", keys: "alt+shift+f ctrl+shift+f", scope: EDITOR, run: editing.code_ask, arg: 6},
+    Command{name: "code.symbols", title: "Code: Go to Symbol in File", keys: "ctrl+t ctrl+shift+o", scope: EDITOR, run: editing.code_ask, arg: 7},
+    Command{name: "code.fix", title: "Code: Apply the Fix Offered Here", keys: "f4 ctrl+.", scope: EDITOR, run: editing.code_ask, arg: 8},
+    Command{name: "goto.back", title: "Go Back", keys: "ctrl+b", scope: APP, run: editing.go_back},
     Command{name: "file.save_all", title: "File: Save All", keys: "ctrl+alt+s", scope: APP, run: file_save_all},
-    Command{name: "edit.undo", title: "Edit: Undo", keys: "ctrl+z", scope: EDITOR, run: undo, arg: 0},
-    Command{name: "edit.redo", title: "Edit: Redo", keys: "ctrl+y ctrl+shift+z", scope: EDITOR, run: undo, arg: 1},
-    Command{name: "edit.cut", title: "Edit: Cut", keys: "ctrl+x", scope: EDITOR, run: clip, arg: 1},
-    Command{name: "edit.copy", title: "Edit: Copy", keys: "ctrl+c", scope: EDITOR, run: clip, arg: 0},
-    Command{name: "edit.paste", title: "Edit: Paste", keys: "ctrl+v", scope: EDITOR, run: paste},
-    Command{name: "edit.newline", title: "Edit: New Line", keys: "enter", scope: EDITOR, run: change, arg: 0},
-    Command{name: "edit.indent", title: "Edit: Indent", keys: "tab", scope: EDITOR, run: change, arg: 1},
-    Command{name: "edit.outdent", title: "Edit: Outdent", keys: "shift+tab", scope: EDITOR, run: change, arg: 2},
-    Command{name: "edit.delete_lines", title: "Edit: Delete Line", keys: "alt+shift+k ctrl+shift+k", scope: EDITOR, run: change, arg: 3},
-    Command{name: "edit.duplicate", title: "Edit: Duplicate Line or Selection", keys: "alt+shift+d ctrl+shift+d", scope: EDITOR, run: change, arg: 4},
-    Command{name: "edit.move_up", title: "Edit: Move Line Up", keys: "ctrl+shift+up", scope: EDITOR, run: change, arg: 5},
-    Command{name: "edit.move_down", title: "Edit: Move Line Down", keys: "ctrl+shift+down", scope: EDITOR, run: change, arg: 6},
-    Command{name: "edit.comment", title: "Edit: Toggle Comment", keys: "ctrl+/", scope: EDITOR, run: change, arg: 7},
-    Command{name: "edit.backspace", title: "Edit: Delete Left", keys: "backspace shift+backspace", scope: EDITOR, run: erase, arg: 0},
-    Command{name: "edit.delete", title: "Edit: Delete Right", keys: "delete", scope: EDITOR, run: erase, arg: 1},
-    Command{name: "edit.delete_word_left", title: "Edit: Delete Word Left", keys: "alt+backspace ctrl+backspace", scope: EDITOR, run: erase, arg: 4},
-    Command{name: "edit.delete_word_right", title: "Edit: Delete Word Right", keys: "ctrl+delete", scope: EDITOR, run: erase, arg: 5},
-    Command{name: "select.all", title: "Select: All", keys: "ctrl+a", scope: EDITOR, run: select, arg: 0},
-    Command{name: "select.line", title: "Select: Line", keys: "ctrl+l", scope: EDITOR, run: select, arg: 1},
-    Command{name: "select.next_match", title: "Select: Add Next Occurrence", keys: "ctrl+d", scope: EDITOR, run: select, arg: 2},
-    Command{name: "select.cursor_up", title: "Select: Add Cursor Above", keys: "ctrl+up", scope: EDITOR, run: select, arg: 3},
-    Command{name: "select.cursor_down", title: "Select: Add Cursor Below", keys: "ctrl+down", scope: EDITOR, run: select, arg: 4},
-    Command{name: "select.none", title: "Select: Back to One Cursor", keys: "escape", scope: EDITOR, run: select, arg: 5},
-    Command{name: "move.left", title: "Move: Left", keys: "left", scope: EDITOR, run: move, arg: 0},
-    Command{name: "move.right", title: "Move: Right", keys: "right", scope: EDITOR, run: move, arg: 1},
-    Command{name: "move.up", title: "Move: Up", keys: "up", scope: EDITOR, run: move, arg: 2},
-    Command{name: "move.down", title: "Move: Down", keys: "down", scope: EDITOR, run: move, arg: 3},
-    Command{name: "move.word_left", title: "Move: Word Left", keys: "ctrl+left", scope: EDITOR, run: move, arg: 4},
-    Command{name: "move.word_right", title: "Move: Word Right", keys: "ctrl+right", scope: EDITOR, run: move, arg: 5},
-    Command{name: "move.home", title: "Move: Line Start", keys: "home", scope: EDITOR, run: move, arg: 6},
-    Command{name: "move.end", title: "Move: Line End", keys: "end", scope: EDITOR, run: move, arg: 7},
-    Command{name: "move.page_up", title: "Move: Page Up", keys: "pageup", scope: EDITOR, run: move, arg: 8},
-    Command{name: "move.page_down", title: "Move: Page Down", keys: "pagedown", scope: EDITOR, run: move, arg: 9},
-    Command{name: "move.top", title: "Move: File Start", keys: "ctrl+home", scope: EDITOR, run: move, arg: 10},
-    Command{name: "move.bottom", title: "Move: File End", keys: "ctrl+end", scope: EDITOR, run: move, arg: 11},
-    Command{name: "extend.left", title: "Extend: Left", keys: "shift+left", scope: EDITOR, run: move, arg: 256},
-    Command{name: "extend.right", title: "Extend: Right", keys: "shift+right", scope: EDITOR, run: move, arg: 257},
-    Command{name: "extend.up", title: "Extend: Up", keys: "shift+up", scope: EDITOR, run: move, arg: 258},
-    Command{name: "extend.down", title: "Extend: Down", keys: "shift+down", scope: EDITOR, run: move, arg: 259},
-    Command{name: "extend.word_left", title: "Extend: Word Left", keys: "ctrl+shift+left", scope: EDITOR, run: move, arg: 260},
-    Command{name: "extend.word_right", title: "Extend: Word Right", keys: "ctrl+shift+right", scope: EDITOR, run: move, arg: 261},
-    Command{name: "extend.home", title: "Extend: Line Start", keys: "shift+home", scope: EDITOR, run: move, arg: 262},
-    Command{name: "extend.end", title: "Extend: Line End", keys: "shift+end", scope: EDITOR, run: move, arg: 263},
-    Command{name: "extend.page_up", title: "Extend: Page Up", keys: "shift+pageup", scope: EDITOR, run: move, arg: 264},
-    Command{name: "extend.page_down", title: "Extend: Page Down", keys: "shift+pagedown", scope: EDITOR, run: move, arg: 265},
-    Command{name: "extend.top", title: "Extend: File Start", keys: "ctrl+shift+home", scope: EDITOR, run: move, arg: 266},
-    Command{name: "extend.bottom", title: "Extend: File End", keys: "ctrl+shift+end", scope: EDITOR, run: move, arg: 267},
-    Command{name: "view.tab_1", title: "View: Tab 1", keys: "alt+1", scope: ALWAYS, run: tab_pick, arg: 0},
-    Command{name: "view.tab_2", title: "View: Tab 2", keys: "alt+2", scope: ALWAYS, run: tab_pick, arg: 1},
-    Command{name: "view.tab_3", title: "View: Tab 3", keys: "alt+3", scope: ALWAYS, run: tab_pick, arg: 2},
-    Command{name: "view.tab_4", title: "View: Tab 4", keys: "alt+4", scope: ALWAYS, run: tab_pick, arg: 3},
-    Command{name: "view.tab_5", title: "View: Tab 5", keys: "alt+5", scope: ALWAYS, run: tab_pick, arg: 4},
-    Command{name: "view.tab_6", title: "View: Tab 6", keys: "alt+6", scope: ALWAYS, run: tab_pick, arg: 5},
-    Command{name: "view.tab_7", title: "View: Tab 7", keys: "alt+7", scope: ALWAYS, run: tab_pick, arg: 6},
-    Command{name: "view.tab_8", title: "View: Tab 8", keys: "alt+8", scope: ALWAYS, run: tab_pick, arg: 7},
-    Command{name: "view.tab_9", title: "View: Tab 9", keys: "alt+9", scope: ALWAYS, run: tab_pick, arg: 8}
+    Command{name: "edit.undo", title: "Edit: Undo", keys: "ctrl+z", scope: EDITOR, run: editing.undo, arg: 0},
+    Command{name: "edit.redo", title: "Edit: Redo", keys: "ctrl+y ctrl+shift+z", scope: EDITOR, run: editing.undo, arg: 1},
+    Command{name: "edit.cut", title: "Edit: Cut", keys: "ctrl+x", scope: EDITOR, run: editing.clip, arg: 1},
+    Command{name: "edit.copy", title: "Edit: Copy", keys: "ctrl+c", scope: EDITOR, run: editing.clip, arg: 0},
+    Command{name: "edit.paste", title: "Edit: Paste", keys: "ctrl+v", scope: EDITOR, run: editing.paste},
+    Command{name: "edit.newline", title: "Edit: New Line", keys: "enter", scope: EDITOR, run: editing.change, arg: 0},
+    Command{name: "edit.indent", title: "Edit: Indent", keys: "tab", scope: EDITOR, run: editing.change, arg: 1},
+    Command{name: "edit.outdent", title: "Edit: Outdent", keys: "shift+tab", scope: EDITOR, run: editing.change, arg: 2},
+    Command{name: "edit.delete_lines", title: "Edit: Delete Line", keys: "alt+shift+k ctrl+shift+k", scope: EDITOR, run: editing.change, arg: 3},
+    Command{name: "edit.duplicate", title: "Edit: Duplicate Line or Selection", keys: "alt+shift+d ctrl+shift+d", scope: EDITOR, run: editing.change, arg: 4},
+    Command{name: "edit.move_up", title: "Edit: Move Line Up", keys: "ctrl+shift+up", scope: EDITOR, run: editing.change, arg: 5},
+    Command{name: "edit.move_down", title: "Edit: Move Line Down", keys: "ctrl+shift+down", scope: EDITOR, run: editing.change, arg: 6},
+    Command{name: "edit.comment", title: "Edit: Toggle Comment", keys: "ctrl+/", scope: EDITOR, run: editing.change, arg: 7},
+    Command{name: "edit.backspace", title: "Edit: Delete Left", keys: "backspace shift+backspace", scope: EDITOR, run: editing.erase, arg: 0},
+    Command{name: "edit.delete", title: "Edit: Delete Right", keys: "delete", scope: EDITOR, run: editing.erase, arg: 1},
+    Command{name: "edit.delete_word_left", title: "Edit: Delete Word Left", keys: "alt+backspace ctrl+backspace", scope: EDITOR, run: editing.erase, arg: 4},
+    Command{name: "edit.delete_word_right", title: "Edit: Delete Word Right", keys: "ctrl+delete", scope: EDITOR, run: editing.erase, arg: 5},
+    Command{name: "select.all", title: "Select: All", keys: "ctrl+a", scope: EDITOR, run: editing.select, arg: 0},
+    Command{name: "select.line", title: "Select: Line", keys: "ctrl+l", scope: EDITOR, run: editing.select, arg: 1},
+    Command{name: "select.next_match", title: "Select: Add Next Occurrence", keys: "ctrl+d", scope: EDITOR, run: editing.select, arg: 2},
+    Command{name: "select.cursor_up", title: "Select: Add Cursor Above", keys: "ctrl+up", scope: EDITOR, run: editing.select, arg: 3},
+    Command{name: "select.cursor_down", title: "Select: Add Cursor Below", keys: "ctrl+down", scope: EDITOR, run: editing.select, arg: 4},
+    Command{name: "select.none", title: "Select: Back to One Cursor", keys: "escape", scope: EDITOR, run: editing.select, arg: 5},
+    Command{name: "move.left", title: "Move: Left", keys: "left", scope: EDITOR, run: editing.move, arg: 0},
+    Command{name: "move.right", title: "Move: Right", keys: "right", scope: EDITOR, run: editing.move, arg: 1},
+    Command{name: "move.up", title: "Move: Up", keys: "up", scope: EDITOR, run: editing.move, arg: 2},
+    Command{name: "move.down", title: "Move: Down", keys: "down", scope: EDITOR, run: editing.move, arg: 3},
+    Command{name: "move.word_left", title: "Move: Word Left", keys: "ctrl+left", scope: EDITOR, run: editing.move, arg: 4},
+    Command{name: "move.word_right", title: "Move: Word Right", keys: "ctrl+right", scope: EDITOR, run: editing.move, arg: 5},
+    Command{name: "move.home", title: "Move: Line Start", keys: "home", scope: EDITOR, run: editing.move, arg: 6},
+    Command{name: "move.end", title: "Move: Line End", keys: "end", scope: EDITOR, run: editing.move, arg: 7},
+    Command{name: "move.page_up", title: "Move: Page Up", keys: "pageup", scope: EDITOR, run: editing.move, arg: 8},
+    Command{name: "move.page_down", title: "Move: Page Down", keys: "pagedown", scope: EDITOR, run: editing.move, arg: 9},
+    Command{name: "move.top", title: "Move: File Start", keys: "ctrl+home", scope: EDITOR, run: editing.move, arg: 10},
+    Command{name: "move.bottom", title: "Move: File End", keys: "ctrl+end", scope: EDITOR, run: editing.move, arg: 11},
+    Command{name: "extend.left", title: "Extend: Left", keys: "shift+left", scope: EDITOR, run: editing.move, arg: 256},
+    Command{name: "extend.right", title: "Extend: Right", keys: "shift+right", scope: EDITOR, run: editing.move, arg: 257},
+    Command{name: "extend.up", title: "Extend: Up", keys: "shift+up", scope: EDITOR, run: editing.move, arg: 258},
+    Command{name: "extend.down", title: "Extend: Down", keys: "shift+down", scope: EDITOR, run: editing.move, arg: 259},
+    Command{name: "extend.word_left", title: "Extend: Word Left", keys: "ctrl+shift+left", scope: EDITOR, run: editing.move, arg: 260},
+    Command{name: "extend.word_right", title: "Extend: Word Right", keys: "ctrl+shift+right", scope: EDITOR, run: editing.move, arg: 261},
+    Command{name: "extend.home", title: "Extend: Line Start", keys: "shift+home", scope: EDITOR, run: editing.move, arg: 262},
+    Command{name: "extend.end", title: "Extend: Line End", keys: "shift+end", scope: EDITOR, run: editing.move, arg: 263},
+    Command{name: "extend.page_up", title: "Extend: Page Up", keys: "shift+pageup", scope: EDITOR, run: editing.move, arg: 264},
+    Command{name: "extend.page_down", title: "Extend: Page Down", keys: "shift+pagedown", scope: EDITOR, run: editing.move, arg: 265},
+    Command{name: "extend.top", title: "Extend: File Start", keys: "ctrl+shift+home", scope: EDITOR, run: editing.move, arg: 266},
+    Command{name: "extend.bottom", title: "Extend: File End", keys: "ctrl+shift+end", scope: EDITOR, run: editing.move, arg: 267},
+    Command{name: "view.tab_1", title: "View: Tab 1", keys: "alt+1", scope: ALWAYS, run: arrange.tab_pick, arg: 0},
+    Command{name: "view.tab_2", title: "View: Tab 2", keys: "alt+2", scope: ALWAYS, run: arrange.tab_pick, arg: 1},
+    Command{name: "view.tab_3", title: "View: Tab 3", keys: "alt+3", scope: ALWAYS, run: arrange.tab_pick, arg: 2},
+    Command{name: "view.tab_4", title: "View: Tab 4", keys: "alt+4", scope: ALWAYS, run: arrange.tab_pick, arg: 3},
+    Command{name: "view.tab_5", title: "View: Tab 5", keys: "alt+5", scope: ALWAYS, run: arrange.tab_pick, arg: 4},
+    Command{name: "view.tab_6", title: "View: Tab 6", keys: "alt+6", scope: ALWAYS, run: arrange.tab_pick, arg: 5},
+    Command{name: "view.tab_7", title: "View: Tab 7", keys: "alt+7", scope: ALWAYS, run: arrange.tab_pick, arg: 6},
+    Command{name: "view.tab_8", title: "View: Tab 8", keys: "alt+8", scope: ALWAYS, run: arrange.tab_pick, arg: 7},
+    Command{name: "view.tab_9", title: "View: Tab 9", keys: "alt+9", scope: ALWAYS, run: arrange.tab_pick, arg: 8}
 };
 
 # the chords that reach a command now, the one it is shown with first
@@ -566,7 +566,7 @@ pub fun dispatch(a: *App) {
 }
 
 fun file_new(a: *App, arg: i64) {
-    app.fresh(a);
+    docs.fresh(a);
 }
 
 # what follows a document's reaching the disk
@@ -597,7 +597,7 @@ fun file_save(a: *App, arg: i64) {
     }
     # a file the server formats is written once the server has answered
     if (a.cfg.format_on_save && code.format(a, true)) { ret; }
-    if (app.save(a, d))                               { saved(a, d); }
+    if (docs.save(a, d))                              { saved(a, d); }
 }
 
 # read the shown document's file over it, asking first when that loses changes
@@ -621,7 +621,7 @@ fun file_save_all(a: *App, arg: i64) {
     var i: usize = 0;
     for (i < a.docs.len) {
         val d: *Doc = a.docs.data[i];
-        if (d.path != nil && doc.dirty(d) && app.save(a, d)) {
+        if (d.path != nil && doc.dirty(d) && docs.save(a, d)) {
             saved(a, d);
             n = n + 1;
         }
@@ -634,91 +634,11 @@ fun file_save_all(a: *App, arg: i64) {
     mem.drop[u8](?note);
 }
 
-fun code_ask(a: *App, arg: i64) {
-    if (arg == 1) { code.complete(a, true); }
-    or (arg == 2) {
-        # while a program is stopped, what is under the cursor is read from it
-        var now: Bytes = mem.list[u8]();
-        code.word(a, ?now);
-        if (!debug.inspect(a, mem.z(?now))) { code.ask(a, lsp.HOVER, nil); }
-        mem.drop[u8](?now);
-    }
-    or (arg == 5) {
-        var now: Bytes = mem.list[u8]();
-        code.word(a, ?now);
-        if (now.len > 0) { prompt.ask(?a.prompt, app.Q_RENAME, "Rename To", mem.z(?now), true); }
-        mem.drop[u8](?now);
-    }
-    or (arg == 6) {
-        if (!code.format(a, false)) { app.say(a, app.INFO, "no language server for this file", nil); }
-    }
-    or { code.ask(a, arg::u8, nil); }
-}
-
-fun go_back(a: *App, arg: i64) {
-    code.back(a);
-}
-
 fun file_save_as(a: *App, arg: i64) {
     val d: *Doc = app.shown(a);
     if (d == nil) { ret; }
     prompt.ask(?a.prompt, app.Q_SAVE_AS, "Save As", app.name(a, d.path), true);
     if (d.path == nil) { a.prompt.text.len = 0; }
-}
-
-# what follows a tab's closing: an editor opened on a file ends with its last one
-fun closed(a: *App) {
-    if (!a.folder && a.docs.len == 0 && panes.shown(?a.lay, a.lay.root) == nil && panes.leaf(?a.lay, a.lay.root)) { a.quit = true; }
-}
-
-# close a tab, asking first when that would lose something
-# ---
-# a:    the app
-# leaf: its pane
-# tab:  its index
-pub fun shut(a: *App, leaf: usize, tab: usize) {
-    val p: *panes.Node = panes.at(?a.lay, leaf);
-    if (tab >= p.tabs.len) { ret; }
-    val t: *panes.Tab = ?p.tabs.data[tab];
-    if (arrange.loses(t)) {
-        a.shut = @t;
-        if (t.kind == app.DOC) { app.question(a, app.ASK_CLOSE, "Discard the changes to ", app.name(a, app.doc_of(t).path)); }
-        or                     { app.question(a, app.ASK_CLOSE, "End the shell running in this terminal", nil); }
-        ret;
-    }
-    app.close_tab(a, leaf, tab);
-    closed(a);
-}
-
-fun file_close(a: *App, arg: i64) {
-    val leaf: usize       = a.lay.focus;
-    val p:    *panes.Node = panes.at(?a.lay, leaf);
-    if (p.tabs.len > 0) {
-        shut(a, leaf, p.tab);
-        ret;
-    }
-    # an empty pane goes itself, and the last one takes the editor with it
-    if (leaf == a.lay.root) {
-        quit(a, 0);
-        ret;
-    }
-    arrange.drop(a, leaf);
-}
-
-fun pane_close(a: *App, arg: i64) {
-    val leaf: usize       = a.lay.focus;
-    val p:    *panes.Node = panes.at(?a.lay, leaf);
-    var i:    usize       = 0;
-    for (i < p.tabs.len) {
-        if (arrange.loses(?p.tabs.data[i])) {
-            a.shut_leaf = leaf;
-            app.question(a, app.ASK_PANE, "Close this pane, discarding its unsaved changes and ending its shells", nil);
-            ret;
-        }
-        i = i + 1;
-    }
-    arrange.clear(a, leaf);
-    closed(a);
 }
 
 # what a pane can be given to show: the document being worked on again, a file, a new
@@ -751,7 +671,7 @@ pub fun pick_name(a: *App, pick: usize, out: *Bytes) {
 pub fun give(a: *App, leaf: usize, pick: usize) {
     val d: *Doc = app.shown(a);
     if (pick == PICK_AGAIN && d != nil) {
-        app.add(a, leaf, app.DOC, doc.view(d));
+        views.add(a, leaf, app.DOC, doc.view(d));
         app.focus(a, leaf);
     }
     or (pick == PICK_OPEN) {
@@ -760,10 +680,10 @@ pub fun give(a: *App, leaf: usize, pick: usize) {
     }
     or (pick == PICK_NEW) {
         app.focus(a, leaf);
-        app.fresh(a);
+        docs.fresh(a);
     }
     or (pick > PICK_KIND) {
-        app.put(a, leaf, (pick - PICK_KIND)::u8);
+        views.put(a, leaf, (pick - PICK_KIND)::u8);
         app.focus(a, leaf);
     }
 }
@@ -779,28 +699,6 @@ fun pane_add(a: *App, arg: i64) {
         i = i + 1;
     }
     mem.drop[u8](?name);
-}
-
-fun view(a: *App, arg: i64) {
-    if (arg == app.DOC::i64) {
-        app.focus_doc(a);
-        ret;
-    }
-    # the key that shows a view gives the keyboard back when the view already has it
-    val t: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
-    if (t != nil && t.kind == arg::u8) {
-        app.focus_doc(a);
-        ret;
-    }
-    app.show(a, arg::u8, true);
-}
-
-fun quit(a: *App, arg: i64) {
-    if (app.unsaved(a) > 0) {
-        app.question(a, app.ASK_QUIT, "Quit and discard unsaved changes", nil);
-        ret;
-    }
-    a.quit = true;
 }
 
 # the palette: every command, every file of the folder, and whatever path is typed
@@ -843,12 +741,12 @@ fun settings(a: *App, arg: i64) {
         app.say(a, app.WARNING, "no folder to keep those settings in", nil);
         ret;
     }
-    val d: *Doc = app.visit(a, path);
+    val d: *Doc = docs.visit(a, path);
     if (d != nil && !doc.dirty(d) && tb.count(?d.buf) == 1 && tb.line(?d.buf, 0).len == 0) {
         var text: Bytes = mem.list[u8]();
         config.template(?text);
         edit.put(d, text.data, text.len);
-        app.jump(a, d, Pos{line: 0, col: 0});
+        docs.jump(a, d, Pos{line: 0, col: 0});
         mem.drop[u8](?text);
     }
     mem.free(path);
@@ -856,124 +754,6 @@ fun settings(a: *App, arg: i64) {
 
 fun tree_refresh(a: *App, arg: i64) {
     files.refresh(?a.tree);
-}
-
-fun tab_step(a: *App, arg: i64) {
-    val p: *panes.Node = panes.at(?a.lay, a.lay.focus);
-    if (p.tabs.len == 0) { ret; }
-    p.tab = ((p.tab + p.tabs.len)::i64 + arg)::usize % p.tabs.len;
-    app.focus(a, a.lay.focus);
-}
-
-fun tab_pick(a: *App, arg: i64) {
-    val p: *panes.Node = panes.at(?a.lay, a.lay.focus);
-    if (arg::usize < p.tabs.len) {
-        p.tab = arg::usize;
-        app.focus(a, a.lay.focus);
-    }
-}
-
-fun build(a: *App, arg: i64) {
-    if (arg == 0) { tasks.compile(a, app.THEN_NOTHING); }
-    or (arg == 1) { tasks.compile(a, app.THEN_RUN); }
-    or (arg == 2) { tasks.test(a); }
-    or            { tasks.stop(a); }
-}
-
-fun problem_step(a: *App, arg: i64) {
-    val n: usize = a.problems.len;
-    if (n == 0) {
-        app.say(a, app.INFO, "no problems", nil);
-        ret;
-    }
-    # the first step lands on the selected problem when the cursor is not on it yet
-    var at: usize = a.problem;
-    val d:  *Doc  = app.shown(a);
-    var on: bool  = false;
-    if (at < n && d != nil && d.path != nil) {
-        val now: *problems.Problem = ?a.problems.data[at];
-        on = str_equals(now.path, d.path) && now.from.line == doc.primary(d).head.line;
-    }
-    if (on || at >= n) { at = ((at + n)::i64 + arg)::usize % n; }
-    tasks.visit(a, at);
-    val p: *problems.Problem = ?a.problems.data[at];
-    app.say(a, p.level, p.text, nil);
-}
-
-fun debug_do(a: *App, arg: i64) {
-    val d: *Doc = app.shown(a);
-    if (arg == 0) { tasks.debug_run(a); }
-    or (arg == 1) { debug.step(a, dap.NEXT); }
-    or (arg == 2) { debug.step(a, dap.STEP_IN); }
-    or (arg == 3) { debug.step(a, dap.STEP_OUT); }
-    or (arg == 4) { debug.pause(a); }
-    or (d != nil) { debug.toggle(a, d, doc.primary(d).head.line); }
-}
-
-fun goto_line(a: *App, arg: i64) {
-    if (app.shown(a) == nil) { ret; }
-    prompt.ask(?a.prompt, app.Q_LINE, "Go to Line", nil, true);
-}
-
-fun undo(a: *App, arg: i64) {
-    val d:   *Doc = app.shown(a);
-    var did: bool = false;
-    if (arg == 0)         { did = doc.undo(d); }
-    or                    { did = doc.redo(d); }
-    if (!did && arg == 0) { app.say(a, app.INFO, "nothing to undo", nil); }
-    if (!did && arg != 0) { app.say(a, app.INFO, "nothing to redo", nil); }
-}
-
-fun clip(a: *App, arg: i64) {
-    val d: *Doc      = app.shown(a);
-    var o: edit.Opts = app.opts(a, d);
-    a.clip.len = 0;
-    if (arg == 0) { edit.copy(d, ?a.clip); }
-    or            { edit.cut(d, ?o, ?a.clip); }
-    app.share_clip(a);
-}
-
-fun paste(a: *App, arg: i64) {
-    edit.paste(app.shown(a), a.clip.data, a.clip.len);
-}
-
-fun change(a: *App, arg: i64) {
-    val d: *Doc      = app.shown(a);
-    var o: edit.Opts = app.opts(a, d);
-    if (arg == 0) { edit.newline(d, ?o); }
-    or (arg == 1) { edit.indent(d, ?o); }
-    or (arg == 2) { edit.outdent(d, ?o); }
-    or (arg == 3) { edit.delete_lines(d); }
-    or (arg == 4) { edit.duplicate(d); }
-    or (arg == 5) { edit.move_lines(d, false); }
-    or (arg == 6) { edit.move_lines(d, true); }
-    or            { edit.toggle_comment(d, ?o); }
-}
-
-fun erase(a: *App, arg: i64) {
-    val d: *Doc      = app.shown(a);
-    var o: edit.Opts = app.opts(a, d);
-    edit.delete(d, ?o, arg::u8);
-}
-
-fun select(a: *App, arg: i64) {
-    val d: *Doc      = app.shown(a);
-    var o: edit.Opts = app.opts(a, d);
-    if (arg == 0) { edit.select_all(d); }
-    or (arg == 1) { edit.select_lines(d); }
-    or (arg == 2) { edit.add_next(d); }
-    or (arg == 3) { edit.add_cursor(d, ?o, false); }
-    or (arg == 4) { edit.add_cursor(d, ?o, true); }
-    or {
-        edit.collapse(d);
-        a.find.open = false;
-    }
-}
-
-fun move(a: *App, arg: i64) {
-    val d: *Doc      = app.shown(a);
-    var o: edit.Opts = app.opts(a, d);
-    edit.move(d, ?o, (arg % EXTEND)::u8, arg >= EXTEND);
 }
 
 # read "line" or "line:column" as a place, both counted from 1
@@ -1031,7 +811,7 @@ pub fun answer(a: *App, ans: prompt.Answer) {
             val rel: str = prompt.label(?a.prompt, tag);
             if (rel != nil) {
                 val path: str = paths.absolute(a.root, rel);
-                app.open(a, path);
+                docs.open(a, path);
                 mem.free(path);
             }
         }
@@ -1042,20 +822,20 @@ pub fun answer(a: *App, ans: prompt.Answer) {
         val d: *Doc = app.shown(a);
         if (kind == app.Q_LINE && d != nil) {
             var p: Pos;
-            if (place_of(text, ?p)) { app.jump(a, d, p); }
+            if (place_of(text, ?p)) { docs.jump(a, d, p); }
             or                      { app.say(a, app.WARNING, "not a line: ", text); }
         }
         or (kind == app.Q_SAVE_AS && d != nil) {
             val path: str = paths.absolute(a.here, text);
-            app.repath(a, d, path);
+            docs.repath(a, d, path);
             mem.free(path);
-            if (app.save(a, d)) { saved(a, d); }
+            if (docs.save(a, d)) { saved(a, d); }
         }
-        or (kind == app.Q_RENAME && d != nil) { code.ask(a, lsp.RENAME, text); }
-        or (kind >= app.Q_NEW)                { filing.named(a, kind, text); }
+        or (kind == app.Q_RENAME && d != nil)                                    { code.ask(a, lsp.RENAME, text); }
+        or (kind == app.Q_NEW || kind == app.Q_NEW_FOLDER || kind == app.Q_MOVE) { filing.named(a, kind, text); }
         or (kind == app.Q_COMMAND) {
             val path: str = whole(a, text);
-            app.open(a, path);
+            docs.open(a, path);
             mem.free(path);
         }
     }
@@ -1071,19 +851,19 @@ pub fun agreed(a: *App) {
     or (a.asking == app.ASK_OVERWRITE && app.shown(a) != nil) {
         val d: *Doc = app.shown(a);
         d.stale = false;
-        if (app.save(a, d)) { saved(a, d); }
+        if (docs.save(a, d)) { saved(a, d); }
     }
     or (a.asking == app.ASK_RELOAD && app.shown(a) != nil) { reread(a, app.shown(a)); }
     or (a.asking == app.ASK_PANE && panes.leaf(?a.lay, a.shut_leaf)) {
         arrange.clear(a, a.shut_leaf);
-        closed(a);
+        arrange.closed(a);
     }
     or (a.asking == app.ASK_CLOSE) {
         # the tab is found again by what it shows, since others may have closed meanwhile
         var tab:  usize = 0;
         val leaf: usize = panes.find(?a.lay, a.shut.kind, a.shut.item, ?tab);
-        if (leaf != panes.NONE) { app.close_tab(a, leaf, tab); }
-        closed(a);
+        if (leaf != panes.NONE) { views.close_tab(a, leaf, tab); }
+        arrange.closed(a);
     }
 }
 

@@ -29,6 +29,7 @@ use mide.commands;
 use mide.config;
 use mide.dap;
 use mide.debug;
+use mide.docs;
 use mide.editor;
 use mide.files;
 use mide.hints;
@@ -43,11 +44,11 @@ use mide.search;
 use mide.settings;
 use mide.tasks;
 use mide.terminal;
-use tb: mide.text.buffer;
 use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.text.edit;
 use mide.text.syntax;
+use mide.views;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -128,7 +129,7 @@ fun header(a: *App, leaf: usize, r: geom.Rect) {
     mem.drop[u8](?name);
     # a pane over the whole screen says so, since nothing else on screen does
     if (leaf == a.lay.zoom && r.w > 12) { ui.print_in(u, geom.rect(r.x + r.w - 6, r.y, 6, 1), " full ", cell.style(bar.fg, bar.bg, cell.BOLD)); }
-    if (shut != panes.NONE)             { commands.shut(a, leaf, shut); }
+    if (shut != panes.NONE)             { arrange.shut(a, leaf, shut); }
 }
 
 # a folded pane standing on end: its tabs' names written downward, a press opening it
@@ -192,7 +193,7 @@ fun files_view(a: *App, leaf: usize, r: geom.Rect) {
         if (e != nil && !e.dir && a.picked != 0) {
             # the path is copied, since opening may reread the tree it lives in
             val path: str = mem.dup(e.path);
-            app.open(a, path);
+            docs.open(a, path);
             mem.free(path);
         }
     }
@@ -203,7 +204,7 @@ fun find(a: *App, r: geom.Rect) {
     val u: *ui.Ui = a.u;
     if (a.zone == app.FIND && ui.active(u) && ui.take(u, io.KEY_ESCAPE)) {
         a.find.open = false;
-        app.focus_doc(a);
+        views.focus_doc(a);
         ret;
     }
     val d: *Doc = app.shown(a);
@@ -515,7 +516,7 @@ fun outline_view(a: *App, leaf: usize, r: geom.Rect) {
     # the cursor goes to the symbol and the keyboard stays here, to go on to another
     val d: *Doc = app.shown(a);
     if (go < n && d != nil && d.path != nil && a.outline.path != nil && str_equals(d.path, a.outline.path)) {
-        app.jump(a, d, a.outline.rows.data[go].at);
+        docs.jump(a, d, a.outline.rows.data[go].at);
     }
 }
 

@@ -23,6 +23,7 @@ use mide.app.App;
 use mide.colors;
 use mide.commands;
 use mide.config;
+use mide.docs;
 use mide.files;
 use mide.hints;
 use mide.keymap;
@@ -199,7 +200,7 @@ fun list(a: *App, table: *[config.ROWS_MAX]config.Row, count: usize) {
 # out:  receives its text
 # ret:  the document it is open in, or nil
 fun read(a: *App, path: str, out: *Bytes) *Doc {
-    val d: *Doc = app.doc_at(a, path);
+    val d: *Doc = docs.doc_at(a, path);
     if (d != nil) {
         tb.save(?d.buf, out);
         ret d;
@@ -241,7 +242,7 @@ fun write(a: *App, path: str, d: *Doc, t: *Bytes) bool {
         diff.replace(d, Pos{line: 0, col: 0}, tb.end(?d.buf), t.data, t.len);
         doc.settle(d);
         doc.tidy(d);
-        if (!app.save(a, d)) { ret false; }
+        if (!docs.save(a, d)) { ret false; }
     }
     or {
         val up:    str             = paths.absolute(path, "..");

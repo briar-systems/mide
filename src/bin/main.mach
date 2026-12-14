@@ -8,6 +8,7 @@ use loom.core.session;
 use loom.core.ui;
 use mide.app;
 use mide.commands;
+use mide.docs;
 use mide.files;
 use mide.lsp;
 use mide.mem;
@@ -15,6 +16,7 @@ use mide.paths;
 use mide.proc;
 use mide.shell;
 use mide.tasks;
+use mide.views;
 use A: std.allocator;
 use std.allocator.page;
 use fs:       std.filesystem;
@@ -134,10 +136,10 @@ fun main(argc: i64, argv: **u8) i64 {
     }
     files.init(?a.tree, a.root);
     commands.reload(?a);
-    if (a.folder)    { app.show(?a, app.FILES, true); }
-    or (file != nil) { app.open(?a, file); }
-    or               { app.fresh(?a); }
-    if (tune)        { app.show(?a, app.SETTINGS, true); }
+    if (a.folder)    { views.show(?a, app.FILES, true); }
+    or (file != nil) { docs.open(?a, file); }
+    or               { docs.fresh(?a); }
+    if (tune)        { views.show(?a, app.SETTINGS, true); }
 
     var track: session.Track = session.Track.off{};
     if (a.cfg.mouse) { track = session.Track.drag{}; }

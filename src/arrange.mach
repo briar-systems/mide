@@ -5,9 +5,11 @@
 
 use mide.app;
 use mide.app.App;
+use mide.docs;
 use mide.panes;
 use mide.terminal;
 use mide.text.doc;
+use mide.views;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
@@ -42,7 +44,7 @@ pub fun drop(a: *App, leaf: usize) {
 
 # close every tab of a pane without asking, then the pane
 pub fun clear(a: *App, leaf: usize) {
-    for (panes.leaf(?a.lay, leaf) && panes.at(?a.lay, leaf).tabs.len > 0) { app.close_tab(a, leaf, panes.at(?a.lay, leaf).tabs.len - 1); }
+    for (panes.leaf(?a.lay, leaf) && panes.at(?a.lay, leaf).tabs.len > 0) { views.close_tab(a, leaf, panes.at(?a.lay, leaf).tabs.len - 1); }
     if (panes.leaf(?a.lay, leaf)) { drop(a, leaf); }
 }
 
@@ -84,8 +86,8 @@ pub fun carry(a: *App, t: panes.Tab, to: usize, side: u8) {
         if (side == panes.LEFT || side == panes.RIGHT) { axis = panes.ROW; }
         dest = panes.split(?a.lay, to, axis, side == panes.LEFT || side == panes.UP, panes.SHARE, 500);
     }
-    app.add(a, dest, t.kind, t.item);
-    app.take(a, from, tab);
+    views.add(a, dest, t.kind, t.item);
+    views.take(a, from, tab);
     app.focus(a, dest);
 }
 
@@ -162,4 +164,96 @@ pub fun zoom(a: *App, arg: i64) {
     }
     app.focus(a, leaf);
     panes.fill(?a.lay, leaf);
+}
+
+pub fun tab_step(a: *App, arg: i64) {
+    val p: *panes.Node = panes.at(?a.lay, a.lay.focus);
+    if (p.tabs.len == 0) { ret; }
+    p.tab = ((p.tab + p.tabs.len)::i64 + arg)::usize % p.tabs.len;
+    app.focus(a, a.lay.focus);
+}
+
+pub fun tab_pick(a: *App, arg: i64) {
+    val p: *panes.Node = panes.at(?a.lay, a.lay.focus);
+    if (arg::usize < p.tabs.len) {
+        p.tab = arg::usize;
+        app.focus(a, a.lay.focus);
+    }
+}
+
+pub fun view(a: *App, arg: i64) {
+    if (arg == app.DOC::i64) {
+        views.focus_doc(a);
+        ret;
+    }
+    # the key that shows a view gives the keyboard back when the view already has it
+    val t: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
+    if (t != nil && t.kind == arg::u8) {
+        views.focus_doc(a);
+        ret;
+    }
+    views.show(a, arg::u8, true);
+}
+
+# what follows a tab's closing: an editor opened on a file ends with its last one
+pub fun closed(a: *App) {
+    if (!a.folder && a.docs.len == 0 && panes.shown(?a.lay, a.lay.root) == nil && panes.leaf(?a.lay, a.lay.root)) { a.quit = true; }
+}
+
+# close a tab, asking first when that would lose something
+# ---
+# a:    the app
+# leaf: its pane
+# tab:  its index
+pub fun shut(a: *App, leaf: usize, tab: usize) {
+    val p: *panes.Node = panes.at(?a.lay, leaf);
+    if (tab >= p.tabs.len) { ret; }
+    val t: *panes.Tab = ?p.tabs.data[tab];
+    if (loses(t)) {
+        a.shut = @t;
+        if (t.kind == app.DOC) { app.question(a, app.ASK_CLOSE, "Discard the changes to ", app.name(a, app.doc_of(t).path)); }
+        or                     { app.question(a, app.ASK_CLOSE, "End the shell running in this terminal", nil); }
+        ret;
+    }
+    views.close_tab(a, leaf, tab);
+    closed(a);
+}
+
+pub fun close(a: *App, arg: i64) {
+    val leaf: usize       = a.lay.focus;
+    val p:    *panes.Node = panes.at(?a.lay, leaf);
+    if (p.tabs.len > 0) {
+        shut(a, leaf, p.tab);
+        ret;
+    }
+    # an empty pane goes itself, and the last one takes the editor with it
+    if (leaf == a.lay.root) {
+        quit(a, 0);
+        ret;
+    }
+    drop(a, leaf);
+}
+
+pub fun close_pane(a: *App, arg: i64) {
+    val leaf: usize       = a.lay.focus;
+    val p:    *panes.Node = panes.at(?a.lay, leaf);
+    var i:    usize       = 0;
+    for (i < p.tabs.len) {
+        if (loses(?p.tabs.data[i])) {
+            a.shut_leaf = leaf;
+            app.question(a, app.ASK_PANE, "Close this pane, discarding its unsaved changes and ending its shells", nil);
+            ret;
+        }
+        i = i + 1;
+    }
+    clear(a, leaf);
+    closed(a);
+}
+
+pub fun quit(a: *App, arg: i64) {
+    if (docs.unsaved(a) > 0) {
+        app.question(a, app.ASK_QUIT, "Quit and discard unsaved changes", nil);
+        ret;
+    }
+    a.quit = true;
 }

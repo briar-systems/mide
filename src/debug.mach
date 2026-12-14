@@ -7,6 +7,7 @@
 use mide.app;
 use mide.app.App;
 use mide.dap;
+use mide.docs;
 use mide.editor;
 use mide.js;
 use mide.mem;
@@ -16,6 +17,7 @@ use tb: mide.text.buffer;
 use mide.text.buffer.Pos;
 use mide.text.doc;
 use mide.text.doc.Doc;
+use mide.views;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -234,7 +236,7 @@ pub fun launch(a: *App, cwd: str) {
     resumed(a);
     a.dbg.state = app.DEBUG_STARTING;
     a.dbg.code  = -1;
-    app.raise(a, app.OUTPUT, false);
+    views.raise(a, app.OUTPUT, false);
     app.say(a, app.INFO, "debugging ", app.name(a, a.build.out));
 }
 
@@ -267,8 +269,8 @@ fun show(a: *App, at: usize) {
     dap.ask(?a.dbg.dap, dap.SCOPES, "frameId", f.id, 0);
     if (f.path == nil) { ret; }
     val was: usize = a.lay.focus;
-    val d:   *Doc  = app.visit(a, f.path);
-    if (d != nil) { app.jump(a, d, Pos{line: f.line, col: 0}); }
+    val d:   *Doc  = docs.visit(a, f.path);
+    if (d != nil) { docs.jump(a, d, Pos{line: f.line, col: 0}); }
     # the debug view keeps the keyboard when a frame was picked in it
     if (app.holds(a, was, app.DEBUG) && a.zone == app.LIST) { app.focus(a, was); }
 }
@@ -412,7 +414,7 @@ pub fun tick(a: *App, cwd: str) {
         or (ev.kind == dap.STOPPED) {
             a.dbg.state  = app.DEBUG_STOPPED;
             a.dbg.thread = js.int(js.get(ev.body, "threadId"));
-            app.raise(a, app.DEBUG, false);
+            views.raise(a, app.DEBUG, false);
             dap.ask(?a.dbg.dap, dap.STACK, "threadId", a.dbg.thread, 0);
             var why: Bytes = mem.list[u8]();
             js.text(js.get(ev.body, "reason"), ?why);

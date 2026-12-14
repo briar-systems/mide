@@ -9,6 +9,7 @@ use loom.core.ui;
 use tw: loom.widgets.tree;
 use mide.app;
 use mide.app.App;
+use mide.docs;
 use mide.files;
 use mide.mem;
 use mide.mem.Bytes;
@@ -17,6 +18,7 @@ use mide.paths;
 use mide.prompt;
 use mide.text.doc;
 use mide.text.doc.Doc;
+use mide.views;
 use fs:       std.filesystem;
 use io_error: std.io.error;
 use std.types.bool.bool;
@@ -161,7 +163,7 @@ fun make(a: *App, text: str, folder: bool) {
     if (there(path)) {
         if (is_folder(path) == dir) { show(a, path); }
         if (dir)                    { app.say(a, app.INFO, "already there: ", app.name(a, path)); }
-        or (!is_folder(path))       { app.open(a, path); }
+        or (!is_folder(path))       { docs.open(a, path); }
         or                          { app.say(a, app.ERROR, "a folder has that name: ", app.name(a, path)); }
         mem.free(path);
         ret;
@@ -180,7 +182,7 @@ fun make(a: *App, text: str, folder: bool) {
     if (!ok) { app.say(a, app.ERROR, "cannot make ", app.name(a, path)); }
     or {
         show(a, path);
-        if (!dir) { app.open(a, path); }
+        if (!dir) { docs.open(a, path); }
     }
     mem.free(path);
 }
@@ -203,7 +205,7 @@ fun move(a: *App, text: str) {
         val moved: err[io_error.Error] = fs.rename(from, to);
         if (sel moved.err) { app.say(a, app.ERROR, "cannot move ", app.name(a, from)); }
         or {
-            app.moved(a, from, to);
+            docs.moved(a, from, to);
             show(a, to);
         }
     }
@@ -229,7 +231,7 @@ fun shut(a: *App, d: *Doc) {
         val leaf: usize = panes.find(?a.lay, app.DOC, d.views.data[d.views.len - 1]::ptr, ?tab);
         if (leaf == panes.NONE) { ret; }
         val last: bool = d.views.len == 1;
-        app.close_tab(a, leaf, tab);
+        views.close_tab(a, leaf, tab);
         if (last) { ret; }
     }
 }

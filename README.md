@@ -137,7 +137,7 @@ args = ["--verbose"]
 
 ## Source
 
-Everything is under `src/`, one module a file, most under 900 lines. `app` and `commands` are near 1,200 and are next to be split.
+Everything is under `src/`, one module a file, none much over 900 lines.
 
 | | |
 |---|---|
@@ -147,10 +147,11 @@ Everything is under `src/`, one module a file, most under 900 lines. `app` and `
 | `keymap`, `config`, `paths`, `mem`, `js` | chords, settings (a table of rows too), path arithmetic, lists and bytes, JSON |
 | `store`, `settings`, `colors` | one line of a settings file set and the rest left alone, the Settings view, drawn from `config.rows` and `commands.TABLE`, and the color picker |
 | `hints` | the key bar's table: which keys are named where the keyboard is |
-| `app` | the state everything shares: the kinds of view, where each docks, and opening, saving and closing |
+| `app` | the state everything shares: the kinds of view, where each docks, and who has the keyboard |
+| `views`, `docs` | which pane a view or a document opens in and its tabs, and the open documents: opened, renamed and saved |
 | `panes` | the tree of splits and tabs, which knows nothing of what a tab shows |
 | `shell` | one frame: the panes, each view's drawing, the status bar, the popups |
-| `arrange`, `search` | what the pane keys do, and find and replace |
+| `arrange`, `editing`, `search` | what the pane and tab commands do, what the document commands do, and find and replace |
 | `disk` | a document against its file: whether the file changed, and reading it again |
 | `prompt`, `files`, `filing` | the one popup every question uses, the file tree's model, and making, moving and deleting what is in it |
 | `proc`, `rpc` | a child on pipes with a reader thread, and Content-Length JSON over one |

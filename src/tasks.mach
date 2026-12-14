@@ -8,10 +8,10 @@ use loom.core.ui;
 use mide.app;
 use mide.app.App;
 use mide.build;
-use mide.config;
 use mide.dap;
 use mide.debug;
 use mide.disk;
+use mide.docs;
 use mide.mem;
 use mide.mem.Bytes;
 use mide.panes;
@@ -20,12 +20,14 @@ use mide.terminal;
 use mide.text.buffer.Pos;
 use mide.text.doc;
 use mide.text.doc.Doc;
+use mide.views;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
+use std.types.string.str_equals;
 
 # take in what changed on disk under the open documents
 #
@@ -60,7 +62,7 @@ fun save_all(a: *App) {
     var i: usize = 0;
     for (i < a.docs.len) {
         val d: *Doc = a.docs.data[i];
-        if (d.path != nil && doc.dirty(d)) { app.save(a, d); }
+        if (d.path != nil && doc.dirty(d)) { docs.save(a, d); }
         i = i + 1;
     }
 }
@@ -101,7 +103,7 @@ fun launch(a: *App, argv: *Vector[str], what: str) {
         app.say(a, app.ERROR, "cannot start ", argv.data[0]);
         ret;
     }
-    app.raise(a, app.OUTPUT, true);
+    views.raise(a, app.OUTPUT, true);
     app.say(a, app.INFO, "running ", what);
 }
 
@@ -168,7 +170,7 @@ fun built(a: *App) {
         mem.puts(?note, "build failed: ");
         mem.counted(?note, a.build.errors, "error");
         app.say(a, app.ERROR, mem.z(?note), nil);
-        app.raise(a, app.PROBLEMS, false);
+        views.raise(a, app.PROBLEMS, false);
     }
     mem.drop[u8](?note);
     a.then = app.THEN_NOTHING;
@@ -192,7 +194,7 @@ pub fun tick(a: *App) {
             val sh: *terminal.Terminal = t.item;
             terminal.poll(sh);
             if (!sh.live) {
-                app.close_tab(a, i, k - 1);
+                views.close_tab(a, i, k - 1);
                 k = 0;
             }
         }
@@ -236,7 +238,44 @@ pub fun visit(a: *App, at: usize) {
     val p:    *problems.Problem = ?a.problems.data[at];
     val path: str               = mem.dup(p.path);
     val from: Pos               = p.from;
-    val d:    *Doc              = app.visit(a, path);
-    if (d != nil) { app.jump(a, d, from); }
+    val d:    *Doc              = docs.visit(a, path);
+    if (d != nil) { docs.jump(a, d, from); }
     mem.free(path);
+}
+
+pub fun command(a: *App, arg: i64) {
+    if (arg == 0) { compile(a, app.THEN_NOTHING); }
+    or (arg == 1) { compile(a, app.THEN_RUN); }
+    or (arg == 2) { test(a); }
+    or            { stop(a); }
+}
+
+pub fun step(a: *App, arg: i64) {
+    val n: usize = a.problems.len;
+    if (n == 0) {
+        app.say(a, app.INFO, "no problems", nil);
+        ret;
+    }
+    # the first step lands on the selected problem when the cursor is not on it yet
+    var at: usize = a.problem;
+    val d:  *Doc  = app.shown(a);
+    var on: bool  = false;
+    if (at < n && d != nil && d.path != nil) {
+        val now: *problems.Problem = ?a.problems.data[at];
+        on = str_equals(now.path, d.path) && now.from.line == doc.primary(d).head.line;
+    }
+    if (on || at >= n) { at = ((at + n)::i64 + arg)::usize % n; }
+    visit(a, at);
+    val p: *problems.Problem = ?a.problems.data[at];
+    app.say(a, p.level, p.text, nil);
+}
+
+pub fun debug_do(a: *App, arg: i64) {
+    val d: *Doc = app.shown(a);
+    if (arg == 0) { debug_run(a); }
+    or (arg == 1) { debug.step(a, dap.NEXT); }
+    or (arg == 2) { debug.step(a, dap.STEP_IN); }
+    or (arg == 3) { debug.step(a, dap.STEP_OUT); }
+    or (arg == 4) { debug.pause(a); }
+    or (d != nil) { debug.toggle(a, d, doc.primary(d).head.line); }
 }

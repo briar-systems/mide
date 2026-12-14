@@ -1,0 +1,252 @@
+# the views on screen: which pane a view or a document opens in, and tabs added, taken and closed
+#
+# any pane takes any kind of view. a kind's row of app.VIEWS says where one opens when it is
+# asked for and is not on screen, and the functions here are the only ones that decide it.
+
+use loom.core.geom;
+use mide.app;
+use mide.app.App;
+use mide.config;
+use mide.lsp;
+use mide.mem;
+use mide.mem.Bytes;
+use mide.panes;
+use mide.terminal;
+use mide.text.doc;
+use mide.text.doc.Doc;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+# the pane a document opens in
+#
+# a pane standing empty is filled first when the keyboard is in a view that is not a document,
+# the file tree above all. else it is the pane last used that shows a document or nothing, else
+# any that holds one, else an empty one, else a new one.
+pub fun home(a: *App) usize {
+    var spare: usize = panes.NONE;
+    var held:  usize = panes.NONE;
+    var i:     usize = 0;
+    for (i < a.lay.nodes.len) {
+        if (panes.leaf(?a.lay, i)) {
+            if (held == panes.NONE && app.holds(a, i, app.DOC)) { held = i; }
+            if (panes.at(?a.lay, i).tabs.len == 0)              { spare = i; }
+        }
+        i = i + 1;
+    }
+    val now: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
+    if (now != nil && now.kind != app.DOC && spare != panes.NONE) { ret spare; }
+    if (panes.leaf(?a.lay, a.into)) {
+        val t: *panes.Tab = panes.shown(?a.lay, a.into);
+        if (t == nil || t.kind == app.DOC) { ret a.into; }
+    }
+    if (panes.leaf(?a.lay, a.editor)) { ret a.editor; }
+    if (held != panes.NONE)           { ret held; }
+    if (spare != panes.NONE)          { ret spare; }
+    ret panes.split(?a.lay, a.lay.root, panes.ROW, false, panes.SHARE, 300);
+}
+
+# move the keyboard to where documents are
+pub fun focus_doc(a: *App) {
+    if (!panes.leaf(?a.lay, a.editor)) {
+        app.focus(a, home(a));
+        ret;
+    }
+    # a view that shares the pane with documents gives way to the nearest of them
+    val p: *panes.Node = panes.at(?a.lay, a.editor);
+    var i: usize       = p.tab;
+    for (i < p.tabs.len && p.tabs.data[i].kind != app.DOC && i > 0) { i = i - 1; }
+    for (i < p.tabs.len && p.tabs.data[i].kind != app.DOC) { i = i + 1; }
+    if (i < p.tabs.len) { p.tab = i; }
+    app.focus(a, a.editor);
+}
+
+# add a tab to a pane and show it
+pub fun add(a: *App, leaf: usize, kind: app.Kind, item: ptr) {
+    val p: *panes.Node = panes.at(?a.lay, leaf);
+    mem.push[panes.Tab](?p.tabs, panes.Tab{kind: kind, item: item});
+    p.tab = p.tabs.len - 1;
+}
+
+# take a tab out of its pane without ending what it shows
+#
+# a pane goes with its last tab, but for the screen's only one and the last one documents
+# open in, which stay empty.
+# ---
+# a:    the app
+# leaf: the pane
+# tab:  the tab's index
+pub fun take(a: *App, leaf: usize, tab: usize) {
+    val p: *panes.Node = panes.at(?a.lay, leaf);
+    mem.cut[panes.Tab](?p.tabs, tab, 1);
+    if (p.tab > tab || p.tab >= p.tabs.len && p.tab > 0) { p.tab = p.tab - 1; }
+    if (p.tabs.len > 0)                                  { ret; }
+
+    var other: usize = panes.NONE;
+    var i:     usize = 0;
+    for (i < a.lay.nodes.len) {
+        if (i != leaf && panes.leaf(?a.lay, i) && app.holds(a, i, app.DOC)) { other = i; }
+        i = i + 1;
+    }
+    if (leaf == a.editor && other == panes.NONE)        { ret; }
+    if (panes.remove(?a.lay, leaf) && a.editor == leaf) { a.editor = other; }
+}
+
+# close a tab, whatever it holds and without asking
+pub fun close_tab(a: *App, leaf: usize, tab: usize) {
+    val p: *panes.Node = panes.at(?a.lay, leaf);
+    if (tab >= p.tabs.len) { ret; }
+    val t: panes.Tab = p.tabs.data[tab];
+    if (t.kind == app.DOC) {
+        val v: *doc.View = t.item;
+        val d: *Doc      = v.doc;
+        if (d.views.len > 1) { doc.unview(d, v); }
+        or {
+            lsp.closed(?a.lsp, d);
+            var i: usize = 0;
+            for (i < a.docs.len) {
+                if (a.docs.data[i] == d) { mem.cut[*Doc](?a.docs, i, 1); }
+                or                       { i = i + 1; }
+            }
+            doc.free(d);
+            mem.del[Doc](d);
+        }
+    }
+    if (t.kind == app.TERMINAL) {
+        val sh: *terminal.Terminal = t.item;
+        terminal.close(sh);
+        mem.del[terminal.Terminal](sh);
+    }
+    take(a, leaf, tab);
+    app.focus(a, a.lay.focus);
+}
+
+# the pane a view opens in when nothing shows its kind: with its group, else beside what
+# shares its side of the screen, in the order of the groups, else a new band along that side
+fun dock(a: *App, kind: app.Kind) usize {
+    val want: app.Info = app.VIEWS[kind];
+    if (want.dock == app.DOCK_NONE) { ret home(a); }
+    var near:  usize = panes.NONE;
+    var left:  usize = panes.NONE;
+    var first: bool  = false;
+    var i:     usize = 0;
+    for (i < a.lay.nodes.len) {
+        var k: usize = 0;
+        for (panes.leaf(?a.lay, i) && k < panes.at(?a.lay, i).tabs.len) {
+            val has: app.Info = app.VIEWS[panes.at(?a.lay, i).tabs.data[k].kind];
+            if (has.group == want.group) { ret i; }
+            if (has.dock == want.dock) {
+                near  = i;
+                first = want.group < has.group;
+            }
+            if (has.dock == app.DOCK_LEFT) { left = i; }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    if (want.dock == app.DOCK_LEFT) {
+        if (near != panes.NONE) { ret panes.split(?a.lay, near, panes.COL, first, panes.SHARE, 500); }
+        ret panes.split(?a.lay, a.lay.root, panes.ROW, true, panes.FIRST, a.cfg.tree_width::i32);
+    }
+    if (near != panes.NONE) { ret panes.split(?a.lay, near, panes.ROW, first, panes.SHARE, 500); }
+
+    # the band lies under everything but what is docked at the left
+    var n: usize = a.lay.root;
+    for (left != panes.NONE && panes.at(?a.lay, n).axis != panes.LEAF && panes.under(?a.lay, n, left)) {
+        if (panes.under(?a.lay, panes.at(?a.lay, n).a, left)) { n = panes.at(?a.lay, n).b; }
+        or                                                    { n = panes.at(?a.lay, n).a; }
+    }
+    ret panes.split(?a.lay, n, panes.COL, false, panes.SECOND, a.cfg.panel_height::i32);
+}
+
+# start a shell in a new tab of a pane
+# ---
+# a:    the app
+# leaf: the pane
+# ret:  whether one runs
+pub fun terminal_in(a: *App, leaf: usize) bool {
+    var name: Bytes = mem.list[u8]();
+    mem.puts(?name, a.cfg.shell);
+    if (name.len == 0) { config.env_text("SHELL", ?name); }
+    if (name.len == 0) { mem.puts(?name, "/bin/sh"); }
+    var argv: [1]str             = [1]str{mem.z(?name)};
+    val sh:   *terminal.Terminal = mem.new[terminal.Terminal]();
+    terminal.init(sh);
+    val r:  geom.Rect = panes.at(?a.lay, leaf).r;
+    val ok: bool      = terminal.start(sh, ?argv[0], 1, app.base(a), geom.max(r.h - 1, 4), geom.max(r.w, 20));
+    if (ok) { add(a, leaf, app.TERMINAL, sh); }
+    or {
+        app.say(a, app.ERROR, "cannot start a terminal running ", argv[0]);
+        mem.del[terminal.Terminal](sh);
+    }
+    mem.drop[u8](?name);
+    ret ok;
+}
+
+# put a view in a pane: a new one of a kind with several, the one there is of the others
+# ---
+# a:    the app
+# leaf: the pane
+# kind: what to show, not a document
+pub fun put(a: *App, leaf: usize, kind: app.Kind) {
+    if (kind == app.TERMINAL) {
+        terminal_in(a, leaf);
+        ret;
+    }
+    var tab:  usize = 0;
+    val from: usize = panes.find(?a.lay, kind, nil, ?tab);
+    if (from == leaf) {
+        panes.at(?a.lay, leaf).tab = tab;
+        ret;
+    }
+    add(a, leaf, kind, nil);
+    if (from != panes.NONE) { take(a, from, tab); }
+}
+
+# bring a view that is on screen to the front of its pane, and leave the panes as they are
+# ---
+# a:    the app
+# kind: the view, not a document
+# ret:  the pane it is in, or panes.NONE when it is nowhere
+pub fun reveal(a: *App, kind: app.Kind) usize {
+    var tab:  usize = 0;
+    val leaf: usize = panes.find(?a.lay, kind, nil, ?tab);
+    if (leaf != panes.NONE) { panes.at(?a.lay, leaf).tab = tab; }
+    ret leaf;
+}
+
+# show a view, opening it where its kind docks when it is not on screen
+# ---
+# a:    the app
+# kind: what to show, not a document
+# grab: give it the keyboard
+# ret:  the pane it is in
+pub fun show(a: *App, kind: app.Kind, grab: bool) usize {
+    var leaf: usize = reveal(a, kind);
+    if (leaf == panes.NONE) {
+        leaf = dock(a, kind);
+        put(a, leaf, kind);
+        if (panes.at(?a.lay, leaf).tabs.len == 0) {
+            panes.remove(?a.lay, leaf);
+            ret panes.NONE;
+        }
+    }
+    panes.at(?a.lay, leaf).folded = false;
+    if (grab) { app.focus(a, leaf); }
+    ret leaf;
+}
+
+# bring a view forward for something that happened in it and was not asked for
+#
+# it opens only when the settings say views open themselves. otherwise one that is on
+# screen comes to the front of its pane, and the panes stay as they are.
+# ---
+# a:    the app
+# kind: the view, not a document
+# grab: give it the keyboard when it opens
+pub fun raise(a: *App, kind: app.Kind, grab: bool) {
+    if (a.cfg.views_open) { show(a, kind, grab); }
+    or                    { reveal(a, kind); }
+}
