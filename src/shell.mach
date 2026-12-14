@@ -47,6 +47,7 @@ use mide.problems;
 use mide.prompt;
 use mide.search;
 use mide.settings;
+use mide.tape;
 use mide.tasks;
 use mide.terminal;
 use mide.text.doc;
@@ -505,6 +506,13 @@ fun canvas_view(a: *App, leaf: usize, r: geom.Rect) {
     if (rs.focused) { app.holding(a, leaf, app.DRAWN); }
 }
 
+# what the commands an agent runs write, as it comes
+fun runs_view(a: *App, leaf: usize, r: geom.Rect) {
+    val t:  *tape.Tape  = panes.shown(?a.lay, leaf).item;
+    val rs: ui.Response = tape.view(a.u, app.widget(a, leaf), r, t);
+    if (rs.focused) { app.holding(a, leaf, app.DRAWN); }
+}
+
 # the terminal the project's program and its tests run in
 fun output_view(a: *App, leaf: usize, r: geom.Rect) {
     if (!a.runner.open) {
@@ -640,7 +648,7 @@ fun chooser(a: *App, leaf: usize, r: geom.Rect) {
 
 # what draws each kind of view, in the order of the app's kinds
 val DRAW: [app.KINDS]fun(*App, usize, geom.Rect) = [app.KINDS]fun(*App, usize, geom.Rect){
-    doc_view, files_view, outline_view, problems_view, terminal_view, output_view, debug_view, settings.view, canvas_view
+    doc_view, files_view, outline_view, problems_view, terminal_view, output_view, debug_view, settings.view, canvas_view, runs_view
 };
 
 # a node of the panes: a leaf's tabs and view, or a split's two sides

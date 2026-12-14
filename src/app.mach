@@ -62,7 +62,8 @@ pub val OUTPUT:   Kind  = 5;
 pub val DEBUG:    Kind  = 6;
 pub val SETTINGS: Kind  = 7;
 pub val CANVAS:   Kind  = 8;
-pub val KINDS:    usize = 9;
+pub val RUNS:     Kind  = 9;
+pub val KINDS:    usize = 10;
 pub val OPENED:   usize = 8;  # the kinds a user opens and an arrangement names: the rest are an agent's
 
 # the side of the screen a kind opens at
@@ -96,7 +97,8 @@ pub val VIEWS: [KINDS]Info = [KINDS]Info{
     Info{name: "output", title: "Output", widget: "runner", zone: TERM, dock: DOCK_BOTTOM, group: 3},
     Info{name: "debug", title: "Debugger", widget: "debug", zone: LIST, dock: DOCK_BOTTOM, group: 4},
     Info{name: "settings", title: "Settings", widget: "settings", zone: LIST, dock: DOCK_NONE, group: 0},
-    Info{name: "canvas", title: "Canvas", zone: DRAWN, dock: DOCK_BOTTOM, group: 3}
+    Info{name: "canvas", title: "Canvas", zone: DRAWN, dock: DOCK_BOTTOM, group: 3},
+    Info{name: "runs", title: "Runs", zone: DRAWN, dock: DOCK_BOTTOM, group: 3}
 };
 
 # what follows a build that succeeds

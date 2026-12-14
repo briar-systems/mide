@@ -111,17 +111,6 @@ pub fun lend(p: *Pty, rows: u16, cols: u16, name: *mem.Bytes) bool {
     ret true;
 }
 
-# stop a terminal showing what is sent to it, as one that nobody types into must
-#
-# what the emulator answers a program is sent as typing is, and a terminal with echo on
-# writes that back as text of its own.
-pub fun mute(p: *Pty) {
-    var t: [9]u32;
-    if (linux.syscall3(SYS_IOCTL, p.master, TCGETS, (?t[0])::usize) < 0) { ret; }
-    t[3] = t[3] & ~ECHO;
-    linux.syscall3(SYS_IOCTL, p.master, TCSETS, (?t[0])::usize);
-}
-
 # give back the end kept open for a terminal lent out
 pub fun release(p: *Pty) {
     if (p.pid == 0 && p.slave != 0) { linux.syscall1(SYS_CLOSE, p.slave); }

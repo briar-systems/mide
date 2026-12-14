@@ -21,6 +21,7 @@ use mide.js;
 use mide.link;
 use mide.mem;
 use mide.mem.Bytes;
+use mide.paint;
 use mide.proc;
 use mide.runs;
 use mide.tools;
@@ -216,6 +217,7 @@ pub fun before(a: *App) {
 pub fun after(a: *App, out: io.Output) i64 {
     left = out;
     if (!door.on) { ret -1; }
+    paint.pass(a);
     val t:    i64   = ask.now();
     var i:    usize = 0;
     var work: bool  = false;

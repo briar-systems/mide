@@ -1,0 +1,83 @@
+# a tape: a terminal's screen that nothing runs on, for output the editor is handed as it comes
+#
+# what is written is read as a terminal reads it, so the colors and the returns in a
+# command's output show as they would there, and what scrolls off is kept above. a tape is
+# laid out for the width it is shown at, which it has only once it is drawn, so what is
+# written before then waits for that.
+
+use loom.core.geom;
+use loom.core.io;
+use loom.core.ui;
+use mide.mem;
+use mide.mem.Bytes;
+use mide.terminal;
+use mide.terminal.Terminal;
+use std.types.size.usize;
+
+val EARLY: usize = 262144;  # the bytes kept of what is written to one not drawn yet
+
+# one tape
+# ---
+# term:  its screen
+# early: what was written before it was first drawn
+# w:     the width it was last drawn at, 0 before it is drawn
+pub rec Tape {
+    term:  Terminal;
+    early: Bytes;
+    w:     i32;
+}
+
+# a new tape with nothing on it, which whoever shows it owns
+pub fun make() *Tape {
+    val t: *Tape = mem.new[Tape]();
+    t.early = mem.list[u8]();
+    terminal.init(?t.term);
+    terminal.blank(?t.term, 2, 10);
+    ret t;
+}
+
+# end a tape and free it
+pub fun end(t: *Tape) {
+    terminal.close(?t.term);
+    mem.drop[u8](?t.early);
+    mem.del[Tape](t);
+}
+
+# give a tape the size of the place it will be drawn in, when that is known before it is
+# drawn, so that what is written to it meanwhile can be read
+pub fun size(t: *Tape, w: i32, h: i32) {
+    if (w < 1 || h < 1) { ret; }
+    terminal.fit(?t.term, h, w);
+    if (t.w == 0) {
+        terminal.print(?t.term, t.early.data, t.early.len);
+        t.early.len = 0;
+    }
+    t.w = w;
+}
+
+# write to a tape as a program on a terminal writes, a new line starting at the left
+pub fun write(t: *Tape, p: *u8, n: usize) {
+    if (t.w == 0) {
+        if (t.early.len < EARLY) { mem.put(?t.early, p, n); }
+        ret;
+    }
+    terminal.print(?t.term, p, n);
+    t.term.back = 0;
+}
+
+# draw a tape in a rect, the wheel going back over what scrolled off
+# ---
+# u:   the ui to draw into
+# id:  the view's id
+# r:   the rect it takes
+# t:   the tape
+# ret: the view's response
+pub fun view(u: *ui.Ui, id: u64, r: geom.Rect, t: *Tape) ui.Response {
+    val rs: ui.Response = ui.interact(u, id, r);
+    if (r.w < 1 || r.h < 1) { ret rs; }
+    size(t, r.w, r.h);
+    val turn: i32 = ui.wheel(u, r);
+    ui.pressed(u, r, io.BUTTON_LEFT);
+    terminal.paint(u, r, ?t.term, turn);
+    ret rs;
+}

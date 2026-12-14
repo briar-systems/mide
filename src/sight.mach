@@ -29,6 +29,7 @@ use mide.panes;
 use mide.paths;
 use mide.problems;
 use mide.prompt;
+use mide.tape;
 use mide.terminal;
 use mide.terminal.Terminal;
 use tb: mide.text.buffer;
@@ -208,13 +209,9 @@ fun tab_out(a: *App, t: *panes.Tab, b: *Bytes) {
             js.str_n(b, c.title.data, c.title.len);
         }
         js.key(b, "w");
-        js.num(b, c.term.vt.cols::i64);
+        js.num(b, c.w::i64);
         js.key(b, "h");
-        js.num(b, c.term.vt.rows::i64);
-        if (c.tty.len > 0) {
-            js.key(b, "tty");
-            js.str_n(b, c.tty.data, c.tty.len);
-        }
+        js.num(b, c.h::i64);
     }
     js.close(b, '}');
 }
@@ -571,8 +568,20 @@ fun problems_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
 fun canvas_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
     val c: *canvas.Canvas = t.item;
     canvas.header(c, out);
-    mem.puts(out, "  ");
-    term_text(?c.term, from, count, false, out);
+    mem.puts(out, "  lines ");
+    mem.puti(out, canvas.lines(c)::i64);
+    mem.putc(out, '\n');
+    numbered(out, canvas.lines(c), from, count, canvas_line, c);
+}
+
+fun canvas_line(ctx: ptr, l: usize, out: *Bytes) {
+    val c: *canvas.Canvas = ctx;
+    canvas.line(c, l, out);
+}
+
+fun runs_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
+    val tp: *tape.Tape = t.item;
+    term_text(?tp.term, from, count, false, out);
 }
 
 # what a tab holds as text, by its kind, nil for a kind that is read from the screen
@@ -585,7 +594,8 @@ val TEXT: [app.KINDS]fun(*App, *panes.Tab, i64, i64, *Bytes) = [app.KINDS]fun(*A
     output_text,
     nil,
     nil,
-    canvas_text
+    canvas_text,
+    runs_text
 };
 
 pub fun read(a: *App, args: *js.Value, k: *Ask) {
@@ -599,7 +609,7 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
         for (kind < app.KINDS && !str_equals(app.VIEWS[kind].name, view)) { kind = kind + 1; }
         mem.free(view);
         if (kind == app.KINDS || kind == app.DOC::usize || TEXT[kind] == nil) {
-            ask.refuse(k, "view is output, problems, terminal or canvas. a document is read by `path` or `doc`, and the rest from the `screen`", nil);
+            ask.refuse(k, "view is output, problems, terminal, canvas or runs. a document is read by `path` or `doc`, and the rest from the `screen`", nil);
             ret;
         }
         var tab: panes.Tab = panes.Tab{kind: kind::u8, item: nil};

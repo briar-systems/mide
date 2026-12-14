@@ -1,7 +1,7 @@
 # the commands an agent runs: each a child on pipes, what it writes kept and shown as it comes
 #
 # a run is nobody's terminal. its output is kept as the bytes they were, to be given back
-# whole whatever the width of a pane, and is written as it comes to a canvas the user
+# whole whatever the width of a pane, and is written as it comes to a tape the user
 # watches. it has no input: what reads its input finds the end at once.
 
 use loom.core.ui;
@@ -9,8 +9,6 @@ use mide.app;
 use mide.app.App;
 use mide.ask;
 use mide.ask.Ask;
-use mide.canvas;
-use mide.canvas.Canvas;
 use mide.js;
 use mide.mem;
 use mide.mem.Bytes;
@@ -18,8 +16,10 @@ use mide.paint;
 use mide.panes;
 use mide.proc;
 use mide.sight;
+use mide.tape;
 use mide.text.doc;
 use mide.text.doc.Doc;
+use mide.views;
 use A: std.allocator;
 use std.allocator.page;
 use std.collections.vector.Vector;
@@ -65,12 +65,10 @@ rec Run {
     code:  i32;
 }
 
-# list:   the runs, oldest first
-# born:   how many there have been
-# screen: the canvas they are shown on
-var list:   Vector[*Run];
-var born:   u64;
-var screen: u64;
+# list: the runs, oldest first
+# born: how many there have been
+var list: Vector[*Run];
+var born: u64;
 
 fun find(id: u64) *Run {
     var i: usize = 0;
@@ -88,13 +86,19 @@ fun free(r: *Run) {
     mem.del[Run](r);
 }
 
-# write on the canvas the runs are shown on, when it is still there
+# the tape the runs are shown on, or nil when its tab was closed
+fun screen(a: *App) *tape.Tape {
+    var tab:  usize = 0;
+    val leaf: usize = panes.find(?a.lay, app.RUNS, nil, ?tab);
+    if (leaf == panes.NONE) { ret nil; }
+    ret panes.at(?a.lay, leaf).tabs.data[tab].item;
+}
+
+# write on the tape the runs are shown on, when it is still there
 fun show(a: *App, p: *u8, n: usize) {
-    var leaf: usize   = 0;
-    var tab:  usize   = 0;
-    val c:    *Canvas = paint.find(a, screen, ?leaf, ?tab);
-    if (c == nil || n == 0) { ret; }
-    canvas.write(c, p, n);
+    val t: *tape.Tape = screen(a);
+    if (t == nil || n == 0) { ret; }
+    tape.write(t, p, n);
     ui.redraw(a.u);
 }
 
@@ -202,13 +206,12 @@ fun start(a: *App, cmd: str) *Run {
     }
     mem.push[*Run](?list, r);
 
-    # shown where the last was, or on a canvas made for it when that one was closed
-    var leaf: usize = 0;
-    var tab:  usize = 0;
-    if (paint.find(a, screen, ?leaf, ?tab) == nil) {
-        val c: *Canvas = paint.open(a, panes.NONE);
-        mem.puts(?c.title, "Runs");
-        screen = c.id;
+    # shown where the last was, or on a tape made for it when that one was closed
+    if (screen(a) == nil) {
+        val t:    *tape.Tape = tape.make();
+        val leaf: usize      = views.lodge(a, panes.NONE, app.RUNS, t);
+        # a pane that was there has a place for it already, less its row of tabs
+        if (panes.at(?a.lay, leaf).tabs.len > 1) { tape.size(t, panes.at(?a.lay, leaf).r.w, panes.at(?a.lay, leaf).r.h - 1); }
     }
     var line: Bytes = mem.list[u8]();
     mem.puts(?line, "\x1b[0;1m$ ");

@@ -89,6 +89,16 @@ pub fun truth(v: *Value) bool {
     ret value.value_bool(v);
 }
 
+# whether a value is there and is a list
+pub fun is_list(v: *Value) bool {
+    ret v != nil && v.kind == value.ARRAY;
+}
+
+# whether a value is there and is an object
+pub fun is_object(v: *Value) bool {
+    ret v != nil && v.kind == value.OBJECT;
+}
+
 # whether a value is there and is a string
 pub fun is_text(v: *Value) bool {
     ret v != nil && v.kind == value.STRING;

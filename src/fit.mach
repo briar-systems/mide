@@ -83,7 +83,7 @@ fun none(a: *App, leaf: usize) i32 {
 
 # the width each kind of view has, in the order of the app's kinds
 val WIDE: [app.KINDS]fun(*App, usize) i32 = [app.KINDS]fun(*App, usize) i32{
-    doc_wide, files_wide, outline_wide, problems_wide, none, none, none, none, none
+    doc_wide, files_wide, outline_wide, problems_wide, none, none, none, none, none, none
 };
 
 # how far a side of a cut is from showing all its panes along the cut hold
