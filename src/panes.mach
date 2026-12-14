@@ -326,8 +326,10 @@ fun put(l: *Layout, n: usize, r: geom.Rect) {
     var least: i32  = LEAST_H;
     if (p.axis == ROW) { least = LEAST_W; }
     var sa: i32 = p.size;
+    # a held size holds while there is room for it, and is never more than half of what there is
     if (p.keep == SHARE)  { sa = (have::i64 * p.size::i64 / 1000)::i32; }
-    if (p.keep == SECOND) { sa = have - p.size; }
+    if (p.keep == FIRST)  { sa = geom.min(p.size, have / 2); }
+    if (p.keep == SECOND) { sa = have - geom.min(p.size, have / 2); }
     if (have < least * 2) { sa = have / 2; }
     or                    { sa = geom.clamp(sa, least, have - least); }
 
@@ -670,5 +672,9 @@ test split__places_finds_neighbors_and_resizes {
     if (at(?m, right).r.h != 14 || at(?m, under).r.w != 100)                  { ret 50; }
     if (beside(?m, right, LEFT) != left || beside(?m, left, RIGHT) != right)  { ret 51; }
     if (beside(?m, right, DOWN) != under || beside(?m, right, RIGHT) != NONE) { ret 52; }
+
+    # a held size gives way when the room is short, down to half of it
+    place(?m, geom.rect(0, 0, 30, 12));
+    if (at(?m, left).r.w != 14 || at(?m, under).r.h != 6) { ret 53; }
     free(?m);
 }

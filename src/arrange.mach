@@ -71,12 +71,12 @@ pub val INTO: u8 = 4;  # not a side: among a pane's own tabs
 # ---
 # a:    the app
 # t:    the tab, by what it shows
-# to:   the pane
+# to:   the pane, or with a side any node: a split gives the new pane half its room
 # side: a panes side to cut the new pane from, or INTO
 pub fun carry(a: *App, t: panes.Tab, to: usize, side: u8) {
     var tab:  usize = 0;
     val from: usize = panes.find(?a.lay, t.kind, t.item, ?tab);
-    if (from == panes.NONE || !panes.leaf(?a.lay, to))                        { ret; }
+    if (from == panes.NONE || side == INTO && !panes.leaf(?a.lay, to))        { ret; }
     if (from == to && (side == INTO || panes.at(?a.lay, from).tabs.len == 1)) { ret; }
     var dest: usize = to;
     if (side != INTO) {
@@ -89,23 +89,35 @@ pub fun carry(a: *App, t: panes.Tab, to: usize, side: u8) {
     app.focus(a, dest);
 }
 
-# move the shown tab to the pane on a side, or to a new one along that edge of the screen
-# when there is none, which is how a view is laid across the whole of a side
+# move the shown tab toward a side
+#
+# it goes into the pane on that side. with none there it takes that half of its own pane,
+# and no other pane changes. a pane's only tab has no pane to halve: it steps out of the
+# nearest split that lies across the way and takes that half of it, one level at a press.
 pub fun move(a: *App, arg: i64) {
     val from: usize      = a.lay.focus;
     val t:    *panes.Tab = panes.shown(?a.lay, from);
-    if (t == nil || from == a.lay.root) { ret; }
+    if (t == nil) { ret; }
     panes.fill(?a.lay, panes.NONE);
-    var to: usize = panes.beside(?a.lay, from, arg::u8);
-    if (to == panes.NONE) {
-        val first: bool = arg::u8 == panes.LEFT || arg::u8 == panes.UP;
-        var axis:  u8   = panes.COL;
-        var size:  i32  = 700;
-        if (arg::u8 == panes.LEFT || arg::u8 == panes.RIGHT) { axis = panes.ROW; }
-        if (first)                                           { size = 300; }
-        to = panes.split(?a.lay, a.lay.root, axis, first, panes.SHARE, size);
+    val side: u8    = arg::u8;
+    val to:   usize = panes.beside(?a.lay, from, side);
+    if (to != panes.NONE) {
+        carry(a, @t, to, INTO);
+        ret;
     }
-    carry(a, @t, to, INTO);
+    if (panes.at(?a.lay, from).tabs.len > 1) {
+        carry(a, @t, from, side);
+        ret;
+    }
+    var along: u8 = panes.COL;
+    if (side == panes.LEFT || side == panes.RIGHT) { along = panes.ROW; }
+    var n: usize = panes.at(?a.lay, from).up;
+    for (n != panes.NONE && panes.at(?a.lay, n).axis == along) { n = panes.at(?a.lay, n).up; }
+    if (n == panes.NONE) {
+        app.say(a, app.INFO, "nothing lies further that way", nil);
+        ret;
+    }
+    carry(a, @t, n, side);
 }
 
 # cut the focused pane in two along an axis, the new half empty and holding the keyboard
