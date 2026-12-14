@@ -13,6 +13,7 @@ use mide.js;
 use mide.keymap;
 use mide.mem;
 use mide.mem.Bytes;
+use mide.pty;
 use mide.terminal;
 use mide.terminal.Terminal;
 use mide.vt;
@@ -84,7 +85,8 @@ pub fun make(rows: i32, cols: i32) *Canvas {
     c.early  = mem.list[u8]();
     c.events = mem.list[Event]();
     terminal.init(?c.term);
-    if (!terminal.lend(?c.term, rows, cols, ?c.tty)) {
+    if (terminal.lend(?c.term, rows, cols, ?c.tty)) { pty.mute(?c.term.pty); }
+    or {
         c.tty.len = 0;
         terminal.blank(?c.term, rows, cols);
     }

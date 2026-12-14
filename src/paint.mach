@@ -88,6 +88,7 @@ fun told(a: *App, k: *Ask) {
     mem.puts(?k.out, "  pane ");
     mem.puti(?k.out, panes.at(?a.lay, leaf).id::i64);
     mem.putc(?k.out, '\n');
+    if (c.w == 0) { mem.puts(?k.out, "not on screen yet: it is a tab behind the one the user is at work in, and is drawn at its size when they go to it. name a pane they are not in to have it seen at once\n"); }
 }
 
 pub fun draw(a: *App, args: *js.Value, k: *Ask) {
@@ -98,8 +99,12 @@ pub fun draw(a: *App, args: *js.Value, k: *Ask) {
         c = named(a, args, k, ?leaf, ?tab);
         if (c == nil) { ret; }
     }
+    or (ask.flag(args, "close", false)) {
+        ask.refuse(k, "canvas is the one to close, by its name", nil);
+        ret;
+    }
     or {
-        # a new one opens beside the terminal, or in the pane asked for, and is shown there
+        # a new one opens beside the terminal, or in the pane asked for
         leaf = panes.NONE;
         if (js.get(args, "pane") != nil) {
             leaf = panes.named(?a.lay, js.int(js.get(args, "pane"))::usize);
@@ -111,7 +116,12 @@ pub fun draw(a: *App, args: *js.Value, k: *Ask) {
         if (leaf == panes.NONE) { leaf = views.dock(a, app.CANVAS); }
         val r: geom.Rect = panes.at(?a.lay, leaf).r;
         c = canvas.make(geom.max(r.h - 1, 2), geom.max(r.w, 10));
+        # it is shown there, unless the user is at work in that pane: it never takes the keyboard
+        val p:    *panes.Node = panes.at(?a.lay, leaf);
+        val was:  usize       = p.tab;
+        val busy: bool        = leaf == a.lay.focus && p.tabs.len > 0;
         views.add(a, leaf, app.CANVAS, c);
+        if (busy) { panes.at(?a.lay, leaf).tab = was; }
         panes.at(?a.lay, leaf).folded = false;
     }
 

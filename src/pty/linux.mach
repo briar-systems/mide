@@ -44,6 +44,9 @@ val AT_FDCWD:    usize = 0 - 100;
 val O_RDWR:      usize = 0x2;
 val O_NOCTTY:    usize = 0x100;
 val O_CLOEXEC:   usize = 0x80000;
+val TCGETS:      usize = 0x5401;
+val TCSETS:      usize = 0x5402;
+val ECHO:        u32   = 0x8;  # in the fourth word of what TCGETS fills, the local modes
 val TIOCSCTTY:   usize = 0x540E;
 val TIOCSWINSZ:  usize = 0x5414;
 val TIOCSPTLCK:  usize = 0x40045431;
@@ -106,6 +109,17 @@ pub fun lend(p: *Pty, rows: u16, cols: u16, name: *mem.Bytes) bool {
     mem.puts(name, "/dev/pts/");
     mem.puti(name, number::i64);
     ret true;
+}
+
+# stop a terminal showing what is sent to it, as one that nobody types into must
+#
+# what the emulator answers a program is sent as typing is, and a terminal with echo on
+# writes that back as text of its own.
+pub fun mute(p: *Pty) {
+    var t: [9]u32;
+    if (linux.syscall3(SYS_IOCTL, p.master, TCGETS, (?t[0])::usize) < 0) { ret; }
+    t[3] = t[3] & ~ECHO;
+    linux.syscall3(SYS_IOCTL, p.master, TCSETS, (?t[0])::usize);
 }
 
 # give back the end kept open for a terminal lent out

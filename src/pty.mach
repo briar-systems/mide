@@ -13,6 +13,7 @@ $or {
 
 fwd impl.Pty;
 fwd impl.lend;
+fwd impl.mute;
 fwd impl.open;
 fwd impl.release;
 fwd impl.resize;
