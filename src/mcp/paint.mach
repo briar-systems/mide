@@ -12,6 +12,7 @@
 
 use loom.core.geom;
 use loom.core.ui;
+use mide.base.clock;
 use mide.base.js;
 use mide.base.mem;
 use mide.base.mem.Bytes;
@@ -386,5 +387,5 @@ pub fun input(a: *App, args: *js.Value, k: *Ask) {
     }
     hold(k, c);
     k.done  = came;
-    k.until = ask.now() + ms;
+    k.until = clock.now() + ms;
 }

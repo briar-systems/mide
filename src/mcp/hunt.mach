@@ -4,6 +4,7 @@
 # directories and files until a few milliseconds are gone, and says it has more to do. a file
 # that is open is looked at as the editor holds it, saved or not.
 
+use mide.base.clock;
 use mide.base.js;
 use mide.base.mem;
 use mide.base.mem.Bytes;
@@ -251,8 +252,8 @@ fun sum(h: *Hunt, out: *Bytes, whole: bool) {
 # go on with a hunt for a few milliseconds
 fun hunted(a: *App, k: *Ask, late: bool) bool {
     val h:  *Hunt = k.hold;
-    val t0: i64   = ask.now();
-    for (!late && ask.now() - t0 < SLICE) {
+    val t0: i64   = clock.now();
+    for (!late && clock.now() - t0 < SLICE) {
         if (h.at < h.found.len) {
             one(a, h, ?k.out);
             cnt;
@@ -292,7 +293,7 @@ fun begin(a: *App, k: *Ask, glob: str, text: str, fold: bool) {
     k.hold  = h;
     k.free  = unhunt;
     k.done  = hunted;
-    k.until = ask.now() + LONG;
+    k.until = clock.now() + LONG;
 }
 
 pub fun list(a: *App, args: *js.Value, k: *Ask) {

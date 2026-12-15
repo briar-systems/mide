@@ -5,6 +5,7 @@
 # the editor is never in the middle of its own work when a program runs.
 
 use mevl.vm;
+use mide.base.clock;
 use mide.base.mem;
 use mide.base.paths;
 use mide.core.app;
@@ -19,7 +20,6 @@ use mide.text.doc;
 use mide.text.doc.Doc;
 use std.collections.vector.Vector;
 use fw: std.filesystem.watch;
-use std.system.os;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
@@ -80,13 +80,6 @@ fun begin() {
     eyes   = mem.list[Eye]();
 }
 
-# the time in milliseconds, on the clock that only runs forward
-pub fun now() i64 {
-    var t: os.Timespec;
-    if (os.monotonic(?t) < 0) { ret 0; }
-    ret t.sec * 1000 + t.nsec / 1000000;
-}
-
 fun on(c: *vm.Call) vm.Value {
     val x:    *Ext  = vm.host(c);
     val what: str   = read.arg_text(c, 0);
@@ -111,7 +104,7 @@ fun timer(c: *vm.Call, again: bool) vm.Value {
     if (again && wait < SOONEST) { wait = SOONEST; }
     begin();
     born = born + 1;
-    var t: Timer = Timer{id: born, owner: x.owner, hook: hook, due: now() + wait, every: 0};
+    var t: Timer = Timer{id: born, owner: x.owner, hook: hook, due: clock.now() + wait, every: 0};
     if (again) { t.every = wait; }
     mem.push[Timer](?timers, t);
     ret vm.num(born::f64);
@@ -211,7 +204,7 @@ pub fun poll(a: *App) {
     }
     if (calls.events.a != nil) { calls.events.len = 0; }
 
-    val at: i64 = now();
+    val at: i64 = clock.now();
     i = 0;
     for (i < timers.len) {
         val t: *Timer = ?timers.data[i];
@@ -256,7 +249,7 @@ pub fun poll(a: *App) {
 # how long until a timer is due, in milliseconds, or -1 when none waits
 pub fun due() i64 {
     if (timers.a == nil || timers.len == 0) { ret -1; }
-    val at:   i64   = now();
+    val at:   i64   = clock.now();
     var soon: i64   = timers.data[0].due;
     var i:    usize = 1;
     for (i < timers.len) {

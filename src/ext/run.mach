@@ -7,6 +7,7 @@
 
 use loom.core.ui;
 use mevl.vm;
+use mide.base.clock;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.core.app;
@@ -16,12 +17,15 @@ use mide.ext.hear;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.spawn;
-use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
 use std.types.size.usize;
 use std.types.view.View;
+
+val FRAME_MS:    i64   = 4;
+val FRAME_CALLS: usize = 64;
+var dispatching: bool;
 
 val SAID: usize = 64 << 10;  # the bytes kept of what an extension wrote and why it failed
 
@@ -43,6 +47,8 @@ pub fun trim(x: *Ext) {
 fun make(a: *App, c: *calls.Call) {
     val x: *Ext = host.of(c.owner);
     if (x == nil || x.vm == nil || c.hook::usize >= x.hooks.len) { ret; }
+    val wait: i64 = clock.now() - c.posted;
+    if (c.posted != 0 && wait > x.peak_wait) { x.peak_wait = wait; }
     val m: *vm.Vm = x.vm;
     var v: [calls.ARGS]vm.Value;
     var i: usize  = 0;
@@ -84,9 +90,10 @@ fun make(a: *App, c: *calls.Call) {
 # a: the app
 pub fun frame(a: *App) {
     if (host.all.a == nil || host.all.len == 0) { ret; }
+    val until: i64 = clock.now() + FRAME_MS;
     spawn.poll();
     hear.poll(a);
-    if (drain(a)) { ui.redraw(a.u); }
+    if (dispatch(a, until)) { ui.redraw(a.u); }
 }
 
 # make the calls that wait
@@ -94,21 +101,26 @@ pub fun frame(a: *App) {
 # a:   the app, or nil where there is none
 # ret: whether any were made
 pub fun drain(a: *App) bool {
-    if (calls.queue.a == nil || calls.queue.len == 0) { ret false; }
+    ret dispatch(a, 0);
+}
 
-    # the calls waiting now are made, and what they leave waits for the frame after, so
-    # one that leaves itself again cannot hold a frame up
-    var now: Vector[calls.Call] = mem.list[calls.Call]();
-    mem.put_all[calls.Call](?now, calls.queue.data, calls.queue.len);
-    calls.queue.len = 0;
-    var i: usize = 0;
-    for (i < now.len) {
-        make(a, ?now.data[i]);
-        calls.free(?now.data[i]);
-        i = i + 1;
+fun dispatch(a: *App, until: i64) bool {
+    if (dispatching || calls.count() == 0) { ret false; }
+    dispatching = true;
+    fin { dispatching = false; }
+
+    val through: u64   = calls.boundary();
+    var c:       calls.Call;
+    var done:    usize = 0;
+    for (calls.take(through, ?c)) {
+        make(a, ?c);
+        calls.free(?c);
+        done = done + 1;
+
+        # let at least one callback run even when polling took the frame
+        if (until != 0 && (done >= FRAME_CALLS || clock.now() >= until)) { brk; }
     }
-    mem.drop[calls.Call](?now);
-    ret true;
+    ret done != 0;
 }
 
 # how long the editor may wait for input before something here is due, in milliseconds,

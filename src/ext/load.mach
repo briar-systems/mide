@@ -559,8 +559,8 @@ test start__a_function_left_is_called_in_its_turn_cut_off_when_it_runs_on_and_go
 
     # running the command only leaves a call, which is made when the calls are
     commands.all.data[count].run(nil, commands.all.data[count].arg);
-    if (said(x, "ran 1") || calls.queue.len != 1) { ret 7; }
-    if (!run.drain(nil) || !said(x, "ran 1"))     { ret 8; }
+    if (said(x, "ran 1") || calls.count() != 1) { ret 7; }
+    if (!run.drain(nil) || !said(x, "ran 1"))   { ret 8; }
     # its rows are the panel's, the cursor on the first that can be picked
     if (p.rows.len != 3 || p.at != 1 || !str_equals(panels.picked(p), "a1")) { ret 9; }
     panels.select(p, "b");
@@ -603,7 +603,7 @@ test start__a_function_left_is_called_in_its_turn_cut_off_when_it_runs_on_and_go
     # a call waiting when its program ends is not made, and nothing it left is still there
     commands.all.data[count].run(nil, commands.all.data[count].arg);
     stop(x);
-    if (calls.queue.len != 0 || x.vm != nil || x.keeps != 0)                     { ret 16; }
+    if (calls.count() != 0 || x.vm != nil || x.keeps != 0)                       { ret 16; }
     if (commands.find("t.count") != keymap.NONE || calls.heard[calls.SAVE] != 0) { ret 17; }
     if (p.owner != 0 || p.rows.len != 0)                                         { ret 18; }
 

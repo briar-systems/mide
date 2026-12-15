@@ -41,45 +41,47 @@ pub var user: bool = false;
 
 # an extension
 # ---
-# id:      what it is called
-# dir:     its folder
-# name:    what a person calls it
-# version: its own version, as it writes it
-# about:   what it does, in a line
-# api:     the version of the mide.* modules it was written for
-# runs:    the programs it may start, each as it is found on the path
-# owner:   its number, from 1, which everything it adds carries
-# vm:      the vm its program runs in, or nil when it holds none
-# keeps:   how many functions of its program the editor holds to call
-# hooks:   those functions, each known to the editor by its place here
-# status:  what it keeps on the status bar
-# said:    what it wrote and why it failed, for a person to read
-# why:     where in that the last failure begins
-# ok:      its program loaded and ran
-# cfg:     the settings as they now are, which its program reads its own from
-# seen:    the watches on its manifest and its program, so it is loaded again when one changes
-# was:     those two files as they were when it was last loaded
-# gone:    it was removed, and only its number is kept
+# id:        what it is called
+# dir:       its folder
+# name:      what a person calls it
+# version:   its own version, as it writes it
+# about:     what it does, in a line
+# api:       the version of the mide.* modules it was written for
+# runs:      the programs it may start, each as it is found on the path
+# owner:     its number, from 1, which everything it adds carries
+# vm:        the vm its program runs in, or nil when it holds none
+# peak_wait: longest time a callback waited in the queue in milliseconds
+# keeps:     how many functions of its program the editor holds to call
+# hooks:     those functions, each known to the editor by its place here
+# status:    what it keeps on the status bar
+# said:      what it wrote and why it failed, for a person to read
+# why:       where in that the last failure begins
+# ok:        its program loaded and ran
+# cfg:       the settings as they now are, which its program reads its own from
+# seen:      the watches on its manifest and its program, so it is loaded again when one changes
+# was:       those two files as they were when it was last loaded
+# gone:      it was removed, and only its number is kept
 pub rec Ext {
-    id:      str;
-    dir:     str;
-    name:    str;
-    version: str;
-    about:   str;
-    api:     i64;
-    runs:    Vector[str];
-    owner:   u16;
-    vm:      *vm.Vm;
-    keeps:   usize;
-    hooks:   Vector[vm.Value];
-    status:  Bytes;
-    said:    Bytes;
-    why:     usize;
-    ok:      bool;
-    cfg:     *config.Config;
-    seen:    [2]*watch.Look;
-    was:     [2]doc.Stamp;
-    gone:    bool;
+    id:        str;
+    dir:       str;
+    name:      str;
+    version:   str;
+    about:     str;
+    api:       i64;
+    runs:      Vector[str];
+    owner:     u16;
+    vm:        *vm.Vm;
+    peak_wait: i64;
+    keeps:     usize;
+    hooks:     Vector[vm.Value];
+    status:    Bytes;
+    said:      Bytes;
+    why:       usize;
+    ok:        bool;
+    cfg:       *config.Config;
+    seen:      [2]*watch.Look;
+    was:       [2]doc.Stamp;
+    gone:      bool;
 }
 
 # every extension there is, each at an address it keeps
@@ -100,21 +102,22 @@ pub fun at(dir: str) *Ext {
         i = i + 1;
     }
     val x: *Ext = mem.new[Ext]();
-    x.id      = mem.dup(paths.leaf(dir));
-    x.dir     = mem.dup(dir);
-    x.name    = mem.dup(x.id);
-    x.version = mem.dup("");
-    x.about   = mem.dup("");
-    x.api     = API;
-    x.runs    = mem.list[str]();
-    x.owner   = (all.len + 1)::u16;
-    x.vm      = nil;
-    x.keeps   = 0;
-    x.hooks   = mem.list[vm.Value]();
-    x.status  = mem.list[u8]();
-    x.said    = mem.list[u8]();
-    x.ok      = false;
-    x.cfg     = settings;
+    x.id        = mem.dup(paths.leaf(dir));
+    x.dir       = mem.dup(dir);
+    x.name      = mem.dup(x.id);
+    x.version   = mem.dup("");
+    x.about     = mem.dup("");
+    x.api       = API;
+    x.runs      = mem.list[str]();
+    x.owner     = (all.len + 1)::u16;
+    x.vm        = nil;
+    x.peak_wait = 0;
+    x.keeps     = 0;
+    x.hooks     = mem.list[vm.Value]();
+    x.status    = mem.list[u8]();
+    x.said      = mem.list[u8]();
+    x.ok        = false;
+    x.cfg       = settings;
     mem.push[*Ext](?all, x);
     ret x;
 }

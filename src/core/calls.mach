@@ -1,10 +1,6 @@
-# calls waiting to be made into extensions' programs
-#
-# nothing in the editor calls a program where something happens. it leaves a call here,
-# and they are made together at one place in a frame, where a program may do anything the
-# editor lets it. so the editor never waits on a program in the middle of its own work,
-# and knows of one only its number and the number of the function it left to be called.
+# ordered callbacks and file events for extensions
 
+use mide.base.clock;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use std.collections.vector.Vector;
@@ -43,18 +39,22 @@ pub rec Arg {
 
 # one call
 # ---
-# owner: the extension
-# hook:  which function it left
-# user:  a person asked for it just now, by a key or a press, so what it does may take
-#        the keyboard. what happens by itself, as a timer does, may not
-# n:     how many things it is called with
-# args:  those
+# serial: order within the queue
+# posted: monotonic time of insertion in milliseconds
+# owner:  the extension
+# hook:   which function it left
+# user:   a person asked for it just now, by a key or a press, so what it does may take
+#         the keyboard. what happens by itself, as a timer does, may not
+# n:      how many things it is called with
+# args:   those
 pub rec Call {
-    owner: u16;
-    hook:  u32;
-    user:  bool;
-    n:     usize;
-    args:  [ARGS]Arg;
+    serial: u64;
+    posted: i64;
+    owner:  u16;
+    hook:   u32;
+    user:   bool;
+    n:      usize;
+    args:   [ARGS]Arg;
 }
 
 # something that happened to a file, told to every program that asked
@@ -64,7 +64,9 @@ pub rec Event {
 }
 
 # the calls not yet made, in the order they were left
-pub var queue: Vector[Call];
+var queue:  Vector[Call];
+var head:   usize;
+var serial: u64;
 
 # what happened that is not yet told
 pub var events: Vector[Event];
@@ -130,6 +132,9 @@ pub fun post(c: Call) {
         ret;
     }
     begin();
+    serial     = serial + 1;
+    own.serial = serial;
+    own.posted = clock.now();
     mem.push[Call](?queue, own);
 }
 
@@ -145,22 +150,60 @@ pub fun event(what: u8, path: str) {
     mem.push[Event](?events, Event{what: what, path: mem.dup(path)});
 }
 
-# take away every call an extension has waiting, as it ends
-pub fun purge(owner: u16) {
-    var i: usize = 0;
-    for (queue.a != nil && i < queue.len) {
-        if (queue.data[i].owner != owner) {
-            i = i + 1;
-            cnt;
-        }
-        free(?queue.data[i]);
-        mem.cut[Call](?queue, i, 1);
-    }
+# number of calls waiting to run
+# ---
+# ret: pending calls
+pub fun count() usize {
+    ret queue.len - head;
 }
 
-# whether anything waits, so the frame after this one is not waited for
+# capture the end of a batch before invoking any callbacks
+# ---
+# ret: last serial eligible for this batch
+pub fun boundary() u64 {
+    ret serial;
+}
+
+# transfer one call to its consumer
+# ---
+# through: last eligible serial
+# out:     recipient of the call and its arguments
+# ret:     whether a call was transferred
+pub fun take(through: u64, out: *Call) bool {
+    if (head == queue.len || queue.data[head].serial > through) { ret false; }
+
+    @out = queue.data[head];
+    head = head + 1;
+    if (head >= count()) {
+        mem.cut[Call](?queue, 0, head);
+        head = 0;
+    }
+    ret true;
+}
+
+# discard callbacks of an extension that is shutting down
+# ---
+# owner: extension to remove
+pub fun purge(owner: u16) {
+    var read:  usize = head;
+    var write: usize = 0;
+    for (read < queue.len) {
+        if (queue.data[read].owner == owner) { free(?queue.data[read]); }
+        or {
+            if (write != read) { queue.data[write] = queue.data[read]; }
+            write = write + 1;
+        }
+        read = read + 1;
+    }
+    queue.len = write;
+    head      = 0;
+}
+
+# whether another frame has work ready
+# ---
+# ret: true for pending calls or file events
 pub fun waiting() bool {
-    ret queue.a != nil && (queue.len > 0 || events.len > 0);
+    ret count() > 0 || events.len > 0;
 }
 
 # the arg of a command that calls a function of an extension
