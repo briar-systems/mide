@@ -614,7 +614,7 @@ pub fun defaults(c: *Config, depth: color.Depth) {
     c.lsp            = true;
     c.semantic       = true;
     c.shell          = mem.dup("");
-    c.registry       = mem.dup("https://github.com/briar-systems/mevl-ext");
+    c.registry       = mem.dup("https://github.com/octalide/mide-ext");
     c.debugger       = mem.list[str]();
     mem.push[str](?c.debugger, mem.dup("gdb"));
     mem.push[str](?c.debugger, mem.dup("-q"));
