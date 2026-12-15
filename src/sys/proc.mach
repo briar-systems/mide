@@ -257,6 +257,9 @@ fun search(env: *str) str {
 }
 
 # start a process with its streams behind pipes
+#
+# it has no controlling terminal, so a program that would ask on the terminal, as git and
+# ssh do for a password, fails on its error stream rather than writing over the editor.
 # ---
 # c:      receives the child
 # argv:   the program and its arguments, the program looked up on the PATH of its environment
@@ -312,10 +315,11 @@ pub fun start(c: *Child, argv: *str, n: usize, env: *str, cwd: str, merged: bool
 
     var opts: exec.SpawnOptions = exec.spawn_options();
     if (cwd != nil) { opts.cwd = cwd; }
-    opts.stdin   = in_r;
-    opts.stdout  = out_w;
-    opts.stderr  = err_w;
-    opts.grouped = true;
+    opts.stdin    = in_r;
+    opts.stdout   = out_w;
+    opts.stderr   = err_w;
+    opts.grouped  = true;
+    opts.detached = true;
     var given: os.Environment = os.Environment.inherit{};
     if (env != nil) { given = os.Environment.given{env}; }
     val made: res[exec.Child, exec.Error] = exec.spawn_with_options(program.ok, ?args[0], given, opts);
@@ -661,4 +665,29 @@ test start__runs_a_child_and_reads_what_it_writes {
     stop(?c);
     var nowhere: [2]str = [2]str{"PATH=/nonexistent", nil};
     if (start(?c, ?asks[0], 3, ?nowhere[0], nil, true)) { ret 15; }
+}
+
+test start__a_child_has_no_terminal_to_ask_on {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var q: os.IoQueue;
+    if (os.io_queue_create(?q) < 0) { ret 77; }
+    queue = ?q;
+
+    # as git and ssh open the terminal to ask for a password
+    var c:    Child;
+    var argv: [3]str = [3]str{"sh", "-c", "if (exec 3</dev/tty) 2>/dev/null; then echo tty; else echo none; fi"};
+    if (!start(?c, ?argv[0], 3, nil, nil, true)) { ret 2; }
+    var out:   Bytes = mem.list[u8]();
+    var tries: usize = 0;
+    for (tries < 5000 && !(exited(?c) && over(c.out))) {
+        os.io_queue_wait(?q, 10);
+        take(c.out, ?out);
+        tries = tries + 1;
+    }
+    take(c.out, ?out);
+    stop(?c);
+    if (out.len != 5 || !memory.equal[u8](out.data, "none\n", 5)) { ret 3; }
 }
