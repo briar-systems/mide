@@ -1,7 +1,7 @@
 [project]
 id = "mide"
 version = "0.1.0"
-mach = "^8"
+mach = "^8.11.1"
 src = "src"
 work = "out/{target.name}/{profile.name}"
 
@@ -55,11 +55,6 @@ optimize = true
 debug = false
 simd = "scalarize"
 
-[dep.std]
-git = "https://github.com/briar-systems/mach-std"
-version = "^10.16.0"
-pin = "b39ed1b981ccbf5b30139d2e90f8c3253da2f6b3"
-
 [dep.json]
 git = "https://github.com/briar-systems/mach-json"
 version = "^0.2.2"
@@ -79,3 +74,8 @@ pin = "8ec4948dcbb266f5ea871966014b683040fb371e"
 git = "https://github.com/briar-systems/mevl"
 version = "^0.3.1"
 pin = "bf45405fb1856b643ba5736404afc67c08820077"
+
+[dep.std]
+git = "https://github.com/briar-systems/mach-std"
+version = "^10.18.0"
+pin = "a094f50182ce9a8c101fabdac94a794d64c673c8"
