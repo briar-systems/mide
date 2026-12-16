@@ -230,7 +230,7 @@ pub fun poll(a: *App) {
         if (e.look == nil) {
             val path: str        = paths.absolute(app.base(a), e.said);
             var kind: fw.Subject = fw.FILE;
-            if (e.said[str_len(e.said) - 1] == '/') { kind = fw.ENTRIES; }
+            if (paths.is_separator(e.said[str_len(e.said) - 1])) { kind = fw.ENTRIES; }
             e.look = watch.look(path, kind);
             e.was  = disk.stamp(path);
             mem.free(path);

@@ -1201,19 +1201,45 @@ pub fun api_path() str {
 }
 
 # the user's settings file, owned by the caller, or nil when no home is known
+#
+# it is mide/config.toml under XDG_CONFIG_HOME when that is set, else under ~/.config, or
+# on windows under %APPDATA%
 pub fun user_path() str {
     var out: Bytes = mem.list[u8]();
     if (!env_text("XDG_CONFIG_HOME", ?out)) {
-        if (!env_text("HOME", ?out)) {
-            mem.drop[u8](?out);
-            ret nil;
+        $if ($mach.build.sys == $mach.sys.windows) {
+            if (!env_text("APPDATA", ?out)) {
+                mem.drop[u8](?out);
+                ret nil;
+            }
         }
-        mem.puts(?out, "/.config");
+        $or {
+            if (!env_text("HOME", ?out)) {
+                mem.drop[u8](?out);
+                ret nil;
+            }
+            paths.append(?out, ".config");
+        }
     }
-    mem.puts(?out, "/mide/config.toml");
+    paths.append(?out, "mide");
+    paths.append(?out, "config.toml");
     val path: str = mem.dup(mem.z(?out));
     mem.drop[u8](?out);
     ret path;
+}
+
+# append the user's home folder: HOME, or on windows USERPROFILE when HOME is not set
+# ---
+# out: receives the folder
+# ret: whether one is known
+pub fun home(out: *Bytes) bool {
+    if (env_text("HOME", out)) { ret true; }
+    $if ($mach.build.sys == $mach.sys.windows) {
+        ret env_text("USERPROFILE", out);
+    }
+    $or {
+        ret false;
+    }
 }
 
 test defaults__give_every_part_text_that_shows_on_what_is_behind_it {

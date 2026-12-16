@@ -44,7 +44,7 @@ pub fun root_of(a: *App, l: *Language, path: str) str {
             if (sel there.ok) { ret at; }
             i = i + 1;
         }
-        if (at[0] == '/' && at[1] == 0) { brk; }
+        if (paths.is_root(at)) { brk; }
         val up: str = paths.absolute(at, "..");
         mem.free(at);
         at = up;

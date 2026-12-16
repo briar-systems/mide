@@ -400,7 +400,7 @@ pub fun project(dir: str, lang: *usize, prefer: usize) str {
             @lang = found;
             ret at;
         }
-        if (at[0] == '/' && at[1] == 0) { brk; }
+        if (paths.is_root(at)) { brk; }
         val up: str = paths.absolute(at, "..");
         mem.free(at);
         at = up;
@@ -421,10 +421,9 @@ pub fun of(path: str, first: *u8, n: usize) usize {
     var best: usize = NONE;
     var long: usize = 0;
     if (path != nil) {
+        val name: str   = paths.leaf(path);
         val len:  usize = str_len(path);
-        var base: usize = len;
-        for (base > 0 && path[base - 1] != '/') { base = base - 1; }
-        val name: str   = ?path[base];
+        val base: usize = len - str_len(name);
         var i:    usize = 0;
         for (i < all.len) {
             val l: *Language = all.data[i];

@@ -10,6 +10,7 @@ use th: loom.core.theme;
 use tw: loom.widgets.tree;
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.base.paths;
 use mide.core.disk;
 use mide.sys.watch;
 use mide.text.doc.Stamp;
@@ -71,12 +72,7 @@ pub fun key(path: str) u64 {
 fun add(t: *Tree, path: str, dir: bool) usize {
     var e: Entry;
     e.path = path;
-    e.name = path;
-    var i: usize = 0;
-    for (path[i] != 0) {
-        if (path[i] == '/' && path[i + 1] != 0) { e.name = ?path[i + 1]; }
-        i = i + 1;
-    }
+    e.name = paths.leaf(path);
     e.key  = key(path);
     e.dir  = dir;
     e.kids = mem.list[usize]();
@@ -219,8 +215,7 @@ fun relist(t: *Tree, at: usize) bool {
                 if (!str_equals(name, ".git")) {
                     var path: Bytes = mem.list[u8]();
                     mem.puts(?path, t.entries.data[at].path);
-                    if (path.len > 0 && path.data[path.len - 1] != '/') { mem.putc(?path, '/'); }
-                    mem.puts(?path, name);
+                    paths.append(?path, name);
                     val full: str = mem.dup(mem.z(?path));
                     mem.drop[u8](?path);
                     val is:   res[bool, io_error.Error] = fs.is_dir(full);
@@ -346,10 +341,7 @@ pub fun walk_step(w: *Walk, skip: str, out: *Vector[str]) bool {
     val under: str   = w.dirs.data[w.at];
     var path:  Bytes = mem.list[u8]();
     mem.puts(?path, w.root);
-    if (under[0] != 0) {
-        mem.putc(?path, '/');
-        mem.puts(?path, under);
-    }
+    if (under[0] != 0) { paths.append(?path, under); }
     var got: res[Vector[fs.Listed], fs.FsError] = fs.read_dir(mem.a, mem.z(?path));
     if (sel got.ok) {
         var i: usize = 0;
@@ -358,15 +350,11 @@ pub fun walk_step(w: *Walk, skip: str, out: *Vector[str]) bool {
             if (sel item.name) {
                 val name: str   = item.name;
                 var rel:  Bytes = mem.list[u8]();
-                if (under[0] != 0) {
-                    mem.puts(?rel, under);
-                    mem.putc(?rel, '/');
-                }
-                mem.puts(?rel, name);
+                mem.puts(?rel, under);
+                paths.append(?rel, name);
                 var full: Bytes = mem.list[u8]();
                 mem.put(?full, path.data, path.len);
-                mem.putc(?full, '/');
-                mem.puts(?full, name);
+                paths.append(?full, name);
                 val dir: res[bool, io_error.Error] = fs.is_dir(mem.z(?full));
                 if (sel dir.ok && dir.ok) {
                     if (name[0] != '.' && !skipped(skip, name)) { mem.push[str](?w.dirs, mem.dup(mem.z(?rel))); }
@@ -436,8 +424,7 @@ use std.types.error.err;
 fun under(base: str, name: str) str {
     var path: Bytes = mem.list[u8]();
     mem.puts(?path, base);
-    mem.putc(?path, '/');
-    mem.puts(?path, name);
+    paths.append(?path, name);
     val out: str = mem.dup(mem.z(?path));
     mem.drop[u8](?path);
     ret out;

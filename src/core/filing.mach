@@ -30,7 +30,6 @@ use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
 use std.types.string.str_len;
-use std.types.string.str_starts_with;
 
 # the entry the tree's selection is on, the folder itself with none
 fun chosen(a: *App) *files.Entry {
@@ -41,20 +40,9 @@ fun chosen(a: *App) *files.Entry {
 
 # append the folder a path lies in
 fun above(path: str, out: *Bytes) {
-    var last: usize = 0;
-    var i:    usize = 0;
-    for (path[i] != 0) {
-        if (path[i] == '/') { last = i; }
-        i = i + 1;
-    }
-    if (last == 0) { mem.putc(out, '/'); }
-    or             { mem.put(out, path, last); }
-}
-
-# whether a path is another or lies under it
-fun within(path: str, top: str) bool {
-    val n: usize = str_len(top);
-    ret str_starts_with(path, top) && (path[n] == 0 || path[n] == '/');
+    val up: str = paths.absolute(path, "..");
+    mem.puts(out, up);
+    mem.free(up);
 }
 
 fun there(path: str) bool {
@@ -84,8 +72,8 @@ fun reach(a: *App, path: str) {
     val root: usize = str_len(a.root);
     var up:   Bytes = mem.list[u8]();
     var i:    usize = root + 1;
-    for (within(path, a.root) && i < str_len(path)) {
-        if (path[i] == '/') {
+    for (paths.within(a.root, path) && i < str_len(path)) {
+        if (paths.is_separator(path[i])) {
             up.len = 0;
             mem.put(?up, path, i);
             tw.set_open(a.u, tid, files.key(mem.z(?up)), true);
@@ -110,8 +98,8 @@ fun show(a: *App, path: str) {
 # d: the document being worked on, or nil
 pub fun follow(a: *App, d: *Doc) {
     var now: u64 = 0;
-    if (d != nil && d.path != nil && within(d.path, a.root)) { now = files.key(d.path); }
-    if (now == a.followed)                                   { ret; }
+    if (d != nil && d.path != nil && paths.within(a.root, d.path)) { now = files.key(d.path); }
+    if (now == a.followed)                                         { ret; }
     a.followed = now;
     if (now != 0 && a.cfg.tree_follow) { reach(a, d.path); }
 }
@@ -176,7 +164,7 @@ pub fun delete(a: *App, arg: i64) {
 # make the file or folder that was named
 fun make(a: *App, text: str, folder: bool) {
     val n:    usize = str_len(text);
-    val dir:  bool  = folder || text[n - 1] == '/';
+    val dir:  bool  = folder || paths.is_separator(text[n - 1]);
     val path: str   = paths.absolute(a.filing.at, text);
     if (there(path)) {
         if (is_folder(path) == dir) { show(a, path); }
@@ -215,9 +203,9 @@ fun move(a: *App, text: str) {
     }
     var up: Bytes = mem.list[u8]();
     above(to, ?up);
-    if (there(to))        { app.say(a, app.ERROR, "already there: ", app.name(a, to)); }
-    or (within(to, from)) { app.say(a, app.ERROR, "a folder does not go inside itself", nil); }
-    or (!there(from))     { app.say(a, app.ERROR, "no longer there: ", app.name(a, from)); }
+    if (there(to))              { app.say(a, app.ERROR, "already there: ", app.name(a, to)); }
+    or (paths.within(from, to)) { app.say(a, app.ERROR, "a folder does not go inside itself", nil); }
+    or (!there(from))           { app.say(a, app.ERROR, "no longer there: ", app.name(a, from)); }
     or {
         val made:  err[fs.FsError]     = fs.create_dir_all(mem.a, mem.z(?up), 0o755);
         val moved: err[io_error.Error] = fs.rename(from, to);
@@ -257,7 +245,7 @@ fun shut(a: *App, d: *Doc) {
 # delete the entry asked about, after a yes
 pub fun agreed(a: *App) {
     val path: str = a.filing.at;
-    if (path == nil || !within(path, a.root) || str_equals(path, a.root)) { ret; }
+    if (path == nil || !paths.within(a.root, path) || str_equals(path, a.root)) { ret; }
     # a link is taken away as the one file it is, wherever it leads
     var ok: bool = false;
     if (is_folder(path)) {
@@ -279,7 +267,7 @@ pub fun agreed(a: *App) {
     for (i < a.docs.len) {
         val d:    *Doc  = a.docs.data[i];
         val open: usize = a.docs.len;
-        if (d.path != nil && within(d.path, path) && !doc.dirty(d)) { shut(a, d); }
+        if (d.path != nil && paths.within(path, d.path) && !doc.dirty(d)) { shut(a, d); }
         # a document that closed left the list, and the next one has its place
         if (a.docs.len == open) { i = i + 1; }
     }
