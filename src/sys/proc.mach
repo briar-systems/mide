@@ -14,7 +14,11 @@ use mide.base.mem.Bytes;
 use A: std.allocator;
 #[testing]
 use std.allocator.page;
+#[testing]
+use std.collections.vector.Vector;
 use std.memory;
+#[testing]
+use std.process.env;
 use std.process.exec;
 use std.sync.condition;
 use std.sync.mutex;
@@ -588,6 +592,57 @@ pub fun stop(c: *Child) {
     c.errs = nil;
 }
 
+# the folder a program's path is in, owned
+#[testing]
+fun folder_of(path: str) str {
+    var cut: usize = 0;
+    var i:   usize = 0;
+    for (path[i] != 0) {
+        if (path[i] == '/' || path[i] == '\\') { cut = i; }
+        i = i + 1;
+    }
+    ret mem.dup_n(path, cut);
+}
+
+# whether a variable's name is one sh can read, and is neither PATH nor one of the test's
+#[testing]
+fun readable(v: str) bool {
+    if (!((v[0] >= 'A' && v[0] <= 'Z') || (v[0] >= 'a' && v[0] <= 'z') || v[0] == '_')) { ret false; }
+    var i: usize = 1;
+    for (v[i] != '=') {
+        val ch: u8 = v[i];
+        if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_')) { ret false; }
+        i = i + 1;
+    }
+    if (i == 4 && (v[0] | 0x20) == 'p' && (v[1] | 0x20) == 'a' && (v[2] | 0x20) == 't' && (v[3] | 0x20) == 'h') { ret false; }
+    ret !(i >= 5 && memory.equal[u8](v, "MIDE_", 5));
+}
+
+# the name of a variable this process has, owned, which a child given an environment of
+# its own must not have, or nil when it has none
+#[testing]
+fun inherited() str {
+    val listed: res[Vector[env.Listed], env.EnvError] = env.environ(mem.a);
+    if (sel listed.err) { ret nil; }
+    var all:   Vector[env.Listed] = listed.ok;
+    var found: str                = nil;
+    var i:     usize              = 0;
+    for (i < all.len && found == nil) {
+        val e: env.Listed = all.data[i];
+        if (sel e.variable) {
+            val v: str = e.variable;
+            if (readable(v)) {
+                var n: usize = 0;
+                for (v[n] != '=') { n = n + 1; }
+                found = mem.dup_n(v, n);
+            }
+        }
+        i = i + 1;
+    }
+    env.environ_dnit(?all);
+    ret found;
+}
+
 test start__runs_a_child_and_reads_what_it_writes {
     var al:   A.Allocator;
     val made: err[A.Error] = page.make(?al);
@@ -649,10 +704,22 @@ test start__runs_a_child_and_reads_what_it_writes {
     if (out.len != 7 || !memory.equal[u8](out.data, "twoone\n", 7)) { ret 12; }
     stop(?c);
 
-    # one given an environment has that and no other, and is looked up on the PATH of it
-    var env:  [3]str = [3]str{"PATH=/usr/bin:/bin", "MIDE_GIVEN=yes", nil};
-    var asks: [3]str = [3]str{"sh", "-c", "echo $MIDE_GIVEN${HOME:-none}"};
-    if (!start(?c, ?asks[0], 3, ?env[0], nil, true)) { ret 13; }
+    # one given an environment has that and no other, and is looked up on the PATH of it.
+    # the PATH is the folder sh is in, and the other is a variable this process has
+    val sh: res[str, exec.Error] = exec.resolve(mem.a, "sh");
+    if (sel sh.err) { ret 13; }
+    val other: str = inherited();
+    if (other == nil) { ret 16; }
+    var path:   Bytes = mem.list[u8]();
+    var script: Bytes = mem.list[u8]();
+    mem.puts(?path, "PATH=");
+    mem.puts(?path, folder_of(sh.ok));
+    mem.puts(?script, "echo $MIDE_GIVEN${");
+    mem.puts(?script, other);
+    mem.puts(?script, "-none}");
+    var given: [3]str = [3]str{mem.z(?path), "MIDE_GIVEN=yes", nil};
+    var asks:  [3]str = [3]str{"sh", "-c", mem.z(?script)};
+    if (!start(?c, ?asks[0], 3, ?given[0], nil, true)) { ret 13; }
     out.len = 0;
     tries   = 0;
     for (tries < 5000 && !(exited(?c) && over(c.out))) {
