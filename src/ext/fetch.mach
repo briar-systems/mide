@@ -171,12 +171,10 @@ fun work(j: *Job) bool {
         if (!remote.parse_id(?r, j.commit, ?at)) { ret refuse(j, "the commit is not one this repository could name"); }
     }
     or {
-        var heads: res[Vector[transport.Ref], error.Error] = remote.refs(?r, mem.a, "HEAD");
-        if (sel heads.err) { ret failed(j, "its branches could not be listed: ", heads.err); }
-        val n: usize = heads.ok.len;
-        if (n > 0) { at = heads.ok.data[0].id; }
-        transport.refs_dnit(mem.a, ?heads.ok);
-        if (n == 0) { ret refuse(j, "it has no default branch"); }
+        var head: res[transport.Ref, error.Error] = remote.head(?r, mem.a);
+        if (sel head.err) { ret failed(j, "its default branch could not be read: ", head.err); }
+        at = head.ok.id;
+        remote.ref_dnit(mem.a, ?head.ok);
     }
     var hex: [129]u8;
     id.hex(?at, ?hex[0]);

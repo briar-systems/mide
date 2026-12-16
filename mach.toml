@@ -82,8 +82,8 @@ pin = "a094f50182ce9a8c101fabdac94a794d64c673c8"
 
 [dep.git]
 git = "https://github.com/briar-systems/mach-git"
-version = "^0.5.2"
-pin = "8247a1b535bfcf1a253c3e9c99a9ca3a70d5aca9"
+version = "^0.6.0"
+pin = "925179c3a4d4e51fce9e955f5cb0fd89eedca82e"
 
 [dep.deflate]
 pin = "17e3551bd76d44895fb709ea6ab3cbe5da11752d"
