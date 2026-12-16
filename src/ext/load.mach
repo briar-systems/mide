@@ -287,25 +287,12 @@ test start__a_program_adds_a_language_and_takes_it_away_and_a_bad_one_says_why {
     if (sel made.err) { ret 1; }
     mem.a = ?al;
 
-    var temp: [512]u8;
-    val n:    i64 = native.temp_dir(?temp[0], 400);
-    if (n <= 0) { ret 77; }
-    var seed: [8]u8;
-    os.random_fill(?seed[0], 8);
-    var name: [32]u8 = "mide_ext_0000000000000000\0\0\0\0\0\0\0";
-    var k:    usize  = 0;
-    for (k < 8) {
-        name[9 + k * 2]  = "0123456789abcdef"[(seed[k] >> 4)::usize];
-        name[10 + k * 2] = "0123456789abcdef"[(seed[k] & 15)::usize];
-        k                = k + 1;
-    }
-    val dir: str = paths.absolute(?temp[0], ?name[0]);
+    val dir: str = scratch();
+    if (dir == nil) { ret 70; }
     fin {
         fs.remove_all(mem.a, dir);
         mem.free(dir);
     }
-    val there: err[io_error.Error] = fs.create_dir(dir, 0o755);
-    if (sel there.err) { ret 77; }
 
     write(
         dir,
@@ -501,7 +488,8 @@ use std.allocator.heap;
 #[testing]
 var test_store: heap.Heap;
 
-# a new folder for an extension to be written in, or nil
+# a new folder in the temporary one for an extension to be written in, or nil when it
+# cannot be made, which is a failure: every host mide ships to has a temporary folder
 #[testing]
 pub fun scratch() str {
     var temp: [512]u8;
@@ -563,7 +551,7 @@ test start__a_function_left_is_called_in_its_turn_cut_off_when_it_runs_on_and_go
     if (sel made.err || sel wired.err) { ret 1; }
     mem.a = ?al;
     val dir: str = scratch();
-    if (dir == nil) { ret 77; }
+    if (dir == nil) { ret 70; }
     fin {
         fs.remove_all(mem.a, dir);
         mem.free(dir);
