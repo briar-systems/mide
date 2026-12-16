@@ -190,10 +190,13 @@ fun show(c: *vm.Call) vm.Value {
     if (a == nil) { ret vm.NIL; }
     val m:     *vm.Vm   = c.vm;
     val of:    vm.Value = vm.arg(c, 0);
-    val name:  str      = read.text(m, of, "name");
+    val wrote: str      = read.text(m, of, "name");
     var title: str      = read.text(m, of, "title");
-    if (!host.mine(vm.host(c), name)) { ret vm.fail(c, "a page's name begins with the extension's id and a dot"); }
-    if (title[0] == 0)                { title = name; }
+    if (!host.mine(vm.host(c), wrote)) { ret vm.fail(c, "a page's name begins with the extension's id and a dot"); }
+    if (title[0] == 0)                 { title = wrote; }
+    var named: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?named); }
+    val name: str  = host.full(vm.host(c), wrote, ?named);
     val body: View = vm.as_str(vm.at(m, of, "text"));
     docs.page(a, name, title, read.text(m, of, "like"), body.data, body.len, host.user && read.flag(m, of, "focus"));
     ret vm.NIL;

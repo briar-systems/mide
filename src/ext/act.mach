@@ -1,5 +1,7 @@
 # what a script does with commands and menus: mide.command and mide.menu
 use mevl.vm;
+use mide.base.mem;
+use mide.base.mem.Bytes;
 use mide.core.app;
 use mide.core.calls;
 use mide.core.commands;
@@ -20,19 +22,24 @@ pub val COMMAND: [_]u8;
 pub val MENU: [_]u8;
 
 fun add(c: *vm.Call) vm.Value {
-    val x:  *Ext     = vm.host(c);
-    val m:  *vm.Vm   = c.vm;
-    val of: vm.Value = vm.arg(c, 0);
-    var to: commands.Command;
-    to.name  = read.text(m, of, "name");
+    val x:     *Ext     = vm.host(c);
+    val m:     *vm.Vm   = c.vm;
+    val of:    vm.Value = vm.arg(c, 0);
+    var named: Bytes    = mem.list[u8]();
+    fin { mem.drop[u8](?named); }
+    var where: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?where); }
+    val wrote: str = read.text(m, of, "name");
+    var to:    commands.Command;
+    to.name  = host.full(x, wrote, ?named);
     to.title = read.text(m, of, "title");
     to.keys  = read.text(m, of, "keys");
     to.hint  = read.text(m, of, "hint");
     to.owner = x.owner;
     to.run   = commands.call;
     to.view  = nil;
-    if (!host.mine(x, to.name)) { ret vm.fail(c, "a command's name begins with the extension's id and a dot"); }
-    if (to.title[0] == 0)       { to.title = to.name; }
+    if (!host.mine(x, wrote)) { ret vm.fail(c, "a command's name begins with the extension's id and a dot"); }
+    if (to.title[0] == 0)     { to.title = to.name; }
     val at: str = read.text(m, of, "at");
     if (str_equals(at, "app"))    { to.scope = commands.APP; }
     or (str_equals(at, "always")) { to.scope = commands.ALWAYS; }
@@ -40,7 +47,7 @@ fun add(c: *vm.Call) vm.Value {
     or (str_equals(at, "files"))  { to.scope = commands.TREE; }
     or {
         to.scope = commands.PANEL;
-        to.view  = panels.find(at);
+        to.view  = panels.find(host.full(x, at, ?where));
         if (to.view == nil || to.view.owner != x.owner) {
             ret vm.fail(c, "a command is at \"app\", \"always\", \"editor\", \"files\", or a view this extension added before it");
         }
@@ -51,8 +58,10 @@ fun add(c: *vm.Call) vm.Value {
 }
 
 fun run(c: *vm.Call) vm.Value {
-    if (host.editor == nil)                               { ret vm.NIL; }
-    if (!commands.want(host.editor, read.arg_text(c, 0))) { ret vm.fail(c, "there is no command of that name"); }
+    if (host.editor == nil) { ret vm.NIL; }
+    var named: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?named); }
+    if (!commands.want(host.editor, host.full(vm.host(c), read.arg_text(c, 0), ?named))) { ret vm.fail(c, "there is no command of that name"); }
     ret vm.NIL;
 }
 
@@ -67,7 +76,9 @@ fun row(c: *vm.Call) vm.Value {
     or (str_equals(at, "document")) { to = menu.DOC; }
     or (str_equals(at, "pane"))     { to = menu.PANE; }
     or                              { ret vm.fail(c, "a menu is at \"tab\", \"files\", \"document\" or \"pane\""); }
-    val command: str = read.text(m, of, "command");
+    var named: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?named); }
+    val command: str = host.full(x, read.text(m, of, "command"), ?named);
     if (commands.find(command) == keymap.NONE) { ret vm.fail(c, "a menu's row runs a command there is"); }
     var label: str = read.text(m, of, "label");
     if (label[0] == 0) { label = command; }

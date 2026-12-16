@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Extensions install from indexes, git repositories of pins named by `[extensions] registries`, a list that starts as `https://github.com/briar-systems/mide-ext`. A pin names an extension's own repository, the commit of a release tag and the hash of its files. The editor fetches the source at that commit with no git on the PATH, refuses it when its files do not hash to the pin or its manifest names other programs than the pin does, and only then installs it. The indexes are read in the background as the editor starts. `[extensions] registry` is read once into the list and said, so the file comes to name the list (#10).
+- An extension's id is `account/name`, kept at `extensions/<account>/<name>/`. The commands, views and pages its program names after itself, and its settings table, carry the account, as `briar-systems/git.show` and `["briar-systems/lua"]`. No extension's program changes. Extensions the old registry installed move under `briar-systems/` as the editor starts, and their index's pin brings them up to date. A settings table named by an extension's bare name is now named by its full id (#10).
+- An extension's `api` is `"major.minor"`, the least it needs, and `api = 1` reads as `"1.0"` (#10).
+
+### Added
+
+- `extensions.lock` beside the settings records each installed extension's pin. A settings folder with a lock installs the same pins where they are missing, from a cache of verified sources when it has them (#10).
+- `Extensions: Install From a Repository` installs an extension from a repository no index names, at its default branch, pinned to the commit it was fetched at (#10).
+
 ## [0.1.0] - 2026-12-16
 
 ### Added

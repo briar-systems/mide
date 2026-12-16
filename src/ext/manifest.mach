@@ -25,7 +25,6 @@ use std.types.option.opt;
 use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
-use std.types.string.str_equals;
 use toml.error.TomlError;
 use toml.lookup;
 use toml.parse;
@@ -46,17 +45,6 @@ fun refuse(x: *Ext, why: str, what: str) bool {
     ret false;
 }
 
-# an id is lowercase letters, digits and dashes, as a folder and a settings table can be named
-fun named(id: str) bool {
-    var i: usize = 0;
-    for (id[i] != 0) {
-        val c: u8 = id[i];
-        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) { ret false; }
-        i = i + 1;
-    }
-    ret i > 0 && i <= 64;
-}
-
 # read an extension's manifest over what is known of it
 # ---
 # x:   the extension
@@ -72,21 +60,34 @@ pub fun read(x: *Ext) bool {
     val t: *value.Table = ?parsed.ok;
     fin { tree.dnit(mem.a, t); }
 
-    set(?x.id, t, "id");
-    if (!named(x.id))                                     { ret refuse(x, "an extension's id is lowercase letters, digits and dashes: ", x.id); }
-    if (config.own_section(x.id))                         { ret refuse(x, "an extension cannot be named as a table of the editor's own settings is: ", x.id); }
-    if (commands.names(x.id) || str_equals(x.id, "mide")) { ret refuse(x, "an extension cannot be named as the editor's own commands are: ", x.id); }
+    # the id is its account's and the manifest's, so it cannot be named as the editor's own
+    # settings or commands are, which have no account
+    val id: opt[str] = lookup.get_str(t, "id");
+    if (sel id.none)            { ret refuse(x, "extension.toml does not say what the extension is called: id = \"name\"", nil); }
+    if (!host.named(id.some))   { ret refuse(x, "an extension's id is lowercase letters, digits and dashes: ", id.some); }
+    if (!host.named(x.account)) { ret refuse(x, "an extension's account is lowercase letters, digits and dashes: ", x.account); }
+    host.identify(x, id.some);
     mem.free(x.name);
-    x.name = mem.dup(x.id);
+    x.name = mem.dup(x.local);
     set(?x.name, t, "name");
     set(?x.version, t, "version");
     set(?x.about, t, "about");
 
-    val api: opt[i64] = lookup.get_int(t, "api");
-    if (sel api.none) { ret refuse(x, "extension.toml does not say which api it is written for: api = 1", nil); }
-    x.api = api.some;
-    if (x.api < 1)        { ret refuse(x, "there is no such api version", nil); }
-    if (x.api > host.API) { ret refuse(x, "it is written for a later mide than this one", nil); }
+    # the api is written 1.0, or 1 for 1.0 as the first manifests did
+    val whole: opt[i64] = lookup.get_int(t, "api");
+    val text:  opt[str] = lookup.get_str(t, "api");
+    if (sel whole.some)                                    { x.api = host.Api{major: whole.some, minor: 0}; }
+    or (sel text.some && host.api_read(text.some, ?x.api)) {}
+    or                                                     { ret refuse(x, "extension.toml does not say which api it needs: api = \"1.0\"", nil); }
+    if (x.api.major < 1)                                   { ret refuse(x, "there is no such api version", nil); }
+    if (!host.satisfies(host.API, x.api)) {
+        var need: mem.Bytes = mem.list[u8]();
+        fin { mem.drop[u8](?need); }
+        host.api_write(x.api, ?need);
+        mem.puts(?need, ", and this mide supplies ");
+        host.api_write(host.API, ?need);
+        ret refuse(x, "it needs api ", mem.z(?need));
+    }
 
     var i: usize = 0;
     for (i < x.runs.len) {

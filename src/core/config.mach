@@ -48,6 +48,9 @@ pub rec Bind {
     command: str;
 }
 
+# the index every editor starts with, the one the extensions of mide's own are in
+pub val REGISTRY: str = "https://github.com/briar-systems/mide-ext";
+
 # every setting
 # ---
 # tab:             cells a tab shows as, and the width of one indent
@@ -72,7 +75,7 @@ pub rec Bind {
 # lsp:             run the language servers the languages name
 # semantic:        color names by what a language server says they are
 # shell:           the terminal's shell, empty for $SHELL
-# registry:        the git repository extensions come from
+# registries:      the indexes extensions are installed from, each a git repository
 # debugger:        the debug adapter's command line, {tty} in it standing for the terminal the program is put on
 # args:            arguments the program is run with
 # program:         the program run and debugged when a build does not say what it wrote
@@ -110,7 +113,7 @@ pub rec Config {
     lsp:             bool;
     semantic:        bool;
     shell:           str;
-    registry:        str;
+    registries:      Vector[str];
     debugger:        Vector[str];
     args:            Vector[str];
     program:         str;
@@ -524,7 +527,7 @@ pub fun rows(c: *Config, out: *Rows) usize {
     row(out, ?n, Row{section: "tools", key: "semantic", kind: BOOL, at: (?c.semantic)::ptr, about: "color names by what a language server says they are, over the colors by their spelling"});
     row(out, ?n, Row{section: "tools", key: "shell", kind: TEXT, at: (?c.shell)::ptr, about: "the terminal's shell, empty for $SHELL", mine: true});
     row(out, ?n, Row{section: "tools", key: "debugger", kind: LIST, at: (?c.debugger)::ptr, about: "the debug adapter's command line, {tty} standing for the program's terminal", mine: true});
-    row(out, ?n, Row{section: "extensions", key: "registry", kind: TEXT, at: (?c.registry)::ptr, about: "the git repository extensions are installed from and brought up to date with", mine: true});
+    row(out, ?n, Row{section: "extensions", key: "registries", kind: LIST, at: (?c.registries)::ptr, about: "the indexes extensions are installed from and brought up to date with, each a git repository", mine: true});
     row(out, ?n, Row{section: "run", key: "args", kind: LIST, at: (?c.args)::ptr, about: "arguments the program is run with"});
     row(out, ?n, Row{section: "run", key: "program", kind: TEXT, at: (?c.program)::ptr, about: "the program run and debugged, for a build that does not say what it wrote. empty for what the build wrote"});
     row(out, ?n, Row{section: "mcp", key: "enabled", kind: BOOL, at: (?c.mcp)::ptr, about: "let an agent drive this editor over MCP, through `mide mcp`: its keys, its pointer and its screen", mine: true});
@@ -614,8 +617,9 @@ pub fun defaults(c: *Config, depth: color.Depth) {
     c.lsp            = true;
     c.semantic       = true;
     c.shell          = mem.dup("");
-    c.registry       = mem.dup("https://github.com/octalide/mide-ext");
-    c.debugger       = mem.list[str]();
+    c.registries     = mem.list[str]();
+    mem.push[str](?c.registries, mem.dup(REGISTRY));
+    c.debugger = mem.list[str]();
     mem.push[str](?c.debugger, mem.dup("gdb"));
     mem.push[str](?c.debugger, mem.dup("-q"));
     mem.push[str](?c.debugger, mem.dup("-i"));
@@ -674,7 +678,8 @@ pub fun free(c: *Config) {
     mem.free(c.skip);
     mem.free(c.layout);
     mem.free(c.shell);
-    mem.free(c.registry);
+    list_clear(?c.registries);
+    mem.drop[str](?c.registries);
     list_clear(?c.debugger);
     list_clear(?c.args);
     mem.drop[str](?c.debugger);
@@ -1039,6 +1044,26 @@ pub fun apply(c: *Config, src: *u8, n: usize, from: Source, problems: *Bytes) bo
         i = i + 1;
     }
 
+    # [extensions] registry named the one index there was. it is read into the list once
+    # the file has no list, and said, so the file comes to name the list
+    val former: opt[*value.Table] = lookup.get_table(t, "extensions");
+    var moved:  bool              = false;
+    if (sel former.some) {
+        val one:  opt[str]          = lookup.get_str(former.some, "registry");
+        val list: opt[*value.Array] = lookup.get_array(former.some, "registries");
+        if (sel one.some) {
+            moved = from == YOURS;
+            if (moved && sel list.none) {
+                list_clear(?c.registries);
+                mem.push[str](?c.registries, mem.dup(one.some));
+            }
+            if (moved) {
+                if (problems.len > 0) { mem.puts(problems, ", "); }
+                mem.puts(problems, "extensions.registry is now extensions.registries, a list");
+            }
+        }
+    }
+
     # a name no setting has is said, since it does nothing: a slip, or a setting of an
     # extension that is not here
     var s: usize = 0;
@@ -1066,7 +1091,7 @@ pub fun apply(c: *Config, src: *u8, n: usize, from: Source, problems: *Bytes) bo
                 found = str_equals(table.data[i].section, name) && str_equals(table.data[i].key, key.some);
                 i     = i + 1;
             }
-            if (!found) { unknown(problems, name, key.some); }
+            if (!found && !(moved && str_equals(name, "extensions") && str_equals(key.some, "registry"))) { unknown(problems, name, key.some); }
         }
     }
 

@@ -252,24 +252,26 @@ Each editor listens on a socket of its own, in `$XDG_RUNTIME_DIR/mide` (or `~/.l
 
 ## Extensions
 
-An extension is a folder in `~/.config/mide/extensions/` with an `extension.toml` and a `main.mevl`. `doc/extensions.md` is the guide to writing one, `examples/todo` is a small one, and `src/ext/api/` declares everything a program can use.
+An extension is a folder in `~/.config/mide/extensions/<account>/<name>/` with an `extension.toml` and a `main.mevl`, and its id is `account/name`, as `briar-systems/lua`. `doc/extensions.md` is the guide to writing one, `examples/todo` is a small one, and `src/ext/api/` declares everything a program can use.
 
-`Extensions: Show` opens the Extensions panel. It lists what is installed, then what the registry has besides, the registry being a git repository named by `[extensions] registry`. The registry is read the first time the panel is shown and on `r`, and the rest is done in the panel by key:
+Extensions are installed from indexes, git repositories of pins named by `[extensions] registries`, which starts as `https://github.com/briar-systems/mide-ext`. A pin names an extension's own repository, the commit a release tag of it named, and the hash of its files. The indexes are read in the background as the editor starts, and an extension is fetched from its own repository at that commit, checked against the hash and the programs the pin says it may start, and only then installed. What is installed is kept in `~/.config/mide/extensions.lock`, and a settings folder with a lock installs the same pins where they are missing, from a cache when it has them.
+
+`Extensions: Show` opens the Extensions panel. It lists what is installed, then what the indexes have besides, and the rest is done in the panel by key:
 
 | | |
 |---|---|
-| `enter` or a double press | on an extension that is installed, a page of what it adds and what it said, which is where one that did not load says why. On one in the registry, install it |
-| `space` | mark an extension in the registry, to install several with one question |
-| `i` | install what is marked, or the one under the cursor. On one installed that has a newer version, bring it up to date |
-| `u` | bring every extension that came from the registry up to date |
-| `d` | remove one that came from the registry |
-| `r` | read the registry again |
+| `enter` or a double press | on an extension that is installed, a page of what it adds, where it came from and what it said, which is where one that did not load says why. On one in an index, install it |
+| `space` | mark an extension in an index, to install several with one question |
+| `i` | install what is marked, or the one under the cursor. On one installed that has a newer pin, bring it up to date |
+| `u` | bring every extension the editor installed to the pin its index has |
+| `d` | remove one the editor installed |
+| `r` | read the indexes again |
 
-Installing asks first, naming the programs each extension may start, and so does an update that would start a program the extension does not now. A row marked `!` did not load and `^` has a newer version in the registry. `Extensions: Load Again` loads them all again, and one whose files change is loaded again by itself.
+Installing asks first, naming the programs each extension may start, and so does an update that would start a program the extension does not now. A row marked `!` did not load and `^` has a newer pin in its index. `Extensions: Install From a Repository` installs one from its repository's default branch with no index, pinned to the commit it was fetched at. `Extensions: Load Again` loads them all again, and one whose files change is loaded again by itself.
 
 An extension starts only the programs its manifest lists, each with its words given one by one and never through a shell. A setting that names a program is read only from your own settings file, never a folder's. A program of an extension runs for two seconds as it loads and a quarter of a second each time it is called, and is cut off past that.
 
-The registry has the languages (Mach, mevl, C, C++, C#, Go, Java, Rust, Zig, Python, JavaScript, TypeScript, Ruby, PHP, Lua, shell, fish, and the formats: TOML, JSON, YAML, Markdown, HTML, CSS, SQL, make, INI, Dockerfile, diff, gitignore) and git, a panel of what changed with stage, unstage, discard, commit, branches, push and pull.
+The default index has the languages (Mach, mevl, C, C++, C#, Go, Java, Rust, Zig, Python, JavaScript, TypeScript, Ruby, PHP, Lua, shell, fish, and the formats: TOML, JSON, YAML, Markdown, HTML, CSS, SQL, make, INI, Dockerfile, diff, gitignore) and git, a panel of what changed with stage, unstage, discard, commit, branches, push and pull.
 
 ## Source
 
