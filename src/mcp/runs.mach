@@ -18,6 +18,7 @@
 
 use loom.core.geom;
 use loom.core.ui;
+use mide.base.clock;
 use mide.base.js;
 use mide.base.mem;
 use mide.base.mem.Bytes;
@@ -654,7 +655,7 @@ pub fun shell(a: *App, args: *js.Value, k: *Ask) {
     k.hold  = id;
     k.free  = unhold;
     k.done  = ended;
-    k.until = ask.now() + ms;
+    k.until = clock.now() + ms;
 }
 
 test clean__keeps_text_and_marks_what_is_not {

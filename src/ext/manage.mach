@@ -9,6 +9,7 @@
 # besides. the panel is the editor's own, filled here, and its keys are commands for it.
 
 use loom.core.ui;
+use mide.base.clock;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.paths;
@@ -19,7 +20,6 @@ use mide.core.config;
 use mide.core.disk;
 use mide.core.docs;
 use mide.core.panels;
-use mide.ext.hear;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.load;
@@ -234,6 +234,11 @@ fun shown(a: *App, id: str) {
     if (!x.ok)       { mem.puts(?b, "did not load"); }
     or (x.vm != nil) { mem.puts(?b, "loaded, and its program is kept running for what it left to be called"); }
     or               { mem.puts(?b, "loaded, and its program has ended, having only added things"); }
+    if (x.vm != nil) {
+        mem.puts(?b, "\nlongest callback wait  ");
+        mem.puti(?b, x.peak_wait);
+        mem.puts(?b, " ms");
+    }
     mem.puts(?b, "\n\nwhat it adds\n\n");
     describe(x, ?b);
     if (x.said.len > 0) {
@@ -509,7 +514,7 @@ fun next(a: *App) bool {
         ret false;
     }
     proc.hush(?sync.child);
-    sync.since = hear.now();
+    sync.since = clock.now();
     ret true;
 }
 
@@ -1099,7 +1104,7 @@ pub fun tick(a: *App) {
     proc.take(sync.child.errs, ?sync.errs);
     if (!proc.exited(?sync.child) || !proc.over(sync.child.out) || !proc.over(sync.child.errs)) {
         # a git that waits on something no one will give it is ended
-        if (hear.now() - sync.since > PATIENCE) {
+        if (clock.now() - sync.since > PATIENCE) {
             app.say(a, app.ERROR, "the registry did not answer in time: ", a.cfg.registry);
             clear();
             fill(a);

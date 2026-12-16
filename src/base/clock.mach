@@ -1,0 +1,10 @@
+use std.system.os;
+
+# monotonic time in milliseconds
+# ---
+# ret: milliseconds since the clock origin or zero on failure
+pub fun now() i64 {
+    var t: os.Timespec;
+    if (os.monotonic(?t) < 0) { ret 0; }
+    ret t.sec * 1000 + t.nsec / 1000000;
+}

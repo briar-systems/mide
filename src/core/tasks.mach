@@ -5,6 +5,7 @@
 # a terminal's bytes onto its screen. what follows a child's end is decided here too.
 
 use loom.core.ui;
+use mide.base.clock;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.core.app;
@@ -20,7 +21,6 @@ use mide.lang.language.Language;
 use mide.lang.problems;
 use mide.lang.servers;
 use mide.lang.tools;
-use mide.mcp.ask;
 use looks: mide.sys.watch;
 use mide.term.terminal;
 use mide.text.buffer.Pos;
@@ -245,7 +245,7 @@ fun built(a: *App) {
 pub fun tick(a: *App) {
     if (build.poll(?a.build, ?a.problems)) { built(a); }
     # nothing on disk is looked at until the system says to, or its turn comes round
-    val owed: bool = looks.pump(ask.now());
+    val owed: bool = looks.pump(clock.now());
     watch(a);
     if (owed && files.tend(?a.tree)) { ui.redraw(a.u); }
 

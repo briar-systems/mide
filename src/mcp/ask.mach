@@ -6,12 +6,12 @@
 # new tool is a function that fills an ask in and a row of the table.
 
 use loom.core.io;
+use mide.base.clock;
 use mide.base.js;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.core.app.App;
 use std.collections.vector.Vector;
-use std.system.os;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
@@ -100,13 +100,6 @@ pub rec Ask {
     busy:   bool;
 }
 
-# the time in milliseconds, on the clock that only runs forward
-pub fun now() i64 {
-    var t: os.Timespec;
-    if (os.monotonic(?t) < 0) { ret 0; }
-    ret t.sec * 1000 + t.nsec / 1000000;
-}
-
 # refuse an ask, with why
 # ---
 # k:    the ask
@@ -146,7 +139,7 @@ pub fun shows(k: *Ask, args: *js.Value, unset: bool) {
 # mark that an ask's tool changed the editor, so its answer waits for the screen to be still
 pub fun did(k: *Ask) {
     k.acted = true;
-    k.fed   = now();
+    k.fed   = clock.now();
 }
 
 # release what an ask holds

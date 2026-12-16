@@ -12,6 +12,7 @@
 # what a kind of view holds as text is a row of TEXT, so a new kind is read by adding one.
 
 use loom.core.io;
+use mide.base.clock;
 use mide.base.js;
 use mide.base.mem;
 use mide.base.mem.Bytes;
@@ -863,7 +864,7 @@ pub fun user(a: *App, args: *js.Value, k: *Ask) {
     k.hold  = was;
     k.free  = unacted;
     k.done  = moved;
-    k.until = ask.now() + ms;
+    k.until = clock.now() + ms;
 }
 
 # a question the language server was asked for an ask
@@ -914,7 +915,7 @@ pub fun code_ask(a: *App, args: *js.Value, k: *Ask) {
     k.hold   = held;
     k.free   = unasked;
     k.done   = answered;
-    k.until  = ask.now() + CODE_MS;
+    k.until  = clock.now() + CODE_MS;
 }
 
 test columns__count_characters_from_one_and_come_back_to_the_same_byte {

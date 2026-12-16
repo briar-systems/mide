@@ -15,6 +15,7 @@
 
 use loom.core.io;
 use loom.core.session;
+use mide.base.clock;
 use mide.base.js;
 use mide.base.mem;
 use mide.base.mem.Bytes;
@@ -352,7 +353,7 @@ pub fun after(a: *App, out: io.Output) i64 {
         ret -1;
     }
     tidy(a);
-    val t:    i64   = ask.now();
+    val t:    i64   = clock.now();
     var i:    usize = 0;
     var work: bool  = false;
     # a client that has gone takes its place in the documents with it
