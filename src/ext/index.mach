@@ -1,0 +1,371 @@
+# the indexes extensions are installed from
+#
+# an index is a git repository of entries, one a file at index/<account>/<name>.toml:
+#
+#     source = "https://github.com/ann/mide-ext-lua"
+#     tag    = "v0.1.1"
+#     commit = "baa67d922bf3e8940c96a5d698b6d0eda1067fe0"
+#     hash   = "sha256:3ee30ecd..."
+#     api    = "1.0"
+#     runs   = ["lua", "lua-language-server", "stylua"]
+#
+# each pins one release of an extension's own repository: the commit its tag named, the
+# hash of the files an install takes from it, the api it needs and the programs it may
+# start. the editor fetches the source at that commit and installs it only when all of
+# that is so. an index keeps the latest pin of each extension and nothing more.
+#
+# an entry's account is the folder it is in and its name its file's, which together are
+# the id the extension is installed as, and the source must be a repository of the account.
+
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.base.paths;
+use mide.ext.host;
+use std.collections.vector.Vector;
+use fs: std.filesystem;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.option.opt;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use toml.error.TomlError;
+use toml.lookup;
+use toml.parse;
+use toml.tree;
+use toml.value;
+
+# an extension as an index pins it
+# ---
+# id:       account/name, as it is installed
+# account:  who publishes it
+# name:     its manifest's id
+# registry: the index it is in
+# source:   its repository, as a url
+# tag:      the release the pin is of
+# commit:   the commit the tag named, in hex
+# hash:     the hash of what an install takes, sha256:<hex>
+# api:      the least api it needs
+# runs:     the programs it may start
+pub rec Entry {
+    id:       str;
+    account:  str;
+    name:     str;
+    registry: str;
+    source:   str;
+    tag:      str;
+    commit:   str;
+    hash:     str;
+    api:      host.Api;
+    runs:     Vector[str];
+}
+
+# release what an entry owns
+pub fun entry_dnit(e: *Entry) {
+    mem.free(e.id);
+    mem.free(e.account);
+    mem.free(e.name);
+    mem.free(e.registry);
+    mem.free(e.source);
+    mem.free(e.tag);
+    mem.free(e.commit);
+    mem.free(e.hash);
+    strings_dnit(?e.runs);
+}
+
+# a copy of an entry that owns its own
+pub fun entry_copy(e: *Entry) Entry {
+    var out: Entry = Entry{
+        id:       mem.dup(e.id),
+        account:  mem.dup(e.account),
+        name:     mem.dup(e.name),
+        registry: mem.dup(e.registry),
+        source:   mem.dup(e.source),
+        tag:      mem.dup(e.tag),
+        commit:   mem.dup(e.commit),
+        hash:     mem.dup(e.hash),
+        api:      e.api,
+        runs:     mem.list[str](),
+    };
+    var i: usize = 0;
+    for (i < e.runs.len) {
+        mem.push[str](?out.runs, mem.dup(e.runs.data[i]));
+        i = i + 1;
+    }
+    ret out;
+}
+
+# release a list of owned strings
+pub fun strings_dnit(v: *Vector[str]) {
+    var i: usize = 0;
+    for (i < v.len) {
+        mem.free(v.data[i]);
+        i = i + 1;
+    }
+    mem.drop[str](v);
+}
+
+# whether text is n digits of lowercase hex
+fun hex(text: str, n: usize) bool {
+    var i: usize = 0;
+    for (text[i] != 0) {
+        val c: u8 = text[i];
+        if (!(c >= '0' && c <= '9' || c >= 'a' && c <= 'f')) { ret false; }
+        i = i + 1;
+    }
+    ret i == n;
+}
+
+# whether a commit is written as one: 40 digits of lowercase hex
+pub fun is_commit(text: str) bool {
+    ret hex(text, 40);
+}
+
+# whether a hash is written as one: sha256: and 64 digits of lowercase hex
+pub fun is_hash(text: str) bool {
+    val p: str   = "sha256:";
+    var i: usize = 0;
+    for (p[i] != 0) {
+        if (text[i] != p[i]) { ret false; }
+        i = i + 1;
+    }
+    ret hex(?text[i], 64);
+}
+
+# the account a source belongs to: https://<host>/<account>/<repository>
+# ---
+# source: the url
+# out:    receives the account
+# ret:    whether the url is of that shape
+pub fun account_of(source: str, out: *Bytes) bool {
+    val p: str   = "https://";
+    var i: usize = 0;
+    for (p[i] != 0) {
+        if (source[i] != p[i]) { ret false; }
+        i = i + 1;
+    }
+    for (source[i] != 0 && source[i] != '/') { i = i + 1; }
+    if (source[i] != '/') { ret false; }
+    i = i + 1;
+    val from: usize = i;
+    for (source[i] != 0 && source[i] != '/') { i = i + 1; }
+    if (source[i] != '/' || i == from) { ret false; }
+    var k: usize = i + 1;
+    for (source[k] != 0 && source[k] != '/') { k = k + 1; }
+    if (source[k] != 0 || k == i + 1) { ret false; }
+    out.len = 0;
+    # an account is folded to lowercase, as hosts read it
+    var c: usize = from;
+    for (c < i) {
+        var b: u8 = source[c];
+        if (b >= 'A' && b <= 'Z') { b = b + 32; }
+        mem.putc(out, b);
+        c = c + 1;
+    }
+    ret true;
+}
+
+# a text field of a table, owned, or nil when it is not there
+fun field(t: *value.Table, key: str) str {
+    val got: opt[str] = lookup.get_str(t, key);
+    if (sel got.none) { ret nil; }
+    ret mem.dup(got.some);
+}
+
+# read an entry from its text
+# ---
+# text:     the file's bytes
+# n:        how many
+# account:  the folder it is in
+# name:     its file's name without .toml
+# registry: the index it is in
+# out:      receives it, owned, when it is one
+# why:      receives why it is not
+# ret:      whether it is an entry
+pub fun parse_entry(text: *u8, n: usize, account: str, name: str, registry: str, out: *Entry, why: *Bytes) bool {
+    if (!host.named(account) || !host.named(name)) {
+        mem.puts(why, "an entry's account and name are lowercase letters, digits and dashes");
+        ret false;
+    }
+    var parsed: res[value.Table, TomlError] = parse.parse_bytes(mem.a, text, n);
+    if (sel parsed.err) {
+        mem.puts(why, "it is not valid TOML");
+        ret false;
+    }
+    val t: *value.Table = ?parsed.ok;
+    fin { tree.dnit(mem.a, t); }
+
+    var e: Entry = Entry{
+        account:  mem.dup(account),
+        name:     mem.dup(name),
+        registry: mem.dup(registry),
+        source:   field(t, "source"),
+        tag:      field(t, "tag"),
+        commit:   field(t, "commit"),
+        hash:     field(t, "hash"),
+        runs:     mem.list[str](),
+    };
+    var id: Bytes = mem.list[u8]();
+    mem.puts(?id, account);
+    mem.putc(?id, '/');
+    mem.puts(?id, name);
+    e.id = mem.dup(mem.z(?id));
+    mem.drop[u8](?id);
+
+    var ok:    bool  = true;
+    var whose: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?whose); }
+    val api: opt[str] = lookup.get_str(t, "api");
+    if (e.source == nil || e.tag == nil || e.commit == nil || e.hash == nil || sel api.none) {
+        mem.puts(why, "an entry gives source, tag, commit, hash and api");
+        ok = false;
+    }
+    or (!account_of(e.source, ?whose) || !str_equals(mem.z(?whose), account)) {
+        mem.puts(why, "its source is not a repository of the account it is under: ");
+        mem.puts(why, e.source);
+        ok = false;
+    }
+    or (!is_commit(e.commit)) {
+        mem.puts(why, "its commit is not 40 digits of hex");
+        ok = false;
+    }
+    or (!is_hash(e.hash)) {
+        mem.puts(why, "its hash is not sha256: and 64 digits of hex");
+        ok = false;
+    }
+    if (sel api.some) {
+        if (ok && !host.api_read(api.some, ?e.api)) {
+            mem.puts(why, "its api is not major.minor");
+            ok = false;
+        }
+    }
+    val runs: opt[*value.Array] = lookup.get_array(t, "runs");
+    if (sel runs.some) {
+        var i: usize = 0;
+        for (i < lookup.array_len(runs.some)) {
+            val one: opt[*value.Value] = lookup.array_get(runs.some, i);
+            i = i + 1;
+            if (sel one.some) {
+                val v: *value.Value = one.some;
+                if (v.tag == value.TYPE_STRING) { mem.push[str](?e.runs, mem.dup(v.data.string)); }
+            }
+        }
+    }
+    if (!ok) {
+        entry_dnit(?e);
+        ret false;
+    }
+    @out = e;
+    ret true;
+}
+
+# the names in a folder, each owned
+fun names(dir: str) Vector[str] {
+    var out: Vector[str]                        = mem.list[str]();
+    var got: res[Vector[fs.Listed], fs.FsError] = fs.read_dir(mem.a, dir);
+    if (sel got.err) { ret out; }
+    var i: usize = 0;
+    for (i < got.ok.len) {
+        val item: *fs.Listed = ?got.ok.data[i];
+        i = i + 1;
+        if (sel item.name) { mem.push[str](?out, mem.dup(item.name)); }
+    }
+    fs.listed_dnit(?got.ok);
+    ret out;
+}
+
+# whether a name ends in .toml, and its length before that
+fun toml_name(name: str, n: *usize) bool {
+    var k: usize = 0;
+    for (name[k] != 0) { k = k + 1; }
+    if (k <= 5 || !str_equals(?name[k - 5], ".toml")) { ret false; }
+    @n = k - 5;
+    ret true;
+}
+
+# read every entry of an index's files
+# ---
+# dir:      the folder the index's files are in
+# registry: the index's url
+# out:      receives each entry, owned
+# bad:      receives a line for each file that is not an entry: its path and why
+pub fun read(dir: str, registry: str, out: *Vector[Entry], bad: *Bytes) {
+    val root:     str         = paths.absolute(dir, "index");
+    var accounts: Vector[str] = names(root);
+    var i:        usize       = 0;
+    for (i < accounts.len) {
+        val account: str         = accounts.data[i];
+        val folder:  str         = paths.absolute(root, account);
+        var files:   Vector[str] = names(folder);
+        i = i + 1;
+        var k: usize = 0;
+        for (k < files.len) {
+            val file: str   = files.data[k];
+            var n:    usize = 0;
+            k = k + 1;
+            if (!toml_name(file, ?n)) { cnt; }
+            val name: str                         = mem.dup_n(file, n);
+            val path: str                         = paths.absolute(folder, file);
+            var got:  res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
+            var e:    Entry;
+            var why:  Bytes                       = mem.list[u8]();
+            if (sel got.err) { mem.puts(?why, "it could not be read"); }
+            or {
+                if (parse_entry(got.ok.data, got.ok.len, account, name, registry, ?e, ?why)) { mem.push[Entry](out, e); }
+                mem.drop[u8](?got.ok);
+            }
+            if (why.len > 0) {
+                mem.puts(bad, account);
+                mem.putc(bad, '/');
+                mem.puts(bad, file);
+                mem.puts(bad, ": ");
+                mem.put(bad, why.data, why.len);
+                mem.putc(bad, '\n');
+            }
+            mem.drop[u8](?why);
+            mem.free(path);
+            mem.free(name);
+        }
+        strings_dnit(?files);
+        mem.free(folder);
+    }
+    strings_dnit(?accounts);
+    mem.free(root);
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+#[testing]
+use std.types.string.str_len;
+
+test parse_entry__takes_a_pin_and_refuses_one_that_is_not_whole {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var why: Bytes = mem.list[u8]();
+    var e:   Entry;
+
+    val good: str = "source = \"https://github.com/Ann/mide-ext-lua\"\ntag = \"v0.1.1\"\ncommit = \"baa67d922bf3e8940c96a5d698b6d0eda1067fe0\"\nhash = \"sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04\"\napi = \"1.2\"\nruns = [\"lua\", \"stylua\"]\n";
+    if (!parse_entry(good, str_len(good), "ann", "lua", "r", ?e, ?why))                          { ret 2; }
+    if (!str_equals(e.id, "ann/lua") || e.api.major != 1 || e.api.minor != 2 || e.runs.len != 2) { ret 3; }
+    entry_dnit(?e);
+
+    # a source of another account, a short commit and a hash of another kind are each refused
+    val other: str = "source = \"https://github.com/bob/mide-ext-lua\"\ntag = \"v1\"\ncommit = \"baa67d922bf3e8940c96a5d698b6d0eda1067fe0\"\nhash = \"sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04\"\napi = \"1.0\"\n";
+    if (parse_entry(other, str_len(other), "ann", "lua", "r", ?e, ?why) || why.len == 0) { ret 4; }
+    why.len = 0;
+    val short: str = "source = \"https://github.com/ann/x\"\ntag = \"v1\"\ncommit = \"baa67d9\"\nhash = \"sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04\"\napi = \"1.0\"\n";
+    if (parse_entry(short, str_len(short), "ann", "lua", "r", ?e, ?why)) { ret 5; }
+    val md5: str = "source = \"https://github.com/ann/x\"\ntag = \"v1\"\ncommit = \"baa67d922bf3e8940c96a5d698b6d0eda1067fe0\"\nhash = \"md5:3ee3\"\napi = \"1.0\"\n";
+    if (parse_entry(md5, str_len(md5), "ann", "lua", "r", ?e, ?why)) { ret 6; }
+    val api: str = "source = \"https://github.com/ann/x\"\ntag = \"v1\"\ncommit = \"baa67d922bf3e8940c96a5d698b6d0eda1067fe0\"\nhash = \"sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04\"\napi = \"one\"\n";
+    if (parse_entry(api, str_len(api), "ann", "lua", "r", ?e, ?why))   { ret 7; }
+    if (parse_entry(good, str_len(good), "Ann", "lua", "r", ?e, ?why)) { ret 8; }
+}

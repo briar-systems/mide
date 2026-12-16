@@ -28,9 +28,11 @@ The modules are declared in `src/ext/api/`, one file each, and those files are t
 
 ## Where they live
 
-`~/.config/mide/extensions/<id>/`, one folder each. The Extensions panel (`Extensions: Show`) installs one there from the registry, a git repository named by `[extensions] registry`, after a question that names the programs it may start. It also brings those up to date and removes them, and leaves alone a folder put there by hand. Enter on an installed extension opens a page of what it adds and what it said, which is where a failed load says why.
+`~/.config/mide/extensions/<account>/<name>/`, one folder each. The id is `account/name`: the manifest's `id` is the name, and the account is whoever publishes it, which for one installed from an index is the account of its repository. The Extensions panel (`Extensions: Show`) installs one there from the indexes `[extensions] registries` names, after a question that names the programs it may start. It also brings those up to date and removes them, and leaves alone a folder put there by hand. Enter on an installed extension opens a page of what it adds and what it said, which is where a failed load says why.
 
-An extension's id cannot be the name of a table of the editor's settings, or a word the editor's own commands are named under, such as `file` or `view`.
+What a program names after its own id, as `todo.add` or the view `todo.list`, the editor keeps with the account before it, as `ann/todo.add`, so two accounts' extensions of one name never meet. A program writes its names without the account, and refers to its own the same way. Its settings are the table `["ann/todo"]` of the settings file.
+
+`api` in the manifest is the least version of the `mide.*` modules it needs, written `"1.0"`. A later minor version of the editor adds and takes nothing away, so an extension loads on any editor with the same major and at least its minor. `api = 1` reads as `"1.0"`.
 
 An extension is loaded again whenever its `extension.toml` or `main.mevl` changes, so writing one is: edit, save, look.
 

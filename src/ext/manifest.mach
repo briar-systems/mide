@@ -67,8 +67,6 @@ pub fun read(x: *Ext) bool {
     if (!host.named(id.some))   { ret refuse(x, "an extension's id is lowercase letters, digits and dashes: ", id.some); }
     if (!host.named(x.account)) { ret refuse(x, "an extension's account is lowercase letters, digits and dashes: ", x.account); }
     host.identify(x, id.some);
-    val other: *Ext = host.find(x.id);
-    if (other != nil && other != x) { ret refuse(x, "another extension has this id already: ", x.id); }
     mem.free(x.name);
     x.name = mem.dup(x.local);
     set(?x.name, t, "name");

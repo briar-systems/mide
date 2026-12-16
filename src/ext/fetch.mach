@@ -1,0 +1,475 @@
+# fetching from git repositories, off the editor's thread
+#
+# an index and an extension's source are both git repositories, read with mach-git over
+# https, verified against the host's own trust anchors, with no git on the PATH. a fetch
+# takes as long as the network does, so each runs on a thread of its own: the editor
+# starts a job, goes on, and looks each frame for whether it is over.
+#
+# a job owns everything it reads and writes until it is over, and the editor reads its
+# results only then. the heap the editor allocates from is safe to share between threads.
+
+use crypto.hash.sha256;
+use git.error;
+use git.id;
+use git.remote;
+use git.transport;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.base.paths;
+use std.collections.sort;
+use std.collections.vector.Vector;
+use fs:       std.filesystem;
+use io_error: std.io.error;
+use std.sync.atomic;
+use std.sync.thread;
+use std.system.os;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.string.str_len;
+use tls.cert.bundle;
+use tls.cert.system;
+
+# what a job is for
+pub def Kind: u8;
+
+# bring a copy of an index's default branch up to date in dir
+pub val INDEX: Kind = 0;
+
+# write a source's tree at a commit into dir, keep only what an install takes, and hash it
+pub val SOURCE: Kind = 1;
+
+# a fetch, given its work by the editor and its results by its thread
+# ---
+# kind:   what it is for
+# url:    the repository
+# commit: for SOURCE, the commit to write, or nil for the default branch's
+# dir:    where its files go: for INDEX a folder kept between fetches, for SOURCE one that
+#         must not be there yet
+# done:   1 once the thread is over, read and written atomically
+# ok:     it did what it was for
+# why:    when not, why
+# at:     the commit it fetched, in hex
+# hash:   for SOURCE, the hash of what an install takes, sha256:<hex>
+# fresh:  for INDEX, the copy changed
+# thread: its thread
+pub rec Job {
+    kind:   Kind;
+    url:    str;
+    commit: str;
+    dir:    str;
+    done:   i64;
+    ok:     bool;
+    why:    Bytes;
+    at:     Bytes;
+    hash:   Bytes;
+    fresh:  bool;
+    thread: thread.Thread;
+}
+
+# the stack a job's thread has, as TLS and git keep their buffers on it
+val STACK: usize = 8 << 20;
+
+# the file of an index's copy that names the commit it is at
+val AT: str = ".commit";
+
+# start a job on a thread of its own
+# ---
+# kind:   what it is for
+# url:    the repository, copied
+# commit: for SOURCE, the commit in hex, copied, or nil for the default branch's
+# dir:    where its files go, copied
+# ret:    the job, owned by the caller and released with job_dnit once over says so,
+#         or nil when no thread could be started
+pub fun start(kind: Kind, url: str, commit: str, dir: str) *Job {
+    val j: *Job = mem.new[Job]();
+    j.kind   = kind;
+    j.url    = mem.dup(url);
+    j.commit = nil;
+    if (commit != nil) { j.commit = mem.dup(commit); }
+    j.dir  = mem.dup(dir);
+    j.why  = mem.list[u8]();
+    j.at   = mem.list[u8]();
+    j.hash = mem.list[u8]();
+    var c: thread.Config;
+    thread.config_default(?c);
+    c.stack_reserve = STACK;
+    c.name          = "mide fetch";
+    val began: thread.Operation = thread.spawn_with_config(run, j::*u8, ?c, ?j.thread);
+    if (sel began.err) {
+        job_dnit(j);
+        ret nil;
+    }
+    ret j;
+}
+
+# whether a job is over, its thread joined once it is
+pub fun over(j: *Job) bool {
+    if (atomic.load(?j.done) == 0) { ret false; }
+    if (j.thread.stack != 0) {
+        val joined: thread.Operation = thread.join(?j.thread);
+        j.thread.stack = 0;
+    }
+    ret true;
+}
+
+# wait for a job to be over
+pub fun wait(j: *Job) {
+    for (!over(j)) { os.sleep(1000000); }
+}
+
+# release a job that is over
+pub fun job_dnit(j: *Job) {
+    mem.free(j.url);
+    mem.free(j.commit);
+    mem.free(j.dir);
+    mem.drop[u8](?j.why);
+    mem.drop[u8](?j.at);
+    mem.drop[u8](?j.hash);
+    mem.del[Job](j);
+}
+
+# a job's thread
+fun run(arg: *u8) {
+    val j: *Job = arg::*Job;
+    j.ok = work(j);
+    atomic.store(?j.done, 1);
+}
+
+# say why a job failed, in git's words
+fun failed(j: *Job, what: str, e: error.Error) bool {
+    var line: [512]u8;
+    mem.puts(?j.why, what);
+    mem.puts(?j.why, error.describe(e, ?line[0], 512));
+    ret false;
+}
+
+fun refuse(j: *Job, why: str) bool {
+    mem.puts(?j.why, why);
+    ret false;
+}
+
+# do what a job is for
+fun work(j: *Job) bool {
+    var anchors: bundle.Loaded;
+    if (system.anchors(mem.a, ?anchors) != bundle.OK) { ret refuse(j, "this host's trust anchors could not be read, so no https peer can be verified"); }
+    fin { bundle.release(mem.a, ?anchors); }
+
+    var opened: res[remote.Remote, error.Error] = remote.open(mem.a, j.url, transport.options(?anchors.bundle.store));
+    if (sel opened.err) { ret failed(j, "it could not be reached: ", opened.err); }
+    var r: remote.Remote = opened.ok;
+    fin { remote.close(?r); }
+
+    # the commit is the one asked for, or the default branch's
+    var at: id.Id;
+    if (j.commit != nil) {
+        if (!remote.parse_id(?r, j.commit, ?at)) { ret refuse(j, "the commit is not one this repository could name"); }
+    }
+    or {
+        var heads: res[Vector[transport.Ref], error.Error] = remote.refs(?r, mem.a, "HEAD");
+        if (sel heads.err) { ret failed(j, "its branches could not be listed: ", heads.err); }
+        val n: usize = heads.ok.len;
+        if (n > 0) { at = heads.ok.data[0].id; }
+        transport.refs_dnit(mem.a, ?heads.ok);
+        if (n == 0) { ret refuse(j, "it has no default branch"); }
+    }
+    var hex: [129]u8;
+    id.hex(?at, ?hex[0]);
+    mem.puts(?j.at, ?hex[0]);
+
+    if (j.kind == INDEX) { ret index(j, ?r, ?at); }
+    ret source(j, ?r, ?at);
+}
+
+# bring an index's copy to a commit, written beside it and put in its place once whole
+fun index(j: *Job, r: *remote.Remote, at: *id.Id) bool {
+    val mark: str                         = paths.absolute(j.dir, AT);
+    var was:  res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, mark);
+    mem.free(mark);
+    if (sel was.ok) {
+        val same: bool = was.ok.len == j.at.len && memory_same(was.ok.data, j.at.data, j.at.len);
+        mem.drop[u8](?was.ok);
+        if (same) { ret true; }
+    }
+    var next: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?next); }
+    mem.puts(?next, j.dir);
+    mem.puts(?next, ".next");
+    val new:   str              = mem.z(?next);
+    val swept: err[fs.FsError]  = fs.remove_all(mem.a, new);
+    val wrote: err[error.Error] = remote.fetch(r, at, new);
+    if (sel wrote.err) {
+        val undone: err[fs.FsError] = fs.remove_all(mem.a, new);
+        ret failed(j, "it could not be fetched: ", wrote.err);
+    }
+    val note:  str             = paths.absolute(new, AT);
+    val noted: err[fs.FsError] = fs.write_bytes(note, j.at.data, j.at.len, 0o644);
+    mem.free(note);
+    val cleared: err[fs.FsError] = fs.remove_all(mem.a, j.dir);
+    val up:      str             = paths.absolute(j.dir, "..");
+    val made:    err[fs.FsError] = fs.create_dir_all(mem.a, up, 0o755);
+    mem.free(up);
+    val moved: err[io_error.Error] = fs.rename(new, j.dir);
+    if (sel moved.err) { ret refuse(j, "its copy could not be put in place"); }
+    j.fresh = true;
+    ret true;
+}
+
+fun memory_same(a: *u8, b: *u8, n: usize) bool {
+    var i: usize = 0;
+    for (i < n) {
+        if (a[i] != b[i]) { ret false; }
+        i = i + 1;
+    }
+    ret true;
+}
+
+# write a source at a commit, keep what an install takes and hash it
+fun source(j: *Job, r: *remote.Remote, at: *id.Id) bool {
+    val wrote: err[error.Error] = remote.fetch(r, at, j.dir);
+    if (sel wrote.err) { ret failed(j, "it could not be fetched: ", wrote.err); }
+    ret take(j.dir, ?j.hash, ?j.why);
+}
+
+# the files of a source an install does not take, as paths from its top: what its
+# repository keeps for itself and the samples it is checked by
+val LEFT_N: usize       = 4;
+val LEFT:   [LEFT_N]str = [LEFT_N]str{".github", "test", ".gitignore", ".gitattributes"};
+
+# how deep the folders of a source may go
+val DEEPEST: usize = 16;
+
+# gather the paths of the files in a folder, each from the source's top with / between
+# its parts, refusing a link and an empty folder, which is where a submodule was
+# ---
+# top:   the source's folder
+# rel:   this folder's path from there, empty for the top
+# depth: how deep it is
+# out:   receives each path, owned
+# why:   receives why the source is refused
+fun gather(top: str, rel: *Bytes, depth: usize, out: *Vector[str], why: *Bytes) bool {
+    if (depth > DEEPEST) {
+        mem.puts(why, "its folders go too deep");
+        ret false;
+    }
+    val dir: str                                = paths.absolute(top, mem.z(rel));
+    var got: res[Vector[fs.Listed], fs.FsError] = fs.read_dir(mem.a, dir);
+    mem.free(dir);
+    if (sel got.err) {
+        mem.puts(why, "its files could not be read");
+        ret false;
+    }
+    fin { fs.listed_dnit(?got.ok); }
+    if (got.ok.len == 0) {
+        mem.puts(why, "it holds a submodule or an empty folder: ");
+        mem.puts(why, mem.z(rel));
+        ret false;
+    }
+    val base: usize = rel.len;
+    var i:    usize = 0;
+    for (i < got.ok.len) {
+        val item: *fs.Listed = ?got.ok.data[i];
+        i = i + 1;
+        if (!sel item.name) {
+            mem.puts(why, "it holds a file whose name is not UTF-8");
+            ret false;
+        }
+        rel.len = base;
+        if (base > 0) { mem.putc(rel, '/'); }
+        mem.puts(rel, item.name);
+        val name: str = mem.z(rel);
+        # a name sha256sum would write escaped is no name an install takes
+        var k: usize = 0;
+        for (name[k] != 0) {
+            if (name[k] == '\\' || name[k] == '\n' || name[k] == '\r') {
+                mem.puts(why, "it holds a file whose name has a backslash or a line break");
+                ret false;
+            }
+            k = k + 1;
+        }
+        val path: str                       = paths.absolute(top, name);
+        val link: res[bool, io_error.Error] = fs.is_symlink(path);
+        val dir:  res[bool, io_error.Error] = fs.is_dir(path);
+        mem.free(path);
+        if (!sel link.ok) {
+            mem.puts(why, "a file could not be read: ");
+            mem.puts(why, name);
+            ret false;
+        }
+        if (link.ok) {
+            mem.puts(why, "it holds a link: ");
+            mem.puts(why, name);
+            ret false;
+        }
+        if (sel dir.ok && dir.ok) {
+            if (!gather(top, rel, depth + 1, out, why)) { ret false; }
+        }
+        or { mem.push[str](out, mem.dup(name)); }
+    }
+    rel.len = base;
+    ret true;
+}
+
+# take away what an install does not take from a source, and hash the rest
+#
+# the hash is sha256 over a line for each file, in byte order of its path, as sha256sum
+# writes it: the file's sha256 in hex, two spaces, its path and a line break. the index
+# writes it so, from the same files of the same commit, so the two agree on what the
+# editor installs.
+# ---
+# dir:  the source, as written
+# hash: receives sha256:<hex>
+# why:  receives why it is refused
+# ret:  whether it is one an install takes
+pub fun take(dir: str, hash: *Bytes, why: *Bytes) bool {
+    var i: usize = 0;
+    for (i < LEFT_N) {
+        val gone:  str             = paths.absolute(dir, LEFT[i]);
+        val swept: err[fs.FsError] = fs.remove_all(mem.a, gone);
+        mem.free(gone);
+        i = i + 1;
+    }
+    var files: Vector[str] = mem.list[str]();
+    var rel:   Bytes       = mem.list[u8]();
+    val whole: bool        = gather(dir, ?rel, 0, ?files, why);
+    mem.drop[u8](?rel);
+    fin {
+        var k: usize = 0;
+        for (k < files.len) {
+            mem.free(files.data[k]);
+            k = k + 1;
+        }
+        mem.drop[str](?files);
+    }
+    if (!whole) { ret false; }
+    sort.sort_by[str](files.data, files.len, bytewise);
+
+    var all:    sha256.State = sha256.make();
+    var digest: [32]u8;
+    var line:   Bytes        = mem.list[u8]();
+    fin { mem.drop[u8](?line); }
+    i = 0;
+    for (i < files.len) {
+        val path: str                         = paths.absolute(dir, files.data[i]);
+        var got:  res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
+        mem.free(path);
+        if (sel got.err) {
+            mem.puts(why, "a file could not be read: ");
+            mem.puts(why, files.data[i]);
+            ret false;
+        }
+        sha256.hash(got.ok.data, got.ok.len, ?digest[0]);
+        mem.drop[u8](?got.ok);
+        line.len = 0;
+        hex_of(?digest[0], 32, ?line);
+        mem.puts(?line, "  ");
+        mem.puts(?line, files.data[i]);
+        mem.putc(?line, '\n');
+        sha256.update(?all, line.data, line.len);
+        i = i + 1;
+    }
+    sha256.final(?all, ?digest[0]);
+    hash.len = 0;
+    mem.puts(hash, "sha256:");
+    hex_of(?digest[0], 32, hash);
+    ret true;
+}
+
+# paths compared byte by byte, as LC_ALL=C sort orders them
+fun bytewise(a: *str, b: *str) i64 {
+    val x: str   = @a;
+    val y: str   = @b;
+    var i: usize = 0;
+    for (x[i] != 0 && x[i] == y[i]) { i = i + 1; }
+    ret x[i]::i64 - y[i]::i64;
+}
+
+fun hex_of(p: *u8, n: usize, out: *Bytes) {
+    val digits: str   = "0123456789abcdef";
+    var i:      usize = 0;
+    for (i < n) {
+        mem.putc(out, digits[(p[i] >> 4)::usize]);
+        mem.putc(out, digits[(p[i] & 15)::usize]);
+        i = i + 1;
+    }
+}
+
+#[testing]
+use mide.ext.load;
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.print;
+
+#[testing]
+fun put(dir: str, name: str, text: str) {
+    val file:  str             = paths.absolute(dir, name);
+    val up:    str             = paths.absolute(file, "..");
+    val made:  err[fs.FsError] = fs.create_dir_all(mem.a, up, 0o755);
+    val wrote: err[fs.FsError] = fs.write_bytes(file, text, str_len(text), 0o644);
+    mem.free(up);
+    mem.free(file);
+}
+
+test take__hashes_as_sha256sum_does_and_leaves_what_an_install_does_not_take {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    val dir: str = load.scratch();
+    if (dir == nil) { ret 77; }
+    put(dir, "extension.toml", "id = \"t\"\n");
+    put(dir, "main.mevl", "x\n");
+    put(dir, "lib/a.mevl", "");
+    put(dir, "README.md", "r\n");
+    put(dir, ".github/workflows/ci.yml", "c\n");
+    put(dir, "test/x.paint", "p\n");
+    put(dir, ".gitignore", "g\n");
+    var hash: Bytes = mem.list[u8]();
+    var why:  Bytes = mem.list[u8]();
+    if (!take(dir, ?hash, ?why)) { ret 2; }
+    # printf '%s' over the four files' sha256sum lines, in byte order of path, then sha256sum
+    if (!str_equals(mem.z(?hash), "sha256:0be0056bb16e5a4bbc57ce1d50019bff4c5c23a19d5a5820b11e2e353c217a05")) { ret 3; }
+    val gone: str                       = paths.absolute(dir, "test");
+    val left: res[bool, io_error.Error] = fs.exists(gone);
+    mem.free(gone);
+    if (!sel left.ok) { ret 4; }
+    if (left.ok)      { ret 6; }
+
+    # a link is refused
+    val link:   str                 = paths.absolute(dir, "lib/b");
+    val linked: err[io_error.Error] = fs.symlink("a.mevl", link);
+    mem.free(link);
+    if (sel linked.err) { ret 77; }
+    why.len = 0;
+    if (take(dir, ?hash, ?why) || why.len == 0) { ret 5; }
+    val swept: err[fs.FsError] = fs.remove_all(mem.a, dir);
+}
+
+# a network test: the lua extension's source at the commit the index pins hashes to the
+# index's hash, as the index wrote it with git and sha256sum. it skips when the host
+# cannot be reached
+test source__agrees_with_the_index_on_a_real_pin {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    val dir: str = load.scratch();
+    if (dir == nil) { ret 77; }
+    val to: str  = paths.absolute(dir, "lua");
+    val j:  *Job = start(SOURCE, "https://github.com/briar-systems/mide-ext-lua", "baa67d922bf3e8940c96a5d698b6d0eda1067fe0", to);
+    if (j == nil) { ret 2; }
+    wait(j);
+    if (!j.ok)                                                                                                  { ret 77; }
+    if (!str_equals(mem.z(?j.at), "baa67d922bf3e8940c96a5d698b6d0eda1067fe0"))                                  { ret 3; }
+    if (!str_equals(mem.z(?j.hash), "sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04")) { ret 4; }
+    job_dnit(j);
+    val swept: err[fs.FsError] = fs.remove_all(mem.a, dir);
+}

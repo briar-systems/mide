@@ -175,6 +175,14 @@ pub fun start(x: *Ext) bool {
     x.said.len = 0;
     x.why      = 0;
     if (!manifest.read(x)) { ret false; }
+    # two folders whose manifests give one id would take each other's names
+    val other: *Ext = host.find(x.id);
+    if (other != nil && other != x) {
+        mem.puts(?x.said, "another extension has this id already: ");
+        mem.puts(?x.said, x.id);
+        mem.putc(?x.said, '\n');
+        ret false;
+    }
 
     # a program that runs on is cut off, so no extension holds the editor up
     x.vm = mem.new[vm.Vm]();
