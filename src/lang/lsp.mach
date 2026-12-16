@@ -323,28 +323,16 @@ pub fun narrow(s: *Server, line: *u8, n: usize, col: usize) usize {
     ret tb.col_of(line, n, col);
 }
 
-# append a path as a file uri: file:///a/b, and on windows file:///C:/a/b or
-# file://server/share/a for a UNC path
+# append a path as a file uri: its separators as /, and a / before a path that starts with
+# none, as a windows drive's does
 pub fun uri(path: str, out: *Bytes) {
-    val hex: str   = "0123456789ABCDEF";
-    var i:   usize = 0;
-    mem.puts(out, "file:");
-    $if ($mach.build.sys == $mach.sys.windows) {
-        # a UNC path's two separators are the uri's own, before its host
-        if (!(paths.is_separator(path[0]) && paths.is_separator(path[1]))) { mem.puts(out, "//"); }
-        # a drive's colon is the path's, not a character to escape
-        if (path[0] != 0 && path[1] == ':') {
-            mem.putc(out, '/');
-            mem.put(out, path, 2);
-            i = 2;
-        }
-    }
-    $or {
-        mem.puts(out, "//");
-    }
+    val hex: str = "0123456789ABCDEF";
+    mem.puts(out, "file://");
+    if (!paths.is_separator(path[0])) { mem.putc(out, '/'); }
+    var i: usize = 0;
     for (path[i] != 0) {
         val c:     u8   = path[i];
-        val plain: bool = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_' || c == '~';
+        val plain: bool = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_' || c == '~' || c == ':';
         if (paths.is_separator(c)) { mem.putc(out, '/'); }
         or (plain)                 { mem.putc(out, c); }
         or {
@@ -363,22 +351,19 @@ fun hex(c: u8) u8 {
     ret 0;
 }
 
-# the path a file uri names, owned by the caller: what follows its authority unescaped, and
-# on windows a drive's path or a UNC one for a host, with the host's separator
+# the path a file uri names, owned by the caller, with the host's separator: a host before
+# its path as //host, and the / before a path that is whole without it dropped, as before a
+# windows drive
 fun path_in(raw: *u8, n: usize) str {
     var i: usize = 0;
     if (n >= 5 && raw[4] == ':') { i = 5; }
-    var host: usize = i;
-    if (i + 1 < n && raw[i] == '/' && raw[i + 1] == '/') {
-        i    = i + 2;
-        host = i;
-        for (i < n && raw[i] != '/') { i = i + 1; }
-    }
     var out: Bytes = mem.list[u8]();
-    $if ($mach.build.sys == $mach.sys.windows) {
+    if (i + 1 < n && raw[i] == '/' && raw[i + 1] == '/') {
+        i = i + 2;
+        val host: usize = i;
+        for (i < n && raw[i] != '/') { i = i + 1; }
         if (i > host && !(i - host == 9 && same(?raw[host], "localhost", 9))) {
-            mem.putc(?out, '\\');
-            mem.putc(?out, '\\');
+            mem.puts(?out, "//");
             mem.put(?out, ?raw[host], i - host);
         }
     }
@@ -393,15 +378,15 @@ fun path_in(raw: *u8, n: usize) str {
             i = i + 1;
         }
     }
-    $if ($mach.build.sys == $mach.sys.windows) {
-        if (from == 0 && out.len >= 3 && out.data[0] == '/' && out.data[2] == ':') { mem.cut[u8](?out, 0, 1); }
-        var k: usize = 0;
-        for (k < out.len) {
-            if (out.data[k] == '/') { out.data[k] = paths.separator(); }
-            k = k + 1;
-        }
+    val text: str   = mem.z(?out);
+    var at:   usize = 0;
+    if (from == 0 && out.len > 1 && text[0] == '/' && !paths.is_separator(text[1]) && paths.is_abs(?text[1])) { at = 1; }
+    var k: usize = at;
+    for (k < out.len) {
+        if (text[k] == '/') { text[k] = paths.separator(); }
+        k = k + 1;
     }
-    val path: str = mem.dup_n(out.data, out.len);
+    val path: str = mem.dup_n(?text[at], out.len - at);
     mem.drop[u8](?out);
     ret path;
 }
@@ -872,6 +857,18 @@ fun round_trips(path: str, want: str) bool {
     ret str_equals(path_of(js.at(?v, 0)), path);
 }
 
+# whether a uri is read as a path
+#[testing]
+fun reads(u: str, want: str) bool {
+    var b: Bytes = mem.list[u8]();
+    js.open(?b, '[');
+    js.str_n(?b, u, str_len(u));
+    js.close(?b, ']');
+    var v: js.Value;
+    if (!js.read(b.data, b.len, ?v)) { ret false; }
+    ret str_equals(path_of(js.at(?v, 0)), want);
+}
+
 test uri__round_trips_a_path_with_odd_characters {
     var al:   A.Allocator;
     val made: err[A.Error] = page.make(?al);
@@ -879,17 +876,15 @@ test uri__round_trips_a_path_with_odd_characters {
     mem.a = ?al;
 
     $if ($mach.build.sys == $mach.sys.windows) {
-        if (!round_trips("C:\\a b\\c#d.mach", "file:///C:/a%20b/c%23d.mach"))  { ret 2; }
-        if (!round_trips("\\\\srv\\share\\a.mach", "file://srv/share/a.mach")) { ret 3; }
-        var b: Bytes = mem.list[u8]();
-        mem.puts(?b, "[\"file:///c%3A/x/y.mach\"]");
-        var v: js.Value;
-        if (!js.read(b.data, b.len, ?v))                         { ret 4; }
-        if (!str_equals(path_of(js.at(?v, 0)), "c:\\x\\y.mach")) { ret 5; }
+        if (!round_trips("C:\\a b\\c#d.mach", "file:///C:/a%20b/c%23d.mach"))    { ret 2; }
+        if (!round_trips("\\\\srv\\share\\a.mach", "file:////srv/share/a.mach")) { ret 3; }
+        if (!reads("file:///c%3A/x/y.mach", "c:\\x\\y.mach"))                    { ret 4; }
+        if (!reads("file://srv/share/a.mach", "\\\\srv\\share\\a.mach"))         { ret 5; }
     }
     $or {
         if (!round_trips("/a b/c#d.mach", "file:///a%20b/c%23d.mach")) { ret 2; }
-        if (!round_trips("/x:/y", "file:///x%3A/y"))                   { ret 3; }
+        if (!round_trips("/x:/y", "file:///x:/y"))                     { ret 3; }
+        if (!reads("file://localhost/x/y", "/x/y"))                    { ret 4; }
     }
 }
 

@@ -78,7 +78,7 @@ fun place(a: *App, out: *Bytes) {
     if (path == nil) { ret; }
     var home: Bytes = mem.list[u8]();
     val name: str   = app.name(a, path);
-    if (name == path && config.home(?home)) {
+    if (name == path && config.env_text("HOME", ?home)) {
         val rest: str = paths.under(mem.z(?home), name);
         if (rest != name) {
             mem.putc(out, '~');

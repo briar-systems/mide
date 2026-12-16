@@ -723,7 +723,13 @@ test read__problems_by_pattern_and_by_json_path {
     p = ?list.data[0];
     if (p.level != problems.ERROR || !at_root(p.path, "src/main.rs") || p.from.line != 3 || p.from.col != 17) { ret 10; }
     if (!str_equals(p.code, "E0308") || !str_equals(p.text, "mismatched types"))                              { ret 11; }
-    val k: str = "{\"reason\":\"compiler-artifact\",\"executable\":\"/p/target/debug/app\"}";
+    # an absolute path is taken as it is
+    $if ($mach.build.sys == $mach.sys.windows) {
+        val k: str = "{\"reason\":\"compiler-artifact\",\"executable\":\"C:/p/target/debug/app\"}";
+    }
+    $or {
+        val k: str = "{\"reason\":\"compiler-artifact\",\"executable\":\"/p/target/debug/app\"}";
+    }
     read(?r, ROOT, k, str_len(k), ?list, ?built);
     val m: str = "{\"reason\":\"compiler-artifact\",\"executable\":null}";
     read(?r, ROOT, m, str_len(m), ?list, ?built);

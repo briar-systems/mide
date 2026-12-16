@@ -1135,7 +1135,7 @@ fun place_of(s: str, out: *Pos) bool {
 fun whole(a: *App, text: str) str {
     var home: Bytes = mem.list[u8]();
     var path: str   = nil;
-    if (text[0] == '~' && (text[1] == 0 || paths.is_separator(text[1])) && config.home(?home)) {
+    if (text[0] == '~' && (text[1] == 0 || paths.is_separator(text[1])) && config.env_text("HOME", ?home)) {
         var rest: str = ?text[1];
         for (paths.is_separator(rest[0])) { rest = ?rest[1]; }
         path = paths.absolute(mem.z(?home), rest);

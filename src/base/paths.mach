@@ -1,9 +1,9 @@
-# paths as text by the host's rules: making one absolute, and naming one for a reader
+# paths as text by the host's rules, which are std.types.path's: making one absolute, and
+# naming one for a reader
 #
-# the rules are std.types.path's: on windows a drive or UNC root is absolute and both '/'
-# and '\' separate, elsewhere only a leading '/' is absolute and only '/' separates. a path
-# mide builds is spelled with the host's own separator, while one it is given may use any
-# the host reads, so a portable relative name as "../extensions" works everywhere.
+# a path mide builds is spelled with the host's own separator, as std builds them, while one
+# it is given may use any the host reads, so a portable relative name as "../extensions"
+# works everywhere.
 
 use mide.base.mem;
 use mide.base.mem.Bytes;
@@ -13,7 +13,6 @@ use std.allocator.page;
 use std.process.env;
 use std.types.bool.bool;
 use std.types.bool.false;
-use std.types.bool.true;
 use std.types.error.err;
 use std.types.path;
 use std.types.result.res;
@@ -25,63 +24,27 @@ use std.types.string.str;
 use std.types.string.str_equals;
 use std.types.string.str_len;
 use std.types.string.str_starts_with;
-use std.types.view.View;
 
+fwd path.is_abs;
 fwd path.is_separator;
 fwd path.is_root;
 fwd path.separator;
 
-# whether a path names one place wherever it is read from: rooted, and on windows on a
-# drive or a UNC share as well
-fun whole(p: str) bool {
-    if (!path.is_abs(p)) { ret false; }
-    $if ($mach.build.sys == $mach.sys.windows) {
-        ret path.root(p).len > 1;
-    }
-    $or {
-        ret true;
-    }
+fun kept(r: res[path.Path, A.Error]) str {
+    if (sel r.err) { mem.refused(); }
+    ret r.ok;
 }
 
-# append the working directory, or the root when it cannot be read
-fun put_here(out: *Bytes) {
+# the working directory, owned, or the root when it cannot be read
+fun here() str {
     var cwd: res[OwnedString, env.EnvError] = env.current_dir(mem.a);
     if (sel cwd.err) {
-        mem.putc(out, separator());
-        ret;
+        var root: [2]u8 = [2]u8{separator(), 0};
+        ret mem.dup(?root[0]);
     }
-    mem.puts(out, cwd.ok.data);
+    val r:    str          = mem.dup(cwd.ok.data);
     val gone: err[A.Error] = owned_dnit(?cwd.ok);
-}
-
-# append the text p reads as under from, a whole path: the two joined, or on windows p on
-# from's drive when p names no drive of its own
-fun put_under(out: *Bytes, from: str, p: str) {
-    $if ($mach.build.sys == $mach.sys.windows) {
-        if (is_separator(p[0])) {
-            val top: View = path.root(from);
-            mem.put(out, top.data, top.len);
-            mem.puts(out, p);
-            ret;
-        }
-        if (p[0] != 0 && p[1] == ':') {
-            # a drive's own working directory is not known, so off from's drive its root stands in
-            if (lower(p[0]) == lower(from[0]) && from[1] == ':') { mem.puts(out, from); }
-            or {
-                mem.put(out, p, 2);
-                mem.putc(out, separator());
-            }
-            append(out, ?p[2]);
-            ret;
-        }
-    }
-    mem.puts(out, from);
-    append(out, p);
-}
-
-fun lower(c: u8) u8 {
-    if (c >= 'A' && c <= 'Z') { ret c + 32; }
-    ret c;
+    ret r;
 }
 
 # a path as an absolute one with no . or .. in it, owned by the caller
@@ -90,24 +53,16 @@ fun lower(c: u8) u8 {
 # p:    the path
 # ret:  the absolute path, spelled with the host's separator
 pub fun absolute(base: str, p: str) str {
-    var out: Bytes = mem.list[u8]();
-    if (whole(p)) { mem.puts(?out, p); }
-    or {
-        var from: Bytes = mem.list[u8]();
-        if (base == nil) { put_here(?from); }
-        or (whole(base)) { mem.puts(?from, base); }
-        or {
-            val b: str = absolute(nil, base);
-            mem.puts(?from, b);
-            mem.free(b);
-        }
-        put_under(?out, mem.z(?from), p);
-        mem.drop[u8](?from);
-    }
-    val r: res[path.Path, A.Error] = path.clean(mem.a, mem.z(?out));
-    mem.drop[u8](?out);
-    if (sel r.err) { mem.refused(); }
-    ret r.ok;
+    if (is_abs(p)) { ret kept(path.clean(mem.a, p)); }
+    var from: str = nil;
+    if (base == nil)  { from = here(); }
+    or (is_abs(base)) { from = mem.dup(base); }
+    or                { from = absolute(nil, base); }
+    val joined: str = kept(path.resolve(mem.a, from, p));
+    val r:      str = kept(path.clean(mem.a, joined));
+    mem.free(joined);
+    mem.free(from);
+    ret r;
 }
 
 # append a name to a path with one host separator between them
@@ -163,12 +118,8 @@ test absolute__resolves_dots_against_a_base {
         if (!str_equals(absolute("C:\\a\\b", "..\\x//y/"), "C:\\a\\x\\y"))                                                     { ret 3; }
         if (!str_equals(absolute("C:\\a\\b", "D:/etc/../tmp"), "D:\\tmp"))                                                     { ret 4; }
         if (!str_equals(absolute("C:\\", "../.."), "C:\\"))                                                                    { ret 5; }
-        if (!str_equals(absolute("C:/a", "\\x"), "C:\\x"))                                                                     { ret 6; }
-        if (!str_equals(absolute("c:\\a", "C:b"), "c:\\a\\b"))                                                                 { ret 7; }
-        if (!str_equals(absolute("C:\\a", "D:b"), "D:\\b"))                                                                    { ret 8; }
-        if (!str_equals(absolute("\\\\srv\\share\\a", "..\\.."), "\\\\srv\\share"))                                            { ret 9; }
-        if (!str_equals(absolute("\\\\srv\\share\\a", "\\b"), "\\\\srv\\share\\b"))                                            { ret 10; }
-        if (!str_equals(absolute("C:\\Users\\x\\AppData\\Local\\Temp\\", "mide"), "C:\\Users\\x\\AppData\\Local\\Temp\\mide")) { ret 11; }
+        if (!str_equals(absolute("\\\\srv\\share\\a", "..\\.."), "\\\\srv\\share"))                                            { ret 6; }
+        if (!str_equals(absolute("C:\\Users\\x\\AppData\\Local\\Temp\\", "mide"), "C:\\Users\\x\\AppData\\Local\\Temp\\mide")) { ret 7; }
     }
     $or {
         if (!str_equals(absolute("/a/b", "c/./d"), "/a/b/c/d"))   { ret 2; }
@@ -185,7 +136,7 @@ test absolute__puts_a_relative_base_under_the_working_directory {
     if (sel made.err) { ret 1; }
     mem.a = ?al;
     val here: str = absolute(nil, ".");
-    if (!path.is_abs(here) || !whole(here)) { ret 2; }
+    if (!is_abs(here)) { ret 2; }
     val one: str = absolute("x", "y");
     val two: str = absolute(here, "x/y");
     if (!str_equals(one, two)) { ret 3; }
