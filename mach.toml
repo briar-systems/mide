@@ -72,8 +72,8 @@ pin = "8ec4948dcbb266f5ea871966014b683040fb371e"
 
 [dep.mevl]
 git = "https://github.com/briar-systems/mevl"
-ref = "commit/a56440a3784d82baaf808a9994928f5bfb4c03d7"
-pin = "a56440a3784d82baaf808a9994928f5bfb4c03d7"
+version = "^0.3.2"
+pin = "87e16a8c6302a2c8bf1151575edc4e2eac342672"
 
 [dep.std]
 git = "https://github.com/briar-systems/mach-std"
