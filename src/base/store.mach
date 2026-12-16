@@ -139,7 +139,18 @@ fun read(t: *Bytes, at: usize, out: *Line) bool {
     ret true;
 }
 
-# whether the line at an offset opens a table, and the one named
+# whether a table's name is written as it is, with no quotes: letters, digits, - and _
+fun bare(section: str) bool {
+    var i: usize = 0;
+    for (section[i] != 0) {
+        val c: u8 = section[i];
+        if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_')) { ret false; }
+        i = i + 1;
+    }
+    ret i > 0;
+}
+
+# whether the line at an offset opens a table, and the one named, written bare or quoted
 fun opens(t: *Bytes, at: usize, section: str, named: *bool) bool {
     val end: usize = line_end(t, at);
     var i:   usize = at;
@@ -147,7 +158,8 @@ fun opens(t: *Bytes, at: usize, section: str, named: *bool) bool {
     if (i >= end || t.data[i] != '[') { ret false; }
     var e: usize = i + 1;
     for (e < end && t.data[e] != ']') { e = e + 1; }
-    @named = e < end && same(t, i + 1, e - i - 1, section);
+    val n: usize = e - i - 1;
+    @named = e < end && (same(t, i + 1, n, section) || n >= 2 && t.data[i + 1] == '"' && t.data[e - 1] == '"' && same(t, i + 2, n - 2, section));
     ret true;
 }
 
@@ -249,7 +261,12 @@ pub fun put(t: *Bytes, section: str, key: str, value: str, live: bool) {
         if (t.len > 0 && t.data[t.len - 1] != '\n') { mem.putc(t, '\n'); }
         if (t.len > 0)                              { mem.putc(t, '\n'); }
         mem.putc(t, '[');
-        mem.puts(t, section);
+        if (bare(section)) { mem.puts(t, section); }
+        or {
+            mem.putc(t, '"');
+            mem.puts(t, section);
+            mem.putc(t, '"');
+        }
         mem.puts(t, "]\n");
         mem.put(t, text.data, text.len);
     }
@@ -362,4 +379,9 @@ test put__rewrites_a_line_in_place_and_adds_what_is_missing {
     t.len = 0;
     put(?t, "ui", "key_bar", "false", true);
     if (!is(?t, "[ui]\nkey_bar = false\n") || !drop(?t, "ui", "key_bar") || !is(?t, "[ui]\n")) { ret 8; }
+
+    # an extension's table is named by its full id, which is quoted, and found either way
+    put(?t, "ann/lua", "server", "[]", true);
+    put(?t, "ann/lua", "lua", "\"luajit\"", true);
+    if (!is(?t, "[ui]\n\n[\"ann/lua\"]\nserver = []\nlua = \"luajit\"\n")) { ret 10; }
 }

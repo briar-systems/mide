@@ -43,7 +43,10 @@ use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
 
-val MARK: str = ".registry";  # the file that says an extension's folder was copied from the registry
+val MARK: str = ".registry";
+
+# the account of every extension the registry has
+val ACCOUNT: str = "briar-systems";  # the file that says an extension's folder was copied from the registry
 
 # how long one git command on the registry may take, in milliseconds
 val PATIENCE: i64 = 60000;
@@ -305,7 +308,7 @@ fun survey() {
                 val from: str = paths.absolute(exts, item.name);
                 var x:    Ext;
                 # an entry is the one its folder names
-                if (peek(from, ?x) && str_equals(x.id, item.name)) {
+                if (peek(from, ?x) && str_equals(x.local, item.name)) {
                     var e: Entry = Entry{id: mem.dup(x.id), name: mem.dup(x.name), version: mem.dup(x.version), about: mem.dup(x.about), runs: mem.list[str]()};
                     var k: usize = 0;
                     for (k < x.runs.len) {
@@ -577,9 +580,12 @@ fun sync_for(a: *App, aim: Aim) {
 
 # the manifest of a folder, read into an extension that is no one's, or false
 fun peek(dir: str, x: *Ext) bool {
-    x.id      = mem.dup(paths.leaf(dir));
+    x.account = mem.dup(host.LOCAL);
+    x.local   = nil;
+    x.id      = nil;
+    host.identify(x, paths.leaf(dir));
     x.dir     = mem.dup(dir);
-    x.name    = mem.dup(x.id);
+    x.name    = mem.dup(x.local);
     x.version = mem.dup("");
     x.about   = mem.dup("");
     x.runs    = mem.list[str]();
@@ -589,6 +595,8 @@ fun peek(dir: str, x: *Ext) bool {
 
 fun unpeek(x: *Ext) {
     mem.free(x.id);
+    mem.free(x.local);
+    mem.free(x.account);
     mem.free(x.dir);
     mem.free(x.name);
     mem.free(x.version);
@@ -616,8 +624,13 @@ fun source(id: str) str {
 
 # the folder an extension is installed in, owned
 fun place(id: str) str {
-    val home: str = config.extensions_path();
-    val out:  str = paths.absolute(home, id);
+    val home: str   = config.extensions_path();
+    var rel:  Bytes = mem.list[u8]();
+    mem.puts(?rel, ACCOUNT);
+    mem.putc(?rel, '/');
+    mem.puts(?rel, id);
+    val out: str = paths.absolute(home, mem.z(?rel));
+    mem.drop[u8](?rel);
     mem.free(home);
     ret out;
 }
@@ -701,7 +714,7 @@ fun fetch(a: *App, id: str) bool {
     }
     # the entry is the one its folder names, as its id is where it goes
     var x:    Ext;
-    val good: bool = peek(from, ?x) && str_equals(x.id, id);
+    val good: bool = peek(from, ?x) && str_equals(x.local, id);
     unpeek(?x);
     if (!good) {
         refused = "the registry's entry is not named as its folder is";
@@ -736,7 +749,7 @@ fun fetch(a: *App, id: str) bool {
         refused = "its folder could not be put in place";
         ret false;
     }
-    val now: *Ext = host.at(to);
+    val now: *Ext = host.at(to, ACCOUNT);
     val ok:  bool = load.start(now);
     watched(now);
     ret ok;
@@ -1048,6 +1061,44 @@ fun remove(a: *App, arg: i64) {
     app.question(a, app.ASK_EXT, "remove the extension ", x.name);
 }
 
+# the folders of extensions put in the extensions folder itself, which loads none, as each
+# is kept in a folder of its account's
+var strays: Vector[str];
+
+# move what an earlier editor installed into the folders this one loads from
+#
+# one kept as <home>/<name> came from the registry before ids had accounts, and every
+# extension the registry had then is briar-systems', so it goes to <home>/briar-systems/<name>.
+# one a person put there by hand is left, and said as it is not loaded
+# ---
+# home: the extensions folder
+pub fun settle(home: str) {
+    if (strays.a == nil) { strays = mem.list[str](); }
+    var got: res[Vector[fs.Listed], fs.FsError] = fs.read_dir(mem.a, home);
+    if (sel got.err) { ret; }
+    fin { fs.listed_dnit(?got.ok); }
+    var i: usize = 0;
+    for (i < got.ok.len) {
+        val item: *fs.Listed = ?got.ok.data[i];
+        i = i + 1;
+        if (!sel item.name) { cnt; }
+        val dir: str = paths.absolute(home, item.name);
+        fin { mem.free(dir); }
+        if (!load.holds(dir)) { cnt; }
+        if (!marked(dir)) {
+            mem.push[str](?strays, mem.dup(item.name));
+            cnt;
+        }
+        val to:   str                 = place(item.name);
+        val up:   str                 = paths.absolute(to, "..");
+        val made: err[fs.FsError]     = fs.create_dir_all(mem.a, up, 0o755);
+        val went: err[io_error.Error] = fs.rename(dir, to);
+        if (sel went.err) { mem.push[str](?strays, mem.dup(item.name)); }
+        mem.free(up);
+        mem.free(to);
+    }
+}
+
 # add the panel and its commands, before any extension loads, so none takes their names
 pub fun declare() {
     if (pane != nil) { ret; }
@@ -1075,6 +1126,17 @@ pub fun declare() {
 # a: the app
 pub fun begin(a: *App) {
     report(a, nil);
+    if (strays.a != nil && strays.len > 0) {
+        var named: Bytes = mem.list[u8]();
+        var i:     usize = 0;
+        for (i < strays.len) {
+            if (i > 0) { mem.puts(?named, ", "); }
+            mem.puts(?named, strays.data[i]);
+            i = i + 1;
+        }
+        app.say(a, app.WARNING, "not loaded, as an extension is kept in a folder of its account's, extensions/<account>/<name>: ", mem.z(?named));
+        mem.drop[u8](?named);
+    }
 }
 
 # load again the extensions whose files changed, and go on with the registry

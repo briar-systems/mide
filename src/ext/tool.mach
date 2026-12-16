@@ -31,7 +31,7 @@ fun out(b: *Bytes) {
 # load an extension from a folder, saying what it wrote and why it failed
 fun loaded(dir: str) *Ext {
     val full: str  = paths.absolute(nil, dir);
-    val x:    *Ext = host.at(full);
+    val x:    *Ext = host.at(full, host.LOCAL);
     mem.free(full);
     # the editor's own names are there first, as they are when it runs
     manage.declare();

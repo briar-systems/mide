@@ -22,9 +22,60 @@ use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
 
-# the version of the mide.* modules this editor supplies. an extension says which it was
-# written for, and one written for a later version is not loaded
-pub val API: i64 = 1;
+# a version of the mide.* modules. a minor version adds to its major's and takes nothing
+# away, so a program written for one runs on any later minor of the same major
+# ---
+# major: what a program written for another major cannot count on
+# minor: what was added within the major
+pub rec Api {
+    major: i64;
+    minor: i64;
+}
+
+# the version of the mide.* modules this editor supplies. an extension says the least it
+# needs, and one that needs what this editor does not supply is not loaded
+pub val API: Api = Api{major: 1, minor: 0};
+
+# whether an editor that supplies one version runs a program that needs another
+pub fun satisfies(have: Api, need: Api) bool {
+    ret have.major == need.major && have.minor >= need.minor;
+}
+
+# read a version written major.minor, as 1.0
+# ---
+# text: the version
+# out:  receives it
+# ret:  whether text is one
+pub fun api_read(text: str, out: *Api) bool {
+    var parts: [2]i64;
+    var at:    usize = 0;
+    var i:     usize = 0;
+    for (at < 2) {
+        val from: usize = i;
+        var n:    i64   = 0;
+        for (text[i] >= '0' && text[i] <= '9' && i - from < 6) {
+            n = n * 10 + (text[i] - '0')::i64;
+            i = i + 1;
+        }
+        if (i == from) { ret false; }
+        parts[at] = n;
+        at        = at + 1;
+        if (at == 1) {
+            if (text[i] != '.') { ret false; }
+            i = i + 1;
+        }
+    }
+    if (text[i] != 0) { ret false; }
+    @out = Api{major: parts[0], minor: parts[1]};
+    ret out.major >= 1;
+}
+
+# write a version as major.minor
+pub fun api_write(v: Api, out: *Bytes) {
+    mem.puti(out, v.major);
+    mem.putc(out, '.');
+    mem.puti(out, v.minor);
+}
 
 # the seconds a program may run as it loads, before it is cut off
 pub var LIMIT: f64 = 2.0;
@@ -41,12 +92,14 @@ pub var user: bool = false;
 
 # an extension
 # ---
-# id:        what it is called
+# id:        what it is called: account/local, as ann/lua
+# local:     the id its manifest gives, which the names it adds begin with
+# account:   who publishes it, the folder its own folder is in
 # dir:       its folder
 # name:      what a person calls it
 # version:   its own version, as it writes it
 # about:     what it does, in a line
-# api:       the version of the mide.* modules it was written for
+# api:       the least version of the mide.* modules it needs
 # runs:      the programs it may start, each as it is found on the path
 # owner:     its number, from 1, which everything it adds carries
 # vm:        the vm its program runs in, or nil when it holds none
@@ -63,11 +116,13 @@ pub var user: bool = false;
 # gone:      it was removed, and only its number is kept
 pub rec Ext {
     id:        str;
+    local:     str;
+    account:   str;
     dir:       str;
     name:      str;
     version:   str;
     about:     str;
-    api:       i64;
+    api:       Api;
     runs:      Vector[str];
     owner:     u16;
     vm:        *vm.Vm;
@@ -90,8 +145,43 @@ pub var all: Vector[*Ext];
 # the editor's settings, set as it starts, which every extension reads its own from
 pub var settings: *config.Config = nil;
 
+# the account of an extension that came from nowhere a person installs from: one run by
+# `mide ext` from a folder, or one being written
+pub val LOCAL: str = "local";
+
+# whether a word is a part of an id: lowercase letters, digits, dashes and underscores, as a
+# folder can be named
+pub fun named(word: str) bool {
+    var i: usize = 0;
+    for (word[i] != 0) {
+        val c: u8 = word[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) { ret false; }
+        i = i + 1;
+    }
+    ret i > 0 && i <= 64;
+}
+
+# set an extension's id from its account and its manifest's id
+# ---
+# x:     the extension
+# local: the id its manifest gives
+pub fun identify(x: *Ext, local: str) {
+    mem.free(x.local);
+    mem.free(x.id);
+    x.local = mem.dup(local);
+    var id: Bytes = mem.list[u8]();
+    mem.puts(?id, x.account);
+    mem.putc(?id, '/');
+    mem.puts(?id, local);
+    x.id = mem.dup(mem.z(?id));
+    mem.drop[u8](?id);
+}
+
 # the extension in a folder, made when there is none yet
-pub fun at(dir: str) *Ext {
+# ---
+# dir:     its folder
+# account: who publishes it
+pub fun at(dir: str, account: str) *Ext {
     if (all.a == nil) { all = mem.list[*Ext](); }
     var i: usize = 0;
     for (i < all.len) {
@@ -102,9 +192,12 @@ pub fun at(dir: str) *Ext {
         i = i + 1;
     }
     val x: *Ext = mem.new[Ext]();
-    x.id        = mem.dup(paths.leaf(dir));
+    x.account = mem.dup(account);
+    x.local   = nil;
+    x.id      = nil;
+    identify(x, paths.leaf(dir));
     x.dir       = mem.dup(dir);
-    x.name      = mem.dup(x.id);
+    x.name      = mem.dup(x.local);
     x.version   = mem.dup("");
     x.about     = mem.dup("");
     x.api       = API;
@@ -141,14 +234,32 @@ pub fun hold(x: *Ext, f: vm.Value) u32 {
     ret (x.hooks.len - 1)::u32;
 }
 
-# whether a name begins with an extension's id and a dot, as everything it names does
+# whether a name begins with an extension's local id and a dot, as everything it adds does
 pub fun mine(x: *Ext, name: str) bool {
     var i: usize = 0;
-    for (x.id[i] != 0) {
-        if (name[i] != x.id[i]) { ret false; }
+    for (x.local[i] != 0) {
+        if (name[i] != x.local[i]) { ret false; }
         i = i + 1;
     }
     ret name[i] == '.' && name[i + 1] != 0;
+}
+
+# the name the editor keeps for a name an extension's program wrote. its own, which begin
+# with its local id, have its account before them, as git.show is ann/git.show, so two
+# accounts' extensions of one name never meet. any other is the editor's or another
+# extension's, and is kept as written
+# ---
+# x:    the extension
+# name: the name as its program wrote it
+# out:  receives the name kept, which the result is while out is not changed
+pub fun full(x: *Ext, name: str, out: *Bytes) str {
+    out.len = 0;
+    if (mine(x, name)) {
+        mem.puts(out, x.account);
+        mem.putc(out, '/');
+    }
+    mem.puts(out, name);
+    ret mem.z(out);
 }
 
 # the extension with an id, or nil

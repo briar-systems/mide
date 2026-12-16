@@ -25,7 +25,9 @@ val DEEPEST: usize = 32;  # how far in a row is set at the most
 
 # the panel of this extension an argument names, or nil with why said
 fun panel(c: *vm.Call, x: *Ext) *panels.Panel {
-    val p: *panels.Panel = panels.find(read.arg_text(c, 0));
+    var named: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?named); }
+    val p: *panels.Panel = panels.find(host.full(x, read.arg_text(c, 0), ?named));
     if (p == nil || p.owner != x.owner) {
         vm.fail(c, "there is no view of that name that this extension added");
         ret nil;
@@ -38,19 +40,22 @@ fun redraw() {
 }
 
 fun add(c: *vm.Call) vm.Value {
-    val x:    *Ext     = vm.host(c);
-    val m:    *vm.Vm   = c.vm;
-    val of:   vm.Value = vm.arg(c, 0);
-    val name: str      = read.text(m, of, "name");
-    if (!host.mine(x, name)) { ret vm.fail(c, "a view's name begins with the extension's id and a dot"); }
+    val x:     *Ext     = vm.host(c);
+    val m:     *vm.Vm   = c.vm;
+    val of:    vm.Value = vm.arg(c, 0);
+    val wrote: str      = read.text(m, of, "name");
+    if (!host.mine(x, wrote)) { ret vm.fail(c, "a view's name begins with the extension's id and a dot"); }
     var i: usize = 0;
-    for (name[i] != 0) {
-        val b: u8 = name[i];
+    for (wrote[i] != 0) {
+        val b: u8 = wrote[i];
         if (!(b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_' || b == '-' || b == '.')) {
             ret vm.fail(c, "a view's name is small letters, digits, - and _ after the id's dot");
         }
         i = i + 1;
     }
+    var named: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?named); }
+    val name: str = host.full(x, wrote, ?named);
     val side: str = read.text(m, of, "side");
     if (!str_equals(side, "left") && !str_equals(side, "bottom")) { ret vm.fail(c, "a view's side is \"left\" or \"bottom\""); }
     val p: *panels.Panel = panels.named(name);

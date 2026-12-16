@@ -201,25 +201,50 @@ pub fun start(x: *Ext) bool {
     ret true;
 }
 
-# start every extension in a folder of extensions, each a folder of its own in it
-# ---
-# home: the folder, which need not be there
-pub fun all(home: str) {
-    var got: res[Vector[fs.Listed], fs.FsError] = fs.read_dir(mem.a, home);
-    if (sel got.err) { ret; }
+# whether a folder holds an extension: a manifest in it
+pub fun holds(dir: str) bool {
+    val main:  str                              = paths.absolute(dir, "extension.toml");
+    val there: res[fs.Metadata, io_error.Error] = fs.metadata(main);
+    mem.free(main);
+    ret sel there.ok;
+}
+
+# the folders in a folder, by name, each as a full path to be freed by the caller
+fun folders(dir: str) Vector[str] {
+    var out: Vector[str]                        = mem.list[str]();
+    var got: res[Vector[fs.Listed], fs.FsError] = fs.read_dir(mem.a, dir);
+    if (sel got.err) { ret out; }
     var i: usize = 0;
     for (i < got.ok.len) {
         val item: *fs.Listed = ?got.ok.data[i];
         i = i + 1;
-        if (!sel item.name) { cnt; }
-        val dir:   str                              = paths.absolute(home, item.name);
-        val main:  str                              = paths.absolute(dir, "extension.toml");
-        val there: res[fs.Metadata, io_error.Error] = fs.metadata(main);
-        if (sel there.ok) { start(host.at(dir)); }
-        mem.free(main);
-        mem.free(dir);
+        if (sel item.name) { mem.push[str](?out, paths.absolute(dir, item.name)); }
     }
     fs.listed_dnit(?got.ok);
+    ret out;
+}
+
+# start every extension in a folder of extensions, each in a folder of its account's:
+# <home>/<account>/<name>
+# ---
+# home: the folder, which need not be there
+pub fun all(home: str) {
+    var accounts: Vector[str] = folders(home);
+    var i:        usize       = 0;
+    for (i < accounts.len) {
+        val account: str = accounts.data[i];
+        i = i + 1;
+        var each: Vector[str] = folders(account);
+        var k:    usize       = 0;
+        for (k < each.len) {
+            if (holds(each.data[k])) { start(host.at(each.data[k], paths.leaf(account))); }
+            mem.free(each.data[k]);
+            k = k + 1;
+        }
+        mem.drop[str](?each);
+        mem.free(account);
+    }
+    mem.drop[str](?accounts);
 }
 
 #[testing]
@@ -299,14 +324,14 @@ test start__a_program_adds_a_language_and_takes_it_away_and_a_bad_one_says_why {
         \\})
         \\console.print("added")
         );
-    val x: *Ext = host.at(dir);
+    val x: *Ext = host.at(dir, host.LOCAL);
     # with no manifest, or one for a later editor, nothing of it runs
     if (start(x) || x.said.len == 0) { ret 12; }
     write_as(dir, "extension.toml", "id = \"lua\"\napi = 99\n");
     if (start(x) || language.of("a/b.lua", nil, 0) != language.NONE) { ret 13; }
     write_as(dir, "extension.toml", "id = \"lua\"\nname = \"Lua\"\napi = 1\nruns = [\"stylua\"]\n");
-    if (!start(x))                                                                    { ret 2; }
-    if (!host.may_run(x, "stylua") || host.may_run(x, "sh") || host.find("lua") != x) { ret 14; }
+    if (!start(x))                                                                          { ret 2; }
+    if (!host.may_run(x, "stylua") || host.may_run(x, "sh") || host.find("local/lua") != x) { ret 14; }
     val at: usize = language.of("a/b.lua", nil, 0);
     if (at == language.NONE) { ret 3; }
     val l: *language.Language = language.at(at);
@@ -353,11 +378,11 @@ test start__a_program_adds_a_language_and_takes_it_away_and_a_bad_one_says_why {
     # the settings are read again once a setting is declared, as the editor does
     config.free(?cfg);
     config.defaults(?cfg, color.Depth.truecolor{});
-    var said: mem.Bytes = mem.list[u8]();
-    val text: str       = "[lua]\npath = \"/opt/lua\"\ndepth = 12\nnope = 1\n";
-    config.apply(?cfg, text, str_len(text), config.YOURS, ?said);
+    var told: mem.Bytes = mem.list[u8]();
+    val text: str       = "[\"local/lua\"]\npath = \"/opt/lua\"\ndepth = 12\nnope = 1\n";
+    config.apply(?cfg, text, str_len(text), config.YOURS, ?told);
     # a number out of its range and a name it never declared are both said
-    if (said.len == 0) { ret 16; }
+    if (told.len == 0) { ret 16; }
     # loaded again, it finds what the file set
     if (!start(x)) { ret 17; }
     mem.putc(?x.said, 0);
@@ -375,7 +400,7 @@ test start__a_program_adds_a_language_and_takes_it_away_and_a_bad_one_says_why {
     host.LIMIT = 2.0;
     stop(x);
     var kind: config.Kind;
-    if (config.extra(?cfg, "lua", "path", ?kind) != nil) { ret 19; }
+    if (config.extra(?cfg, "local/lua", "path", ?kind) != nil) { ret 19; }
 
     # a tool is a command line with holes and groups, and how a build's lines are read
     write(
@@ -443,10 +468,22 @@ test start__a_program_adds_a_language_and_takes_it_away_and_a_bad_one_says_why {
         \\language.add(language.spec{id: "lua", files: [".lua"], build: language.tool{run: ['{out}']}})
         );
     if (start(x) || language.find("lua") != language.NONE) { ret 28; }
-    # an extension is not named as a table of the editor's own settings is
-    write_as(dir, "extension.toml", "id = \"editor\"\napi = 1\n");
+    # an id is lowercase, and a manifest names one
     write(dir, "use mide.language\n");
+    write_as(dir, "extension.toml", "id = \"Lua\"\napi = 1\n");
     if (start(x)) { ret 29; }
+    write_as(dir, "extension.toml", "api = 1\n");
+    if (start(x)) { ret 32; }
+    # the api is major.minor, an integer its major, and one this editor does not supply is refused
+    write_as(dir, "extension.toml", "id = \"lua\"\napi = \"1.0\"\n");
+    if (!start(x) || x.api.major != 1 || x.api.minor != 0) { ret 33; }
+    stop(x);
+    write_as(dir, "extension.toml", "id = \"lua\"\napi = \"1.9\"\n");
+    if (start(x) || !said(x, "it needs api 1.9, and this mide supplies 1.0")) { ret 34; }
+    write_as(dir, "extension.toml", "id = \"lua\"\napi = \"2.0\"\n");
+    if (start(x)) { ret 35; }
+    write_as(dir, "extension.toml", "id = \"lua\"\napi = \"1\"\n");
+    if (start(x)) { ret 36; }
     stop(x);
 }
 
@@ -546,14 +583,14 @@ test start__a_function_left_is_called_in_its_turn_cut_off_when_it_runs_on_and_go
         \\event.on("save", fun(path: str) do console.print("saved {path}") end)
         \\event.after(0, fun() do console.print("timed") end)
         );
-    val x: *Ext = host.at(dir);
+    val x: *Ext = host.at(dir, host.LOCAL);
     if (!start(x)) { ret 2; }
     # a program that left functions is kept, to be called
     if (x.vm == nil || x.keeps != 6 || !x.ok) { ret 3; }
-    val count: usize = commands.find("t.count");
-    val spin:  usize = commands.find("t.spin");
+    val count: usize = commands.find("local/t.count");
+    val spin:  usize = commands.find("local/t.spin");
     if (count == keymap.NONE || spin == keymap.NONE) { ret 4; }
-    val p: *panels.Panel = panels.find("t.list");
+    val p: *panels.Panel = panels.find("local/t.list");
     if (p == nil || p.owner != x.owner)                                                       { ret 5; }
     if (commands.all.data[spin].scope != commands.PANEL || commands.all.data[spin].view != p) { ret 6; }
 
@@ -603,11 +640,11 @@ test start__a_function_left_is_called_in_its_turn_cut_off_when_it_runs_on_and_go
     # a call waiting when its program ends is not made, and nothing it left is still there
     commands.all.data[count].run(nil, commands.all.data[count].arg);
     stop(x);
-    if (calls.count() != 0 || x.vm != nil || x.keeps != 0)                       { ret 16; }
-    if (commands.find("t.count") != keymap.NONE || calls.heard[calls.SAVE] != 0) { ret 17; }
-    if (p.owner != 0 || p.rows.len != 0)                                         { ret 18; }
+    if (calls.count() != 0 || x.vm != nil || x.keeps != 0)                             { ret 16; }
+    if (commands.find("local/t.count") != keymap.NONE || calls.heard[calls.SAVE] != 0) { ret 17; }
+    if (p.owner != 0 || p.rows.len != 0)                                               { ret 18; }
 
     # and it takes its panel and its commands up again when it is started again
-    if (!start(x) || p.owner != x.owner || commands.find("t.count") != count) { ret 19; }
+    if (!start(x) || p.owner != x.owner || commands.find("local/t.count") != count) { ret 19; }
     stop(x);
 }

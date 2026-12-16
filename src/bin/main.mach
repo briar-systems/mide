@@ -199,6 +199,7 @@ fun main(argc: i64, argv: **u8) i64 {
     host.editor   = ?a;
     val home: str = config.extensions_path();
     if (home != nil) {
+        manage.settle(home);
         load.all(home);
         mem.free(home);
     }
