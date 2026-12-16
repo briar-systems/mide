@@ -405,6 +405,8 @@ use A: std.allocator;
 use std.allocator.page;
 #[testing]
 use std.print;
+#[testing]
+use std.types.string.str_starts_with;
 
 #[testing]
 fun put(dir: str, name: str, text: str) {
@@ -460,12 +462,20 @@ test source__agrees_with_the_index_on_a_real_pin {
     if (sel made.err) { ret 1; }
     mem.a = ?al;
     val dir: str = load.scratch();
-    if (dir == nil) { ret 77; }
+    if (dir == nil) {
+        print.eprintln("no scratch folder");
+        ret 77;
+    }
     val to: str  = paths.absolute(dir, "lua");
     val j:  *Job = start(SOURCE, "https://github.com/briar-systems/mide-ext-lua", "baa67d922bf3e8940c96a5d698b6d0eda1067fe0", to);
     if (j == nil) { ret 2; }
     wait(j);
-    if (!j.ok)                                                                                                  { ret 77; }
+    # only a host that cannot be reached is a skip, and any other failure says why
+    if (!j.ok) {
+        print.eprintln(mem.z(?j.why));
+        if (str_starts_with(mem.z(?j.why), "it could not be reached")) { ret 77; }
+        ret 5;
+    }
     if (!str_equals(mem.z(?j.at), "baa67d922bf3e8940c96a5d698b6d0eda1067fe0"))                                  { ret 3; }
     if (!str_equals(mem.z(?j.hash), "sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04")) { ret 4; }
     job_dnit(j);
