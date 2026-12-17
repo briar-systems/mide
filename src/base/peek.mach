@@ -1,0 +1,103 @@
+# peek: a part of a file, read without the rest of it
+
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use fs:       std.filesystem;
+use io_error: std.io.error;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+
+# how far into a file a NUL makes it binary
+pub val SNIFF: usize = 8 << 10;
+
+# the size of a file
+# ---
+# path: the file
+# out:  receives its size in bytes
+# ret:  whether it is a file that is there
+pub fun size(path: str, out: *u64) bool {
+    val there: res[fs.Metadata, io_error.Error] = fs.metadata(path);
+    if (sel there.err)                 { ret false; }
+    if (there.ok.kind != fs.KIND_FILE) { ret false; }
+    @out = there.ok.size::u64;
+    ret true;
+}
+
+# read bytes of a file from an offset: as many as there are up to n, fewer at its end
+# and none past it
+# ---
+# path: the file
+# from: the offset of the first, 0 for the file's first byte
+# n:    the most to read
+# out:  receives them, appended
+# ret:  whether the file could be read
+pub fun read(path: str, from: u64, n: usize, out: *Bytes) bool {
+    val opened: res[fs.File, io_error.Error] = fs.open(path);
+    if (sel opened.err) { ret false; }
+    var f: fs.File = opened.ok;
+    fin { val closed: err[io_error.Error] = fs.close(?f); }
+    if (from > 0) {
+        val sought: res[i64, io_error.Error] = fs.seek(f, from::i64, fs.SEEK_SET);
+        if (sel sought.err) { ret false; }
+    }
+    var left: usize = n;
+    for (left > 0) {
+        val at:  *u8                        = mem.room(out, left);
+        val got: res[usize, io_error.Error] = fs.read(f, at, left);
+        if (sel got.err) { ret false; }
+        if (got.ok == 0) { brk; }
+        out.len = out.len + got.ok;
+        left    = left - got.ok;
+    }
+    ret true;
+}
+
+# whether a file is binary: it holds a NUL in its first SNIFF bytes
+pub fun binary(path: str) bool {
+    var head: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?head); }
+    if (!read(path, 0, SNIFF, ?head)) { ret false; }
+    var i: usize = 0;
+    for (i < head.len) {
+        if (head.data[i] == 0) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.string.str_len;
+
+test read__gives_a_part_of_a_file_and_less_at_its_end {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 99; }
+    mem.a = ?al;
+    val path:  str             = "/tmp/mide-peek-test";
+    val text:  str             = "0123456789";
+    val wrote: err[fs.FsError] = fs.write_bytes(path, text, str_len(text), 0o644);
+    if (sel wrote.err) { ret 77; }
+    fin { val gone: err[io_error.Error] = fs.remove_file(path); }
+    var out: Bytes = mem.list[u8]();
+    if (!read(path, 3, 4, ?out) || out.len != 4 || out.data[0] != '3' || out.data[3] != '6') { ret 1; }
+    out.len = 0;
+    if (!read(path, 8, 10, ?out) || out.len != 2 || out.data[1] != '9') { ret 2; }
+    out.len = 0;
+    if (!read(path, 20, 10, ?out) || out.len != 0) { ret 3; }
+    if (read("/nonexistent/mide", 0, 1, ?out))     { ret 4; }
+    var n: u64 = 0;
+    if (!size(path, ?n) || n != 10 || size("/nonexistent/mide", ?n)) { ret 5; }
+    if (binary(path))                                                { ret 6; }
+    val nul: [3]u8 = [3]u8{'a', 0, 'b'};
+    fs.write_bytes(path, ?nul[0], 3, 0o644);
+    if (!binary(path)) { ret 7; }
+}
