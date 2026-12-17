@@ -1,0 +1,48 @@
+# what a script reads of files: mide.file
+use mevl.vm;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.ext.host;
+use mide.ext.read;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.view.View;
+
+# the declarations a script sees as mide.file
+#[embed("api/file.mevl")]
+pub val SOURCE: [_]u8;
+
+# the most bytes one read gives
+pub val MOST: usize = 16 << 20;
+
+fun read_part(c: *vm.Call) vm.Value {
+    val said: str = read.arg_text(c, 0);
+    val from: f64 = vm.as_num(vm.arg(c, 1));
+    val n:    f64 = vm.as_num(vm.arg(c, 2));
+    if (said[0] == 0)                  { ret vm.fail(c, "there is no path to read"); }
+    if (!(from >= 0.0) || !(n >= 0.0)) { ret vm.fail(c, "a read starts at an offset and takes a count, neither below 0"); }
+    var most: usize = MOST;
+    if (n < most::f64) { most = n::usize; }
+    val e: *host.Editor = host.editor;
+    if (e == nil) { ret vm.NIL; }
+    var got: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?got); }
+    if (!e.read(e.ctx, said, from::u64, most, ?got)) { ret vm.NIL; }
+    if (got.len == 0)                                { ret vm.str(c.vm, View{data: "", len: 0}); }
+    ret vm.str(c.vm, View{data: got.data, len: got.len});
+}
+
+fun size(c: *vm.Call) vm.Value {
+    val said: str = read.arg_text(c, 0);
+    if (said[0] == 0) { ret vm.fail(c, "there is no path to read"); }
+    val e: *host.Editor = host.editor;
+    var n: u64          = 0;
+    if (e == nil || !e.size(e.ctx, said, ?n)) { ret vm.NIL; }
+    ret vm.num(n::f64);
+}
+
+# supply what mide.file declares
+pub fun bind(m: *vm.Vm) {
+    vm.native(m, "mide.file.read", read_part);
+    vm.native(m, "mide.file.size", size);
+}

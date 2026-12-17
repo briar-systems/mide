@@ -1,0 +1,294 @@
+# openers: extensions that open files in views of their own, in place of a text document
+#
+# an opener takes the files whose names fit its patterns, and binary files when it says so:
+# those holding a NUL in their first 8 KiB. when a person opens a file one takes, the editor
+# makes a view for it where documents open, named for the opener and a number, and hands
+# the opener the file's path and the view's name. its open function sets the view up.
+#
+# when several take a file, one whose pattern fits it comes before one that takes it for
+# being binary, a longer pattern before a shorter, and of two alike the one added first.
+# an open function that fails, or gives back without setting its view up, loses the file
+# to a text document, and why is said. a file a view is open on already goes to that view.
+
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.base.paths;
+use mide.core.calls;
+use mide.core.panels;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.string.str_len;
+
+# an opener
+# ---
+# name:     its full name, which its views' names begin with and commands for them are at, owned
+# owner:    the extension
+# binary:   it takes binary files
+# patterns: the names of files it takes, * for any run of characters and ? for one, owned
+# hook:     its open function
+# back:     what is done once open gives back, given the call with the view's serial as ctx
+# made:     how many views it has made, which numbers the next
+pub rec Opener {
+    name:     str;
+    owner:    u16;
+    binary:   bool;
+    patterns: Vector[str];
+    hook:     u32;
+    back:     calls.Back;
+    made:     u64;
+}
+
+# no opener
+pub val NONE: usize = 0 - 1;
+
+# every opener there is, in the order they were added
+pub var all: Vector[Opener];
+
+fun begin() {
+    if (all.a == nil) { all = mem.list[Opener](); }
+}
+
+fun free(o: *Opener) {
+    mem.free(o.name);
+    var i: usize = 0;
+    for (i < o.patterns.len) {
+        mem.free(o.patterns.data[i]);
+        i = i + 1;
+    }
+    mem.drop[str](?o.patterns);
+}
+
+# add an opener, or put one of its name its owner added before back as it is now
+# ---
+# o:   the opener, which the list owns from here
+# ret: whether it was added: false when another owner has one of that name
+pub fun add(o: Opener) bool {
+    begin();
+    var i: usize = 0;
+    for (i < all.len) {
+        if (str_equals(all.data[i].name, o.name)) {
+            if (all.data[i].owner != o.owner) { ret false; }
+            var own: Opener = o;
+            own.made = all.data[i].made;
+            free(?all.data[i]);
+            all.data[i] = own;
+            ret true;
+        }
+        i = i + 1;
+    }
+    mem.push[Opener](?all, o);
+    ret true;
+}
+
+# take away every opener an owner added
+pub fun drop(owner: u16) {
+    begin();
+    var i: usize = 0;
+    for (i < all.len) {
+        if (all.data[i].owner == owner) {
+            free(?all.data[i]);
+            mem.cut[Opener](?all, i, 1);
+        }
+        or { i = i + 1; }
+    }
+}
+
+# whether a name fits a pattern: * any run of characters, ? any one, the rest as it is
+pub fun fits(pattern: *u8, name: *u8) bool {
+    if (pattern[0] == 0) { ret name[0] == 0; }
+    if (pattern[0] == '*') {
+        var i: usize = 0;
+        for {
+            if (fits(?pattern[1], ?name[i])) { ret true; }
+            if (name[i] == 0)                { ret false; }
+            i = i + 1;
+        }
+    }
+    if (name[0] == 0)                               { ret false; }
+    if (pattern[0] != '?' && pattern[0] != name[0]) { ret false; }
+    ret fits(?pattern[1], ?name[1]);
+}
+
+# the opener that takes a file, or NONE for a text document
+# ---
+# path:  the file
+# sniff: whether a file is binary, asked only when some opener takes binary files
+pub fun choose(path: str, sniff: fun(str) bool) usize {
+    begin();
+    val name: str   = paths.leaf(path);
+    var best: usize = NONE;
+    var long: usize = 0;
+    var bin:  usize = NONE;
+    var i:    usize = 0;
+    for (i < all.len) {
+        val o: *Opener = ?all.data[i];
+        var k: usize   = 0;
+        for (k < o.patterns.len) {
+            val n: usize = str_len(o.patterns.data[k]);
+            if (fits(o.patterns.data[k], name) && (best == NONE || n > long)) {
+                best = i;
+                long = n;
+            }
+            k = k + 1;
+        }
+        if (o.binary && bin == NONE) { bin = i; }
+        i = i + 1;
+    }
+    if (best != NONE)               { ret best; }
+    if (bin != NONE && sniff(path)) { ret bin; }
+    ret NONE;
+}
+
+# the view a file is open in already, or nil
+# ---
+# path: the file's whole path
+# by:   the opener whose view it is, or nil for any
+pub fun view_of(path: str, by: str) *panels.Panel {
+    var i: usize = 0;
+    for (panels.all.a != nil && i < panels.all.len) {
+        val p: *panels.Panel = panels.all.data[i];
+        i = i + 1;
+        if (p.path == nil || p.owner == 0 || !str_equals(p.path, path)) { cnt; }
+        if (by == nil || str_equals(p.family, by))                      { ret p; }
+    }
+    ret nil;
+}
+
+# the place of the opener of a full name, or NONE
+pub fun named(name: str) usize {
+    begin();
+    var i: usize = 0;
+    for (i < all.len) {
+        if (str_equals(all.data[i].name, name)) { ret i; }
+        i = i + 1;
+    }
+    ret NONE;
+}
+
+# the name a view is known by to its program: its full name without the account before it
+pub fun own(name: str) str {
+    var i: usize = 0;
+    for (name[i] != 0 && name[i] != '/') { i = i + 1; }
+    if (name[i] == '/') { ret ?name[i + 1]; }
+    ret name;
+}
+
+# the view a file a person opens is shown in, when an opener takes it: the one it is open
+# in already, or one made for it, whose opener is called to set it up
+# ---
+# path:  the file's whole path
+# sniff: whether a file is binary
+# asked: a person asked for it, so the view may take the keyboard
+# ret:   the view, to be shown where documents open, or nil when the file is a text document's
+pub fun take(path: str, sniff: fun(str) bool, asked: bool) *panels.Panel {
+    val has: *panels.Panel = view_of(path, nil);
+    if (has != nil) { ret has; }
+    val at: usize = choose(path, sniff);
+    if (at == NONE) { ret nil; }
+    ret make(at, path, asked);
+}
+
+# the view of one opener a file is shown in, whatever it would be chosen for: the one of that
+# opener it is open in already, or one made for it
+# ---
+# at:    the opener's place
+# path:  the file's whole path
+# asked: a person asked for it
+# ret:   the view
+pub fun take_with(at: usize, path: str, asked: bool) *panels.Panel {
+    val has: *panels.Panel = view_of(path, all.data[at].name);
+    if (has != nil) { ret has; }
+    ret make(at, path, asked);
+}
+
+# make a view of an opener for a file and call the opener to set it up
+fun make(at: usize, path: str, asked: bool) *panels.Panel {
+    val o: *Opener = ?all.data[at];
+    o.made = o.made + 1;
+    var name: Bytes = mem.list[u8]();
+    mem.puts(?name, o.name);
+    mem.putc(?name, '.');
+    mem.puti(?name, o.made::i64);
+    val p: *panels.Panel = panels.named(mem.z(?name));
+    mem.drop[u8](?name);
+    p.owner = o.owner;
+    p.side  = panels.MAIN;
+    p.made  = false;
+    mem.free(p.family);
+    p.family = mem.dup(o.name);
+    mem.free(p.path);
+    p.path = mem.dup(path);
+    panels.retitle(p, paths.leaf(path));
+    panels.hint(p, "opening");
+    var c: calls.Call = calls.to(o.owner, o.hook, asked);
+    calls.word(?c, path);
+    calls.word(?c, own(p.name));
+    calls.flag(?c, asked);
+    c.back = o.back;
+    c.ctx  = p.serial;
+    calls.post(c);
+    ret p;
+}
+
+# a view's tab was closed: its extension is told, and a view of a file goes
+pub fun closed(p: *panels.Panel) {
+    if (p.owner != 0)      { calls.tell(calls.CLOSED, p.owner, own(p.name)); }
+    if (panels.of_file(p)) { panels.remove(p); }
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+
+#[testing]
+fun never(path: str) bool {
+    ret false;
+}
+
+#[testing]
+fun always(path: str) bool {
+    ret true;
+}
+
+#[testing]
+fun opener(name: str, owner: u16, binary: bool, pattern: str) Opener {
+    var o: Opener = Opener{name: mem.dup(name), owner: owner, binary: binary, patterns: mem.list[str](), hook: 0};
+    if (pattern != nil) { mem.push[str](?o.patterns, mem.dup(pattern)); }
+    ret o;
+}
+
+test choose__a_pattern_before_binary_a_longer_one_first_and_the_first_added_on_a_tie {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 99; }
+    mem.a = ?al;
+    if (!fits("*.bin", "a.bin") || fits("*.bin", "a.bin.txt") || !fits("?.b*", "x.bz") || fits("a", "ab")) { ret 1; }
+    add(opener("ann/hex.bytes", 1, true, nil));
+    add(opener("ann/elf.view", 2, false, "*.elf"));
+    add(opener("ann/fw.view", 3, false, "*.fw.elf"));
+    add(opener("ann/other.view", 4, false, "*.elf"));
+    if (choose("/a/b.txt", never) != NONE)  { ret 2; }
+    if (choose("/a/b.txt", always) != 0)    { ret 3; }
+    if (choose("/a/b.elf", always) != 1)    { ret 4; }
+    if (choose("/a/b.fw.elf", always) != 2) { ret 5; }
+    # another owner cannot take a name, and its own can be added again in place
+    if (add(opener("ann/hex.bytes", 9, true, nil)))                                         { ret 6; }
+    if (!add(opener("ann/hex.bytes", 1, false, nil)) || choose("/a/b.txt", always) != NONE) { ret 7; }
+    # a file opens in a view made for it, and again in the same one
+    val p: *panels.Panel = take("/a/b.elf", never, true);
+    if (p == nil || !str_equals(p.name, "ann/elf.view.1") || !str_equals(p.family, "ann/elf.view") || p.side != panels.MAIN) { ret 8; }
+    if (take("/a/b.elf", never, true) != p || calls.count() != 1)                                                            { ret 9; }
+    if (!str_equals(own(p.name), "elf.view.1") || !str_equals(p.title, "b.elf"))                                             { ret 10; }
+    closed(p);
+    if (panels.find("ann/elf.view.1") != nil) { ret 11; }
+    drop(2);
+    if (choose("/a/b.elf", never) != 2) { ret 12; }
+}

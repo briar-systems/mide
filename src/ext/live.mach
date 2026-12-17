@@ -4,6 +4,7 @@ use mide.base.clock;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.paths;
+use mide.base.peek;
 use mide.core.app;
 use mide.core.app.App;
 use mide.core.calls;
@@ -11,6 +12,7 @@ use mide.core.commands;
 use mide.core.config;
 use mide.core.disk;
 use mide.core.docs;
+use mide.core.openers;
 use mide.core.panels;
 use mide.ext.host;
 use mide.ext.host.Ext;
@@ -22,6 +24,7 @@ use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.ui.panes;
 use mide.ui.prompt;
+use mide.ui.resume;
 use mide.ui.views;
 use fw: std.filesystem.watch;
 use std.types.bool.bool;
@@ -30,6 +33,7 @@ use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_len;
+use std.types.view.View;
 
 # a path watched for a program
 # ---
@@ -71,7 +75,14 @@ pub fun editor(a: *App) *host.Editor {
         look:    look,
         changed: changed,
         unlook:  unlook,
-        setting: setting
+        setting: setting,
+        copy:    copy,
+        read:    read,
+        size:    size,
+        unopen:  unopen,
+        state:   state,
+        keep:    keep,
+        focused: focused
     };
     ret ?side;
 }
@@ -138,10 +149,19 @@ fun edited(ctx: ptr, d: *Doc) {
     ui.redraw(a.u);
 }
 
-fun open(ctx: ptr, said: str, line: usize, column: usize, grab: bool) {
+fun open(ctx: ptr, said: str, line: usize, column: usize, grab: bool, with: str) {
     val a:    *App = ctx;
     val path: str  = paths.absolute(app.base(a), said);
     var d:    *Doc = nil;
+    # a file an opener takes opens in its view
+    var v: *panels.Panel = nil;
+    if (with[0] != 0) { v = openers.take_with(openers.named(with), path, grab); }
+    or                { v = openers.take(path, peek.binary, grab); }
+    if (v != nil) {
+        views.show_panel(a, v, grab);
+        mem.free(path);
+        ret;
+    }
     if (grab) { d = docs.open(a, path); }
     or {
         d = docs.hold(a, path);
@@ -163,12 +183,12 @@ fun open(ctx: ptr, said: str, line: usize, column: usize, grab: bool) {
 }
 
 fun page(ctx: ptr, p: *host.Page) {
-    docs.page(ctx, p.name, p.title, p.like, p.text.data, p.text.len, p.focus);
+    docs.page(ctx, p.name, p.title, p.like, p.lang, p.text.data, p.text.len, p.focus);
 }
 
 fun asking(ctx: ptr) bool {
     val a: *App = ctx;
-    ret a.prompt.open || a.ask;
+    ret a.prompt.open || a.ask || a.asked.draft != nil;
 }
 
 fun ask(ctx: ptr, q: *host.Question) {
@@ -188,6 +208,17 @@ fun ask(ctx: ptr, q: *host.Question) {
     ui.redraw(a.u);
     if (q.kind == host.YES) {
         app.question(a, app.ASK_EXT, q.title, nil);
+        ret;
+    }
+    if (q.kind == host.TEXT) {
+        # the tab with the keyboard now has it again once the lines are saved or closed
+        a.asked.back = panes.Tab{kind: 0, item: nil};
+        if (panes.leaf(?a.lay, a.lay.focus)) {
+            val had: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
+            if (had != nil) { a.asked.back = @had; }
+        }
+        a.asked.draft = docs.draft(a, q.title, q.start);
+        app.say(a, app.INFO, "saving the lines hands them on, and closing them unsaved backs out", nil);
         ret;
     }
     if (q.kind == host.LINE) {
@@ -210,7 +241,10 @@ fun ask(ctx: ptr, q: *host.Question) {
 
 fun unask(ctx: ptr, owner: u16) {
     val a: *App = ctx;
-    if (a.asked.owner == owner) { a.asked.hook = calls.NONE; }
+    if (a.asked.owner != owner) { ret; }
+    a.asked.hook  = calls.NONE;
+    a.asked.draft = nil;
+    a.asked.back  = panes.Tab{kind: 0, item: nil};
 }
 
 fun start(ctx: ptr, r: *host.Run) ptr {
@@ -224,7 +258,10 @@ fun start(ctx: ptr, r: *host.Run) ptr {
         i       = i + 1;
     }
     argv[i] = nil;
-    val ok: bool = proc.start(c, ?argv[0], i, nil, cwd, false);
+    # the variables it is given are the editor's own with the program's set over them
+    var env: proc.Env = proc.env_over(r.env, r.vars);
+    val ok:  bool     = proc.start(c, ?argv[0], i, proc.env_list(?env), cwd, false);
+    proc.env_free(?env);
     mem.free(cwd);
     if (!ok) {
         mem.del[proc.Child](c);
@@ -291,6 +328,60 @@ fun unlook(ctx: ptr, h: ptr) {
     val e: *Eye = h;
     watch.drop(e.look);
     mem.del[Eye](e);
+}
+
+fun copy(ctx: ptr, text: View) {
+    val a: *App = ctx;
+    a.clip.len = 0;
+    if (text.len > 0) { mem.put(?a.clip, text.data, text.len); }
+    app.share_clip(a);
+}
+
+fun read(ctx: ptr, said: str, from: u64, n: usize, out: *Bytes) bool {
+    val path: str  = paths.absolute(app.base(ctx), said);
+    val ok:   bool = peek.read(path, from, n, out);
+    mem.free(path);
+    ret ok;
+}
+
+fun size(ctx: ptr, said: str, out: *u64) bool {
+    val path: str  = paths.absolute(app.base(ctx), said);
+    val ok:   bool = peek.size(path, out);
+    mem.free(path);
+    ret ok;
+}
+
+fun unopen(ctx: ptr, p: *panels.Panel, why: str) {
+    val a:    *App  = ctx;
+    val path: str   = mem.dup(p.path);
+    var tab:  usize = 0;
+    val leaf: usize = panes.find(?a.lay, app.PANEL, p, ?tab);
+    var said: Bytes = mem.list[u8]();
+    mem.puts(?said, paths.leaf(path));
+    mem.puts(?said, " opens as text: ");
+    mem.puts(?said, why);
+    app.say(a, app.WARNING, mem.z(?said), nil);
+    mem.drop[u8](?said);
+    if (leaf != panes.NONE) { views.close_tab(a, leaf, tab); }
+    or                      { openers.closed(p); }
+    docs.open(a, path);
+    mem.free(path);
+}
+
+fun state(ctx: ptr, name: str, out: *Bytes) bool {
+    ret resume.panel_state(name, out);
+}
+
+fun focused(ctx: ptr) *panels.Panel {
+    val a: *App = ctx;
+    if (a.lay.focus == panes.NONE || !panes.leaf(?a.lay, a.lay.focus)) { ret nil; }
+    val t: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
+    if (t == nil || t.kind != app.PANEL) { ret nil; }
+    ret t.item;
+}
+
+fun keep(ctx: ptr, name: str, text: View) {
+    resume.keep_panel(name, text);
 }
 
 fun setting(ctx: ptr, x: *Ext, key: str, kind: *config.Kind) *config.Slot {

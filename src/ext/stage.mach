@@ -7,11 +7,13 @@
 use loom.core.color;
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.base.peek;
 use mide.core.app;
 use mide.core.calls;
 use mide.core.commands;
 use mide.core.config;
 use mide.core.keymap;
+use mide.core.openers;
 use mide.core.panels;
 use mide.ext.hear;
 use mide.ext.host;
@@ -37,16 +39,27 @@ use std.types.string.str;
 use std.types.string.str_equals;
 use std.types.string.str_len;
 use std.types.string.str_starts_with;
+use std.types.view.View;
 
 # the folder the editor is open on, which is no folder on disk
 pub val FOLDER: str = "/work";
 
 val ROUNDS: usize = 1000;  # the turns of calls an extension has to come to rest in a step
 
+# the rows of a panel filled on demand that are on screen, as a script scrolls it
+val SCREEN: usize = 20;
+
 # a panel as it was last written down
+# ---
+# p:    the panel
+# text: what was written
+# from: the first of its rows on screen, for one filled on demand
+# n:    how many are on screen
 rec Drawn {
     p:    *panels.Panel;
     text: Bytes;
+    from: usize;
+    n:    usize;
 }
 
 # a program the extension started, as the script answers for it
@@ -76,6 +89,7 @@ rec Open {
 # out:    what the extension did, written down
 # clock:  milliseconds since the script began
 # docs:   the documents open
+# pages:  the pages the extension showed
 # shown:  the one being worked on, or nil
 # views:  the panels on screen
 # drawn:  each panel of the extension as it was last written down
@@ -87,12 +101,15 @@ rec Open {
 # cfg:    the settings
 # file:   the settings file, its table for the extension
 # why:    why a step could not be done
+# focus:  the view with the keyboard: the last a step acted in, or shown taking it
+# back:   the view that had it as lines were asked for, which has it again after
 pub rec Stage {
     x:      *Ext;
     t:      *Trial;
     out:    Bytes;
     clock:  i64;
     docs:   Vector[Open];
+    pages:  Vector[*Doc];
     shown:  *Doc;
     views:  Vector[*panels.Panel];
     drawn:  Vector[Drawn];
@@ -104,6 +121,8 @@ pub rec Stage {
     cfg:    config.Config;
     file:   Bytes;
     why:    Bytes;
+    focus:  *panels.Panel;
+    back:   *panels.Panel;
 }
 
 var side: host.Editor;
@@ -183,7 +202,10 @@ fun show(ctx: ptr, p: *panels.Panel, grab: bool) {
     val s: *Stage = at(ctx);
     mem.puts(?s.out, "show");
     word(s, own(s.x, p.name));
-    if (grab) { mem.puts(?s.out, " focus"); }
+    if (grab) {
+        mem.puts(?s.out, " focus");
+        s.focus = p;
+    }
     mem.putc(?s.out, '\n');
     if (!on_screen(s, p)) { mem.push[*panels.Panel](?s.views, p); }
 }
@@ -260,10 +282,14 @@ fun hold(s: *Stage, path: str) *Doc {
     ret d;
 }
 
-fun open(ctx: ptr, said: str, line: usize, column: usize, grab: bool) {
+fun open(ctx: ptr, said: str, line: usize, column: usize, grab: bool, with: str) {
     val s: *Stage = at(ctx);
     mem.puts(?s.out, "open");
     word(s, said);
+    if (with[0] != 0) {
+        mem.puts(?s.out, " with");
+        word(s, own(s.x, with));
+    }
     if (line > 0) {
         mem.puts(?s.out, " line ");
         mem.puti(?s.out, line::i64);
@@ -275,18 +301,54 @@ fun open(ctx: ptr, said: str, line: usize, column: usize, grab: bool) {
     if (grab) { mem.puts(?s.out, " focus"); }
     mem.putc(?s.out, '\n');
     var path: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?path); }
+    # a file an opener takes opens in its view, as in the editor that runs
+    var v: *panels.Panel = nil;
+    if (with[0] != 0) { v = openers.take_with(openers.named(with), whole(said, ?path), grab); }
+    or                { v = openers.take(whole(said, ?path), sniff, grab); }
+    if (v != nil) {
+        show(s, v, grab);
+        ret;
+    }
     s.shown = hold(s, whole(said, ?path));
-    mem.drop[u8](?path);
+}
+
+# the page of a full name the extension showed, or nil
+fun page_of(s: *Stage, name: str) *Doc {
+    var i: usize = 0;
+    for (i < s.pages.len) {
+        if (str_equals(s.pages.data[i].page, name)) { ret s.pages.data[i]; }
+        i = i + 1;
+    }
+    ret nil;
 }
 
 fun page(ctx: ptr, p: *host.Page) {
     val s: *Stage = at(ctx);
+    # held as the editor holds it, its text in place of what it had and its cursor at its start
+    var d: *Doc = page_of(s, p.name);
+    if (d == nil) {
+        d = mem.new[Doc]();
+        doc.init(d);
+        d.page = mem.dup(p.name);
+        mem.push[*Doc](?s.pages, d);
+    }
+    doc.edit(d, Pos{line: 0, col: 0}, tb.end(?d.buf), p.text.data, p.text.len);
+    doc.place(d, Pos{line: 0, col: 0});
+    if (p.focus) {
+        s.shown = d;
+        s.focus = nil;
+    }
     mem.puts(?s.out, "page");
     word(s, own(s.x, p.name));
     word(s, p.title);
     if (p.like[0] != 0) {
         mem.puts(?s.out, " like");
         word(s, p.like);
+    }
+    if (p.lang[0] != 0) {
+        mem.puts(?s.out, " language");
+        word(s, p.lang);
     }
     if (p.focus) { mem.puts(?s.out, " focus"); }
     mem.putc(?s.out, '\n');
@@ -299,6 +361,11 @@ fun asking(ctx: ptr) bool {
 
 fun forget(s: *Stage) {
     if (!s.open) { ret; }
+    # lines written or backed out of give the keyboard back to the view that had it
+    if (s.asked.kind == host.TEXT) {
+        s.focus = s.back;
+        s.back  = nil;
+    }
     mem.free(s.asked.title);
     var i: usize = 0;
     for (i < s.asked.items.len) {
@@ -320,8 +387,14 @@ fun ask(ctx: ptr, q: *host.Question) {
         mem.putc(?s.out, '\n');
         ret;
     }
-    if (q.kind == host.LINE) {
+    # lines are written in a tab of their own, which takes the keyboard
+    if (q.kind == host.TEXT) {
+        s.back  = s.focus;
+        s.focus = nil;
+    }
+    if (q.kind == host.LINE || q.kind == host.TEXT) {
         mem.puts(?s.out, "ask");
+        if (q.kind == host.TEXT) { mem.puts(?s.out, " lines"); }
         word(s, q.title);
         if (q.start[0] != 0) {
             mem.puts(?s.out, " start");
@@ -362,6 +435,12 @@ fun start(ctx: ptr, r: *host.Run) ptr {
     if (r.folder[0] != 0) {
         mem.puts(?s.out, " in");
         word(s, r.folder);
+    }
+    i = 0;
+    for (i < r.vars) {
+        mem.puts(?s.out, " env");
+        word(s, r.env[i]);
+        i = i + 1;
     }
     mem.putc(?s.out, '\n');
     if (r.input.len > 0) {
@@ -473,6 +552,119 @@ fun setting(ctx: ptr, x: *Ext, key: str, kind: *config.Kind) *config.Slot {
     ret slot;
 }
 
+fun copy(ctx: ptr, text: View) {
+    val s: *Stage = at(ctx);
+    mem.puts(?s.out, "copy ");
+    trial.quote(text.data, text.len, ?s.out);
+    mem.putc(?s.out, '\n');
+}
+
+# the fixture of a path a program or a script said, or nil
+fun fixture(s: *Stage, said: str) *trial.File {
+    var path: Bytes = mem.list[u8]();
+    var want: Bytes = mem.list[u8]();
+    fin {
+        mem.drop[u8](?path);
+        mem.drop[u8](?want);
+    }
+    whole(said, ?want);
+    var i: usize = 0;
+    for (i < s.t.files.len) {
+        if (str_equals(whole(s.t.files.data[i].path, ?path), mem.z(?want))) { ret ?s.t.files.data[i]; }
+        i = i + 1;
+    }
+    ret nil;
+}
+
+fun read_file(ctx: ptr, said: str, from: u64, n: usize, out: *Bytes) bool {
+    val f: *trial.File = fixture(at(ctx), said);
+    if (f == nil)                { ret false; }
+    if (from >= f.data.len::u64) { ret true; }
+    var take: usize = f.data.len - from::usize;
+    if (take > n) { take = n; }
+    if (take > 0) { mem.put(out, ?f.data.data[from::usize], take); }
+    ret true;
+}
+
+fun size(ctx: ptr, said: str, out: *u64) bool {
+    val f: *trial.File = fixture(at(ctx), said);
+    if (f == nil) { ret false; }
+    @out = f.data.len::u64;
+    ret true;
+}
+
+# whether a file of the script is binary: it holds a NUL in its first bytes, as the editor
+# that runs tells
+fun sniff(path: str) bool {
+    val f: *trial.File = fixture(at(side.ctx), path);
+    var i: usize       = 0;
+    for (f != nil && i < f.data.len && i < peek.SNIFF) {
+        if (f.data.data[i] == 0) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+fun unopen(ctx: ptr, p: *panels.Panel, why: str) {
+    val s: *Stage = at(ctx);
+    mem.puts(?s.out, "unopen");
+    word(s, own(s.x, p.name));
+    word(s, why);
+    mem.putc(?s.out, '\n');
+    var path: Bytes = mem.list[u8]();
+    s.shown = hold(s, whole(p.path, ?path));
+    mem.drop[u8](?path);
+    gone(s, p);
+}
+
+# a view's tab is closed: off screen, and gone when it was a file's
+fun gone(s: *Stage, p: *panels.Panel) {
+    if (s.focus == p) { s.focus = nil; }
+    if (s.back == p)  { s.back = nil; }
+    var i: usize = 0;
+    for (i < s.views.len) {
+        if (s.views.data[i] == p) { mem.cut[*panels.Panel](?s.views, i, 1); }
+        or                        { i = i + 1; }
+    }
+    i = 0;
+    for (i < s.drawn.len) {
+        if (s.drawn.data[i].p == p) {
+            mem.drop[u8](?s.drawn.data[i].text);
+            mem.cut[Drawn](?s.drawn, i, 1);
+        }
+        or { i = i + 1; }
+    }
+    openers.closed(p);
+}
+
+# what a view kept, from the script's fixtures, as the project's state says once it is read
+fun state(ctx: ptr, name: str, out: *Bytes) bool {
+    val s: *Stage = at(ctx);
+    var i: usize  = 0;
+    for (i < s.t.states.len) {
+        val f: *trial.File = ?s.t.states.data[i];
+        if (str_equals(own(s.x, name), f.path)) {
+            mem.put(out, f.data.data, f.data.len);
+            ret true;
+        }
+        i = i + 1;
+    }
+    ret false;
+}
+
+fun focused(ctx: ptr) *panels.Panel {
+    ret at(ctx).focus;
+}
+
+fun keep(ctx: ptr, name: str, text: View) {
+    val s: *Stage = at(ctx);
+    mem.puts(?s.out, "keep");
+    word(s, own(s.x, name));
+    mem.putc(?s.out, ' ');
+    trial.quote(text.data, text.len, ?s.out);
+    mem.putc(?s.out, '\n');
+}
+
 # the editor a stage plays
 fun editor(s: *Stage) *host.Editor {
     side = host.Editor{
@@ -499,48 +691,152 @@ fun editor(s: *Stage) *host.Editor {
         look:    look,
         changed: changed,
         unlook:  unlook,
-        setting: setting
+        setting: setting,
+        copy:    copy,
+        read:    read_file,
+        size:    size,
+        unopen:  unopen,
+        state:   state,
+        keep:    keep,
+        focused: focused
     };
     ret ?side;
 }
 
-# write a panel as it is now
+# write a row of a sheet: what it is, its texts, and its parts, each quoted, its tone
+# after a slash, a * after a stop, a ^ after the stop the cursor is on, and a | between
+# the cells of a row of cells
+fun put_row(s: *panels.Sheet, r: *panels.Row, stop: usize, out: *Bytes) {
+    var d: u8 = 0;
+    for (d < r.depth) {
+        mem.puts(out, "  ");
+        d = d + 1;
+    }
+    if (r.head) { mem.puts(out, "head"); }
+    or          { mem.puts(out, "row"); }
+    if (r.n == 0) {
+        mem.putc(out, ' ');
+        trial.quote_z(panels.said(s, r.text), out);
+    }
+    val ps: *panels.Part = panels.parts(s, r);
+    var i:  usize        = 0;
+    for (i < r.n::usize) {
+        if (r.cells && i > 0 && ps[i].cell != ps[i - 1].cell) { mem.puts(out, " |"); }
+        mem.putc(out, ' ');
+        trial.quote_z(panels.said(s, ps[i].text), out);
+        if (ps[i].tone != panels.PLAIN) {
+            mem.putc(out, '/');
+            mem.puts(out, panels.TONE_NAMES[ps[i].tone]);
+        }
+        if (ps[i].stop) { mem.putc(out, '*'); }
+        if (i == stop)  { mem.putc(out, '^'); }
+        i = i + 1;
+    }
+    if (r.id != 0) {
+        mem.puts(out, " id ");
+        trial.quote_z(panels.said(s, r.id), out);
+    }
+    if (r.detail != 0) {
+        mem.puts(out, " detail ");
+        trial.quote_z(panels.said(s, r.detail), out);
+    }
+    if (r.mark != 0) {
+        mem.puts(out, " mark ");
+        trial.quote_z(panels.said(s, r.mark), out);
+    }
+    if (r.tone != panels.PLAIN) {
+        mem.puts(out, " tone ");
+        mem.puts(out, panels.TONE_NAMES[r.tone]);
+    }
+    if (r.head && r.folded) { mem.puts(out, " folded"); }
+    mem.putc(out, '\n');
+}
+
+# write columns after a lead, each its name, its width and how it is set, when there are any
+fun put_columns(cols: *Vector[panels.Column], lead: str, out: *Bytes) {
+    if (cols.len == 0) { ret; }
+    mem.puts(out, lead);
+    mem.puts(out, "columns");
+    var i: usize = 0;
+    for (i < cols.len) {
+        val c: *panels.Column = ?cols.data[i];
+        mem.putc(out, ' ');
+        trial.quote_z(c.name, out);
+        mem.putc(out, '/');
+        if (c.width == 0) { mem.puts(out, "fill"); }
+        or                { mem.puti(out, c.width::i64); }
+        if (c.right)      { mem.puts(out, "/right"); }
+        i = i + 1;
+    }
+    mem.putc(out, '\n');
+}
+
+# write a panel as it is now: its rows shown, its columns, and its detail and buttons. a
+# panel filled on demand writes how many rows it has and those of them filled, each after
+# its index, counted from 1
 fun draw(x: *Ext, p: *panels.Panel, out: *Bytes) {
     mem.puts(out, "view ");
     trial.quote_z(own(x, p.name), out);
     mem.putc(out, ' ');
     trial.quote_z(p.title, out);
+    if (p.side == panels.MAIN) { mem.puts(out, " main"); }
+    if (p.path != nil) {
+        mem.puts(out, " file ");
+        trial.quote_z(under(p.path), out);
+    }
+    if (panels.on_demand(p)) {
+        mem.puts(out, " count ");
+        mem.puti(out, p.count::i64);
+    }
     mem.putc(out, '\n');
+    put_columns(?p.columns, "  ", out);
     var i: usize = 0;
-    for (i < p.rows.len) {
-        val r: *panels.Row = ?p.rows.data[i];
-        if (i == p.at && r.id != 0) { mem.puts(out, "> "); }
-        or                          { mem.puts(out, "  "); }
-        var d: u8 = 0;
-        for (d < r.depth) {
-            mem.puts(out, "  ");
-            d = d + 1;
+    for (i < panels.shown(p)) {
+        val at: usize       = panels.nth_shown(p, i);
+        val r:  *panels.Row = panels.row(p, at);
+        i = i + 1;
+        if (r == nil)                            { cnt; }
+        if (at == p.at && (r.id != 0 || r.head)) { mem.puts(out, "> "); }
+        or                                       { mem.puts(out, "  "); }
+        if (panels.on_demand(p)) {
+            mem.puti(out, (at + 1)::i64);
+            mem.putc(out, ' ');
         }
-        if (r.head) { mem.puts(out, "head "); }
-        or          { mem.puts(out, "row "); }
-        trial.quote_z(panels.text(p, r.text), out);
-        if (r.id != 0) {
-            mem.puts(out, " id ");
-            trial.quote_z(panels.text(p, r.id), out);
+        var stop: usize = panels.NONE;
+        if (at == p.at && p.stops) { stop = panels.stop_part(p, r); }
+        put_row(?p.list, r, stop, out);
+    }
+    if (p.detail.rows.len == 0 && p.buttons.len == 0) { ret; }
+    mem.puts(out, "  detail\n");
+    i = 0;
+    for (i < p.buttons.len) {
+        val b: *panels.Button = ?p.buttons.data[i];
+        i = i + 1;
+        mem.puts(out, "  button ");
+        trial.quote_z(panels.said(?p.detail, b.label), out);
+        if (b.command != 0) {
+            mem.puts(out, " command ");
+            trial.quote_z(own(x, panels.said(?p.detail, b.command)), out);
         }
-        if (r.detail != 0) {
-            mem.puts(out, " detail ");
-            trial.quote_z(panels.text(p, r.detail), out);
+        if (b.key != 0) {
+            mem.puts(out, " key ");
+            trial.quote_z(panels.said(?p.detail, b.key), out);
         }
-        if (r.mark != 0) {
-            mem.puts(out, " mark ");
-            trial.quote_z(panels.text(p, r.mark), out);
-        }
-        if (r.tone != panels.PLAIN) {
-            mem.puts(out, " tone ");
-            mem.puts(out, panels.TONE_NAMES[r.tone]);
+        if (b.off != 0) {
+            mem.puts(out, " off ");
+            trial.quote_z(panels.said(?p.detail, b.off), out);
         }
         mem.putc(out, '\n');
+    }
+    # the columns' header is over the first row set in them, as the editor draws it
+    val h: usize = panels.header_at(?p.detail, p.dcolumns.len);
+    i = 0;
+    for (i < p.detail.rows.len) {
+        val r: *panels.Row = ?p.detail.rows.data[i];
+        if (i == h)                  { put_columns(?p.dcolumns, "    ", out); }
+        if (i == p.dat && r.id != 0) { mem.puts(out, "  > "); }
+        or                           { mem.puts(out, "    "); }
+        put_row(?p.detail, r, panels.NONE, out);
         i = i + 1;
     }
 }
@@ -557,10 +853,7 @@ fun flush(s: *Stage) {
         if (p.owner != s.x.owner) { cnt; }
         now.len = 0;
         draw(s.x, p, ?now);
-        var k: usize = 0;
-        for (k < s.drawn.len && s.drawn.data[k].p != p) { k = k + 1; }
-        if (k == s.drawn.len) { mem.push[Drawn](?s.drawn, Drawn{p: p, text: mem.list[u8]()}); }
-        val was: *Bytes = ?s.drawn.data[k].text;
+        val was: *Bytes = ?drawn_of(s, p).text;
         if (was.len == now.len && (now.len == 0 || memory.equal[u8](was.data, now.data, now.len))) { cnt; }
         mem.put(?s.out, now.data, now.len);
         was.len = 0;
@@ -589,6 +882,26 @@ fun flush(s: *Stage) {
     }
 }
 
+# ask for the rows on screen of each panel filled on demand
+fun demand(s: *Stage) {
+    var i: usize = 0;
+    for (i < panels.all.len) {
+        val p: *panels.Panel = panels.all.data[i];
+        i = i + 1;
+        if (p.owner != s.x.owner || !panels.on_demand(p)) { cnt; }
+        val d: *Drawn = drawn_of(s, p);
+        panels.want(p, d.from, d.n);
+    }
+}
+
+# what a panel was last written as, made when it was not
+fun drawn_of(s: *Stage, p: *panels.Panel) *Drawn {
+    var k: usize = 0;
+    for (k < s.drawn.len && s.drawn.data[k].p != p) { k = k + 1; }
+    if (k == s.drawn.len) { mem.push[Drawn](?s.drawn, Drawn{p: p, text: mem.list[u8](), from: 0, n: SCREEN}); }
+    ret ?s.drawn.data[k];
+}
+
 # make every call an extension is owed until it comes to rest: the commands asked for by
 # name, what the programs it started wrote, what happened and the timers that are due
 fun settle(s: *Stage) bool {
@@ -606,6 +919,7 @@ fun settle(s: *Stage) bool {
         s.wanted.len = 0;
         spawn.poll();
         hear.poll();
+        demand(s);
         if (run.drain())                                                      { ran = true; }
         if (!ran && s.wanted.len == 0 && !spawn.owed() && calls.count() == 0) { ret true; }
     }
@@ -664,12 +978,14 @@ fun reread(s: *Stage) bool {
     ret false;
 }
 
-# the panel of the extension a script names, or nil
+# the panel of the extension a script names, or nil. a step that names one acts in it, so
+# it has the keyboard from there
 fun view_of(s: *Stage, name: str) *panels.Panel {
     var named: Bytes = mem.list[u8]();
     fin { mem.drop[u8](?named); }
     val p: *panels.Panel = panels.find(host.full(s.x, name, ?named));
     if (p == nil || p.owner != s.x.owner) { ret nil; }
+    s.focus = p;
     ret p;
 }
 
@@ -690,6 +1006,13 @@ fun step(s: *Stage, st: *trial.Step) bool {
         if (to == keymap.NONE || commands.all.data[to].off || commands.all.data[to].owner != s.x.owner) { ret cannot(s, st, "the extension has no command ", st.a); }
         commands.all.data[to].run(nil, commands.all.data[to].arg);
         ret true;
+    }
+    if (st.act == trial.OPEN && !st.has) {
+        val v: *panels.Panel = openers.take(whole(st.a, ?path), sniff, true);
+        if (v != nil) {
+            show(s, v, true);
+            ret true;
+        }
     }
     if (st.act == trial.OPEN || st.act == trial.SAVE) {
         val d: *Doc = hold(s, whole(st.a, ?path));
@@ -724,16 +1047,108 @@ fun step(s: *Stage, st: *trial.Step) bool {
     if (st.act == trial.HIDE) {
         val p: *panels.Panel = view_of(s, st.a);
         if (p == nil) { ret cannot(s, st, "the extension has no view ", st.a); }
-        var i: usize = 0;
-        for (i < s.views.len) {
-            if (s.views.data[i] == p) { mem.cut[*panels.Panel](?s.views, i, 1); }
-            or                        { i = i + 1; }
+        gone(s, p);
+        ret true;
+    }
+    if (st.act == trial.SCROLL) {
+        val p:    *panels.Panel = view_of(s, st.a);
+        var from: i64           = 0;
+        var n:    i64           = 0;
+        if (p == nil || !panels.on_demand(p))                                             { ret cannot(s, st, "the extension has no view filled on demand ", st.a); }
+        if (!trial.integer(st.b, ?from) || !trial.integer(st.c, ?n) || from < 1 || n < 1) { ret cannot(s, st, "a scroll is to an index from 1 and a count of rows", nil); }
+        val d: *Drawn = drawn_of(s, p);
+        d.from = (from - 1)::usize;
+        d.n    = n::usize;
+        ret true;
+    }
+    if (st.act == trial.MOVE) {
+        val p:    *panels.Panel = view_of(s, st.a);
+        var at:   i64           = 0;
+        var stop: i64           = 0;
+        if (p == nil)                                                              { ret cannot(s, st, "the extension has no view ", st.a); }
+        if (!trial.integer(st.b, ?at) || at < 1 || at::usize > panels.total(p))    { ret cannot(s, st, "the view has no row of the index ", st.b); }
+        if (st.c[0] != 0 && (!p.stops || !trial.integer(st.c, ?stop) || stop < 1)) { ret cannot(s, st, "a stop is counted from 1, in a view whose cursor is \"part\"", nil); }
+        panels.select_at(p, (at - 1)::usize);
+        if (stop > 0) {
+            val r: *panels.Row = panels.row(p, p.at);
+            if (r == nil || stop::usize > panels.stops(p, r)) { ret cannot(s, st, "the row has no stop ", st.c); }
+            p.stop = (stop - 1)::usize;
         }
+        panels.hold_stop(p);
+        panels.tell(p);
+        ret true;
+    }
+    if (st.act == trial.CURSOR) {
+        var named: Bytes = mem.list[u8]();
+        fin { mem.drop[u8](?named); }
+        val d:   *Doc = page_of(s, host.full(s.x, st.a, ?named));
+        var ln:  i64  = 0;
+        var col: i64  = 1;
+        if (d == nil)                                                            { ret cannot(s, st, "the extension showed no page ", st.a); }
+        if (!trial.integer(st.b, ?ln) || ln < 1 || ln::usize > tb.count(?d.buf)) { ret cannot(s, st, "the page has no line ", st.b); }
+        if (st.c[0] != 0 && (!trial.integer(st.c, ?col) || col < 1))             { ret cannot(s, st, "a column is counted from 1", nil); }
+        doc.place(d, tb.clamp(?d.buf, Pos{line: (ln - 1)::usize, col: (col - 1)::usize}));
+        s.shown = d;
+        s.focus = nil;
+        ret true;
+    }
+    if (st.act == trial.FOLD) {
+        val p: *panels.Panel = view_of(s, st.a);
+        if (p == nil)                                 { ret cannot(s, st, "the extension has no view ", st.a); }
+        if (!panels.select(p, st.b))                  { ret cannot(s, st, "the view has no row of the id ", st.b); }
+        if (!panels.foldable(p, panels.row(p, p.at))) { ret cannot(s, st, "the row is no heading over rows: ", st.b); }
+        panels.choose(p, p.at);
+        ret true;
+    }
+    if (st.act == trial.PICK) {
+        val p: *panels.Panel = view_of(s, st.a);
+        if (p == nil) { ret cannot(s, st, "the extension has no view ", st.a); }
+        var i: usize = 0;
+        for (i < p.detail.rows.len && !str_equals(panels.said(?p.detail, p.detail.rows.data[i].id), st.b)) { i = i + 1; }
+        if (i == p.detail.rows.len || st.b[0] == 0) { ret cannot(s, st, "the view's detail has no row of the id ", st.b); }
+        p.dat    = i;
+        p.inside = true;
+        panels.tell_detail(p);
+        panels.choose_detail(p, i);
+        ret true;
+    }
+    if (st.act == trial.PRESS) {
+        val p: *panels.Panel = view_of(s, st.a);
+        if (p == nil) { ret cannot(s, st, "the extension has no view ", st.a); }
+        var i: usize = 0;
+        for (i < p.buttons.len && !str_equals(panels.said(?p.detail, p.buttons.data[i].label), st.b)) { i = i + 1; }
+        if (i == p.buttons.len) { ret cannot(s, st, "the view has no button ", st.b); }
+        val b: *panels.Button = ?p.buttons.data[i];
+        if (b.off != 0) { ret cannot(s, st, "the button cannot be pressed: ", panels.said(?p.detail, b.off)); }
+        if (b.command != 0) {
+            want(s, panels.said(?p.detail, b.command));
+            ret true;
+        }
+        # a button that presses enter chooses the row the cursor is on
+        if (str_equals(panels.said(?p.detail, b.key), "Enter")) {
+            panels.choose(p, p.at);
+            ret true;
+        }
+        mem.puts(?s.out, "key");
+        word(s, panels.said(?p.detail, b.key));
+        mem.putc(?s.out, '\n');
+        ret true;
+    }
+    if (st.act == trial.WRITE) {
+        if (!s.open || s.asked.kind != host.TEXT) { ret cannot(s, st, "the extension asked for no lines to write", nil); }
+        var c: calls.Call = calls.to(s.asked.owner, s.asked.hook, true);
+        calls.word(?c, mem.z(?st.text));
+        forget(s);
+        calls.post(c);
         ret true;
     }
     if (st.act == trial.ANSWER) {
         if (!s.open) { ret cannot(s, st, "the extension asked nothing to answer", nil); }
         var c: calls.Call = calls.to(s.asked.owner, s.asked.hook, true);
+        if (s.asked.kind == host.TEXT) {
+            calls.free(?c);
+            ret cannot(s, st, "lines asked for are answered with a write", nil);
+        }
         if (s.asked.kind == host.LINE) { calls.word(?c, st.a); }
         or (s.asked.kind == host.PICK) {
             var i: usize = 0;
@@ -788,6 +1203,13 @@ fun clear(s: *Stage) {
         i = i + 1;
     }
     mem.drop[Open](?s.docs);
+    i = 0;
+    for (i < s.pages.len) {
+        doc.free(s.pages.data[i]);
+        mem.del[Doc](s.pages.data[i]);
+        i = i + 1;
+    }
+    mem.drop[*Doc](?s.pages);
     mem.drop[*panels.Panel](?s.views);
     i = 0;
     for (i < s.drawn.len) {
@@ -821,12 +1243,15 @@ pub fun play(x: *Ext, t: *Trial, out: *Bytes, why: *Bytes) bool {
     s.out    = mem.list[u8]();
     s.clock  = 0;
     s.docs   = mem.list[Open]();
+    s.pages  = mem.list[*Doc]();
     s.shown  = nil;
     s.views  = mem.list[*panels.Panel]();
     s.drawn  = mem.list[Drawn]();
     s.status = mem.list[u8]();
     s.wanted = mem.list[usize]();
     s.open   = false;
+    s.focus  = nil;
+    s.back   = nil;
     s.looks  = mem.list[*Look]();
     s.file   = mem.list[u8]();
     s.why    = mem.list[u8]();
@@ -842,6 +1267,8 @@ pub fun play(x: *Ext, t: *Trial, out: *Bytes, why: *Bytes) bool {
         mem.drop[u8](?s.why);
     }
 
+    # each play is a project opened, whose views are handed what they kept once
+    panels.unhand();
     put(?s, "> start");
     if (!load.start(x)) {
         mem.puts(?s.why, "the extension did not load:\n");
@@ -883,6 +1310,10 @@ use pages: std.allocator.page;
 use fs:    std.filesystem;
 #[testing]
 use std.types.error.err;
+#[testing]
+use std.types.option.opt;
+#[testing]
+use std.types.string.str_index_of;
 
 #[testing]
 fun write_as(dir: str, name: str, text: str) {
@@ -893,6 +1324,12 @@ fun write_as(dir: str, name: str, text: str) {
     mem.puts(?path, name);
     fs.write_bytes(mem.z(?path), text, str_len(text), 0o644);
     mem.drop[u8](?path);
+}
+
+#[testing]
+fun has(s: str, part: str) bool {
+    val at: opt[u64] = str_index_of(s, part);
+    ret sel at.some;
 }
 
 #[testing]
@@ -1051,4 +1488,320 @@ test play__what_an_extension_does_is_written_down_and_nothing_runs {
     if (played(x, "set nope = 1\n", ?out, ?why) || why.len == 0) { ret 7; }
     # nothing of the stage is left for the editor once it is played
     if (host.editor != nil || x.vm != nil) { ret 8; }
+}
+
+test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_extension {
+    var al:   A.Allocator;
+    val made: err[A.Error] = pages.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    val dir: str = load.scratch();
+    if (dir == nil) { ret 70; }
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+    write_as(dir, "extension.toml", "id = \"hx\"\napi = \"1.1\"\nruns = [\"git\"]\n");
+    write_as(
+        dir,
+        "main.mevl",
+        \\use mide.command
+        \\use mide.editor
+        \\use mide.event
+        \\use mide.file
+        \\use mide.process
+        \\use mide.view
+        \\use std.text
+        \\
+        \\var HEX: str = "0123456789abcdef"
+        \\
+        \\fun two(b: num) str do
+        \\    var hi: num = b // 16 + 1
+        \\    var lo: num = b % 16 + 1
+        \\    ret HEX[hi..hi] + HEX[lo..lo]
+        \\end
+        \\
+        \\editor.opener(editor.file_opener{name: "hx.bytes", binary: true, open: fun(path: str, name: str, asked: bool) do
+        \\    var n: num = file.size(path)
+        \\    view.add(view.spec{name: name, title: "hex", side: "main", count: (n + 3) // 4, cursor: "part",
+        \\        columns: [view.column{name: "OFF", width: 4, align: "right"}, view.column{name: "BYTES"}],
+        \\        moved: fun(id: str, stop: num) do editor.say("at {id} {stop}") end,
+        \\        fill: fun(from: num, k: num) []view.row do
+        \\            var out: []view.row = []
+        \\            var data: str = file.read(path, (from - 1) * 4, k * 4)
+        \\            var r: num = 0
+        \\            for r * 4 < data.len do
+        \\                var parts: []view.part = []
+        \\                for j in 1..4 do
+        \\                    if r * 4 + j <= data.len do
+        \\                        parts.push(view.part{text: two(text.byte(data, r * 4 + j)), stop: true})
+        \\                    end
+        \\                end
+        \\                out.push(view.row{id: "{from + r}", cells: ["{(from + r - 1) * 4}", parts]})
+        \\                r = r + 1
+        \\            end
+        \\            ret out
+        \\        end})
+        \\end})
+        \\view.add(view.spec{name: "hx.log", title: "Log", side: "main",
+        \\    columns: [view.column{name: "GRAPH", width: 3}, view.column{name: "SUBJECT"}, view.column{name: "WHO", width: 6, align: "right"}],
+        \\    moved: fun(id: str, stop: num) do
+        \\        view.detail("hx.log", [view.row{id: "f1", text: "a.txt", tone: "added"}, view.row{text: "of {id}"}, view.row{id: "k", cells: ["u8", "7"]}],
+        \\            [view.button{label: "Copy", key: "y"}, view.button{label: "Push", command: "hx.push", off: "nothing to push"}],
+        \\            [view.column{name: "KIND", width: 5}, view.column{name: "VALUE", align: "right"}])
+        \\    end,
+        \\    detail_pick: fun(id: str) do editor.copy("picked {id}") end,
+        \\    restore: fun(s: str) do editor.say("restored {s}") end})
+        \\view.rows("hx.log", [
+        \\    view.row{id: "today", head: true, text: "Today"},
+        \\    view.row{id: "c1", depth: 1, cells: [[view.part{text: "*", tone: "lane1"}], [view.part{text: "main", tone: "head"}, view.part{text: " fix it"}], "ann"]},
+        \\    view.row{id: "c2", depth: 1, cells: [[view.part{text: "|", tone: "lane2"}], "older", "bo"]},
+        \\    view.row{id: "old", head: true, text: "Older", folded: true},
+        \\    view.row{id: "c3", depth: 1, cells: ["*", "first", "cy"]}])
+        \\command.add(command.spec{name: "hx.push", title: "Hx: Push", run: fun() do editor.say("push") end})
+        \\command.add(command.spec{name: "hx.diff", title: "Hx: Diff", run: fun() do
+        \\    editor.show(editor.page{name: "hx.diff", title: "Diff", language: "diff", text: "+a\n-b"})
+        \\end})
+        \\command.add(command.spec{name: "hx.line", title: "Hx: Line", keys: "l", at: "hx.diff", run: fun() do editor.say("on line {editor.line()}") end})
+        \\command.add(command.spec{name: "hx.msg", title: "Hx: Message", run: fun() do
+        \\    editor.ask("message", "subject", fun(s: str) do
+        \\        editor.say("back in {view.focused()}")
+        \\        process.run(process.spec{run: ["git", "commit", "-F", "-"], input: s, env: {GIT_EDITOR: "true"}, done: fun(code: num, out: str, errs: str) do editor.say("committed {code}") end})
+        \\    end, true)
+        \\end})
+        \\command.add(command.spec{name: "hx.jump", title: "Hx: Jump", run: fun() do
+        \\    view.select_at("hx.log", 5)
+        \\    view.state("hx.log", "c3")
+        \\end})
+        \\event.on("closed", fun(name: str) do editor.say("closed {name}") end)
+        \\command.add(command.spec{name: "hx.where", title: "Hx: Where", at: "hx.bytes", run: fun() do
+        \\    editor.say("in {view.focused()}")
+        \\    view.select_at(view.focused(), 1, 3)
+        \\end})
+        \\fun side() do view.add(view.spec{name: "hx.side", title: "Side", restore: fun(s: str) do editor.say("side {s}") end}) end
+        \\side()
+        \\command.add(command.spec{name: "hx.again", title: "Hx: Again", run: fun() do
+        \\    side()
+        \\    view.columns("hx.log", [view.column{name: "SUBJECT"}, view.column{name: "WHO", width: 4}])
+        \\end})
+        \\command.add(command.spec{name: "hx.as_bytes", title: "Hx: As Bytes", run: fun() do editor.open("note.txt", 0, 0, "hx.bytes") end})
+        \\editor.opener(editor.file_opener{name: "hx.bad", patterns: ["*.bad"], open: fun(path: str, name: str, asked: bool) do fail "no" end})
+        \\editor.opener(editor.file_opener{name: "hx.lazy", patterns: ["*.lazy"], open: fun(path: str, name: str, asked: bool) do end})
+        );
+    val x: *Ext = host.at(dir, host.LOCAL);
+    manage.declare();
+    var out: Bytes = mem.list[u8]();
+    var why: Bytes = mem.list[u8]();
+    fin {
+        mem.drop[u8](?out);
+        mem.drop[u8](?why);
+    }
+    # an open that fails or sets nothing up loses its file to a text document
+    if (!played(x, "open x.bad\nopen y.lazy\n", ?out, ?why)) { ret 11; }
+    val lost: str =
+        \\> open x.bad
+        \\show hx.bad.1 focus
+        \\unopen hx.bad.1 "its open function failed"
+        \\error "main.mevl:81: no"
+        \\say "closed hx.bad.1"
+        \\> open y.lazy
+        \\show hx.lazy.1 focus
+        \\unopen hx.lazy.1 "its open function gave back without setting its view up with view.add"
+        \\say "closed hx.lazy.1"
+        \\
+    ;
+    if (!has(mem.z(?out), lost)) { ret 12; }
+    val ok: bool = played(
+        x,
+        \\program git commit -F -
+        \\state hx.log c1
+        \\state hx.side s1
+        \\file big.bin 00010203040506070809
+        \\file note.txt
+        \\| plain
+        \\open big.bin
+        \\move hx.bytes.1 2 2
+        \\move hx.bytes.1 3
+        \\run hx.where
+        \\run hx.again
+        \\run hx.again
+        \\fold hx.log old
+        \\fold hx.log old
+        \\run hx.jump
+        \\move hx.log 2
+        \\pick hx.log f1
+        \\press hx.log Copy
+        \\run hx.msg
+        \\write
+        \\| hello
+        \\run hx.diff
+        \\cursor hx.diff 2
+        \\run hx.line
+        \\hide hx.bytes.1
+        \\open note.txt
+        \\run hx.as_bytes
+        ,
+        ?out,
+        ?why);
+    if (!ok) { ret 2; }
+    val want: str =
+        \\> start
+        \\say "restored c1"
+        \\say "side s1"
+        \\view hx.log Log main
+        \\  columns GRAPH/3 SUBJECT/fill WHO/6/right
+        \\> head Today id today
+        \\    row */lane1 | main/head " fix it" | ann id c1
+        \\    row |/lane2 | older | bo id c2
+        \\  head Older id old folded
+        \\view hx.side Side
+        \\> open big.bin
+        \\show hx.bytes.1 focus
+        \\say "at 1 1"
+        \\view hx.bytes.1 hex main file big.bin count 3
+        \\  columns OFF/4/right BYTES/fill
+        \\> 1 row 0 | 00*^ 01* 02* 03* id 1
+        \\  2 row 4 | 04* 05* 06* 07* id 2
+        \\  3 row 8 | 08* 09* id 3
+        \\> move hx.bytes.1 2 2
+        \\say "at 2 2"
+        \\view hx.bytes.1 hex main file big.bin count 3
+        \\  columns OFF/4/right BYTES/fill
+        \\  1 row 0 | 00* 01* 02* 03* id 1
+        \\> 2 row 4 | 04* 05*^ 06* 07* id 2
+        \\  3 row 8 | 08* 09* id 3
+        \\> move hx.bytes.1 3
+        \\say "at 3 1"
+        \\view hx.bytes.1 hex main file big.bin count 3
+        \\  columns OFF/4/right BYTES/fill
+        \\  1 row 0 | 00* 01* 02* 03* id 1
+        \\  2 row 4 | 04* 05* 06* 07* id 2
+        \\> 3 row 8 | 08*^ 09* id 3
+        \\> run hx.where
+        \\say "in hx.bytes.1"
+        \\say "at 1 3"
+        \\view hx.bytes.1 hex main file big.bin count 3
+        \\  columns OFF/4/right BYTES/fill
+        \\> 1 row 0 | 00* 01* 02*^ 03* id 1
+        \\  2 row 4 | 04* 05* 06* 07* id 2
+        \\  3 row 8 | 08* 09* id 3
+        \\> run hx.again
+        \\view hx.log Log main
+        \\  columns SUBJECT/fill WHO/4
+        \\> head Today id today
+        \\    row */lane1 | main/head " fix it" | ann id c1
+        \\    row |/lane2 | older | bo id c2
+        \\  head Older id old folded
+        \\> run hx.again
+        \\> fold hx.log old
+        \\view hx.log Log main
+        \\  columns SUBJECT/fill WHO/4
+        \\  head Today id today
+        \\    row */lane1 | main/head " fix it" | ann id c1
+        \\    row |/lane2 | older | bo id c2
+        \\> head Older id old
+        \\    row * | first | cy id c3
+        \\> fold hx.log old
+        \\view hx.log Log main
+        \\  columns SUBJECT/fill WHO/4
+        \\  head Today id today
+        \\    row */lane1 | main/head " fix it" | ann id c1
+        \\    row |/lane2 | older | bo id c2
+        \\> head Older id old folded
+        \\> run hx.jump
+        \\keep hx.log c3
+        \\view hx.log Log main
+        \\  columns SUBJECT/fill WHO/4
+        \\  head Today id today
+        \\    row */lane1 | main/head " fix it" | ann id c1
+        \\    row |/lane2 | older | bo id c2
+        \\  head Older id old
+        \\>   row * | first | cy id c3
+        \\  detail
+        \\  button Copy key y
+        \\  button Push command hx.push off "nothing to push"
+        \\  > row a.txt id f1 tone added
+        \\    row "of c3"
+        \\    columns KIND/5 VALUE/fill/right
+        \\    row u8 | 7 id k
+        \\> move hx.log 2
+        \\view hx.log Log main
+        \\  columns SUBJECT/fill WHO/4
+        \\  head Today id today
+        \\>   row */lane1 | main/head " fix it" | ann id c1
+        \\    row |/lane2 | older | bo id c2
+        \\  head Older id old
+        \\    row * | first | cy id c3
+        \\  detail
+        \\  button Copy key y
+        \\  button Push command hx.push off "nothing to push"
+        \\  > row a.txt id f1 tone added
+        \\    row "of c1"
+        \\    columns KIND/5 VALUE/fill/right
+        \\    row u8 | 7 id k
+        \\> pick hx.log f1
+        \\copy "picked f1"
+        \\> press hx.log Copy
+        \\key y
+        \\> run hx.msg
+        \\ask lines message start subject
+        \\> write
+        \\say "back in hx.log"
+        \\start git commit -F - env GIT_EDITOR=true
+        \\ input
+        \\| hello
+        \\say "committed 0"
+        \\> run hx.diff
+        \\page hx.diff Diff language diff
+        \\| +a
+        \\| -b
+        \\> cursor hx.diff 2
+        \\> run hx.line
+        \\say "on line 2"
+        \\> hide hx.bytes.1
+        \\say "closed hx.bytes.1"
+        \\> open note.txt
+        \\> run hx.as_bytes
+        \\open note.txt with hx.bytes focus
+        \\show hx.bytes.2 focus
+        \\say "at 1 1"
+        \\view hx.bytes.2 hex main file note.txt count 2
+        \\  columns OFF/4/right BYTES/fill
+        \\> 1 row 0 | 70*^ 6c* 61* 69* id 1
+        \\  2 row 4 | 6e* 0a* id 2
+        \\
+    ;
+    if (!str_equals(mem.z(?out), want)) { ret 3; }
+    # a greyed button is not pressed, and a text file is no binary opener's
+    if (played(x, "press hx.log Push\n", ?out, ?why))                                                                                                     { ret 4; }
+    if (played(x, "move hx.log 2\npress hx.log Push\n", ?out, ?why) || !str_equals(mem.z(?why), "line 2: the button cannot be pressed: nothing to push")) { ret 5; }
+    if (!played(x, "file t.txt\n| text\nopen t.txt\n", ?out, ?why) || has(mem.z(?out), "hx.bytes"))                                                       { ret 6; }
+
+    # a cursor is put in a page that was shown, on a line it has
+    if (played(x, "cursor hx.diff 1\n", ?out, ?why) || !str_equals(mem.z(?why), "line 1: the extension showed no page hx.diff")) { ret 16; }
+    if (played(x, "run hx.diff\ncursor hx.diff 3\n", ?out, ?why) || !str_equals(mem.z(?why), "line 2: the page has no line 3"))  { ret 17; }
+
+    # an extension whose manifest asks for api 1.0 has none of it
+    write_as(dir, "extension.toml", "id = \"hx\"\napi = \"1.0\"\n");
+    if (played(x, "", ?out, ?why) || !has(mem.z(?why), "mide.file")) { ret 7; }
+    write_as(dir, "main.mevl", "use mide.view\nview.add(view.spec{name: \"hx.v\", title: \"V\", side: \"main\"})\n");
+    if (played(x, "", ?out, ?why) || !has(mem.z(?why), "came in api 1.1")) { ret 8; }
+    write_as(dir, "main.mevl", "use mide.view\nview.add(view.spec{name: \"hx.v\", title: \"V\"})\nview.rows(\"hx.v\", [view.row{text: \"a\", tone: \"lane1\"}])\n");
+    if (played(x, "", ?out, ?why) || !has(mem.z(?why), "came in api 1.1")) { ret 9; }
+    write_as(dir, "main.mevl", "use mide.editor\neditor.copy(\"a\")\n");
+    if (played(x, "", ?out, ?why) || !has(mem.z(?why), "came in api 1.1")) { ret 10; }
+    write_as(dir, "main.mevl", "use mide.editor\neditor.open(\"a\", 0, 0, \"hx.bytes\")\n");
+    if (played(x, "", ?out, ?why) || !has(mem.z(?why), "opening with an opener came in api 1.1")) { ret 11; }
+    write_as(dir, "main.mevl", "use mide.view\nview.focused()\n");
+    if (played(x, "", ?out, ?why) || !has(mem.z(?why), "view.focused came in api 1.1")) { ret 12; }
+    # a 1.0 extension still opens a file as it did
+    write_as(dir, "main.mevl", "use mide.editor\neditor.open(\"a\", 2)\n");
+    if (!played(x, "", ?out, ?why) || !has(mem.z(?out), "open a line 2")) { ret 13; }
+
+    # an opener is named, and a stop is for a view of parts
+    write_as(dir, "extension.toml", "id = \"hx\"\napi = \"1.1\"\n");
+    write_as(dir, "main.mevl", "use mide.editor\neditor.open(\"a\", 0, 0, \"hx.none\")\n");
+    if (played(x, "", ?out, ?why) || !has(mem.z(?why), "there is no opener of that name")) { ret 14; }
+    write_as(dir, "main.mevl", "use mide.view\nview.add(view.spec{name: \"hx.v\", title: \"V\"})\nview.rows(\"hx.v\", [view.row{text: \"a\"}])\nview.select_at(\"hx.v\", 1, 2)\n");
+    if (played(x, "", ?out, ?why) || !has(mem.z(?why), "a stop is for a view whose cursor is \"part\"")) { ret 15; }
 }

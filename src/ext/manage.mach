@@ -22,7 +22,9 @@ use mide.core.app.App;
 use mide.core.commands;
 use mide.core.config;
 use mide.core.disk;
+use mide.core.openers;
 use mide.core.panels;
+use mide.ext.act;
 use mide.ext.approved;
 use mide.ext.dev;
 use mide.ext.fetch;
@@ -204,8 +206,9 @@ pub fun adds(x: *Ext, b: *Bytes, lead: str) {
         mem.puts(b, lead);
         mem.puts(b, "view      ");
         mem.puts(b, p.name);
-        if (p.bottom) { mem.puts(b, " bottom"); }
-        or            { mem.puts(b, " left"); }
+        if (p.side == panels.BOTTOM) { mem.puts(b, " bottom"); }
+        or (p.side == panels.MAIN)   { mem.puts(b, " main"); }
+        or                           { mem.puts(b, " left"); }
         mem.putc(b, '\n');
     }
     i = 0;
@@ -221,9 +224,12 @@ pub fun adds(x: *Ext, b: *Bytes, lead: str) {
             mem.puts(b, c.keys);
             mem.putc(b, ']');
         }
-        if (c.view != nil) {
-            mem.puts(b, " in ");
-            mem.puts(b, c.view.name);
+        if (c.place != nil) {
+            mem.puts(b, " at ");
+            mem.puts(b, openers.own(c.place));
+            mem.puts(b, " (");
+            mem.puts(b, act.place_kind(x, c));
+            mem.putc(b, ')');
         }
         mem.putc(b, '\n');
     }

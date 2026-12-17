@@ -3,6 +3,9 @@ use mevl.vm;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.core.app;
+use mide.core.calls;
+use mide.core.openers;
+use mide.core.panels;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.read;
@@ -145,8 +148,16 @@ fun open(c: *vm.Call) vm.Value {
     val left:   f64   = vm.as_num(vm.arg(c, 2));
     if (to >= 1.0)               { line = to::usize; }
     if (line > 0 && left >= 1.0) { column = left::usize; }
+    val wrote: str   = read.arg_text(c, 3);
+    var named: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?named); }
+    val with: str = host.full(vm.host(c), wrote, ?named);
+    if (wrote[0] != 0) {
+        if (!host.needs(c, vm.host(c), host.V1_1, "opening with an opener")) { ret vm.NIL; }
+        if (openers.named(with) == openers.NONE)                             { ret vm.fail(c, "there is no opener of that name"); }
+    }
     # only what a person asked for takes the keyboard to the file
-    e.open(e.ctx, said, line, column, host.user);
+    e.open(e.ctx, said, line, column, host.user, with);
     ret vm.NIL;
 }
 
@@ -165,10 +176,12 @@ fun show(c: *vm.Call) vm.Value {
         name:  host.full(vm.host(c), wrote, ?named),
         title: title,
         like:  read.text(m, of, "like"),
+        lang:  read.text(m, of, "language"),
         text:  vm.as_str(vm.at(m, of, "text")),
         focus: host.user && read.flag(m, of, "focus")
     };
-    if (p.text.data == nil) { p.text = View{data: "", len: 0}; }
+    if (p.lang[0] != 0 && !host.needs(c, vm.host(c), host.V1_1, "a page's language")) { ret vm.NIL; }
+    if (p.text.data == nil)                                                           { p.text = View{data: "", len: 0}; }
     e.page(e.ctx, ?p);
     ret vm.NIL;
 }
@@ -198,10 +211,65 @@ fun asked(c: *vm.Call, q: *host.Question, then: vm.Value) {
 }
 
 fun ask(c: *vm.Call) vm.Value {
-    if (!may_ask(c)) { ret vm.NIL; }
-    var q: host.Question = host.Question{kind: host.LINE, title: read.arg_text(c, 0), start: read.arg_text(c, 1)};
+    val lines: bool = vm.as_bool(vm.arg(c, 3));
+    if (lines && !host.needs(c, vm.host(c), host.V1_1, "asking for lines")) { ret vm.NIL; }
+    if (!may_ask(c))                                                        { ret vm.NIL; }
+    var q: host.Question = host.Question{kind: host.LINE, title: read.arg_text(c, 0), start: read.arg_text(c, 1), like: ""};
+    if (lines) { q.kind = host.TEXT; }
     asked(c, ?q, vm.arg(c, 2));
     ret vm.NIL;
+}
+
+fun copy(c: *vm.Call) vm.Value {
+    if (!host.needs(c, vm.host(c), host.V1_1, "copy")) { ret vm.NIL; }
+    val e: *host.Editor = host.editor;
+    var s: View         = vm.as_str(vm.arg(c, 0));
+    if (e == nil)      { ret vm.NIL; }
+    if (s.data == nil) { s = View{data: "", len: 0}; }
+    e.copy(e.ctx, s);
+    ret vm.NIL;
+}
+
+val PATTERNS: usize = 64;  # the most patterns an opener has
+
+fun opener(c: *vm.Call) vm.Value {
+    val x: *Ext = vm.host(c);
+    if (!host.needs(c, x, host.V1_1, "an opener")) { ret vm.NIL; }
+    val m:     *vm.Vm   = c.vm;
+    val of:    vm.Value = vm.arg(c, 0);
+    val wrote: str      = read.text(m, of, "name");
+    if (!host.mine(x, wrote)) { ret vm.fail(c, "an opener's name begins with the extension's id and a dot"); }
+    val n: usize = read.len(m, of, "patterns");
+    if (n > PATTERNS) { ret vm.fail(c, "an opener has 64 patterns at the most"); }
+    val binary: bool = read.flag(m, of, "binary");
+    if (n == 0 && !binary) { ret vm.fail(c, "an opener takes binary files, or files whose names fit its patterns"); }
+    val hook: u32 = host.hold(x, vm.at(m, of, "open"));
+    if (hook == calls.NONE) { ret vm.fail(c, "an opener has an open function"); }
+    var named: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?named); }
+    var o: openers.Opener = openers.Opener{name: mem.dup(host.full(x, wrote, ?named)), owner: x.owner, binary: binary, patterns: mem.list[str](), hook: hook, back: opened};
+    var i: usize          = 0;
+    for (i < n) {
+        val pattern: str = read.item_text(m, of, "patterns", i);
+        if (pattern[0] != 0) { mem.push[str](?o.patterns, mem.dup(pattern)); }
+        i = i + 1;
+    }
+    if (!openers.add(o)) {
+        mem.free(o.name);
+        ret vm.fail(c, "there is an opener of this name already");
+    }
+    ret vm.NIL;
+}
+
+# an opener's open function gave back: the view it was handed is set up, or the file opens
+# as text in its place
+fun opened(c: *calls.Call, at: ptr, gave: ptr) {
+    val p: *panels.Panel = panels.by_serial(c.ctx);
+    val e: *host.Editor  = host.editor;
+    if (p == nil || p.made || e == nil) { ret; }
+    var why: str = "its open function gave back without setting its view up with view.add";
+    if (at == nil) { why = "its open function failed"; }
+    e.unopen(e.ctx, p, why);
 }
 
 fun pick(c: *vm.Call) vm.Value {
@@ -258,4 +326,6 @@ pub fun bind(m: *vm.Vm) {
     vm.native(m, "mide.editor.ask", ask);
     vm.native(m, "mide.editor.pick", pick);
     vm.native(m, "mide.editor.confirm", confirm);
+    vm.native(m, "mide.editor.copy", copy);
+    vm.native(m, "mide.editor.opener", opener);
 }

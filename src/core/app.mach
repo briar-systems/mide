@@ -413,6 +413,9 @@ pub def Place: u8;
 # ids:   what each item of a list is to the extension, in the order of the items' tags
 # then:  what the answer goes to when the editor itself asked, or nil
 # else:  what a no to a yes or no question the editor asked does, or nil for nothing
+# draft: the document lines asked for are written in, until it is saved or closed, or nil
+# back:  the tab that had the keyboard as lines were asked for, given it back once they are
+#        saved or closed, an item of nil for none
 pub rec Asked {
     owner: u16;
     hook:  u32;
@@ -420,6 +423,8 @@ pub rec Asked {
     ids:   Vector[str];
     then:  fun(*App, str);
     else:  fun(*App);
+    draft: *Doc;
+    back:  panes.Tab;
 }
 
 # the menu a press of the right button opened
@@ -685,6 +690,8 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.asked.then   = nil;
     a.asked.else   = nil;
     a.asked.hook   = calls.NONE;
+    a.asked.draft  = nil;
+    a.asked.back   = panes.Tab{kind: 0, item: nil};
     a.asked.title  = mem.list[u8]();
     a.asked.ids    = mem.list[str]();
     a.status       = mem.list[u8]();
@@ -784,9 +791,13 @@ pub fun info_of(kind: Kind, item: ptr) Info {
     val p: *panels.Panel = item;
     i.name  = p.name;
     i.title = p.title;
-    if (p.bottom) {
+    if (p.side == panels.BOTTOM) {
         i.dock  = DOCK_BOTTOM;
         i.group = 3;
+    }
+    if (p.side == panels.MAIN) {
+        i.dock  = DOCK_NONE;
+        i.group = 0;
     }
     ret i;
 }

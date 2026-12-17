@@ -1,0 +1,120 @@
+# columns: rows lined up in columns the editor sets, under a header of their names
+#
+# a column is a number of cells wide, or fills a share of what the others leave. a text
+# too wide for its column is cut short with an ellipsis, so what is in a column lines up
+# whatever the pane's width and the font's.
+
+use loom.core.cell;
+use loom.core.geom;
+use loom.core.ui;
+use std.types.bool.bool;
+#[testing]
+use std.types.bool.false;
+#[testing]
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+# the gap between two columns, in cells
+pub val GAP: i32 = 1;
+
+# the most columns there are
+pub val MOST: usize = 64;
+
+# where each column is in a width: the fixed ones as wide as they ask while they fit, and
+# those that fill sharing what is left, the last taking what a share leaves over
+# ---
+# want: each column's width, 0 for one that fills
+# n:    how many there are, MOST at the most
+# x:    where the first begins
+# w:    the width they are set in
+# at:   receives where each begins
+# wide: receives how wide each is, 0 for one that does not fit
+pub fun lay(want: *i32, n: usize, x: i32, w: i32, at: *i32, wide: *i32) {
+    var fixed: i32   = 0;
+    var fills: i32   = 0;
+    var i:     usize = 0;
+    for (i < n) {
+        if (want[i] > 0) { fixed = fixed + want[i]; }
+        or               { fills = fills + 1; }
+        i = i + 1;
+    }
+    var gaps: i32 = 0;
+    if (n > 1) { gaps = (n - 1)::i32 * GAP; }
+    var left:  i32 = geom.max(w - fixed - gaps, 0);
+    var share: i32 = 0;
+    if (fills > 0) { share = left / fills; }
+    var past: i32 = x;
+    var seen: i32 = 0;
+    i = 0;
+    for (i < n) {
+        var cw: i32 = want[i];
+        if (cw == 0) {
+            seen = seen + 1;
+            cw   = share;
+            if (seen == fills) { cw = left - share * (fills - 1); }
+        }
+        cw      = geom.max(geom.min(cw, x + w - past), 0);
+        at[i]   = past;
+        wide[i] = cw;
+        past    = past + cw + GAP;
+        i       = i + 1;
+    }
+}
+
+# the x a text of a width begins at in a cell, set against its left edge or its right
+# ---
+# r:     the cell
+# w:     the text's width
+# right: set against the right edge, where it fits
+pub fun start(r: geom.Rect, w: i32, right: bool) i32 {
+    if (right && w < r.w) { ret r.x + r.w - w; }
+    ret r.x;
+}
+
+# a text in a cell, cut short with an ellipsis when it is too wide
+# ---
+# u:     the ui
+# r:     the cell
+# s:     the text
+# st:    its style
+# right: set against the cell's right edge
+# ret:   where the text ends
+pub fun text(u: *ui.Ui, r: geom.Rect, s: str, st: cell.Style, right: bool) i32 {
+    if (r.w <= 0) { ret r.x; }
+    ret ui.print_in(u, geom.rect(start(r, ui.text_width(s), right), r.y, r.w, 1), s, st);
+}
+
+# the header: each column's name over it
+# ---
+# u:     the ui
+# y:     the row it is on
+# names: each column's name
+# at:    where each begins
+# wide:  how wide each is
+# right: each set against its right edge
+# n:     how many there are
+# st:    its style
+pub fun header(u: *ui.Ui, y: i32, names: *str, at: *i32, wide: *i32, right: *bool, n: usize, st: cell.Style) {
+    var i: usize = 0;
+    for (i < n) {
+        text(u, geom.rect(at[i], y, wide[i], 1), names[i], st, right[i]);
+        i = i + 1;
+    }
+}
+
+test lay__fixed_columns_keep_their_width_and_fills_share_the_rest {
+    var want: [3]i32 = [3]i32{8, 0, 4};
+    var at:   [3]i32;
+    var wide: [3]i32;
+    lay(?want[0], 3, 1, 40, ?at[0], ?wide[0]);
+    if (at[0] != 1 || wide[0] != 8 || at[1] != 10 || wide[1] != 26 || at[2] != 37 || wide[2] != 4) { ret 1; }
+    # two fills share what is left, the last taking what a share leaves over
+    var two: [3]i32 = [3]i32{0, 5, 0};
+    lay(?two[0], 3, 0, 20, ?at[0], ?wide[0]);
+    if (wide[0] != 6 || wide[1] != 5 || wide[2] != 7 || at[2] != 13) { ret 2; }
+    # a width too narrow for the fixed ones cuts the last short and leaves fills none
+    lay(?want[0], 3, 0, 10, ?at[0], ?wide[0]);
+    if (wide[0] != 8 || wide[1] != 0 || wide[2] != 0)                                                { ret 3; }
+    if (start(geom.rect(0, 0, 10, 1), 4, true) != 6 || start(geom.rect(0, 0, 10, 1), 4, false) != 0) { ret 4; }
+}

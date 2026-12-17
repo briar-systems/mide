@@ -58,18 +58,12 @@ fun add(c: *vm.Call) vm.Value {
     ret vm.NIL;
 }
 
-# the version a choice setting came in
-val CHOICES: host.Api = host.Api{major: 1, minor: 1};
-
 # read a choice setting's values, the one it starts as among them
 # ---
 # ret: false when they were refused, the call failed
 fun choices(c: *vm.Call, x: *Ext, of: vm.Value, e: *config.Extra) bool {
     val m: *vm.Vm = c.vm;
-    if (!host.satisfies(x.api, CHOICES)) {
-        vm.fail(c, "a choice setting came in api 1.1: the extension's manifest says api = \"1.1\" to declare one");
-        ret false;
-    }
+    if (!host.needs(c, x, host.V1_1, "a choice setting")) { ret false; }
     val n: usize = read.len(m, of, "choices");
     var i: usize = 0;
     for (i < n) {

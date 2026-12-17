@@ -1,0 +1,14 @@
+# files: reading a part of a file without the rest of it (api 1.1)
+#
+# a path that does not begin at the root of the file system is under the folder the
+# editor is open on. a file is read as it is on disk now, not as a document open on it
+# holds it.
+
+# the bytes of a file from an offset, as text: `from` counts from 0, the file's first byte,
+# and n is the most given, 16 MiB at the most. at the file's end it gives fewer, and past it
+# "". nil when the file cannot be read or is gone. text.byte reads each byte as a number,
+# and text.find looks through them
+fun read(path: str, from: num, n: num) str
+
+# the size of a file in bytes, or nil when it cannot be read or is gone
+fun size(path: str) num

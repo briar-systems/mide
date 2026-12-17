@@ -7,10 +7,13 @@ use loom.core.ui;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.paths;
+use mide.base.peek;
 use mide.core.app;
 use mide.core.app.App;
 use mide.core.calls;
 use mide.core.disk;
+use mide.core.openers;
+use mide.core.panels;
 use mide.lang.language;
 use mide.lang.servers;
 use tb: mide.text.buffer;
@@ -254,6 +257,26 @@ pub fun show(a: *App, d: *Doc) usize {
     ret leaf;
 }
 
+# open a file a person asked for: in a view of the extension's opener that takes it, else
+# as a document
+#
+# of the openers that take a file, one whose pattern fits its name comes before one that
+# takes binary files, a longer pattern before a shorter, and of two alike the one added
+# first. a file a view is open on already goes to that view. a view whose open function
+# fails, or gives back without setting the view up, is closed and the file opens as a
+# document, which is said.
+# ---
+# a:    the app
+# path: the file
+pub fun open_file(a: *App, path: str) {
+    val p: *panels.Panel = openers.take(path, peek.binary, true);
+    if (p == nil) {
+        open(a, path);
+        ret;
+    }
+    views.show_panel(a, p, true);
+}
+
 # open a file where documents open, in a view of its own when that pane does not show it
 # ---
 # a:    the app
@@ -305,7 +328,7 @@ pub fun visit(a: *App, path: str) *Doc {
 # n:     its length in bytes
 # grab:  give it the keyboard. without, it does not take the place of what is being worked on
 # ret:   the document
-pub fun page(a: *App, name: str, title: str, like: str, text: *u8, n: usize, grab: bool) *Doc {
+pub fun page(a: *App, name: str, title: str, like: str, lang: str, text: *u8, n: usize, grab: bool) *Doc {
     var d: *Doc  = nil;
     var i: usize = 0;
     for (i < a.docs.len) {
@@ -327,6 +350,9 @@ pub fun page(a: *App, name: str, title: str, like: str, text: *u8, n: usize, gra
     mem.free(d.like);
     d.like = nil;
     if (like != nil && like[0] != 0) { d.like = mem.dup(like); }
+    mem.free(d.lang_id);
+    d.lang_id = nil;
+    if (lang != nil && lang[0] != 0) { d.lang_id = mem.dup(lang); }
     d.fixed = false;
     doc.group(d, doc.OTHER);
     doc.edit(d, Pos{line: 0, col: 0}, tb.end(?d.buf), text, n);
@@ -338,6 +364,30 @@ pub fun page(a: *App, name: str, title: str, like: str, text: *u8, n: usize, gra
     d.fixed = true;
     disk.speak(d);
     if (grab) { app.focus(a, leaf); }
+    ui.redraw(a.u);
+    ret d;
+}
+
+# a document with no file for a person to write lines in, as an extension asked for them,
+# taking the keyboard. saving it hands its text to what asked
+# ---
+# a:     the app
+# title: what its tab says
+# start: the text it starts with
+# ret:   the document
+pub fun draft(a: *App, title: str, start: str) *Doc {
+    val leaf: usize = views.home(a);
+    val d:    *Doc  = blank(a, leaf);
+    d.title = mem.dup(title);
+    val n: usize = str_len(start);
+    if (n > 0) {
+        doc.edit(d, Pos{line: 0, col: 0}, tb.end(?d.buf), start, n);
+        doc.place(d, Pos{line: 0, col: 0});
+        doc.forget(d);
+        d.saved = d.rev;
+    }
+    disk.speak(d);
+    app.focus(a, leaf);
     ui.redraw(a.u);
     ret d;
 }

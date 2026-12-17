@@ -135,6 +135,7 @@ pub rec Stamp {
 # title:   what one with no file is called, owned, or nil for no name of its own
 # page:    which page of an extension it is, owned, or nil for a document that is none
 # like:    a file's name its language is found by while it has no file, owned, or nil
+# lang_id: the id of the language it is in while it has no file, before like, owned, or nil
 # fixed:   it is shown to be read, and takes no change
 # views:   the places it is shown, never none
 # guests:  the views no pane shows, of others at work in it, which keep to its text as those do
@@ -166,6 +167,7 @@ pub rec Doc {
     title:   str;
     page:    str;
     like:    str;
+    lang_id: str;
     fixed:   bool;
     views:   Vector[*View];
     guests:  Vector[*View];
@@ -279,6 +281,7 @@ pub fun init(d: *Doc) {
     d.title   = nil;
     d.page    = nil;
     d.like    = nil;
+    d.lang_id = nil;
     d.fixed   = false;
     d.views   = mem.list[*View]();
     d.guests  = mem.list[*View]();
@@ -432,6 +435,7 @@ pub fun free(d: *Doc) {
     mem.free(d.title);
     mem.free(d.page);
     mem.free(d.like);
+    mem.free(d.lang_id);
     steps_free(?d.undo);
     steps_free(?d.redo);
     changes_clear(d);

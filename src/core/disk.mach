@@ -48,8 +48,10 @@ pub fun speak(d: *Doc) {
     val first: *mem.Bytes = tb.line(?d.buf, 0);
     var by:    str        = d.path;
     if (by == nil) { by = d.like; }
-    val at: usize              = language.of(by, first.data, first.len);
-    val l:  *language.Language = language.at(at);
+    var at: usize = language.NONE;
+    if (d.path == nil && d.lang_id != nil) { at = language.find(d.lang_id); }
+    if (at == language.NONE)               { at = language.of(by, first.data, first.len); }
+    val l: *language.Language = language.at(at);
     if (l == nil) { doc.speak(d, language.NONE, nil); }
     or            { doc.speak(d, at, ?l.syntax); }
 }

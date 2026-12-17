@@ -20,9 +20,11 @@ pub val SAVE:     u8    = 1;  # it was written to disk
 pub val CLOSE:    u8    = 2;  # it was closed
 pub val SHOW:     u8    = 3;  # it became the one being worked on
 pub val SETTINGS: u8    = 4;  # the settings were read, as the editor starts and when they change. it has no file
-pub val EVENTS:   usize = 5;
+pub val CLOSED:   u8    = 5;  # a view's tab was closed. it is told with the view's name, to its own extension alone
+pub val EVENTS:   usize = 6;
+pub val FIRST:    usize = 5;  # the events before this are api 1.0's
 
-pub val EVENT_NAMES: [EVENTS]str = [EVENTS]str{"open", "save", "close", "show", "settings"};
+pub val EVENT_NAMES: [EVENTS]str = [EVENTS]str{"open", "save", "close", "show", "settings", "closed"};
 
 pub val ARGS: usize = 3;  # the most a function is called with
 
@@ -31,11 +33,17 @@ pub val ARGS: usize = 3;  # the most a function is called with
 # is:   it is text, not a number
 # text: the text's bytes, owned
 # num:  the number
+# bit:  the number is true or false, 1 or 0
 pub rec Arg {
     is:   bool;
     text: Bytes;
     num:  f64;
+    bit:  bool;
 }
+
+# what is done with what a function gave back, once it was called: given the call, the vm it
+# ran in and a pointer to the value it gave, or nil for both when it failed or was never made
+pub def Back: fun(*Call, ptr, ptr);
 
 # one call
 # ---
@@ -47,6 +55,9 @@ pub rec Arg {
 #         the keyboard. what happens by itself, as a timer does, may not
 # n:      how many things it is called with
 # args:   those
+# back:   what is done with what it gives back, or nil
+# ctx:    what back knows it by
+# gen:    the moment of that it was asked at, for back to tell whether it is still wanted
 pub rec Call {
     serial: u64;
     posted: i64;
@@ -55,12 +66,20 @@ pub rec Call {
     user:   bool;
     n:      usize;
     args:   [ARGS]Arg;
+    back:   Back;
+    ctx:    u64;
+    gen:    u64;
 }
 
-# something that happened to a file, told to every program that asked
+# something that happened, told to every program that asked
+# ---
+# what:  what happened
+# path:  the file it happened to, or the name of the view
+# owner: the extension alone it is told to, or 0 for every one
 pub rec Event {
-    what: u8;
-    path: str;
+    what:  u8;
+    path:  str;
+    owner: u16;
 }
 
 # the calls not yet made, in the order they were left
@@ -95,8 +114,15 @@ pub fun to(owner: u16, hook: u32, user: bool) Call {
 pub fun num(c: *Call, n: f64) {
     if (c.n == ARGS) { ret; }
     c.args[c.n].is  = false;
+    c.args[c.n].bit = false;
     c.args[c.n].num = n;
     c.n             = c.n + 1;
+}
+
+# add a truth to what a call's function is called with
+pub fun flag(c: *Call, b: bool) {
+    num(c, b::u8::f64);
+    if (c.n > 0) { c.args[c.n - 1].bit = true; }
 }
 
 # add bytes of text, which are copied
@@ -128,6 +154,7 @@ pub fun free(c: *Call) {
 pub fun post(c: Call) {
     var own: Call = c;
     if (c.hook == NONE) {
+        if (own.back != nil) { own.back(?own, nil, nil); }
         free(?own);
         ret;
     }
@@ -145,9 +172,18 @@ pub fun plain(owner: u16, hook: u32, user: bool) {
 
 # say that something happened to a file, when anything asked to be told
 pub fun event(what: u8, path: str) {
+    tell(what, 0, path);
+}
+
+# say that something happened that one extension alone is told of
+# ---
+# what:  what happened
+# owner: the extension, or 0 for every one
+# path:  what it happened to
+pub fun tell(what: u8, owner: u16, path: str) {
     if (heard[what] == 0 || path == nil) { ret; }
     begin();
-    mem.push[Event](?events, Event{what: what, path: mem.dup(path)});
+    mem.push[Event](?events, Event{what: what, path: mem.dup(path), owner: owner});
 }
 
 # number of calls waiting to run
@@ -188,7 +224,11 @@ pub fun purge(owner: u16) {
     var read:  usize = head;
     var write: usize = 0;
     for (read < queue.len) {
-        if (queue.data[read].owner == owner) { free(?queue.data[read]); }
+        if (queue.data[read].owner == owner) {
+            # what waited on what it would give back is told it never came
+            if (queue.data[read].back != nil) { queue.data[read].back(?queue.data[read], nil, nil); }
+            free(?queue.data[read]);
+        }
         or {
             if (write != read) { queue.data[write] = queue.data[read]; }
             write = write + 1;

@@ -14,10 +14,8 @@ use mide.base.mem.Bytes;
 use A: std.allocator;
 #[testing]
 use std.allocator.page;
-#[testing]
 use std.collections.vector.Vector;
 use std.memory;
-#[testing]
 use std.process.env;
 use std.process.exec;
 use std.sync.condition;
@@ -32,6 +30,8 @@ use std.types.option.opt;
 use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
+#[testing]
+use std.types.string.str_equals;
 
 val ROOM:  usize = 65536;   # bytes a pipe holds until the main loop takes them
 val CHUNK: usize = 16384;   # bytes read at a time
@@ -616,6 +616,104 @@ fun readable(v: str) bool {
     }
     if (i == 4 && (v[0] | 0x20) == 'p' && (v[1] | 0x20) == 'a' && (v[2] | 0x20) == 't' && (v[3] | 0x20) == 'h') { ret false; }
     ret !(i >= 5 && memory.equal[u8](v, "MIDE_", 5));
+}
+
+# the variables a child is given: this process's own, with some set over them
+# ---
+# list: each name=value, owned, and a nil after the last. empty when none are set over, so
+#       the child has this process's own
+pub rec Env {
+    list: Vector[str];
+}
+
+# whether two name=value, or a name alone, say the same name
+fun same_name(a: str, b: str) bool {
+    var i: usize = 0;
+    for (a[i] != 0 && a[i] != '=' && a[i] == b[i]) { i = i + 1; }
+    ret (a[i] == 0 || a[i] == '=') && (b[i] == 0 || b[i] == '=');
+}
+
+# this process's variables with others set over them
+# ---
+# over: each name=value, set over a variable of the name or added
+# n:    how many there are
+# ret:  the variables, to be let go with env_free
+pub fun env_over(over: *str, n: usize) Env {
+    var e: Env = Env{list: mem.list[str]()};
+    if (n == 0) { ret e; }
+    val listed: res[Vector[env.Listed], env.EnvError] = env.environ(mem.a);
+    if (sel listed.ok) {
+        var all: Vector[env.Listed] = listed.ok;
+        var i:   usize              = 0;
+        for (i < all.len) {
+            val l: env.Listed = all.data[i];
+            i = i + 1;
+            if (!sel l.variable) { cnt; }
+            val v:     str   = l.variable;
+            var taken: bool  = false;
+            var k:     usize = 0;
+            for (k < n && !taken) {
+                taken = same_name(v, over[k]);
+                k     = k + 1;
+            }
+            if (!taken) { mem.push[str](?e.list, mem.dup(v)); }
+        }
+        env.environ_dnit(?all);
+    }
+    var k: usize = 0;
+    for (k < n) {
+        mem.push[str](?e.list, mem.dup(over[k]));
+        k = k + 1;
+    }
+    mem.push[str](?e.list, nil);
+    ret e;
+}
+
+# the variables as start takes them, nil for this process's own
+pub fun env_list(e: *Env) *str {
+    if (e.list.len == 0) { ret nil; }
+    ret e.list.data;
+}
+
+# let go of variables
+pub fun env_free(e: *Env) {
+    var i: usize = 0;
+    for (i < e.list.len) {
+        mem.free(e.list.data[i]);
+        i = i + 1;
+    }
+    mem.drop[str](?e.list);
+}
+
+test env_over__sets_a_variable_over_the_one_of_its_name_and_keeps_the_rest {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var none: Env = env_over(nil, 0);
+    if (env_list(?none) != nil) { ret 2; }
+    val other: str = inherited();
+    if (other == nil) { ret 77; }
+    var set: Bytes = mem.list[u8]();
+    mem.puts(?set, other);
+    mem.puts(?set, "=over");
+    var over: [2]str = [2]str{mem.z(?set), "MIDE_ADDED=yes"};
+    var e:    Env    = env_over(?over[0], 2);
+    var seen: usize  = 0;
+    var kept: usize  = 0;
+    var i:    usize  = 0;
+    for (e.list.data[i] != nil) {
+        val v: str = e.list.data[i];
+        if (same_name(v, other)) {
+            if (!str_equals(v, mem.z(?set))) { ret 3; }
+            seen = seen + 1;
+        }
+        or (same_name(v, "MIDE_ADDED")) { seen = seen + 1; }
+        or                              { kept = kept + 1; }
+        i = i + 1;
+    }
+    if (seen != 2 || kept == 0 || i + 1 != e.list.len) { ret 4; }
+    env_free(?e);
 }
 
 # the name of a variable this process has, owned, which a child given an environment of

@@ -6,11 +6,16 @@ use mide.core.app;
 use mide.core.calls;
 use mide.core.commands;
 use mide.core.keymap;
+use mide.core.openers;
 use mide.core.panels;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.read;
 use mide.ui.menu;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
 
@@ -20,6 +25,31 @@ pub val COMMAND: [_]u8;
 
 #[embed("api/menu.mevl")]
 pub val MENU: [_]u8;
+
+# whether an extension added an opener of a full name
+fun opened(x: *Ext, name: str) bool {
+    var i: usize = 0;
+    for (openers.all.a != nil && i < openers.all.len) {
+        if (openers.all.data[i].owner == x.owner && str_equals(openers.all.data[i].name, name)) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# what a command's at names as it is found now: one of the extension's views, one of its
+# openers, or a name that is neither yet, which is a page or a view added later, or a name
+# mistyped. said where an author reads what an extension adds, never as a warning
+# ---
+# x:   the extension
+# c:   its command, at a place by name
+# ret: "view", "opener", "page or later view", or "later view" where pages are not
+pub fun place_kind(x: *Ext, c: *commands.Command) str {
+    val p: *panels.Panel = panels.find(c.place);
+    if (p != nil && p.owner == x.owner && !panels.of_file(p)) { ret "view"; }
+    if (opened(x, c.place))                                   { ret "opener"; }
+    if (c.pages)                                              { ret "page or later view"; }
+    ret "later view";
+}
 
 fun add(c: *vm.Call) vm.Value {
     val x:     *Ext     = vm.host(c);
@@ -37,7 +67,8 @@ fun add(c: *vm.Call) vm.Value {
     to.hint  = read.text(m, of, "hint");
     to.owner = x.owner;
     to.run   = commands.call;
-    to.view  = nil;
+    to.place = nil;
+    to.pages = false;
     if (!host.mine(x, wrote)) { ret vm.fail(c, "a command's name begins with the extension's id and a dot"); }
     if (to.title[0] == 0)     { to.title = to.name; }
     val at: str = read.text(m, of, "at");
@@ -46,11 +77,12 @@ fun add(c: *vm.Call) vm.Value {
     or (str_equals(at, "editor")) { to.scope = commands.EDITOR; }
     or (str_equals(at, "files"))  { to.scope = commands.TREE; }
     or {
+        # a view of this extension, the views of an opener, or from api 1.1 a page, found
+        # as the command is used, so it may be added before what it is at
+        if (!host.mine(x, at)) { ret vm.fail(c, "a command is at \"app\", \"always\", \"editor\", \"files\", or a view, an opener or a page of this extension"); }
         to.scope = commands.PANEL;
-        to.view  = panels.find(host.full(x, at, ?where));
-        if (to.view == nil || to.view.owner != x.owner) {
-            ret vm.fail(c, "a command is at \"app\", \"always\", \"editor\", \"files\", or a view this extension added before it");
-        }
+        to.place = host.full(x, at, ?where);
+        to.pages = host.satisfies(x.api, host.V1_1);
     }
     to.arg = commands.call_arg(x.owner, host.hold(x, vm.at(m, of, "run")));
     if (commands.add(to) == keymap.NONE) { ret vm.fail(c, "there is a command of this name already"); }

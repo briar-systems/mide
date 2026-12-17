@@ -26,6 +26,7 @@ use mide.core.disk;
 use mide.core.docs;
 use mide.core.files;
 use mide.core.kept;
+use mide.core.panels;
 use mide.core.projects;
 use mide.mcp.paint;
 use mide.term.terminal;
@@ -49,6 +50,7 @@ use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
 use std.types.string.str_len;
+use std.types.view.View;
 
 val DEBOUNCE: i64 = 2000;   # milliseconds after the last change that the state is written
 val LONGEST:  i64 = 10000;  # and the most after the first change not yet written, for one who never stops
@@ -91,6 +93,40 @@ fun panels_clear() {
         i = i + 1;
     }
     keeping.panels.len = 0;
+}
+
+# what an extension's view kept, appended, false when the project's state has not said yet
+# ---
+# name: the view's full name
+# out:  receives what it kept
+pub fun panel_state(name: str, out: *Bytes) bool {
+    if (!keeping.on || keeping.last.a == nil) { ret false; }
+    var i: usize = 0;
+    for (i < keeping.panels.len) {
+        if (str_equals(keeping.panels.data[i].name, name)) {
+            mem.puts(out, keeping.panels.data[i].state);
+            ret true;
+        }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# keep a text for an extension's view, written with the project's state at the next write
+# ---
+# name:  the view's full name
+# state: what it keeps
+pub fun keep_panel(name: str, state: View) {
+    begin();
+    var i: usize = 0;
+    for (i < keeping.panels.len && !str_equals(keeping.panels.data[i].name, name)) { i = i + 1; }
+    if (i == keeping.panels.len) { mem.push[kept.Panel](?keeping.panels, kept.Panel{name: mem.dup(name), state: nil}); }
+    mem.free(keeping.panels.data[i].state);
+    keeping.panels.data[i].state = mem.dup_n(state.data, state.len);
+    if (!keeping.on) { ret; }
+    val now: i64 = clock.now();
+    if (keeping.changed == 0) { keeping.since = now; }
+    keeping.changed = now;
 }
 
 # keep a project from here, what its state was read to be written again at the next change
@@ -453,9 +489,13 @@ fun restore(a: *App, s: *kept.State) bool {
     mem.puts(?a.set.filter, s.views.settings);
     extensions.look(s.views.extensions, s.views.filter);
     panels_clear();
+    panels.unhand();
     i = 0;
     for (i < s.panels.len) {
         mem.push[kept.Panel](?keeping.panels, kept.Panel{name: mem.dup(s.panels.data[i].name), state: mem.dup(s.panels.data[i].state)});
+        # a view its extension added before the state was read is handed it now
+        val p: *panels.Panel = panels.find(s.panels.data[i].name);
+        if (p != nil) { panels.restored(p, s.panels.data[i].state); }
         i = i + 1;
     }
     if (gone.len > 0) { app.say(a, app.WARNING, "gone since this project was left, so not opened: ", mem.z(?gone)); }

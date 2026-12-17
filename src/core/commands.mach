@@ -64,21 +64,33 @@ pub val APP:    Scope = 1;  # anywhere but a terminal, which wants the keys itse
 pub val ALWAYS: Scope = 2;  # anywhere: the keys that move between panes, which a terminal gives up
 pub val TREE:   Scope = 3;  # while the file tree holds the keyboard
 pub val CANVAS: Scope = 4;  # while the pane the keyboard is in shows a canvas
-pub val PANEL:  Scope = 5;  # while it shows the one panel the command names
+pub val PANEL:  Scope = 5;  # while what has the keyboard is of the name the command names, found as it is used: a panel, the views of an opener, or a page when the command may be at one
 pub val KIND:   Scope = 6;  # while it shows a view of the kind the command names
 
 # the scopes from the widest to the narrowest, the order their commands' chords are bound
 # in, so of two commands on one chord the one for the narrower place is read first
 val SCOPES: usize         = 7;
-val WIDEST: [SCOPES]Scope = [SCOPES]Scope{ALWAYS, APP, EDITOR, TREE, CANVAS, PANEL, KIND};
+val WIDEST: [SCOPES]Scope = [SCOPES]Scope{ALWAYS, APP, EDITOR, TREE, CANVAS, KIND, PANEL};
 
 # whether a command applies wherever another does
 fun covers(wide: *Command, narrow: *Command) bool {
     if (wide.scope == ALWAYS)                              { ret true; }
-    if (wide.scope == narrow.scope && wide.scope == PANEL) { ret wide.view == narrow.view; }
+    if (wide.scope == narrow.scope && wide.scope == PANEL) { ret str_equals(wide.place, narrow.place); }
     if (wide.scope == narrow.scope && wide.scope == KIND)  { ret wide.kind == narrow.kind; }
     if (wide.scope == narrow.scope)                        { ret true; }
     ret wide.scope == APP && narrow.scope != ALWAYS;
+}
+
+# whether a command at a place by name applies to what has the keyboard, found by its name
+# as it is used, so what it names may come after it
+# ---
+# c:    the command
+# p:    the panel with the keyboard, or nil
+# page: the name of the page with the keyboard, or nil
+pub fun at_place(c: *Command, p: *panels.Panel, page: str) bool {
+    if (p != nil)               { ret str_equals(p.family, c.place); }
+    if (page != nil && c.pages) { ret str_equals(page, c.place); }
+    ret false;
 }
 
 # whether a command applies where the keyboard is now
@@ -88,8 +100,13 @@ pub fun holds(a: *App, c: *Command) bool {
     if (s == TREE)   { ret a.zone == app.LIST && app.holds_shown(a, app.FILES); }
     if (s == CANVAS) { ret app.holds_shown(a, app.CANVAS); }
     if (s == PANEL) {
-        val t: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
-        ret a.zone == app.LIST && t != nil && t.kind == app.PANEL && t.item == c.view::ptr;
+        var p:    *panels.Panel = nil;
+        var page: str           = nil;
+        val t:    *panes.Tab    = panes.shown(?a.lay, a.lay.focus);
+        val d:    *Doc          = app.shown(a);
+        if (a.zone == app.LIST && t != nil && t.kind == app.PANEL) { p = t.item; }
+        if (a.zone == app.EDITOR && d != nil)                      { page = d.page; }
+        ret at_place(c, p, page);
     }
     if (s == KIND) { ret a.zone == app.LIST && app.holds_shown(a, c.kind); }
     if (s == APP)  { ret a.zone != app.TERM; }
@@ -118,8 +135,8 @@ pub fun applies(a: *App, at: usize, why: *Bytes) bool {
     if (holds(a, ?all.data[at])) { ret true; }
     if (s == EDITOR)             { mem.puts(why, "that command is for a document, and the keyboard is not in one"); }
     or (s == PANEL) {
-        mem.puts(why, "that command is for the panel ");
-        mem.puts(why, all.data[at].view.title);
+        mem.puts(why, "that command is for ");
+        mem.puts(why, all.data[at].place);
         mem.puts(why, ", and the keyboard is not in it");
     }
     or (s == KIND) {
@@ -218,7 +235,8 @@ pub fun holder(a: *App, key: io.Key, command: usize) usize {
 # arg:   passed to run, so one function serves a family of rows
 # owner: who added it: 0 for the editor itself, else the extension, which owns its text
 # off:   its owner took it away. its place is kept, for its owner to give it back
-# view:  the panel it is for, when its scope is one panel
+# place: the full name of the view, the opener or the page it is for, when its scope is one, owned
+# pages: whether its place may be a page as well as a view
 # kind:  the kind of view it is for, when its scope is one kind
 # hint:  a word or two the key bar says of it where it applies, or nil for a command not shown there
 pub rec Command {
@@ -230,7 +248,8 @@ pub rec Command {
     arg:   i64;
     owner: u16;
     off:   bool;
-    view:  *panels.Panel;
+    place: str;
+    pages: bool;
     kind:  app.Kind;
     hint:  str;
 }
@@ -268,14 +287,17 @@ pub fun add(c: Command) usize {
         mem.free(was.name);
         mem.free(was.title);
         mem.free(was.keys);
-        if (was.hint != nil) { mem.free(was.hint); }
+        if (was.hint != nil)  { mem.free(was.hint); }
+        if (was.place != nil) { mem.free(was.place); }
     }
     var own: Command = c;
     own.name  = mem.dup(c.name);
     own.title = mem.dup(c.title);
     own.keys  = mem.dup(c.keys);
     own.hint  = nil;
+    own.place = nil;
     if (c.hint != nil && c.hint[0] != 0) { own.hint = mem.dup(c.hint); }
+    if (c.place != nil)                  { own.place = mem.dup(c.place); }
     own.off = false;
     if (at < all.len) { all.data[at] = own; }
     or                { mem.push[Command](?all, own); }
@@ -337,12 +359,13 @@ pub fun drop(owner: u16) {
     }
 }
 
-val OWN_N: usize          = 139;
+val OWN_N: usize          = 140;
 val OWN:   [OWN_N]Command = [OWN_N]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.save", title: "File: Save", keys: "ctrl+s", scope: APP, run: file_save},
     Command{name: "file.save_as", title: "File: Save As", keys: "", scope: APP, run: file_save_as},
     Command{name: "file.reload", title: "File: Read Again From Disk", keys: "", scope: APP, run: file_reload},
+    Command{name: "file.as_text", title: "File: Open as Text", keys: "", scope: APP, run: file_as_text},
     Command{name: "file.close", title: "File: Close Tab", keys: "ctrl+w", scope: APP, run: arrange.close},
     Command{name: "app.quit", title: "Quit", keys: "ctrl+q", scope: APP, run: arrange.quit},
     Command{name: "app.palette", title: "Palette: Every Command", keys: "ctrl+p", scope: APP, run: palette},
@@ -852,6 +875,10 @@ pub fun write(a: *App, d: *Doc) bool {
 fun file_save(a: *App, arg: i64) {
     val d: *Doc = app.shown(a);
     if (d == nil) { ret; }
+    if (d == a.asked.draft) {
+        drafted(a, d);
+        ret;
+    }
     if (d.path == nil) {
         file_save_as(a, 0);
         ret;
@@ -863,6 +890,27 @@ fun file_save(a: *App, arg: i64) {
     # a file the server formats is written once the server has answered
     if (a.cfg.format_on_save && code.format(a, true)) { ret; }
     write(a, d);
+}
+
+# open the file of the extension's view that has the keyboard as a text document, in its
+# view's place
+fun file_as_text(a: *App, arg: i64) {
+    val leaf: usize = a.lay.focus;
+    if (leaf == panes.NONE || !panes.leaf(?a.lay, leaf)) { ret; }
+    val in: *panes.Node = panes.at(?a.lay, leaf);
+    if (in.tab >= in.tabs.len || in.tabs.data[in.tab].kind != app.PANEL) {
+        app.say(a, app.INFO, "the view with the keyboard is no file's", nil);
+        ret;
+    }
+    val p: *panels.Panel = in.tabs.data[in.tab].item;
+    if (!panels.of_file(p)) {
+        app.say(a, app.INFO, "the view with the keyboard is no file's", nil);
+        ret;
+    }
+    val path: str = mem.dup(p.path);
+    views.close_tab(a, leaf, in.tab);
+    docs.open(a, path);
+    mem.free(path);
 }
 
 # read the shown document's file over it, asking first when that loses changes
@@ -1162,6 +1210,20 @@ fun told(a: *App, answer: str) {
     calls.post(to);
 }
 
+# the lines an extension asked for are saved: their text goes to it, and their tab closes
+fun drafted(a: *App, d: *Doc) {
+    var text: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?text); }
+    tb.copy(?d.buf, Pos{line: 0, col: 0}, tb.end(?d.buf), ?text);
+    a.asked.draft = nil;
+    told(a, mem.z(?text));
+    d.saved = d.rev;
+    var tab:  usize = 0;
+    val leaf: usize = panes.find(?a.lay, app.DOC, d.v, ?tab);
+    if (leaf != panes.NONE) { views.close_tab(a, leaf, tab); }
+    views.give_back(a);
+}
+
 # a yes to a question an extension asked, or the editor for one
 fun told_yes(a: *App) {
     if (a.asked.then != nil) { a.asked.then(a, ""); }
@@ -1186,7 +1248,7 @@ pub fun answer(a: *App, ans: prompt.Answer) {
             val rel: str = prompt.label(?a.prompt, tag);
             if (rel != nil) {
                 val path: str = paths.absolute(a.root, rel);
-                docs.open(a, path);
+                docs.open_file(a, path);
                 mem.free(path);
             }
         }
@@ -1212,7 +1274,7 @@ pub fun answer(a: *App, ans: prompt.Answer) {
         or (kind == app.Q_NEW || kind == app.Q_NEW_FOLDER || kind == app.Q_MOVE) { filing.named(a, kind, text); }
         or (kind == app.Q_OPEN) {
             val path: str = whole(a, text);
-            docs.open(a, path);
+            docs.open_file(a, path);
             mem.free(path);
         }
     }
