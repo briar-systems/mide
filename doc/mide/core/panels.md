@@ -17,6 +17,7 @@ Source: [`src/core/panels.mach`](../../../src/core/panels.mach)
 | Type | | |
 | :--- | :--- | :--- |
 | [`Tone`](#tone) | `def` | how a row, a part or a mark is colored |
+| [`Style`](#style) | `def` | how a part's text is set, bits that may be joined |
 | [`Side`](#side) | `def` | where a panel opens |
 | [`Part`](#part) | `rec` | a run of a row's text in one tone |
 | [`Row`](#row) | `rec` | one row, its texts places in its sheet's store |
@@ -30,6 +31,7 @@ Source: [`src/core/panels.mach`](../../../src/core/panels.mach)
 | :--- | :--- |
 | [`tone_of`](#tone_of) | the tone of a name, or TONES for a name that is none |
 | [`badge`](#badge) | whether a tone is drawn as a filled label |
+| [`coded`](#coded) | whether a tone is a class of code |
 | [`sheet`](#sheet-1) | an empty sheet |
 | [`wipe`](#wipe) | empty a sheet, keeping its storage |
 | [`keep_in`](#keep_in) | keep a text in a sheet's store |
@@ -72,6 +74,8 @@ Source: [`src/core/panels.mach`](../../../src/core/panels.mach)
 | [`step`](#step) | move the cursor among the stops of the rows, a step one way or to an end of its row |
 | [`hold_stop`](#hold_stop) | the cursor is kept on a stop of its row |
 | [`tell`](#tell) | tell the program where the cursor moved, once for each place it comes to rest on, from a panel with the keyboard |
+| [`resize`](#resize) | a panel is drawn at a width, and its program is told when that is not the width it was |
+| [`resized`](#resized) | tell a panel's program the width it has, when it has one and the program asked to be told |
 | [`owes`](#owes) | whether a panel owes its program where the cursor went: it moved to a row not filled yet, and is told once the fill brings it in |
 | [`choose_detail`](#choose_detail) | the detail's row the cursor is on, a chosen one's id going to the program |
 | [`header_at`](#header_at) | where the header of a sheet's columns goes: before its first row set in them, or NONE when it has none or no columns |
@@ -110,12 +114,23 @@ Source: [`src/core/panels.mach`](../../../src/core/panels.mach)
 | `HEAD` | `Tone` | `17` |  |
 | `TAG` | `Tone` | `18` |  |
 | `REMOTE` | `Tone` | `19` |  |
-| `TONES` | `usize` | `20` |  |
+| `CODE` | `Tone` | `20` | the first class of code, keyword, colored as the theme colors code |
+| `CODES` | `usize` | `10` |  |
+| `TONES` | `usize` | `30` |  |
 | `FIRST` | `usize` | `8` | the tones before this are api 1.0's |
-| `TONE_NAMES` | `[TONES]str` |  |  |
+| `LATER` | `usize` | `20` | the tones from this on are api 1.2's |
+| `TONE_NAMES` | `[TONES]str` |  | the names of the tones |
+| `BOLD` | `Style` | `1` |  |
+| `ITALIC` | `Style` | `2` |  |
+| `UNDERLINE` | `Style` | `4` |  |
+| `STRIKE` | `Style` | `8` |  |
+| `DIM` | `Style` | `16` |  |
+| `STYLES` | `usize` | `5` |  |
+| `STYLE_NAMES` | `[STYLES]str` |  | the names of the styles, a bit's after the bit before it |
 | `LEFT` | `Side` | `0` |  |
 | `BOTTOM` | `Side` | `1` |  |
 | `MAIN` | `Side` | `2` | where documents open, as a tab among them |
+| `BESIDE` | `Side` | `3` | in a pane beside the document being worked on |
 | `WINDOW` | `usize` | `1024` | the most rows a panel filled on demand keeps filled |
 | `NONE` | `usize` | `0 - 1` | no row |
 
@@ -135,6 +150,14 @@ pub def Tone: u8
 
 how a row, a part or a mark is colored
 
+### Style
+
+```mach
+pub def Style: u8
+```
+
+how a part's text is set, bits that may be joined
+
 ### Side
 
 ```mach
@@ -147,10 +170,11 @@ where a panel opens
 
 ```mach
 pub rec Part {
-    text: u32;
-    tone: Tone;
-    stop: bool;
-    cell: u8;
+    text:  u32;
+    tone:  Tone;
+    stop:  bool;
+    cell:  u8;
+    style: Style;
 }
 ```
 
@@ -162,6 +186,7 @@ a run of a row's text in one tone
 | `tone` | `Tone` | how it is colored |
 | `stop` | `bool` | the cursor can rest on it, in a panel whose cursor moves by parts |
 | `cell` | `u8` | the column it is in, for a row of cells |
+| `style` | `Style` | how its text is set |
 
 ### Row
 
@@ -306,6 +331,8 @@ pub rec Panel {
     run:      str;
     rev:      u64;
     reveal:   bool;
+    width:    usize;
+    resized:  u32;
 }
 ```
 
@@ -353,6 +380,8 @@ a panel
 | `run` | `str` | for a panel the editor fills itself, the command a chosen row runs. nil for an extension's |
 | `rev` | `u64` | counts every change to what it shows |
 | `reveal` | `bool` | the cursor's row is to be scrolled into view |
+| `width` | `usize` | the cells a row set in no further has, as it was last drawn, 0 until it is |
+| `resized` | `u32` | the function called with the width as it changes |
 
 ## Functions
 
@@ -371,6 +400,14 @@ pub fun badge(t: Tone) bool
 ```
 
 whether a tone is drawn as a filled label
+
+### coded
+
+```mach
+pub fun coded(t: Tone) bool
+```
+
+whether a tone is a class of code
 
 ### sheet
 
@@ -741,6 +778,27 @@ pub fun tell(p: *Panel)
 
 tell the program where the cursor moved, once for each place it comes to rest on, from a
 panel with the keyboard. what a person did while it was owed goes to the program after it
+
+### resize
+
+```mach
+pub fun resize(p: *Panel, width: usize)
+```
+
+a panel is drawn at a width, and its program is told when that is not the width it was
+
+| Parameter | |
+| :--- | :--- |
+| `p` | the panel |
+| `width` | the cells a row set in no further has |
+
+### resized
+
+```mach
+pub fun resized(p: *Panel)
+```
+
+tell a panel's program the width it has, when it has one and the program asked to be told
 
 ### owes
 

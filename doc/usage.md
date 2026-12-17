@@ -133,6 +133,8 @@ open_with = {"*.bin" = "briar-systems/hex.bytes", "*.log" = "text"}
 
 A program is given what mide offers it and mevl's std, except `std.file` and `std.console.read`: it reads files through `mide.file`, and whatever it prints is kept with it.
 
+An extension can also show text laid out as a page is, as the Markdown preview does, from mide 0.5.0 (api 1.2). Its view's parts are bold, italic, underlined, struck or dim, and colored as code is by class. It is told its view's width as it changes, and lays its text out there itself: `view.measure` counts the cells a text takes, `view.wrap` sets styled text in lines behind a lead such as a bullet or a quote's bar, and `view.color` colors a text as any installed language is. A view can open `beside` the document, and the `change` event with `editor.text(path)` follows a document as it is edited.
+
 An extension's `extension.toml` names the least mide it runs on, `mide = "0.3.0"`, and is given what that release gives: the `mide.*` modules as they were in it, and the mevl it embeds. One that names a newer mide than yours is refused at install and at load, saying both versions, and the Extensions view shows it as needing a newer mide rather than as installable. A manifest from before there was a `mide` key says `api` instead, and still loads: `api = 1` or `"1.0"` reads as mide 0.1.0, and `api = "1.1"` as 0.2.0.
 
 mide is the whole toolchain for writing one, with no mevl of its own to install:
