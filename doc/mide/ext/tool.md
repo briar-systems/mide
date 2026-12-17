@@ -15,6 +15,7 @@ Source: [`src/ext/tool.mach`](../../../src/ext/tool.mach)
 | [`run`](#run) | run a program of an extension with no editor, as its own tests are: loaded as the editor loads its main.mevl, its uses found in the folder of the extension it is in and mide.* what that extension is given, with a stage behind every mide.* it calls |
 | [`lsp`](#lsp) | serve an editor the mevl language over stdin and stdout, the editor's own declarations of mide.* written where it finds them, as `mide ext api` writes them |
 | [`check`](#check) | load an extension and say what it added |
+| [`compile`](#compile) | compile an extension's program as the editor would load it, running none of it, and say each problem as the editor says it, by the file's path in the extension's folder |
 | [`paint`](#paint) | load an extension and show how it colors a file: each line, and under it a letter for the class of each byte |
 | [`test`](#test) | run an extension's tests: each script under test/ played on a stage, what the extension did set against the golden beside it, \<name>.out, and where they part said |
 
@@ -75,6 +76,20 @@ load an extension and say what it added
 | :--- | :--- |
 | `dir` | its folder |
 | **returns** | 0 when it loaded, 1 when not |
+
+### compile
+
+```mach
+pub fun compile(dir: str) i64
+```
+
+compile an extension's program as the editor would load it, running none of it, and say
+each problem as the editor says it, by the file's path in the extension's folder
+
+| Parameter | |
+| :--- | :--- |
+| `dir` | its folder |
+| **returns** | 0 when it compiles, 1 when not |
 
 ### paint
 

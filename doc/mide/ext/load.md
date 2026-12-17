@@ -25,6 +25,7 @@ Uses types from [`mide.ext.host`](host.md).
 | [`stop`](#stop) | take away everything an extension added and end its program |
 | [`begin`](#begin) | compile and run a program of an extension, in place of the one it was running, in a vm made as every extension's is |
 | [`start`](#start) | compile and run an extension's program, in place of the one it was running |
+| [`compile`](#compile) | compile an extension's program as start loads it, against the same mide.* and natives with what it is held from refused, and run none of it |
 | [`holds`](#holds) | whether a folder holds an extension: a manifest in it |
 | [`folders`](#folders) | the folders in a folder, by name, each as a full path to be freed by the caller |
 | [`away`](#away) | take an extension out of play: ended, unwatched and not shown, its folder left as it is |
@@ -118,6 +119,21 @@ compile and run an extension's program, in place of the one it was running
 | :--- | :--- |
 | `x` | the extension |
 | **returns** | whether it loaded and ran. when not, said holds why, and nothing of it is left |
+
+### compile
+
+```mach
+pub fun compile(x: *Ext) bool
+```
+
+compile an extension's program as start loads it, against the same mide.* and natives
+with what it is held from refused, and run none of it. its manifest is read again, and a
+program it is running is left as it is
+
+| Parameter | |
+| :--- | :--- |
+| `x` | the extension |
+| **returns** | whether a start would load it as far as its top level. when not, said holds why, in the words a start would say it |
 
 ### holds
 

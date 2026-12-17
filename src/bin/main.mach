@@ -90,6 +90,11 @@ val USAGE:   str =
     \\          load each extension in a folder of its own, with no editor, its
     \\          program compiled by the mevl this mide embeds, and say what it
     \\          adds. fails when one does not load or needs a newer mide
+    \\  mide ext compile folder...
+    \\          compile each extension's program as the editor loads it, against
+    \\          the mide.* this mide gives it and with std.file and
+    \\          std.console.read held, running none of it, and say each problem
+    \\          by its file in the folder. fails when one does not compile
     \\  mide ext paint folder file
     \\          show how an extension colors a file: each line, and under it a
     \\          letter for the class of each byte
@@ -171,6 +176,17 @@ fun main(argc: i64, argv: **u8) i64 {
         var at:  i64 = 3;
         for (at < argc) {
             bad = bad + tool.check(argv[at]);
+            at  = at + 1;
+        }
+        if (bad > 0) { ret 1; }
+        ret 0;
+    }
+    # an extension's program compiled, none of it run, as an index checks what it is sent
+    if (argc > 3 && str_equals(argv[1], "ext") && str_equals(argv[2], "compile")) {
+        var bad: i64 = 0;
+        var at:  i64 = 3;
+        for (at < argc) {
+            bad = bad + tool.compile(argv[at]);
             at  = at + 1;
         }
         if (bad > 0) { ret 1; }
