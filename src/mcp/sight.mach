@@ -37,6 +37,7 @@ use mide.text.buffer.Pos;
 use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.ui.canvas;
+use mide.ui.extensions;
 use mide.ui.panes;
 use mide.ui.prompt;
 use std.collections.vector.Vector;
@@ -57,7 +58,7 @@ val ROOM:     usize = 262144;  # the bytes of text one answer holds at most
 val CODE_MS:  i64   = 10000;   # how long the language server is given to answer
 val SELECTED: usize = 4096;    # the bytes of what the user has selected that are said
 
-val ZONES:  [6]str = [6]str{"document", "list", "find", "terminal", "nothing", "canvas"};
+val ZONES:  [7]str = [7]str{"document", "list", "find", "terminal", "nothing", "canvas", "field"};
 val DEBUGS: [5]str = [5]str{"off", "starting", "loading", "running", "stopped"};
 val LEVELS: [4]str = [4]str{"info", "error", "warning", "note"};
 
@@ -619,6 +620,11 @@ fun panel_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
     }
 }
 
+# the extensions view's list, a row for each extension it shows
+fun extensions_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
+    extensions.text(out);
+}
+
 # what a tab holds as text, by its kind, nil for a kind that is read from the screen
 val TEXT: [app.KINDS]fun(*App, *panes.Tab, i64, i64, *Bytes) = [app.KINDS]fun(*App, *panes.Tab, i64, i64, *Bytes){
     doc_text,
@@ -629,6 +635,7 @@ val TEXT: [app.KINDS]fun(*App, *panes.Tab, i64, i64, *Bytes) = [app.KINDS]fun(*A
     output_text,
     nil,
     nil,
+    extensions_text,
     panel_text,
     canvas_text,
     runs_text
@@ -653,7 +660,7 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
         for (kind < app.KINDS && !str_equals(app.VIEWS[kind].name, view)) { kind = kind + 1; }
         mem.free(view);
         if (kind == app.KINDS || kind == app.DOC::usize || TEXT[kind] == nil) {
-            ask.refuse(k, "view is output, problems, terminal, canvas or runs. a document is read by `path` or `doc`, and the rest from the `screen`", nil);
+            ask.refuse(k, "view is output, problems, terminal, extensions, canvas or runs. a document is read by `path` or `doc`, and the rest from the `screen`", nil);
             ret;
         }
         var tab: panes.Tab = panes.Tab{kind: kind::u8, item: nil};

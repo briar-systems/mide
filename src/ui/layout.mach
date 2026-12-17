@@ -169,7 +169,9 @@ fun leaf(p: *Parse) usize {
         if (len == 0) { ret fail(p, "a view's name is missing"); }
         var kind: usize = 0;
         var item: ptr   = nil;
-        if (dotted) {
+        # the extensions view was a panel named so before it was a view
+        if (named("extensions.list", ?p.s[from], len)) { kind = app.EXTENSIONS::usize; }
+        or (dotted) {
             # a name with a dot is a panel's, which waits empty for its extension when that is not there yet
             val name: str = mem.dup_n(?p.s[from], len);
             item = panels.named(name);

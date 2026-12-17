@@ -64,17 +64,20 @@ pub val ALWAYS: Scope = 2;  # anywhere: the keys that move between panes, which 
 pub val TREE:   Scope = 3;  # while the file tree holds the keyboard
 pub val CANVAS: Scope = 4;  # while the pane the keyboard is in shows a canvas
 pub val PANEL:  Scope = 5;  # while it shows the one panel the command names
+pub val KIND:   Scope = 6;  # while it shows a view of the kind the command names
 
 # the scopes from the widest to the narrowest, the order their commands' chords are bound
 # in, so of two commands on one chord the one for the narrower place is read first
-val SCOPES: usize         = 6;
-val WIDEST: [SCOPES]Scope = [SCOPES]Scope{ALWAYS, APP, EDITOR, TREE, CANVAS, PANEL};
+val SCOPES: usize         = 7;
+val WIDEST: [SCOPES]Scope = [SCOPES]Scope{ALWAYS, APP, EDITOR, TREE, CANVAS, PANEL, KIND};
 
 # whether a command applies wherever another does
 fun covers(wide: *Command, narrow: *Command) bool {
-    if (wide.scope == ALWAYS)       { ret true; }
-    if (wide.scope == narrow.scope) { ret wide.scope != PANEL || wide.view == narrow.view; }
-    ret wide.scope == APP && (narrow.scope == EDITOR || narrow.scope == TREE || narrow.scope == CANVAS || narrow.scope == PANEL);
+    if (wide.scope == ALWAYS)                              { ret true; }
+    if (wide.scope == narrow.scope && wide.scope == PANEL) { ret wide.view == narrow.view; }
+    if (wide.scope == narrow.scope && wide.scope == KIND)  { ret wide.kind == narrow.kind; }
+    if (wide.scope == narrow.scope)                        { ret true; }
+    ret wide.scope == APP && narrow.scope != ALWAYS;
 }
 
 # whether a command applies where the keyboard is now
@@ -87,7 +90,8 @@ pub fun holds(a: *App, c: *Command) bool {
         val t: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
         ret a.zone == app.LIST && t != nil && t.kind == app.PANEL && t.item == c.view::ptr;
     }
-    if (s == APP) { ret a.zone != app.TERM; }
+    if (s == KIND) { ret a.zone == app.LIST && app.holds_shown(a, c.kind); }
+    if (s == APP)  { ret a.zone != app.TERM; }
     ret true;
 }
 
@@ -116,6 +120,11 @@ pub fun applies(a: *App, at: usize, why: *Bytes) bool {
         mem.puts(why, "that command is for the panel ");
         mem.puts(why, all.data[at].view.title);
         mem.puts(why, ", and the keyboard is not in it");
+    }
+    or (s == KIND) {
+        mem.puts(why, "that command is for the view ");
+        mem.puts(why, app.VIEWS[all.data[at].kind].title);
+        mem.puts(why, ", and the keyboard is not in its list");
     }
     or (s == TREE)   { mem.puts(why, "that command is for the file tree, and the keyboard is not in it"); }
     or (s == CANVAS) { mem.puts(why, "that command is for a canvas, and the keyboard is not in a pane that shows one"); }
@@ -209,6 +218,7 @@ pub fun holder(a: *App, key: io.Key, command: usize) usize {
 # owner: who added it: 0 for the editor itself, else the extension, which owns its text
 # off:   its owner took it away. its place is kept, for its owner to give it back
 # view:  the panel it is for, when its scope is one panel
+# kind:  the kind of view it is for, when its scope is one kind
 # hint:  a word or two the key bar says of it where it applies, or nil for a command not shown there
 pub rec Command {
     name:  str;
@@ -220,6 +230,7 @@ pub rec Command {
     owner: u16;
     off:   bool;
     view:  *panels.Panel;
+    kind:  app.Kind;
     hint:  str;
 }
 

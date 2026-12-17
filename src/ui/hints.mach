@@ -33,6 +33,8 @@ pub val AT_STYLE:   u8 = 12;  # a style is being picked
 pub val AT_PRESS:   u8 = 13;  # a key is being pressed for a command
 pub val AT_FOLDED:  u8 = 14;  # a folded pane
 pub val AT_FILES:   u8 = 15;  # the file tree
+pub val AT_EXT:     u8 = 16;  # the extensions view
+pub val AT_SEARCH:  u8 = 17;  # the extensions view's search
 
 # one hint on the key bar
 # ---
@@ -47,7 +49,7 @@ pub rec Hint {
     label:   str;
 }
 
-pub val COUNT: usize       = 83;
+pub val COUNT: usize       = 91;
 pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_ASK, key: "Y", label: "Yes"},
     Hint{at: AT_ASK, key: "N", label: "No"},
@@ -128,6 +130,14 @@ pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_FILES, command: "pane.fold", label: "Fold"},
     Hint{at: AT_FILES, command: "file.open", label: "Open by Name"},
     Hint{at: AT_FILES, command: "app.palette", label: "Palette"},
+    Hint{at: AT_EXT, key: "Tab", label: "Filter"},
+    Hint{at: AT_EXT, key: "/", label: "Search"},
+    Hint{at: AT_EXT, command: "pane.left", label: "Panes"},
+    Hint{at: AT_EXT, command: "pane.close_tab", label: "Close"},
+    Hint{at: AT_EXT, command: "app.palette", label: "Palette"},
+    Hint{at: AT_SEARCH, key: "Enter", label: "Done"},
+    Hint{at: AT_SEARCH, key: "Esc", label: "Clear"},
+    Hint{at: AT_SEARCH, key: "Up/Down", label: "Choose"},
     Hint{at: AT_FOLDED, command: "pane.fold", label: "Open"},
     Hint{at: AT_FOLDED, command: "pane.left", label: "Panes"},
     Hint{at: AT_FOLDED, command: "pane.close", label: "Close Pane"},
