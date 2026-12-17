@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-17
+
 ### Changed
 
 - Extensions are compiled by mevl 0.5.0, so a program can lay out a value in its interpolation braces: `"{x:.3e}"`, `"{byte:02X}"`, `"{name:<10}"`, `"{price:.2}"` (#62).
@@ -78,7 +80,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/briar-systems/mide/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/briar-systems/mide/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/briar-systems/mide/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/briar-systems/mide/compare/v0.1.0...v0.2.0
