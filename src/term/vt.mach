@@ -52,8 +52,10 @@ def State: u8;
 val GROUND: State = 0;
 val ESC:    State = 1;
 val CSI:    State = 2;
-val STRING: State = 3;  # an OSC, DCS or the like, read to its end and dropped
-val SKIP:   State = 4;  # one more byte belongs to the sequence
+val STRING: State = 3;  # an OSC, DCS or the like, read to its end: a title is kept, the rest dropped
+
+val OSC_CAP: usize = 1024;  # the bytes of an OSC kept, which a title is never near
+val SKIP:    State = 4;     # one more byte belongs to the sequence
 
 # a cursor kept for restoring
 rec Kept {
@@ -92,6 +94,9 @@ rec Kept {
 # part:    the bytes of a character cut by the end of a feed
 # npart:   how many
 # reply:   what the terminal answers, for the owner to write to the program
+# osc:     the string being read is an OSC, which may name a title
+# said:    what of it was read
+# title:   what the program last named its window, empty for nothing
 pub rec Vt {
     rows:    i32;
     cols:    i32;
@@ -121,6 +126,9 @@ pub rec Vt {
     part:    [4]u8;
     npart:   usize;
     reply:   Bytes;
+    osc:     bool;
+    said:    Bytes;
+    title:   Bytes;
 }
 
 # a blank in the background being written with, as erasing leaves
@@ -151,6 +159,8 @@ pub fun init(v: *Vt, rows: i32, cols: i32) {
     v.other   = mem.list[Glyph]();
     v.history = mem.list[Line]();
     v.reply   = mem.list[u8]();
+    v.said    = mem.list[u8]();
+    v.title   = mem.list[u8]();
     v.st      = cell.Style{};
     fill(?v.cells, (rows * cols)::usize, blank(v));
     fill(?v.other, (rows * cols)::usize, blank(v));
@@ -186,6 +196,8 @@ pub fun free(v: *Vt) {
     mem.drop[Glyph](?v.cells);
     mem.drop[Glyph](?v.other);
     mem.drop[u8](?v.reply);
+    mem.drop[u8](?v.said);
+    mem.drop[u8](?v.title);
 }
 
 # the cell at a column of a row of the screen
@@ -504,8 +516,10 @@ fun escape(v: *Vt, b: u8) {
         }
     }
     or (b == ']' || b == 'P' || b == '_' || b == '^' || b == 'X') {
-        v.state   = STRING;
-        v.was_esc = false;
+        v.state    = STRING;
+        v.was_esc  = false;
+        v.osc      = b == ']';
+        v.said.len = 0;
     }
     or (b == '(' || b == ')' || b == '*' || b == '+' || b == '#' || b == '%' || b == ' ') { v.state = SKIP; }
     or (b == '7')                                                                         { v.kept[v.alt::u8] = Kept{x: v.x, y: v.y, st: v.st}; }
@@ -573,6 +587,14 @@ fun plain(v: *Vt, b: u8) {
     }
 }
 
+# act on an OSC that was read whole: 0 and 2 name the window, which is the title kept
+fun said(v: *Vt) {
+    val d: *u8 = v.said.data;
+    if (v.said.len < 2 || (d[0] != '0' && d[0] != '2') || d[1] != ';') { ret; }
+    v.title.len = 0;
+    mem.put(?v.title, ?d[2], v.said.len - 2);
+}
+
 # take what a program wrote
 # ---
 # v: the emulator
@@ -593,7 +615,11 @@ pub fun feed(v: *Vt, p: *u8, n: usize) {
         or (v.state == SKIP) { v.state = GROUND; }
         or {
             # a string ends at a bell or at escape backslash
-            if (b == 0x07 || v.was_esc && b == '\\') { v.state = GROUND; }
+            if (b == 0x07 || v.was_esc && b == '\\') {
+                v.state = GROUND;
+                if (v.osc) { said(v); }
+            }
+            or (v.osc && b != 0x1B && v.said.len < OSC_CAP) { mem.putc(?v.said, b); }
             v.was_esc = b == 0x1B;
         }
     }

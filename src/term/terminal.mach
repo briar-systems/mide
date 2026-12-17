@@ -36,6 +36,7 @@ val WHEEL: usize = 3;  # lines one step of the wheel scrolls
 # live: its program runs
 # code: the program's exit code once it has ended
 # back: lines scrolled back from the bottom
+# dir:  the folder its program started in, owned, or nil
 pub rec Terminal {
     vt:   vt.Vt;
     pty:  pty.Pty;
@@ -44,6 +45,7 @@ pub rec Terminal {
     live: bool;
     code: i32;
     back: usize;
+    dir:  str;
 }
 
 # set up with no screen
@@ -52,6 +54,7 @@ pub fun init(t: *Terminal) {
     t.live = false;
     t.pipe = nil;
     t.back = 0;
+    t.dir  = nil;
 }
 
 # whether the program has ended, its code kept once it has
@@ -98,6 +101,33 @@ pub fun close(t: *Terminal) {
     stop(t);
     if (t.open) { vt.free(?t.vt); }
     t.open = false;
+    mem.free(t.dir);
+    t.dir = nil;
+}
+
+# append the folder a terminal's program is in: where the system says it is now, else where
+# it started
+# ---
+# t:   the terminal
+# out: receives the folder
+# ret: whether one is known
+pub fun folder(t: *Terminal, out: *Bytes) bool {
+    if (t.live && pty.folder(?t.pty, out)) { ret true; }
+    if (t.dir == nil)                      { ret false; }
+    mem.puts(out, t.dir);
+    ret true;
+}
+
+# what a terminal's program named it, empty for nothing
+pub fun title(t: *Terminal) *Bytes {
+    ret ?t.vt.title;
+}
+
+# name a terminal until its program names it itself
+pub fun name(t: *Terminal, s: str) {
+    if (!t.open) { ret; }
+    t.vt.title.len = 0;
+    mem.puts(?t.vt.title, s);
 }
 
 # start a program on a fresh screen
@@ -114,6 +144,7 @@ pub fun start(t: *Terminal, argv: *str, n: usize, cwd: str, rows: i32, cols: i32
     vt.init(?t.vt, geom.max(rows, 2), geom.max(cols, 10));
     t.open = true;
     t.back = 0;
+    if (cwd != nil)                                                      { t.dir = mem.dup(cwd); }
     if (!pty.open(?t.pty, argv, n, cwd, t.vt.rows::u16, t.vt.cols::u16)) { ret false; }
     t.pipe = proc.listen(t.pty.master);
     t.live = t.pipe != nil;

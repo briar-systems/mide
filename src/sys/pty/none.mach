@@ -36,3 +36,8 @@ pub fun lend(p: *Pty, rows: u16, cols: u16, name: *Bytes) bool {
 
 # give back the end kept open for a terminal lent out
 pub fun release(p: *Pty) {}
+
+# append the folder the child is in now, which no child here has
+pub fun folder(p: *Pty, out: *Bytes) bool {
+    ret false;
+}
