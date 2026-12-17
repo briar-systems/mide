@@ -1,0 +1,249 @@
+# what an empty pane can be given to show, grouped and narrowed by a search
+#
+# the choices are gathered fresh each time they are wanted, from the documents open, the
+# kinds of view and the panels filled now. listing orders them for the chooser: under a
+# heading per group while nothing is searched for, and best match first while something is.
+# mide keeps no recent files, so there is no group of them.
+
+use mide.base.mem;
+use mide.base.paths;
+use mide.core.app;
+use mide.core.app.App;
+use mide.core.panels;
+use mide.text.doc.Doc;
+use mide.ui.prompt;
+use mide.ui.views;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+# what a choice's group is
+pub def Group: u8;
+pub val DOCUMENTS: Group = 0;
+pub val VIEWS:     Group = 1;
+pub val PANELS:    Group = 2;
+pub val GROUPS:    usize = 3;
+
+# what each group is headed, in the order of the groups
+pub val HEADINGS: [GROUPS]str = [GROUPS]str{"Documents", "Views", "Panels"};
+
+pub val NONE: usize = 0 - 1;  # no choice: a row that is a heading
+
+# what taking a choice does
+# ---
+# doc:     show a document that is open
+# command: run a command, by its name, with the keyboard in the pane
+# kind:    show a kind of view
+# panel:   show a panel
+pub tag Act: u8 {
+    doc:     *Doc;
+    command: str;
+    kind:    app.Kind;
+    panel:   *panels.Panel;
+}
+
+# one thing a pane can show, its texts borrowed from where they are kept
+# ---
+# group: the group it is listed under
+# label: what it is called, and what a search matches
+# shows: the command that shows it, whose key is shown beside it, or nil
+# note:  a few words of what it is, or nil
+# act:   what taking it does
+pub rec Choice {
+    group: Group;
+    label: str;
+    shows: str;
+    note:  str;
+    act:   Act;
+}
+
+# a row of the chooser: a heading, or a choice
+# ---
+# group:  the group a heading heads
+# choice: the choice's place in the list, or NONE for a heading
+pub rec Line {
+    group:  Group;
+    choice: usize;
+}
+
+fun doc_choice(a: *App, d: *Doc, note: str) Choice {
+    var label: str = paths.leaf(app.name(a, d.path));
+    if (d.path == nil && d.title != nil) { label = d.title; }
+    ret Choice{group: DOCUMENTS, label: label, note: note, act: Act.doc{d}};
+}
+
+# gather every choice there is now, group by group
+# ---
+# a:   the app
+# out: receives them, emptied first
+pub fun gather(a: *App, out: *Vector[Choice]) {
+    out.len = 0;
+
+    # the document being worked on, then the others open
+    val here: *Doc = app.shown(a);
+    if (here != nil) { mem.push[Choice](out, doc_choice(a, here, "being worked on")); }
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        val d: *Doc = a.docs.data[i];
+        i = i + 1;
+        if (d == here) { cnt; }
+        var note: str = "open";
+        if (d.path != nil) { note = app.name(a, d.path); }
+        mem.push[Choice](out, doc_choice(a, d, note));
+    }
+    mem.push[Choice](out, Choice{group: DOCUMENTS, label: "Open a File", shows: "file.open", note: "any file, by its path", act: Act.command{"file.open"}});
+    mem.push[Choice](out, Choice{group: DOCUMENTS, label: "New File", shows: "file.new", note: "an empty document", act: Act.command{"file.new"}});
+
+    # each kind of view a pane is given whole, when there is one to give
+    var k: usize = 0;
+    for (k < app.KINDS) {
+        val info: app.Info = app.VIEWS[k];
+        val kind: app.Kind = k::app.Kind;
+        k = k + 1;
+        if (info.about == nil || !views.can_put(a, kind)) { cnt; }
+        mem.push[Choice](out, Choice{group: VIEWS, label: info.title, shows: info.shows, note: info.about, act: Act.kind{kind}});
+    }
+
+    var p: usize = 0;
+    for (p < panels.filled()) {
+        val pn: *panels.Panel = panels.nth(p);
+        p = p + 1;
+        mem.push[Choice](out, Choice{group: PANELS, label: pn.title, note: pn.name, act: Act.panel{pn}});
+    }
+}
+
+# the rows of the chooser: every choice under its group's heading while nothing is searched
+# for, else the choices the search matches, the best first and equals in their order
+# ---
+# list: the choices, group by group
+# f:    the search
+# n:    its length
+# out:  receives the rows, emptied first
+pub fun listing(list: *Vector[Choice], f: *u8, n: usize, out: *Vector[Line]) {
+    out.len = 0;
+    var i: usize = 0;
+    if (n == 0) {
+        for (i < list.len) {
+            val g: Group = list.data[i].group;
+            if (i == 0 || list.data[i - 1].group != g) { mem.push[Line](out, Line{group: g, choice: NONE}); }
+            mem.push[Line](out, Line{group: g, choice: i});
+            i = i + 1;
+        }
+        ret;
+    }
+    var scores: Vector[i32] = mem.list[i32]();
+    for (i < list.len) {
+        val sc: i32 = prompt.score(list.data[i].label, f, n);
+        if (sc >= 0) {
+            var at: usize = out.len;
+            for (at > 0 && scores.data[at - 1] < sc) { at = at - 1; }
+            mem.insert[Line](out, at, Line{group: list.data[i].group, choice: i});
+            mem.insert[i32](?scores, at, sc);
+        }
+        i = i + 1;
+    }
+    mem.drop[i32](?scores);
+}
+
+# the first row at or after a row that is a choice, or out.len when none is
+pub fun first(rows: *Vector[Line], from: usize) usize {
+    var i: usize = from;
+    for (i < rows.len && rows.data[i].choice == NONE) { i = i + 1; }
+    ret i;
+}
+
+# the row a step of the arrow keys goes to from a row, headings passed over, staying put at
+# either end
+# ---
+# rows: the rows
+# at:   the row it is on
+# down: a step down, else up
+# ret:  the row it goes to
+pub fun step(rows: *Vector[Line], at: usize, down: bool) usize {
+    var i: usize = at;
+    for {
+        if (down && i + 1 >= rows.len)   { ret at; }
+        if (!down && i == 0)             { ret at; }
+        if (down)                        { i = i + 1; }
+        or                               { i = i - 1; }
+        if (rows.data[i].choice != NONE) { ret i; }
+    }
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+
+# the choices of an editor with one document open and one panel filled, on an allocator for the test
+#[testing]
+fun fixture(al: *A.Allocator, out: *Vector[Choice]) bool {
+    val made: err[A.Error] = page.make(al);
+    if (sel made.err) { ret false; }
+    mem.a = al;
+    @out  = mem.list[Choice]();
+    mem.push[Choice](out, Choice{group: DOCUMENTS, label: "main.mach", act: Act.command{""}});
+    mem.push[Choice](out, Choice{group: DOCUMENTS, label: "Open a File", act: Act.command{""}});
+    mem.push[Choice](out, Choice{group: VIEWS, label: "Files", act: Act.kind{1}});
+    mem.push[Choice](out, Choice{group: VIEWS, label: "Terminal", act: Act.kind{4}});
+    mem.push[Choice](out, Choice{group: VIEWS, label: "Settings", act: Act.kind{7}});
+    mem.push[Choice](out, Choice{group: PANELS, label: "Git Changes", act: Act.command{""}});
+    ret true;
+}
+
+test listing__groups_under_headings_with_no_search {
+    var al:   A.Allocator;
+    var list: Vector[Choice];
+    if (!fixture(?al, ?list)) { ret 9; }
+    var rows: Vector[Line] = mem.list[Line]();
+    listing(?list, "", 0, ?rows);
+    # three headings and six choices, each heading over its own
+    if (rows.len != 9)                                                  { ret 1; }
+    if (rows.data[0].choice != NONE || rows.data[0].group != DOCUMENTS) { ret 2; }
+    if (rows.data[1].choice != 0 || rows.data[2].choice != 1)           { ret 3; }
+    if (rows.data[3].choice != NONE || rows.data[3].group != VIEWS)     { ret 4; }
+    if (rows.data[7].choice != NONE || rows.data[7].group != PANELS)    { ret 5; }
+    if (rows.data[8].choice != 5)                                       { ret 6; }
+    if (first(?rows, 0) != 1)                                           { ret 7; }
+    mem.drop[Choice](?list);
+    mem.drop[Line](?rows);
+}
+
+test listing__narrows_and_orders_by_score {
+    var al:   A.Allocator;
+    var list: Vector[Choice];
+    if (!fixture(?al, ?list)) { ret 9; }
+    var rows: Vector[Line] = mem.list[Line]();
+    # "set" is in Settings alone, and a search lists no headings
+    listing(?list, "set", 3, ?rows);
+    if (rows.len != 1 || rows.data[0].choice != 4) { ret 1; }
+    # "fi" starts Files and is in Open a File: the closer, Files, is first
+    listing(?list, "fi", 2, ?rows);
+    if (rows.len != 2)                                        { ret 2; }
+    if (rows.data[0].choice != 2 || rows.data[1].choice != 1) { ret 3; }
+    if (first(?rows, 0) != 0)                                 { ret 4; }
+    # letters of no label leave nothing
+    listing(?list, "zzq", 3, ?rows);
+    if (rows.len != 0 || first(?rows, 0) != 0) { ret 5; }
+    mem.drop[Choice](?list);
+    mem.drop[Line](?rows);
+}
+
+test step__passes_over_headings_and_stops_at_the_ends {
+    var al:   A.Allocator;
+    var list: Vector[Choice];
+    if (!fixture(?al, ?list)) { ret 9; }
+    var rows: Vector[Line] = mem.list[Line]();
+    listing(?list, "", 0, ?rows);
+    if (step(?rows, 2, true) != 4)  { ret 1; }
+    if (step(?rows, 4, false) != 2) { ret 2; }
+    if (step(?rows, 1, false) != 1) { ret 3; }
+    if (step(?rows, 8, true) != 8)  { ret 4; }
+    mem.drop[Choice](?list);
+    mem.drop[Line](?rows);
+}

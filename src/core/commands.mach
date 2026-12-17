@@ -17,6 +17,7 @@ use mide.base.paths;
 use mide.core.app;
 use mide.core.app.App;
 use mide.core.calls;
+use mide.core.choices;
 use mide.core.config;
 use mide.core.disk;
 use mide.core.docs;
@@ -902,74 +903,65 @@ fun file_save_as(a: *App, arg: i64) {
     if (d.path == nil) { a.prompt.text.len = 0; }
 }
 
-# what a pane can be given to show: the document being worked on again, a file, a new
-# file, then every kind of view
-pub val PICK_AGAIN: usize = 0;
-pub val PICK_OPEN:  usize = 1;
-pub val PICK_NEW:   usize = 2;
-pub val PICK_KIND:  usize = 2;                             # a kind's pick is this more than the kind
-pub val PICK_PANEL: usize = PICK_KIND + app.PANEL::usize;  # a panel's pick is this more than its place among those that are filled
-
-# how many things a pane can be given
-pub fun picks() usize {
-    ret PICK_PANEL + panels.filled();
-}
-
-# what a pick is called
-# ---
-# a:    the app
-# pick: the pick
-# out:  receives its name
-pub fun pick_name(a: *App, pick: usize, out: *Bytes) {
-    out.len = 0;
-    val d: *Doc = app.shown(a);
-    if (pick == PICK_AGAIN && d != nil) { mem.puts(out, paths.leaf(app.name(a, d.path))); }
-    or (pick == PICK_OPEN)              { mem.puts(out, "Open a File"); }
-    or (pick == PICK_NEW)               { mem.puts(out, "New File"); }
-    or (pick >= PICK_PANEL)             { mem.puts(out, panels.nth(pick - PICK_PANEL).title); }
-    or (pick > PICK_KIND)               { mem.puts(out, app.VIEWS[pick - PICK_KIND].title); }
-}
-
-# give a pane what was picked for it
+# give a pane a choice of what it can show
 # ---
 # a:    the app
 # leaf: the pane
-# pick: the pick
-pub fun give(a: *App, leaf: usize, pick: usize) {
-    val d: *Doc = app.shown(a);
-    if (pick == PICK_AGAIN && d != nil) {
-        views.add(a, leaf, app.DOC, doc.view(d));
+# c:    the choice
+pub fun give(a: *App, leaf: usize, c: *choices.Choice) {
+    if (sel c.act.doc) {
+        views.add(a, leaf, app.DOC, doc.view(c.act.doc));
         app.focus(a, leaf);
     }
-    or (pick == PICK_OPEN) {
+    or (sel c.act.command) {
+        val at: usize = find(c.act.command);
         app.focus(a, leaf);
-        file_open(a, 0);
+        if (at != keymap.NONE) { run(a, at); }
     }
-    or (pick == PICK_NEW) {
-        app.focus(a, leaf);
-        docs.fresh(a);
-    }
-    or (pick >= PICK_PANEL) {
-        views.put_panel(a, leaf, panels.nth(pick - PICK_PANEL));
+    or (sel c.act.kind) {
+        views.put(a, leaf, c.act.kind);
         app.focus(a, leaf);
     }
-    or (pick > PICK_KIND) {
-        views.put(a, leaf, (pick - PICK_KIND)::u8);
+    or (sel c.act.panel) {
+        views.put_panel(a, leaf, c.act.panel);
         app.focus(a, leaf);
     }
+}
+
+# the key that runs a command by its name, written out, or nothing when none does
+# ---
+# a:    the app
+# name: the command's name, or nil
+# out:  receives the key, emptied first
+pub fun key_named(a: *App, name: str, out: *Bytes) {
+    out.len = 0;
+    if (name == nil) { ret; }
+    val at: usize = find(name);
+    var k:  io.Key;
+    if (at != keymap.NONE && key_of(a, at, ?k)) { keymap.show(k, out); }
 }
 
 fun pane_add(a: *App, arg: i64) {
     prompt.ask(?a.prompt, app.Q_VIEW, "Show in This Pane", nil, false);
-    var name: Bytes = mem.list[u8]();
-    var i:    usize = PICK_AGAIN;
-    if (app.shown(a) == nil) { i = PICK_OPEN; }
-    for (i < picks()) {
-        pick_name(a, i, ?name);
-        prompt.add(?a.prompt, mem.z(?name), nil, i);
+    var list: Vector[choices.Choice] = mem.list[choices.Choice]();
+    var keys: Bytes                  = mem.list[u8]();
+    choices.gather(a, ?list);
+    var i: usize = 0;
+    for (i < list.len) {
+        key_named(a, list.data[i].shows, ?keys);
+        prompt.add(?a.prompt, list.data[i].label, mem.z(?keys), i);
         i = i + 1;
     }
-    mem.drop[u8](?name);
+    mem.drop[u8](?keys);
+    mem.drop[choices.Choice](?list);
+}
+
+# give the pane with the keyboard a choice the prompt listed, by its place among them
+fun pane_given(a: *App, at: usize) {
+    var list: Vector[choices.Choice] = mem.list[choices.Choice]();
+    choices.gather(a, ?list);
+    if (at < list.len) { give(a, a.lay.focus, ?list.data[at]); }
+    mem.drop[choices.Choice](?list);
 }
 
 # the palette: every command, by its title, with the key that starts it
@@ -1199,7 +1191,7 @@ pub fun answer(a: *App, ans: prompt.Answer) {
             }
         }
         or (kind == app.Q_PLACE)                             { code.visit(a, tag); }
-        or (kind == app.Q_VIEW)                              { give(a, a.lay.focus, tag); }
+        or (kind == app.Q_VIEW)                              { pane_given(a, tag); }
         or (kind == app.Q_EXT_PICK && tag < a.asked.ids.len) { told(a, a.asked.ids.data[tag]); }
     }
     or (sel ans.entered && text[0] != 0) {

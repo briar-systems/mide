@@ -125,7 +125,6 @@ pub fun shift(a: *App, arg: i64) {
 # cut the focused pane in two along an axis, the new half empty and holding the keyboard
 pub fun split(a: *App, arg: i64) {
     val made: usize = panes.split(?a.lay, a.lay.focus, arg::u8, false, panes.SHARE, 500);
-    a.choice = 0;
     app.focus(a, made);
 }
 
