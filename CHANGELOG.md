@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-17
+
 ### Changed
 
 - mide embeds mevl 0.7.0. An extension is compiled to an image and the image loaded, and a vm that runs out of memory ends without taking the editor with it (#90).
@@ -139,7 +141,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/briar-systems/mide/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/briar-systems/mide/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/briar-systems/mide/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/briar-systems/mide/compare/v0.3.0...v0.3.1
