@@ -25,6 +25,21 @@ use std.types.string.str;
 use std.types.string.str_equals;
 use std.types.view.View;
 
+# a release of mide, as major.minor.patch. an extension names the least it runs on, and is
+# given what that release gives: the mide.* modules at the api it gives, and the mevl it embeds
+# ---
+# major: the release's major
+# minor: its minor
+# patch: its patch
+pub rec Version {
+    major: i64;
+    minor: i64;
+    patch: i64;
+}
+
+# this mide, as its project says
+pub val MIDE: Version = Version{major: $mach.project.version.major, minor: $mach.project.version.minor, patch: $mach.project.version.patch};
+
 # a version of the mide.* modules. a minor version adds to its major's and takes nothing
 # away, so a program written for one runs on any later minor of the same major
 # ---
@@ -35,24 +50,102 @@ pub rec Api {
     minor: i64;
 }
 
-# the version of the mide.* modules this editor supplies. an extension says the least it
-# needs, and one that needs what this editor does not supply is not loaded
-pub val API: Api = Api{major: 1, minor: 1};
-
-# the versions the mide.* modules grew in, each what an extension's manifest asks for to be
-# given what came in it. 1.1: rows of parts and columns, rows on demand, views as tabs with a
-# detail, folding, file openers and mide.file, page languages and commands, copy, lines
-# asked for, a program's env, the closed event, and choice settings
+# the versions the mide.* modules grew in, each what a release gives an extension that names
+# it or a later one. 1.1: rows of parts and columns, rows on demand, views as tabs with a
+# detail, folding, file openers and mide.file, page languages and commands, copy, lines asked
+# for, a program's env, the closed event, and choice settings
+pub val V1_0: Api = Api{major: 1, minor: 0};
 pub val V1_1: Api = Api{major: 1, minor: 1};
+
+# the release an api was first given in
+# ---
+# mide: the release
+# api:  what it and every later release gives, until the next row
+rec Level {
+    mide: Version;
+    api:  Api;
+}
+
+# the api each release gives, oldest first. a release gives the api of the last row at or
+# before it, so a release that adds to the mide.* modules is a row here
+val LEVELS_N: usize           = 2;
+val LEVELS:   [LEVELS_N]Level = [LEVELS_N]Level{
+    Level{mide: Version{major: 0, minor: 1, patch: 0}, api: V1_0},
+    Level{mide: Version{major: 0, minor: 2, patch: 0}, api: V1_1}
+};
+
+# whether one release came before another
+pub fun older(a: Version, b: Version) bool {
+    if (a.major != b.major) { ret a.major < b.major; }
+    if (a.minor != b.minor) { ret a.minor < b.minor; }
+    ret a.patch < b.patch;
+}
+
+# whether this mide runs an extension that names a release as the least it runs on
+pub fun runs_on(need: Version) bool {
+    ret !older(MIDE, need);
+}
+
+# say that an extension needs a newer mide than this one, naming both
+# ---
+# need: the release it names
+# out:  receives "it needs mide <need>, and this is mide <this>"
+pub fun newer(need: Version, out: *Bytes) {
+    mem.puts(out, "it needs mide ");
+    version_write(need, out);
+    mem.puts(out, ", and this is mide ");
+    version_write(MIDE, out);
+}
+
+# the api a release gives
+# ---
+# v:   the release
+# ret: the api of the last level at or before it. a release older than every level gives the first
+pub fun api_of(v: Version) Api {
+    var out: Api   = LEVELS[0].api;
+    var i:   usize = 0;
+    for (i < LEVELS_N && !older(v, LEVELS[i].mide)) {
+        out = LEVELS[i].api;
+        i   = i + 1;
+    }
+    ret out;
+}
+
+# the api this mide gives
+pub fun api() Api {
+    ret api_of(MIDE);
+}
+
+# the first release that gives an api, which an extension that needs it names
+# ---
+# need: the api
+# out:  receives the release
+# ret:  whether any release this mide knows of gives it
+pub fun given_from(need: Api, out: *Version) bool {
+    var i: usize = 0;
+    for (i < LEVELS_N) {
+        if (satisfies(LEVELS[i].api, need)) {
+            @out = LEVELS[i].mide;
+            ret true;
+        }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# the api an extension is given: what the release its manifest names gives
+pub fun gate(x: *Ext) Api {
+    ret api_of(x.mide);
+}
 
 # whether an editor that supplies one version runs a program that needs another
 pub fun satisfies(have: Api, need: Api) bool {
     ret have.major == need.major && have.minor >= need.minor;
 }
 
-# whether an extension asks for a version of the modules, as its manifest's api says. what
-# came in a later version than it asks for is refused it, so an extension that says 1.0
-# behaves as it did on an editor that supplied 1.0, and one that uses more says so
+# whether an extension is given a version of the modules, as the release its manifest names
+# gives. what came in a later version is refused it, so an extension that names a release
+# behaves as it did on that release, and one that uses more says so
 # ---
 # c:     the call that uses it, which fails, saying why, when it may not
 # x:     the extension
@@ -60,19 +153,50 @@ pub fun satisfies(have: Api, need: Api) bool {
 # what:  what it uses, said in the failure, as "a view at main"
 # ret:   whether it may
 pub fun needs(c: *vm.Call, x: *Ext, since: Api, what: str) bool {
-    if (satisfies(x.api, since)) { ret true; }
-    var why: Bytes = mem.list[u8]();
+    if (satisfies(gate(x), since)) { ret true; }
+    var from:  Version = MIDE;
+    val known: bool    = given_from(since, ?from);
+    var why:   Bytes   = mem.list[u8]();
     mem.puts(?why, what);
     mem.puts(?why, " came in api ");
     api_write(since, ?why);
-    mem.puts(?why, ", and this extension's manifest asks for ");
-    api_write(x.api, ?why);
-    mem.puts(?why, ": its manifest says api = \"");
-    api_write(since, ?why);
-    mem.puts(?why, "\" to use it");
+    if (known) {
+        mem.puts(?why, ", which mide ");
+        version_write(from, ?why);
+        mem.puts(?why, " gives");
+    }
+    mem.puts(?why, ", and this extension's manifest names mide ");
+    version_write(x.mide, ?why);
+    if (known) {
+        mem.puts(?why, ": its manifest says mide = \"");
+        version_write(from, ?why);
+        mem.puts(?why, "\" to use it");
+    }
     vm.fail(c, mem.z(?why));
     mem.drop[u8](?why);
     ret false;
+}
+
+# read the whole numbers of a version, each parted from the next by a dot
+fun numbers(text: str, out: *[3]i64, n: usize) bool {
+    var at: usize = 0;
+    var i:  usize = 0;
+    for (at < n) {
+        val from: usize = i;
+        var v:    i64   = 0;
+        for (text[i] >= '0' && text[i] <= '9' && i - from < 6) {
+            v = v * 10 + (text[i] - '0')::i64;
+            i = i + 1;
+        }
+        if (i == from) { ret false; }
+        out[0][at] = v;
+        at         = at + 1;
+        if (at < n) {
+            if (text[i] != '.') { ret false; }
+            i = i + 1;
+        }
+    }
+    ret text[i] == 0;
 }
 
 # read a version written major.minor, as 1.0
@@ -81,25 +205,8 @@ pub fun needs(c: *vm.Call, x: *Ext, since: Api, what: str) bool {
 # out:  receives it
 # ret:  whether text is one
 pub fun api_read(text: str, out: *Api) bool {
-    var parts: [2]i64;
-    var at:    usize = 0;
-    var i:     usize = 0;
-    for (at < 2) {
-        val from: usize = i;
-        var n:    i64   = 0;
-        for (text[i] >= '0' && text[i] <= '9' && i - from < 6) {
-            n = n * 10 + (text[i] - '0')::i64;
-            i = i + 1;
-        }
-        if (i == from) { ret false; }
-        parts[at] = n;
-        at        = at + 1;
-        if (at == 1) {
-            if (text[i] != '.') { ret false; }
-            i = i + 1;
-        }
-    }
-    if (text[i] != 0) { ret false; }
+    var parts: [3]i64;
+    if (!numbers(text, ?parts, 2)) { ret false; }
     @out = Api{major: parts[0], minor: parts[1]};
     ret out.major >= 1;
 }
@@ -109,6 +216,27 @@ pub fun api_write(v: Api, out: *Bytes) {
     mem.puti(out, v.major);
     mem.putc(out, '.');
     mem.puti(out, v.minor);
+}
+
+# read a release written major.minor.patch, as 0.3.0
+# ---
+# text: the release
+# out:  receives it
+# ret:  whether text is one
+pub fun version_read(text: str, out: *Version) bool {
+    var parts: [3]i64;
+    if (!numbers(text, ?parts, 3)) { ret false; }
+    @out = Version{major: parts[0], minor: parts[1], patch: parts[2]};
+    ret true;
+}
+
+# write a release as major.minor.patch
+pub fun version_write(v: Version, out: *Bytes) {
+    mem.puti(out, v.major);
+    mem.putc(out, '.');
+    mem.puti(out, v.minor);
+    mem.putc(out, '.');
+    mem.puti(out, v.patch);
 }
 
 # the seconds a program may run as it loads, before it is cut off
@@ -304,7 +432,7 @@ pub var user: bool = false;
 # name:      what a person calls it
 # version:   its own version, as it writes it
 # about:     what it does, in a line
-# api:       the least version of the mide.* modules it needs
+# mide:      the least release of mide it runs on, which gives it the api it is held to
 # runs:      the programs it may start, each as it is found on the path
 # owner:     its number, from 1, which everything it adds carries
 # vm:        the vm its program runs in, or nil when it holds none
@@ -333,7 +461,7 @@ pub rec Ext {
     name:      str;
     version:   str;
     about:     str;
-    api:       Api;
+    mide:      Version;
     runs:      Vector[str];
     owner:     u16;
     vm:        *vm.Vm;
@@ -415,7 +543,7 @@ pub fun at(dir: str, account: str) *Ext {
     x.name      = mem.dup(x.local);
     x.version   = mem.dup("");
     x.about     = mem.dup("");
-    x.api       = API;
+    x.mide      = MIDE;
     x.runs      = mem.list[str]();
     x.owner     = (all.len + 1)::u16;
     x.vm        = nil;
@@ -501,4 +629,24 @@ pub fun may_run(x: *Ext, program: str) bool {
         i = i + 1;
     }
     ret false;
+}
+
+test api_of__a_release_gives_the_api_of_the_last_level_at_or_before_it {
+    if (!satisfies(api_of(Version{major: 0, minor: 1, patch: 0}), V1_0) || satisfies(api_of(Version{major: 0, minor: 1, patch: 9}), V1_1))  { ret 1; }
+    if (!satisfies(api_of(Version{major: 0, minor: 2, patch: 0}), V1_1) || !satisfies(api_of(Version{major: 0, minor: 3, patch: 0}), V1_1)) { ret 2; }
+    # every api is given from the release that first gave it, and none past the newest
+    if (!satisfies(api(), V1_1)) { ret 3; }
+    var from: Version;
+    if (!given_from(V1_0, ?from) || from.minor != 1 || !given_from(V1_1, ?from) || from.minor != 2) { ret 4; }
+    if (given_from(Api{major: 1, minor: 9}, ?from) || given_from(Api{major: 2, minor: 0}, ?from))   { ret 5; }
+}
+
+test version_read__takes_major_minor_patch_and_orders_them {
+    var v: Version;
+    if (!version_read("0.12.3", ?v) || v.major != 0 || v.minor != 12 || v.patch != 3)                                      { ret 1; }
+    if (version_read("0.3", ?v) || version_read("0.3.0.1", ?v) || version_read("v0.3.0", ?v) || version_read("0.3.x", ?v)) { ret 2; }
+    if (!older(Version{major: 0, minor: 2, patch: 9}, Version{major: 0, minor: 3, patch: 0}) || older(MIDE, MIDE))         { ret 3; }
+    if (!runs_on(MIDE) || runs_on(Version{major: MIDE.major, minor: MIDE.minor, patch: MIDE.patch + 1}))                   { ret 4; }
+    var a: Api;
+    if (!api_read("1.1", ?a) || a.minor != 1 || api_read("1", ?a) || api_read("0.9", ?a)) { ret 5; }
 }

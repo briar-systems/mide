@@ -82,7 +82,7 @@ fun add(c: *vm.Call) vm.Value {
         if (!host.mine(x, at)) { ret vm.fail(c, "a command is at \"app\", \"always\", \"editor\", \"files\", or a view, an opener or a page of this extension"); }
         to.scope = commands.PANEL;
         to.place = host.full(x, at, ?where);
-        to.pages = host.satisfies(x.api, host.V1_1);
+        to.pages = host.satisfies(host.gate(x), host.V1_1);
     }
     to.arg = commands.call_arg(x.owner, host.hold(x, vm.at(m, of, "run")));
     if (commands.add(to) == keymap.NONE) { ret vm.fail(c, "there is a command of this name already"); }

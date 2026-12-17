@@ -6,13 +6,14 @@
 #     tag    = "v0.1.1"
 #     commit = "baa67d922bf3e8940c96a5d698b6d0eda1067fe0"
 #     hash   = "sha256:3ee30ecd..."
-#     api    = "1.0"
+#     mide   = "0.3.0"
 #     runs   = ["lua", "lua-language-server", "stylua"]
 #
 # each pins one release of an extension's own repository: the commit its tag named, the
-# hash of the files an install takes from it, the api it needs and the programs it may
-# start. the editor fetches the source at that commit and installs it only when all of
-# that is so. an index keeps the latest pin of each extension and nothing more.
+# hash of the files an install takes from it, the least mide it runs on and the programs
+# it may start. the editor fetches the source at that commit and installs it only when all
+# of that is so, and only on a mide at least as new as the one it names. an index keeps the
+# latest pin of each extension and nothing more.
 #
 # an entry's account is the folder it is in and its name its file's, which together are
 # the id the extension is installed as, and the source must be a repository of the account.
@@ -22,6 +23,7 @@ use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.paths;
 use mide.ext.host;
+use mide.ext.manifest;
 use std.collections.vector.Vector;
 use fs: std.filesystem;
 use std.types.bool.bool;
@@ -48,7 +50,7 @@ use toml.value;
 # tag:      the release the pin is of
 # commit:   the commit the tag named, in hex
 # hash:     the hash of what an install takes, sha256:<hex>
-# api:      the least api it needs
+# mide:     the least mide it runs on
 # runs:     the programs it may start
 pub rec Entry {
     id:       str;
@@ -59,7 +61,7 @@ pub rec Entry {
     tag:      str;
     commit:   str;
     hash:     str;
-    api:      host.Api;
+    mide:     host.Version;
     runs:     Vector[str];
 }
 
@@ -87,7 +89,7 @@ pub fun entry_copy(e: *Entry) Entry {
         tag:      mem.dup(e.tag),
         commit:   mem.dup(e.commit),
         hash:     mem.dup(e.hash),
-        api:      e.api,
+        mide:     e.mide,
         runs:     mem.list[str](),
     };
     var i: usize = 0;
@@ -247,9 +249,8 @@ pub fun parse_entry(text: *u8, n: usize, account: str, name: str, registry: str,
     var ok:    bool  = true;
     var whose: Bytes = mem.list[u8]();
     fin { mem.drop[u8](?whose); }
-    val api: opt[str] = lookup.get_str(t, "api");
-    if (e.source == nil || e.tag == nil || e.commit == nil || e.hash == nil || sel api.none) {
-        mem.puts(why, "an entry gives source, tag, commit, hash and api");
+    if (e.source == nil || e.tag == nil || e.commit == nil || e.hash == nil) {
+        mem.puts(why, "an entry gives source, tag, commit, hash and mide");
         ok = false;
     }
     or (!fetched(e.source)) {
@@ -270,12 +271,7 @@ pub fun parse_entry(text: *u8, n: usize, account: str, name: str, registry: str,
         mem.puts(why, "its hash is not sha256: and 64 digits of hex");
         ok = false;
     }
-    if (sel api.some) {
-        if (ok && !host.api_read(api.some, ?e.api)) {
-            mem.puts(why, "its api is not major.minor");
-            ok = false;
-        }
-    }
+    if (ok && !manifest.release(t, ?e.mide, why)) { ok = false; }
     val runs: opt[*value.Array] = lookup.get_array(t, "runs");
     if (sel runs.some) {
         var i: usize = 0;
@@ -387,10 +383,18 @@ test parse_entry__takes_a_pin_and_refuses_one_that_is_not_whole {
     var why: Bytes = mem.list[u8]();
     var e:   Entry;
 
-    val good: str = "source = \"https://github.com/Ann/mide-ext-lua\"\ntag = \"v0.1.1\"\ncommit = \"baa67d922bf3e8940c96a5d698b6d0eda1067fe0\"\nhash = \"sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04\"\napi = \"1.2\"\nruns = [\"lua\", \"stylua\"]\n";
-    if (!parse_entry(good, str_len(good), "ann", "lua", "r", ?e, ?why))                          { ret 2; }
-    if (!str_equals(e.id, "ann/lua") || e.api.major != 1 || e.api.minor != 2 || e.runs.len != 2) { ret 3; }
+    val good: str = "source = \"https://github.com/Ann/mide-ext-lua\"\ntag = \"v0.1.1\"\ncommit = \"baa67d922bf3e8940c96a5d698b6d0eda1067fe0\"\nhash = \"sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04\"\nmide = \"0.9.1\"\nruns = [\"lua\", \"stylua\"]\n";
+    if (!parse_entry(good, str_len(good), "ann", "lua", "r", ?e, ?why))                            { ret 2; }
+    if (!str_equals(e.id, "ann/lua") || e.mide.minor != 9 || e.mide.patch != 1 || e.runs.len != 2) { ret 3; }
     entry_dnit(?e);
+    # an entry written before there were mides to name says its api, read as the mide that gave it
+    val old: str = "source = \"https://github.com/ann/x\"\ntag = \"v1\"\ncommit = \"baa67d922bf3e8940c96a5d698b6d0eda1067fe0\"\nhash = \"sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04\"\napi = \"1.1\"\n";
+    if (!parse_entry(old, str_len(old), "ann", "x", "r", ?e, ?why) || e.mide.minor != 2 || e.mide.patch != 0) { ret 10; }
+    entry_dnit(?e);
+    val none: str = "source = \"https://github.com/ann/x\"\ntag = \"v1\"\ncommit = \"baa67d922bf3e8940c96a5d698b6d0eda1067fe0\"\nhash = \"sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04\"\n";
+    if (parse_entry(none, str_len(none), "ann", "x", "r", ?e, ?why)) { ret 11; }
+    val far: str = "source = \"https://github.com/ann/x\"\ntag = \"v1\"\ncommit = \"baa67d922bf3e8940c96a5d698b6d0eda1067fe0\"\nhash = \"sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04\"\napi = \"1.2\"\n";
+    if (parse_entry(far, str_len(far), "ann", "x", "r", ?e, ?why)) { ret 12; }
 
     # a source of another account, a short commit and a hash of another kind are each refused
     val other: str = "source = \"https://github.com/bob/mide-ext-lua\"\ntag = \"v1\"\ncommit = \"baa67d922bf3e8940c96a5d698b6d0eda1067fe0\"\nhash = \"sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04\"\napi = \"1.0\"\n";

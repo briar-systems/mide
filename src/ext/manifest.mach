@@ -4,11 +4,12 @@
 #     name    = "Git"
 #     version = "0.1.0"
 #     about   = "a panel of what changed, to stage and commit from"
-#     api     = 1
+#     mide    = "0.3.0"
 #     runs    = ["git"]
 #
-# it says what the extension is before any of its program runs, and above all which
-# programs it may start, which a person can read before they let it.
+# it says what the extension is before any of its program runs, the least mide it runs on,
+# and above all which programs it may start, which a person can read before they let it.
+# the first manifests said api = 1 or api = "1.1" in place of mide, which still load.
 
 use mide.base.ids;
 use mide.base.mem;
@@ -46,6 +47,46 @@ fun refuse(x: *Ext, why: str, what: str) bool {
     ret false;
 }
 
+# the least mide a table of a manifest, an index's entry or a lock's pin names: its mide, or
+# for one written before there was one its api, 1 or "1.0" read as what 0.1.0 gave and "1.1"
+# as what 0.2.0 did
+# ---
+# t:   the table
+# out: receives the release
+# why: receives why there is none
+# ret: whether it names one
+pub fun release(t: *value.Table, out: *host.Version, why: *mem.Bytes) bool {
+    val mide:  opt[str] = lookup.get_str(t, "mide");
+    val whole: opt[i64] = lookup.get_int(t, "api");
+    val text:  opt[str] = lookup.get_str(t, "api");
+    if (sel mide.some) {
+        if (host.version_read(mide.some, out)) { ret true; }
+        mem.puts(why, "its mide is not major.minor.patch: ");
+        mem.puts(why, mide.some);
+        ret false;
+    }
+    var need: host.Api = host.V1_0;
+    if (sel whole.some) { need = host.Api{major: whole.some, minor: 0}; }
+    or (sel text.some) {
+        if (!host.api_read(text.some, ?need)) {
+            mem.puts(why, "its api is not major.minor: ");
+            mem.puts(why, text.some);
+            ret false;
+        }
+    }
+    or {
+        mem.puts(why, "it does not say which mide it needs: mide = \"0.3.0\"");
+        ret false;
+    }
+    if (host.given_from(need, out)) { ret true; }
+    mem.puts(why, "it needs api ");
+    host.api_write(need, why);
+    mem.puts(why, ", which no mide up to this one, ");
+    host.version_write(host.MIDE, why);
+    mem.puts(why, ", gives");
+    ret false;
+}
+
 # read an extension's manifest over what is known of it
 # ---
 # x:   the extension
@@ -74,20 +115,12 @@ pub fun read(x: *Ext) bool {
     set(?x.version, t, "version");
     set(?x.about, t, "about");
 
-    # the api is written 1.0, or 1 for 1.0 as the first manifests did
-    val whole: opt[i64] = lookup.get_int(t, "api");
-    val text:  opt[str] = lookup.get_str(t, "api");
-    if (sel whole.some)                                    { x.api = host.Api{major: whole.some, minor: 0}; }
-    or (sel text.some && host.api_read(text.some, ?x.api)) {}
-    or                                                     { ret refuse(x, "extension.toml does not say which api it needs: api = \"1.0\"", nil); }
-    if (x.api.major < 1)                                   { ret refuse(x, "there is no such api version", nil); }
-    if (!host.satisfies(host.API, x.api)) {
-        var need: mem.Bytes = mem.list[u8]();
-        fin { mem.drop[u8](?need); }
-        host.api_write(x.api, ?need);
-        mem.puts(?need, ", and this mide supplies ");
-        host.api_write(host.API, ?need);
-        ret refuse(x, "it needs api ", mem.z(?need));
+    var why: mem.Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?why); }
+    if (!release(t, ?x.mide, ?why)) { ret refuse(x, mem.z(?why), nil); }
+    if (!host.runs_on(x.mide)) {
+        host.newer(x.mide, ?why);
+        ret refuse(x, mem.z(?why), nil);
     }
 
     var i: usize = 0;

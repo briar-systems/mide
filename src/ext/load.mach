@@ -59,18 +59,16 @@ rec Module {
     since: host.Api;
 }
 
-val V1_0: host.Api = host.Api{major: 1, minor: 0};
-
 val MODULES_N: usize             = 9;
 val MODULES:   [MODULES_N]Module = [MODULES_N]Module{
-    Module{name: "language", text: ?speak.SOURCE[0], len: $length_of(speak.SOURCE), bind: speak.bind, since: V1_0},
-    Module{name: "setting", text: ?tune.SOURCE[0], len: $length_of(tune.SOURCE), bind: tune.bind, since: V1_0},
-    Module{name: "command", text: ?act.COMMAND[0], len: $length_of(act.COMMAND), bind: act.bind_command, since: V1_0},
-    Module{name: "menu", text: ?act.MENU[0], len: $length_of(act.MENU), bind: act.bind_menu, since: V1_0},
-    Module{name: "event", text: ?hear.SOURCE[0], len: $length_of(hear.SOURCE), bind: hear.bind, since: V1_0},
-    Module{name: "process", text: ?spawn.SOURCE[0], len: $length_of(spawn.SOURCE), bind: spawn.bind, since: V1_0},
-    Module{name: "view", text: ?show.SOURCE[0], len: $length_of(show.SOURCE), bind: show.bind, since: V1_0},
-    Module{name: "editor", text: ?desk.SOURCE[0], len: $length_of(desk.SOURCE), bind: desk.bind, since: V1_0},
+    Module{name: "language", text: ?speak.SOURCE[0], len: $length_of(speak.SOURCE), bind: speak.bind, since: host.V1_0},
+    Module{name: "setting", text: ?tune.SOURCE[0], len: $length_of(tune.SOURCE), bind: tune.bind, since: host.V1_0},
+    Module{name: "command", text: ?act.COMMAND[0], len: $length_of(act.COMMAND), bind: act.bind_command, since: host.V1_0},
+    Module{name: "menu", text: ?act.MENU[0], len: $length_of(act.MENU), bind: act.bind_menu, since: host.V1_0},
+    Module{name: "event", text: ?hear.SOURCE[0], len: $length_of(hear.SOURCE), bind: hear.bind, since: host.V1_0},
+    Module{name: "process", text: ?spawn.SOURCE[0], len: $length_of(spawn.SOURCE), bind: spawn.bind, since: host.V1_0},
+    Module{name: "view", text: ?show.SOURCE[0], len: $length_of(show.SOURCE), bind: show.bind, since: host.V1_0},
+    Module{name: "editor", text: ?desk.SOURCE[0], len: $length_of(desk.SOURCE), bind: desk.bind, since: host.V1_0},
     Module{name: "file", text: ?file.SOURCE[0], len: $length_of(file.SOURCE), bind: file.bind, since: host.V1_1}
 };
 
@@ -88,13 +86,13 @@ pub fun same(text: *u8, n: usize, word: str) bool {
 }
 
 # the editor's own text for a module a program uses, as mide.language. ctx is the Ext, and
-# a module that came in a later version than it asks for is not there for it
-fun find(ctx: ptr, name: View, out: *View) bool {
+# a module that came in a later api than the mide it names gives is not there for it
+pub fun find(ctx: ptr, name: View, out: *View) bool {
     val x: *Ext = ctx;
     if (name.len < 6 || !same(name.data, 5, "mide.")) { ret false; }
     var i: usize = 0;
     for (i < MODULES_N) {
-        if (same(?name.data[5], name.len - 5, MODULES[i].name) && host.satisfies(x.api, MODULES[i].since)) {
+        if (same(?name.data[5], name.len - 5, MODULES[i].name) && host.satisfies(host.gate(x), MODULES[i].since)) {
             @out = View{data: MODULES[i].text, len: MODULES[i].len};
             ret true;
         }
@@ -615,12 +613,26 @@ test start__a_program_adds_a_language_and_takes_it_away_and_a_bad_one_says_why {
     if (start(x)) { ret 29; }
     write_as(dir, "extension.toml", "api = 1\n");
     if (start(x)) { ret 32; }
-    # the api is major.minor, an integer its major, and one this editor does not supply is refused
+    # a first manifest's api is major.minor, an integer its major, read as the mide that gave
+    # it, and one no mide gives is refused
     write_as(dir, "extension.toml", "id = \"lua\"\napi = \"1.0\"\n");
-    if (!start(x) || x.api.major != 1 || x.api.minor != 0) { ret 33; }
+    if (!start(x) || x.mide.minor != 1 || !host.satisfies(host.gate(x), host.V1_0) || host.satisfies(host.gate(x), host.V1_1)) { ret 33; }
+    stop(x);
+    write_as(dir, "extension.toml", "id = \"lua\"\napi = \"1.1\"\n");
+    if (!start(x) || x.mide.minor != 2 || !host.satisfies(host.gate(x), host.V1_1)) { ret 37; }
     stop(x);
     write_as(dir, "extension.toml", "id = \"lua\"\napi = \"1.9\"\n");
-    if (start(x) || !said(x, "it needs api 1.9, and this mide supplies 1.1")) { ret 34; }
+    if (start(x) || !said(x, "it needs api 1.9, which no mide up to this one")) { ret 34; }
+    # a mide names the release, which gives the api, and one newer than this is refused naming both
+    write_as(dir, "extension.toml", "id = \"lua\"\nmide = \"0.2.1\"\napi = \"1.0\"\n");
+    if (!start(x) || x.mide.patch != 1 || !host.satisfies(host.gate(x), host.V1_1)) { ret 38; }
+    stop(x);
+    write_as(dir, "extension.toml", "id = \"lua\"\nmide = \"999.0.0\"\n");
+    if (start(x) || !said(x, "it needs mide 999.0.0, and this is mide ")) { ret 39; }
+    write_as(dir, "extension.toml", "id = \"lua\"\nmide = \"0.3\"\n");
+    if (start(x) || !said(x, "its mide is not major.minor.patch")) { ret 40; }
+    write_as(dir, "extension.toml", "id = \"lua\"\n");
+    if (start(x) || !said(x, "it does not say which mide it needs")) { ret 41; }
     write_as(dir, "extension.toml", "id = \"lua\"\napi = \"2.0\"\n");
     if (start(x)) { ret 35; }
     write_as(dir, "extension.toml", "id = \"lua\"\napi = \"1\"\n");

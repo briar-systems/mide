@@ -591,12 +591,16 @@ fun detail(a: *App, leaf: usize, r: geom.Rect) {
         line(a, r, ?y, "Index", mem.z(?t));
     }
     t.len = 0;
-    mem.puts(?t, "needs ");
-    if (x != nil) { host.api_write(x.api, ?t); }
-    or (e != nil) { host.api_write(e.api, ?t); }
-    mem.puts(?t, ", this mide gives ");
-    host.api_write(host.API, ?t);
-    line(a, r, ?y, "API", mem.z(?t));
+    var need: host.Version = host.MIDE;
+    if (x != nil)    { need = x.mide; }
+    or (from != nil) { need = from.mide; }
+    host.version_write(need, ?t);
+    mem.puts(?t, " or later, with api ");
+    host.api_write(host.api_of(need), ?t);
+    mem.puts(?t, ", and this is ");
+    host.version_write(host.MIDE, ?t);
+    if (!host.runs_on(need)) { mem.puts(?t, ", which is older"); }
+    line(a, r, ?y, "Mide", mem.z(?t));
 
     # the programs it may start, and whether this machine agreed to them
     var runs: *Vector[str] = nil;
