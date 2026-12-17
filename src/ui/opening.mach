@@ -27,13 +27,15 @@ use mide.ui.prompt;
 use mide.ui.views;
 use std.collections.vector.Vector;
 use std.types.bool.false;
+use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
 
-val ONCE:   str = "once";  # the answers to whether a pick is kept
-val YOURS:  str = "yours";
-val FOLDER: str = "folder";
+val ONCE:    str = "once";  # the answers to whether a pick is kept
+val YOURS:   str = "yours";
+val PROJECT: str = "project";
+val FOLDER:  str = "folder";
 
 # what is being asked
 # ---
@@ -182,19 +184,17 @@ fun picked(a: *App, id: str) {
     mem.drop[u8](?title);
     item(a, "Just This Time", nil, ONCE);
     item(a, "Always, in Your Settings", "[files] open_with", YOURS);
+    if (a.folder)     { item(a, "Always, in This Project's Settings", "kept with the project", PROJECT); }
     if (app.based(a)) { item(a, "Always, in This Folder's Settings", ".mide.toml", FOLDER); }
 }
 
 # keep the pick as a pattern in the settings file asked for
 fun keep(a: *App, id: str) {
     if (asked.path == nil || asked.with == nil || str_equals(id, ONCE)) { ret; }
-    var path: str           = nil;
     var from: config.Source = config.YOURS;
-    if (str_equals(id, FOLDER)) {
-        path = commands.project_settings(a);
-        from = config.FOLDER;
-    }
-    or { path = config.user_path(); }
+    if (str_equals(id, PROJECT)) { from = config.PROJECT; }
+    or (str_equals(id, FOLDER))  { from = config.FOLDER; }
+    val path: str = commands.settings_file(a, from, true);
     if (path == nil) {
         app.say(a, app.ERROR, "no file to keep that in", nil);
         ret;

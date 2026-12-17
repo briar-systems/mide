@@ -74,16 +74,43 @@ pub fun index_path() str {
 
 # a project's state file, owned, or nil when no state folder is known
 pub fun state_path(p: *Project) str {
+    ret beside(p, ".toml");
+}
+
+# a project's own settings file, owned, or nil when no state folder is known
+#
+# it is the state file's name with .settings before .toml. a state file's stem has no dot,
+# so the two never name one file.
+pub fun settings_path(p: *Project) str {
+    ret beside(p, ".settings.toml");
+}
+
+# a file of a project's under projects/ in the state folder, owned, or nil when none is known
+# ---
+# p:    the project
+# tail: what its state file's name ends in instead of .toml
+fun beside(p: *Project, tail: str) str {
     val dir: str = config.state_path();
     if (dir == nil) { ret nil; }
+    var name: Bytes = mem.list[u8]();
+    named(p.file, tail, ?name);
     var b: Bytes = mem.list[u8]();
     mem.puts(?b, dir);
     paths.append(?b, "projects");
-    paths.append(?b, p.file);
+    paths.append(?b, mem.z(?name));
     val out: str = mem.dup(mem.z(?b));
     mem.drop[u8](?b);
+    mem.drop[u8](?name);
     mem.free(dir);
     ret out;
+}
+
+# append a state file's name with its .toml put as another ending
+fun named(file: str, tail: str, out: *Bytes) {
+    var n: usize = str_len(file);
+    if (n >= 5 && str_equals(?file[n - 5], ".toml")) { n = n - 5; }
+    mem.put(out, file, n);
+    mem.puts(out, tail);
 }
 
 # the project of a folder, or NONE
@@ -339,14 +366,18 @@ pub fun delete(name: str, why: *Bytes) bool {
         ret false;
     }
     val state: str = state_path(?list.data[at]);
+    val own:   str = settings_path(?list.data[at]);
+    fin {
+        mem.free(state);
+        mem.free(own);
+    }
     remove(?list, at);
     if (!write(?list)) {
         mem.puts(why, "the index of projects cannot be written in the state folder");
-        mem.free(state);
         ret false;
     }
     if (state != nil) { val gone: err[io_error.Error] = fs.remove_file(state); }
-    mem.free(state);
+    if (own != nil)   { val gone: err[io_error.Error] = fs.remove_file(own); }
     ret true;
 }
 
@@ -368,6 +399,12 @@ test projects__are_added_found_renamed_and_deleted {
 
     # each has a file of its own though their names make the same one
     if (!str_equals(list.data[0].file, "mide.toml") || !str_equals(list.data[1].file, "mide-2.toml")) { ret 4; }
+
+    # its own settings are beside its state, named from the same stem
+    var own: Bytes = mem.list[u8]();
+    named(list.data[1].file, ".settings.toml", ?own);
+    if (!str_equals(mem.z(?own), "mide-2.settings.toml")) { ret 13; }
+    mem.drop[u8](?own);
 
     # a folder that is a project is renamed, and a name another folder has is refused
     if (add(?list, "first", "/src/mide") != 0 || !str_equals(list.data[0].name, "first") || list.len != 2) { ret 5; }

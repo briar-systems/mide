@@ -26,6 +26,7 @@ use mide.core.files;
 use mide.core.filing;
 use mide.core.keymap;
 use mide.core.panels;
+use mide.core.projects;
 use mide.core.setfile;
 use mide.core.tasks;
 use mide.lang.code;
@@ -359,7 +360,7 @@ pub fun drop(owner: u16) {
     }
 }
 
-val OWN_N: usize          = 140;
+val OWN_N: usize          = 141;
 val OWN:   [OWN_N]Command = [OWN_N]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.save", title: "File: Save", keys: "ctrl+s", scope: APP, run: file_save},
@@ -372,7 +373,8 @@ val OWN:   [OWN_N]Command = [OWN_N]Command{
     Command{name: "file.open", title: "File: Open", keys: "ctrl+o", scope: APP, run: file_open},
     Command{name: "app.palette_anywhere", title: "Palette, From a Terminal Too", keys: "f1 ctrl+shift+p", scope: ALWAYS, run: palette},
     Command{name: "app.settings", title: "Settings: Open Your Settings File", keys: "", scope: APP, run: settings, arg: 0},
-    Command{name: "app.project_settings", title: "Settings: Open This Folder's Settings File", keys: "", scope: APP, run: settings, arg: 1},
+    Command{name: "app.project_settings", title: "Settings: Open This Project's Settings File", keys: "", scope: APP, run: settings, arg: 1},
+    Command{name: "app.folder_settings", title: "Settings: Open This Folder's Settings File", keys: "", scope: APP, run: settings, arg: 2},
     Command{name: "view.refresh", title: "View: Reread the File Tree", keys: "", scope: APP, run: tree_refresh},
     Command{name: "view.wrap", title: "View: Turn Word Wrap On or Off", keys: "alt+z", scope: EDITOR, run: wrap_toggle},
     Command{name: "layout.keep", title: "Layout: Keep This Arrangement for This Folder", keys: "", scope: ALWAYS, run: layout_keep, arg: 0},
@@ -584,30 +586,21 @@ pub fun reload(a: *App) {
     if (a.keys.len > 0 || a.cfg.binds.a != nil) { config.free(?a.cfg); }
     config.defaults(?a.cfg, a.depth);
 
-    # the files are remembered as they are now, so a change to one from outside is seen
+    # each file is read over the one before, and remembered as it is now, so a change to
+    # one from outside is seen
     var at: usize = 0;
-    for (at < 2) {
+    for (at < config.SOURCES) {
         if (a.set_at[at] != nil) { mem.free(a.set_at[at]); }
         looks.drop(a.set_look[at]);
-        a.set_at[at]   = nil;
+        a.set_at[at]   = settings_file(a, at::config.Source, false);
         a.set_as[at]   = doc.Stamp{};
         a.set_look[at] = nil;
-        at             = at + 1;
-    }
-    a.set_at[0] = config.user_path();
-    a.set_at[1] = project_settings(a);
-    at          = 0;
-    for (at < 2) {
-        if (a.set_at[at] != nil) { a.set_look[at] = looks.look(a.set_at[at], fw.FILE); }
+        if (a.set_at[at] != nil) {
+            a.set_look[at] = looks.look(a.set_at[at], fw.FILE);
+            a.set_as[at]   = disk.stamp(a.set_at[at]);
+            config.load(?a.cfg, a.set_at[at], at::config.Source, ?problems);
+        }
         at = at + 1;
-    }
-    if (a.set_at[0] != nil) {
-        a.set_as[0] = disk.stamp(a.set_at[0]);
-        config.load(?a.cfg, a.set_at[0], config.YOURS, ?problems);
-    }
-    if (a.set_at[1] != nil) {
-        a.set_as[1] = disk.stamp(a.set_at[1]);
-        config.load(?a.cfg, a.set_at[1], config.FOLDER, ?problems);
     }
 
     a.keys.len = 0;
@@ -658,7 +651,7 @@ pub fun reload(a: *App) {
 pub fun follow(a: *App) {
     var moved: bool  = false;
     var i:     usize = 0;
-    for (i < 2) {
+    for (i < config.SOURCES) {
         # a file is compared with what was read of it only when its watch says to
         if (looks.take(a.set_look[i]) != looks.NONE && !disk.same(disk.stamp(a.set_at[i]), a.set_as[i])) { moved = true; }
         i = i + 1;
@@ -669,10 +662,41 @@ pub fun follow(a: *App) {
     ui.redraw(a.u);
 }
 
-# the project's settings file, owned by the caller, or nil with no folder to hold one
-pub fun project_settings(a: *App) str {
-    if (!app.based(a)) { ret nil; }
-    ret paths.absolute(app.base(a), ".mide.toml");
+# the file one source of settings is kept in, owned by the caller, or nil when there is none
+# ---
+# from: yours, the project's own, or the folder's
+# make: for the project's own, make the folder a project first when it is not one
+# ret:  yours whenever the host has a config folder, the project's own when the folder
+#       opened is a project mide keeps, and the folder's when one is open
+pub fun settings_file(a: *App, from: config.Source, make: bool) str {
+    if (from == config.YOURS) { ret config.user_path(); }
+    if (from == config.FOLDER) {
+        if (!app.based(a)) { ret nil; }
+        ret paths.absolute(app.base(a), ".mide.toml");
+    }
+    if (!a.folder) { ret nil; }
+
+    # a folder made a project here has a file of its own to read from now on
+    if (make && !a.keeps) {
+        if (app.adopt == nil || !app.adopt(a)) { ret nil; }
+        reload(a);
+    }
+
+    var p: projects.Project;
+    if (!projects.of_folder(a.root, ?p)) { ret nil; }
+    val out: str = projects.settings_path(?p);
+    projects.project_dnit(?p);
+    ret out;
+}
+
+# whether a file is one the settings are read from
+fun settings_at(a: *App, path: str) bool {
+    var i: usize = 0;
+    for (i < config.SOURCES) {
+        if (a.set_at[i] != nil && str_equals(a.set_at[i], path)) { ret true; }
+        i = i + 1;
+    }
+    ret false;
 }
 
 # run one command, when it applies here
@@ -848,13 +872,7 @@ fun file_new(a: *App, arg: i64) {
 
 # what follows a document's reaching the disk
 fun saved(a: *App, d: *Doc) {
-    val user:  str  = config.user_path();
-    val local: str  = project_settings(a);
-    var ours:  bool = user != nil && str_equals(user, d.path);
-    if (local != nil && str_equals(local, d.path)) { ours = true; }
-    mem.free(user);
-    mem.free(local);
-    if (ours) {
+    if (settings_at(a, d.path)) {
         reload(a);
         if (a.note.len == 0 || a.level == app.INFO) { app.say(a, app.INFO, "settings applied", nil); }
     }
@@ -1047,10 +1065,15 @@ fun file_open(a: *App, arg: i64) {
     mem.drop[str](?found);
 }
 
+# open a settings file, a template of every setting when it is empty
+# ---
+# arg: whose, a config.Source
 fun settings(a: *App, arg: i64) {
-    var path: str = nil;
-    if (arg == 0) { path = config.user_path(); }
-    or            { path = project_settings(a); }
+    val path: str = settings_file(a, arg::config.Source, true);
+    if (path == nil && arg::config.Source == config.PROJECT) {
+        app.say(a, app.WARNING, "a project is a folder: open one as mide <folder> to keep settings for it", nil);
+        ret;
+    }
     if (path == nil) {
         app.say(a, app.WARNING, "no folder to keep those settings in", nil);
         ret;
@@ -1069,7 +1092,7 @@ fun settings(a: *App, arg: i64) {
 # keep the arrangement of the panes for the folder, or with 1 for every folder that keeps none
 fun layout_keep(a: *App, arg: i64) {
     var path: str = nil;
-    if (arg == 0) { path = project_settings(a); }
+    if (arg == 0) { path = settings_file(a, config.FOLDER, false); }
     or            { path = config.user_path(); }
     if (path == nil) {
         app.say(a, app.WARNING, "no folder to keep that for", nil);

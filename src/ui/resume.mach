@@ -604,9 +604,21 @@ fun named(a: *App, answer: str) {
     or       { app.say(a, app.INFO, "this folder is the project ", answer); }
 }
 
+# make the folder opened a project under its own name, when it is not one, for something
+# to be kept for it
+# ---
+# ret: whether it is a project now
+fun adopt(a: *App) bool {
+    if (keeping.on) { ret true; }
+    if (!a.folder)  { ret false; }
+    named(a, paths.leaf(a.root));
+    ret keeping.on;
+}
+
 # add the project commands to the table, which the table cannot name itself: they reach the
 # views, which reach the table
 pub fun declare() {
+    app.adopt = adopt;
     commands.add(commands.Command{name: "project.save", title: "Project: Save This Folder as a Project", keys: "", scope: commands.ALWAYS, run: save_as});
     commands.add(commands.Command{name: "project.delete", title: "Project: Delete", keys: "", scope: commands.ALWAYS, run: delete});
 }

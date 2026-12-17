@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A project's own settings, private to you and kept beside its state in mide's state folder, read over yours and under the folder's `.mide.toml`. The Settings view's "Changes go to" picks yours, this project's or this folder's, each setting says which file its value comes from, and "File: Open With..." can keep a pattern in any of the three. "Settings: Open This Project's Settings File" opens it. A folder becomes a project at the first setting kept for it (#85).
+
+### Changed
+
+- "Settings: Open This Folder's Settings File" is the command `app.folder_settings`. `app.project_settings` opens the project's own settings (#85).
+
 ## [0.4.0] - 2026-12-17
 
 ### Added
