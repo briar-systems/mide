@@ -36,28 +36,19 @@ fun opened(x: *Ext, name: str) bool {
     ret false;
 }
 
-# say of each command of an extension at a name that is none of its views or openers once
-# its program has run, which then applies only where a page or a view of that name it adds
-# later has the keyboard, a name mistyped among them
+# what a command's at names as it is found now: one of the extension's views, one of its
+# openers, or a name that is neither yet, which is a page or a view added later, or a name
+# mistyped. said where an author reads what an extension adds, never as a warning
 # ---
 # x:   the extension
-# out: receives a line for each
-pub fun unplaced(x: *Ext, out: *Bytes) {
-    var i: usize = 0;
-    for (commands.all.a != nil && i < commands.all.len) {
-        val c: *commands.Command = ?commands.all.data[i];
-        i = i + 1;
-        if (c.owner != x.owner || c.scope != commands.PANEL || c.off) { cnt; }
-        val p: *panels.Panel = panels.find(c.place);
-        if ((p != nil && p.owner == x.owner) || opened(x, c.place)) { cnt; }
-        mem.puts(out, "the command ");
-        mem.puts(out, openers.own(c.name));
-        mem.puts(out, " is at ");
-        mem.puts(out, openers.own(c.place));
-        mem.puts(out, ", which is no view or opener of this extension once its program ran: its keys apply where a view");
-        if (c.pages) { mem.puts(out, " or a page"); }
-        mem.puts(out, " of that name has the keyboard\n");
-    }
+# c:   its command, at a place by name
+# ret: "view", "opener", "page or later view", or "later view" where pages are not
+pub fun place_kind(x: *Ext, c: *commands.Command) str {
+    val p: *panels.Panel = panels.find(c.place);
+    if (p != nil && p.owner == x.owner && !panels.of_file(p)) { ret "view"; }
+    if (opened(x, c.place))                                   { ret "opener"; }
+    if (c.pages)                                              { ret "page or later view"; }
+    ret "later view";
 }
 
 fun add(c: *vm.Call) vm.Value {

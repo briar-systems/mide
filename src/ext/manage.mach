@@ -22,7 +22,9 @@ use mide.core.app.App;
 use mide.core.commands;
 use mide.core.config;
 use mide.core.disk;
+use mide.core.openers;
 use mide.core.panels;
+use mide.ext.act;
 use mide.ext.approved;
 use mide.ext.dev;
 use mide.ext.fetch;
@@ -223,8 +225,11 @@ pub fun adds(x: *Ext, b: *Bytes, lead: str) {
             mem.putc(b, ']');
         }
         if (c.place != nil) {
-            mem.puts(b, " in ");
-            mem.puts(b, c.place);
+            mem.puts(b, " at ");
+            mem.puts(b, openers.own(c.place));
+            mem.puts(b, " (");
+            mem.puts(b, act.place_kind(x, c));
+            mem.putc(b, ')');
         }
         mem.putc(b, '\n');
     }
