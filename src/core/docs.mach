@@ -34,12 +34,54 @@ use std.types.string.str;
 use std.types.string.str_equals;
 use std.types.string.str_len;
 
-# a new empty document in a tab of a pane
-fun blank(a: *App, leaf: usize) *Doc {
+# a new empty document in no tab yet, its one view for the tab that will show it
+pub fun make(a: *App) *Doc {
     val d: *Doc = mem.new[Doc]();
     doc.init(d);
     mem.push[*Doc](?a.docs, d);
+    ret d;
+}
+
+# a new empty document in a tab of a pane
+fun blank(a: *App, leaf: usize) *Doc {
+    val d: *Doc = make(a);
     views.add(a, leaf, app.DOC, d.v);
+    ret d;
+}
+
+# read a file into a document that has none, as opening it does
+# ---
+# a:    the app
+# d:    the document
+# path: the file's absolute path
+# got:  the file's bytes, or the error reading it, which a file not there is
+fun fill(a: *App, d: *Doc, path: str, got: *res[Vector[u8], fs.FsError]) {
+    d.path = mem.dup(path);
+    if (sel got.ok) {
+        tb.load(?d.buf, got.ok.data, got.ok.len);
+        mem.drop[u8](?got.ok);
+    }
+    disk.matched(d);
+    calls.event(calls.OPEN, d.path);
+}
+
+# have a file's document, reading it when it is not open, in no tab yet
+#
+# a path that names no file opens empty, and the file is made when it is saved.
+# ---
+# a:    the app
+# path: the file's absolute path
+# ret:  its document, or nil when it is there and cannot be read
+pub fun loaded(a: *App, path: str) *Doc {
+    val has: *Doc = doc_at(a, path);
+    if (has != nil) { ret has; }
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
+    if (sel got.err) {
+        val there: res[bool, io_error.Error] = fs.exists(path);
+        if (sel there.ok && there.ok) { ret nil; }
+    }
+    val d: *Doc = make(a);
+    fill(a, d, path, ?got);
     ret d;
 }
 
@@ -165,13 +207,7 @@ pub fun hold(a: *App, path: str) *Doc {
         d = blank(a, leaf);
         if (panes.at(?a.lay, leaf).tabs.len > 1) { panes.at(?a.lay, leaf).tab = was; }
     }
-    d.path = mem.dup(path);
-    if (sel got.ok) {
-        tb.load(?d.buf, got.ok.data, got.ok.len);
-        mem.drop[u8](?got.ok);
-    }
-    disk.matched(d);
-    calls.event(calls.OPEN, d.path);
+    fill(a, d, path, ?got);
     ret d;
 }
 

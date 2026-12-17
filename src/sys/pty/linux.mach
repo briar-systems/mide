@@ -26,6 +26,7 @@ $if ($mach.build.arch == $mach.arch.x86_64) {
     val SYS_EXIT_GROUP:   usize = 231;
     val SYS_RT_SIGACTION: usize = 13;
     val SYS_CLOSE:        usize = 3;
+    val SYS_READLINKAT:   usize = 267;
 }
 $or {
     val SYS_OPENAT:       usize = 56;
@@ -36,6 +37,7 @@ $or {
     val SYS_EXIT_GROUP:   usize = 94;
     val SYS_RT_SIGACTION: usize = 134;
     val SYS_CLOSE:        usize = 57;
+    val SYS_READLINKAT:   usize = 78;
 }
 
 val SYS_CLOSE_RANGE: usize = 436;
@@ -108,6 +110,25 @@ pub fun lend(p: *Pty, rows: u16, cols: u16, name: *mem.Bytes) bool {
     name.len = 0;
     mem.puts(name, "/dev/pts/");
     mem.puti(name, number::i64);
+    ret true;
+}
+
+# append the folder the child is in now, as the system says
+# ---
+# p:   the pty
+# out: receives the folder
+# ret: whether there is a child the system says it of
+pub fun folder(p: *Pty, out: *mem.Bytes) bool {
+    if (p.pid <= 0) { ret false; }
+    var link: mem.Bytes = mem.list[u8]();
+    mem.puts(?link, "/proc/");
+    mem.puti(?link, p.pid);
+    mem.puts(?link, "/cwd");
+    var buf: [4096]u8;
+    val n:   i64 = linux.syscall4(SYS_READLINKAT, AT_FDCWD, mem.z(?link)::*u8::usize, (?buf[0])::usize, 4096);
+    mem.drop[u8](?link);
+    if (n <= 0 || n >= 4096) { ret false; }
+    mem.put(out, ?buf[0], n::usize);
     ret true;
 }
 

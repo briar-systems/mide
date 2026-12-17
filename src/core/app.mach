@@ -381,12 +381,14 @@ pub def Place: u8;
 # title: what the prompt is headed, which the prompt borrows
 # ids:   what each item of a list is to the extension, in the order of the items' tags
 # then:  what the answer goes to when the editor itself asked, or nil
+# else:  what a no to a yes or no question the editor asked does, or nil for nothing
 pub rec Asked {
     owner: u16;
     hook:  u32;
     title: Bytes;
     ids:   Vector[str];
     then:  fun(*App, str);
+    else:  fun(*App);
 }
 
 # the menu a press of the right button opened
@@ -456,6 +458,7 @@ pub rec Where {
 # folder:    a folder was opened, so the editor stays when its last document closes
 # here:      the folder paths are named under and typed against: the one opened, else the working directory
 # project:   the project around it, the nearest folder up holding a root mark of a language, or nil
+# keeps:     the folder is a project mide keeps, so what is unsaved is kept as it quits
 # docs:      the open documents
 # spoken:    the count of changes to the languages the documents' languages were found at
 # lay:       the panes, and which holds the keyboard
@@ -528,6 +531,7 @@ pub rec App {
     folder:    bool;
     here:      str;
     project:   str;
+    keeps:     bool;
     docs:      Vector[*Doc];
     spoken:    usize;
     lay:       panes.Layout;
@@ -606,6 +610,7 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.folder   = false;
     a.here     = nil;
     a.project  = nil;
+    a.keeps    = false;
     a.page     = 20;
     a.docs     = mem.list[*Doc]();
     a.spoken   = language.epoch;
@@ -647,6 +652,7 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.wanted       = mem.list[usize]();
     a.asked.owner  = 0;
     a.asked.then   = nil;
+    a.asked.else   = nil;
     a.asked.hook   = calls.NONE;
     a.asked.title  = mem.list[u8]();
     a.asked.ids    = mem.list[str]();
@@ -850,6 +856,17 @@ pub fun used(a: *App, leaf: usize) {
 pub fun name(a: *App, p: str) str {
     if (p == nil) { ret "untitled"; }
     ret paths.under(a.here, p);
+}
+
+# note that the editor itself asks the next question, and what its answer goes to
+# ---
+# a:    the app
+# then: what the answer goes to: the text typed, or "" for a yes
+# no:   what a no to a yes or no question does, or nil for nothing
+pub fun asking(a: *App, then: fun(*App, str), no: fun(*App)) {
+    a.asked.owner = 0;
+    a.asked.then  = then;
+    a.asked.else  = no;
 }
 
 # ask a yes or no question, a yes doing what an ASK_ value names

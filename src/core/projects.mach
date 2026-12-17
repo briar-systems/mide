@@ -1,0 +1,398 @@
+# the projects: folders kept with where their work was left off, named in an index
+#
+#     [[project]]
+#     name   = "mide"
+#     folder = "/home/ann/src/mide"
+#     state  = "mide.toml"
+#
+# the index is projects.toml in mide's state folder, and each project's state is a file of
+# its own beside it under projects/. a folder is one project at most, and a name names one.
+# what the state holds and how it comes back is the kept module's: here is only which
+# folders are projects and where their state is.
+
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.base.paths;
+use mide.core.config;
+use std.collections.vector.Vector;
+use fs:       std.filesystem;
+use io_error: std.io.error;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.option.opt;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.string.str_len;
+use toml.error.TomlError;
+use toml.lookup;
+use toml.parse;
+use toml.tree;
+use toml.value;
+
+pub val NONE: usize = 0 - 1;
+
+# one project
+# ---
+# name:   what it is called, owned
+# folder: the folder it is, absolute, owned
+# file:   the name of its state file under projects/, owned
+pub rec Project {
+    name:   str;
+    folder: str;
+    file:   str;
+}
+
+# release a project's text
+pub fun project_dnit(p: *Project) {
+    mem.free(p.name);
+    mem.free(p.folder);
+    mem.free(p.file);
+}
+
+# release a list of projects
+pub fun list_dnit(list: *Vector[Project]) {
+    var i: usize = 0;
+    for (i < list.len) {
+        project_dnit(?list.data[i]);
+        i = i + 1;
+    }
+    mem.drop[Project](list);
+}
+
+# the index's file, owned, or nil when no state folder is known
+pub fun index_path() str {
+    val dir: str = config.state_path();
+    if (dir == nil) { ret nil; }
+    val out: str = paths.absolute(dir, "projects.toml");
+    mem.free(dir);
+    ret out;
+}
+
+# a project's state file, owned, or nil when no state folder is known
+pub fun state_path(p: *Project) str {
+    val dir: str = config.state_path();
+    if (dir == nil) { ret nil; }
+    var b: Bytes = mem.list[u8]();
+    mem.puts(?b, dir);
+    paths.append(?b, "projects");
+    paths.append(?b, p.file);
+    val out: str = mem.dup(mem.z(?b));
+    mem.drop[u8](?b);
+    mem.free(dir);
+    ret out;
+}
+
+# the project of a folder, or NONE
+pub fun by_folder(list: *Vector[Project], folder: str) usize {
+    var i: usize = 0;
+    for (i < list.len) {
+        if (str_equals(list.data[i].folder, folder)) { ret i; }
+        i = i + 1;
+    }
+    ret NONE;
+}
+
+# the project of a name, or NONE
+pub fun by_name(list: *Vector[Project], name: str) usize {
+    var i: usize = 0;
+    for (i < list.len) {
+        if (str_equals(list.data[i].name, name)) { ret i; }
+        i = i + 1;
+    }
+    ret NONE;
+}
+
+# whether a state file's name is taken
+fun filed(list: *Vector[Project], file: str) bool {
+    var i: usize = 0;
+    for (i < list.len) {
+        if (str_equals(list.data[i].file, file)) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# a state file's name for a project's name that no other project has: its letters and
+# digits, the rest a dash, and a number after it where that is taken
+fun file_for(list: *Vector[Project], name: str) str {
+    var stem: Bytes = mem.list[u8]();
+    var i:    usize = 0;
+    for (name[i] != 0 && stem.len < 48) {
+        val c: u8 = name[i];
+        if (c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-') { mem.putc(?stem, c); }
+        or (c >= 'A' && c <= 'Z')                                                 { mem.putc(?stem, c - 'A' + 'a'); }
+        or                                                                        { mem.putc(?stem, '-'); }
+        i = i + 1;
+    }
+    if (stem.len == 0) { mem.puts(?stem, "project"); }
+    var out:  Bytes = mem.list[u8]();
+    var more: i64   = 1;
+    for {
+        out.len = 0;
+        mem.put(?out, stem.data, stem.len);
+        if (more > 1) {
+            mem.putc(?out, '-');
+            mem.puti(?out, more);
+        }
+        mem.puts(?out, ".toml");
+        if (!filed(list, mem.z(?out))) { brk; }
+        more = more + 1;
+    }
+    val file: str = mem.dup(mem.z(?out));
+    mem.drop[u8](?stem);
+    mem.drop[u8](?out);
+    ret file;
+}
+
+# make a folder a project, or give the project it is a new name
+# ---
+# list:   the projects
+# name:   its name, copied
+# folder: the folder, absolute, copied
+# ret:    its index, or NONE when another folder's project has that name
+pub fun add(list: *Vector[Project], name: str, folder: str) usize {
+    val named: usize = by_name(list, name);
+    val had:   usize = by_folder(list, folder);
+    if (named != NONE && named != had) { ret NONE; }
+    if (had != NONE) {
+        mem.free(list.data[had].name);
+        list.data[had].name = mem.dup(name);
+        ret had;
+    }
+    mem.push[Project](list, Project{name: mem.dup(name), folder: mem.dup(folder), file: file_for(list, name)});
+    ret list.len - 1;
+}
+
+# take a project out of the list
+pub fun remove(list: *Vector[Project], at: usize) {
+    if (at >= list.len) { ret; }
+    project_dnit(?list.data[at]);
+    mem.cut[Project](list, at, 1);
+}
+
+# a text field of a table, owned, or nil when it is not there or empty
+fun field(t: *value.Table, key: str) str {
+    val got: opt[str] = lookup.get_str(t, key);
+    if (sel got.none)     { ret nil; }
+    if (got.some[0] == 0) { ret nil; }
+    ret mem.dup(got.some);
+}
+
+# read an index's text
+# ---
+# text: its bytes
+# n:    how many
+# out:  receives each project, owned. one that lacks a part, or repeats another's name or
+#       folder, is left out
+# ret:  whether the text is TOML
+pub fun parse_text(text: *u8, n: usize, out: *Vector[Project]) bool {
+    var parsed: res[value.Table, TomlError] = parse.parse_bytes(mem.a, text, n);
+    if (sel parsed.err) { ret false; }
+    val t: *value.Table = ?parsed.ok;
+    fin { tree.dnit(mem.a, t); }
+    val all: opt[*value.Array] = lookup.get_array(t, "project");
+    if (sel all.none) { ret true; }
+    var i: usize = 0;
+    for (i < lookup.array_len(all.some)) {
+        val one: opt[*value.Value] = lookup.array_get(all.some, i);
+        i = i + 1;
+        if (sel one.none)                     { cnt; }
+        if (one.some.tag != value.TYPE_TABLE) { cnt; }
+        val p:      *value.Table = ?one.some.data.table;
+        val name:   str          = field(p, "name");
+        val folder: str          = field(p, "folder");
+        val file:   str          = field(p, "state");
+        val whole:  bool         = name != nil && folder != nil && file != nil;
+        if (whole && by_name(out, name) == NONE && by_folder(out, folder) == NONE && !filed(out, file) && paths.leaf(file) == file) {
+            mem.push[Project](out, Project{name: name, folder: folder, file: file});
+            cnt;
+        }
+        mem.free(name);
+        mem.free(folder);
+        mem.free(file);
+    }
+    ret true;
+}
+
+# the text of an index
+pub fun text(list: *Vector[Project], out: *Bytes) {
+    mem.puts(out, "# the folders mide keeps as projects, and the file each one's state is in. mide writes this file\n");
+    var i: usize = 0;
+    for (i < list.len) {
+        val p: *Project = ?list.data[i];
+        i = i + 1;
+        mem.puts(out, "\n[[project]]\nname   = ");
+        config.quote(p.name, out);
+        mem.puts(out, "\nfolder = ");
+        config.quote(p.folder, out);
+        mem.puts(out, "\nstate  = ");
+        config.quote(p.file, out);
+        mem.putc(out, '\n');
+    }
+}
+
+# read the index, which need not be there
+# ---
+# out: receives each project, owned
+pub fun read(out: *Vector[Project]) {
+    val file: str = index_path();
+    if (file == nil) { ret; }
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, file);
+    mem.free(file);
+    if (sel got.err) { ret; }
+    parse_text(got.ok.data, got.ok.len, out);
+    mem.drop[u8](?got.ok);
+}
+
+# write the index whole, in place of what it held
+# ---
+# list: every project
+# ret:  whether it was written
+pub fun write(list: *Vector[Project]) bool {
+    val file: str = index_path();
+    if (file == nil) { ret false; }
+    var b: Bytes = mem.list[u8]();
+    text(list, ?b);
+    val wrote: err[fs.FsError] = fs.replace_bytes_atomic(mem.a, file, b.data, b.len, 0o600, 0o700);
+    mem.drop[u8](?b);
+    mem.free(file);
+    ret !sel wrote.err;
+}
+
+# the project a folder is, read from the index
+# ---
+# folder: the folder, absolute
+# out:    receives the project, owned, when it is one
+# ret:    whether it is one
+pub fun of_folder(folder: str, out: *Project) bool {
+    var list: Vector[Project] = mem.list[Project]();
+    read(?list);
+    val at: usize = by_folder(?list, folder);
+    if (at != NONE) {
+        @out = list.data[at];
+        mem.cut[Project](?list, at, 1);
+    }
+    list_dnit(?list);
+    ret at != NONE;
+}
+
+# the project of a name, read from the index
+# ---
+# name: the name
+# out:  receives the project, owned, when there is one
+# ret:  whether there is one
+pub fun of_name(name: str, out: *Project) bool {
+    var list: Vector[Project] = mem.list[Project]();
+    read(?list);
+    val at: usize = by_name(?list, name);
+    if (at != NONE) {
+        @out = list.data[at];
+        mem.cut[Project](?list, at, 1);
+    }
+    list_dnit(?list);
+    ret at != NONE;
+}
+
+# make a folder a project in the index, or give the one it is a new name
+# ---
+# name:   the name
+# folder: the folder, absolute
+# out:    receives the project, owned
+# why:    receives why it was not made
+# ret:    whether it was made and the index written
+pub fun keep(name: str, folder: str, out: *Project, why: *Bytes) bool {
+    var list: Vector[Project] = mem.list[Project]();
+    read(?list);
+    fin { list_dnit(?list); }
+    val at: usize = add(?list, name, folder);
+    if (at == NONE) {
+        mem.puts(why, "another folder's project is named ");
+        mem.puts(why, name);
+        ret false;
+    }
+    if (!write(?list)) {
+        mem.puts(why, "the index of projects cannot be written in the state folder");
+        ret false;
+    }
+    val p: *Project = ?list.data[at];
+    @out = Project{name: mem.dup(p.name), folder: mem.dup(p.folder), file: mem.dup(p.file)};
+    ret true;
+}
+
+# take a project out of the index and delete its state, the folder left a plain folder
+# ---
+# name: the project's name
+# why:  receives why it was not
+# ret:  whether it was
+pub fun delete(name: str, why: *Bytes) bool {
+    var list: Vector[Project] = mem.list[Project]();
+    read(?list);
+    fin { list_dnit(?list); }
+    val at: usize = by_name(?list, name);
+    if (at == NONE) {
+        mem.puts(why, "no project is named ");
+        mem.puts(why, name);
+        ret false;
+    }
+    val state: str = state_path(?list.data[at]);
+    remove(?list, at);
+    if (!write(?list)) {
+        mem.puts(why, "the index of projects cannot be written in the state folder");
+        mem.free(state);
+        ret false;
+    }
+    if (state != nil) { val gone: err[io_error.Error] = fs.remove_file(state); }
+    mem.free(state);
+    ret true;
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+
+test projects__are_added_found_renamed_and_deleted {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var list: Vector[Project] = mem.list[Project]();
+    val one:  usize           = add(?list, "Mide", "/src/mide");
+    val two:  usize           = add(?list, "mide", "/src/other");
+    if (one != 0 || two != 1)                                                                                    { ret 2; }
+    if (by_folder(?list, "/src/other") != 1 || by_name(?list, "Mide") != 0 || by_name(?list, "nothing") != NONE) { ret 3; }
+
+    # each has a file of its own though their names make the same one
+    if (!str_equals(list.data[0].file, "mide.toml") || !str_equals(list.data[1].file, "mide-2.toml")) { ret 4; }
+
+    # a folder that is a project is renamed, and a name another folder has is refused
+    if (add(?list, "first", "/src/mide") != 0 || !str_equals(list.data[0].name, "first") || list.len != 2) { ret 5; }
+    if (add(?list, "mide", "/src/third") != NONE || list.len != 2)                                         { ret 6; }
+
+    # the index reads back as it was written
+    var b: Bytes = mem.list[u8]();
+    text(?list, ?b);
+    var back: Vector[Project] = mem.list[Project]();
+    if (!parse_text(b.data, b.len, ?back) || back.len != 2)                                        { ret 7; }
+    if (!str_equals(back.data[0].name, "first") || !str_equals(back.data[1].folder, "/src/other")) { ret 8; }
+    if (!str_equals(back.data[1].file, "mide-2.toml") || by_folder(?back, "/src/mide") != 0)       { ret 9; }
+
+    remove(?list, 0);
+    if (list.len != 1 || by_name(?list, "first") != NONE || by_name(?list, "mide") != 0) { ret 10; }
+
+    # a name with a quote and a line in it is kept whole, and a file that is a path is refused
+    add(?list, "say \"hi\"\nthere", "/x");
+    b.len = 0;
+    text(?list, ?b);
+    list_dnit(?back);
+    back = mem.list[Project]();
+    if (!parse_text(b.data, b.len, ?back) || back.len != 2 || by_name(?back, "say \"hi\"\nthere") != 1) { ret 11; }
+    val bad: str = "[[project]]\nname = \"x\"\nfolder = \"/x\"\nstate = \"../x.toml\"\n";
+    list_dnit(?back);
+    back = mem.list[Project]();
+    if (!parse_text(bad, str_len(bad), ?back) || back.len != 0) { ret 12; }
+}

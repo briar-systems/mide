@@ -257,7 +257,8 @@ pub fun close_pane(a: *App, arg: i64) {
 }
 
 pub fun quit(a: *App, arg: i64) {
-    if (docs.unsaved(a) > 0) {
+    # a project keeps what is unsaved, to open to it again
+    if (docs.unsaved(a) > 0 && !a.keeps) {
         app.question(a, app.ASK_QUIT, "Quit and discard unsaved changes", nil);
         ret;
     }

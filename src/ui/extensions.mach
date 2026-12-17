@@ -35,6 +35,7 @@ use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
+use std.types.string.str_len;
 
 # which extensions the list shows
 pub def Filter: u8;
@@ -67,6 +68,28 @@ fun begin() {
     made_s = mem.list[u8]();
     search = field.text(?data[0], CAP, nil);
     made   = 0 - 1;
+}
+
+# what the view is searched for and the name of its filter, as a project keeps them
+# ---
+# out: receives the search
+# ret: the filter's name
+pub fun looking(out: *Bytes) str {
+    begin();
+    mem.put(out, search.data, search.len);
+    ret NAMES[filter];
+}
+
+# search the view for a text and filter it by a filter's name, as a project kept them
+# ---
+# text: the search, or nil for none
+# name: the filter's name, or nil for all
+pub fun look(text: str, name: str) {
+    begin();
+    if (text != nil) { field.set(?search, text, str_len(text)); }
+    var f: usize = 0;
+    for (name != nil && f < FILTERS && !str_equals(NAMES[f], name)) { f = f + 1; }
+    if (name != nil && f < FILTERS) { filter = f::u8; }
 }
 
 fun lower(c: u8) u8 {

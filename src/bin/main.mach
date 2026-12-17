@@ -1,18 +1,20 @@
 # mide: a terminal editor for mach
 #
-# `mide <folder>` opens a folder with its tree, `mide <file>` a file with the tree put away,
-# and `mide` alone an empty document.
+# `mide <folder>` opens a folder with its tree, where it was left off when it is a project,
+# `mide <file>` a file with the tree put away, and `mide` alone an empty document.
 
 use loom.core.io;
 use loom.core.session;
 use loom.core.ui;
 use mide.base.mem;
+use mide.base.mem.Bytes;
 use mide.base.paths;
 use mide.core.app;
 use mide.core.commands;
 use mide.core.config;
 use mide.core.docs;
 use mide.core.files;
+use mide.core.projects;
 use mide.core.tasks;
 use mide.ext.dev;
 use mide.ext.host;
@@ -30,6 +32,7 @@ use mide.mcp.bridge;
 use mide.sys.proc;
 use looks: mide.sys.watch;
 use mide.ui.layout;
+use mide.ui.resume;
 use mide.ui.shell;
 use mide.ui.views;
 use A: std.allocator;
@@ -50,15 +53,27 @@ use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
+use std.types.string.str_len;
 
 val VERSION: str = "0.1.0";
 val USAGE:   str =
-    \\usage: mide [--settings] [path]
+    \\usage: mide [--settings] [-n] [path]
+    \\       mide [--settings] -p name
+    \\       mide projects [--delete name]
     \\       mide mcp
     \\       mide canvas <number|new> [editor] [-- command...]
     \\
     \\  path  a folder to open with its file tree, or a file to edit.
-    \\        with no path an empty document is opened.
+    \\        with no path an empty document is opened. a folder that is a
+    \\        project opens where it was left off
+    \\
+    \\  -n, --new      open a project's folder fresh, its state left for next time
+    \\  -p name        open the project of that name, from anywhere
+    \\
+    \\  projects       list the projects and their folders. a folder is made one
+    \\                 with Project: Save This Folder as a Project
+    \\  projects --delete name
+    \\                 delete a project and its state, the folder left as it is
     \\
     \\  mcp   be the server an agent's client starts to drive the editors
     \\        that are running with MCP on ([mcp] enabled)
@@ -181,9 +196,12 @@ fun main(argc: i64, argv: **u8) i64 {
         print.println(USAGE);
         ret 2;
     }
+    if (argc > 1 && str_equals(argv[1], "projects")) { ret listed(?argv[2], (argc - 2)::usize); }
 
     var target: str  = nil;
     var tune:   bool = false;
+    var fresh:  bool = false;
+    var named:  str  = nil;
     var i:      i64  = 1;
     for (i < argc) {
         val arg: str = argv[i];
@@ -195,9 +213,38 @@ fun main(argc: i64, argv: **u8) i64 {
             print.printlnf("mide {}", VERSION);
             ret 0;
         }
-        if (str_equals(arg, "--settings")) { tune = true; }
-        or                                 { target = arg; }
+        if (str_equals(arg, "--settings"))                     { tune = true; }
+        or (str_equals(arg, "-n") || str_equals(arg, "--new")) { fresh = true; }
+        or (str_equals(arg, "-p") && i + 1 < argc) {
+            named = argv[i + 1];
+            i     = i + 1;
+        }
+        or (str_equals(arg, "-p")) {
+            print.println(USAGE);
+            ret 2;
+        }
+        or { target = arg; }
         i = i + 1;
+    }
+    # a project by its name is its folder
+    var by_name: projects.Project;
+    if (named != nil) {
+        if (target != nil) {
+            print.println(USAGE);
+            ret 2;
+        }
+        if (!projects.of_name(named, ?by_name)) {
+            print.eprintlnf("mide: no project is named {}. `mide projects` lists them", named);
+            ret 2;
+        }
+        val there:  res[bool, io_error.Error] = fs.is_dir(by_name.folder);
+        var folder: bool                      = false;
+        if (sel there.ok) { folder = there.ok; }
+        if (!folder) {
+            print.eprintlnf("mide: the folder of the project {} is gone: {}", named, by_name.folder);
+            ret 2;
+        }
+        target = by_name.folder;
     }
 
     val can: err[session.Unsupported] = session.supported();
@@ -235,6 +282,7 @@ fun main(argc: i64, argv: **u8) i64 {
     # the extensions come first, since what a project is is theirs to say
     commands.begin();
     manage.declare();
+    resume.declare();
     host.settings = ?a.cfg;
     host.editor   = running.editor(?a);
     val home: str = config.extensions_path();
@@ -267,12 +315,14 @@ fun main(argc: i64, argv: **u8) i64 {
     commands.reload(?a);
     # the indexes are named by the settings, which are read just before
     manage.begin(?a);
-    # a folder opens as its kept arrangement has it, the keyboard in the file tree when that is there
-    if (a.folder && layout.start(?a)) {}
-    or (a.folder)                     { views.show(?a, app.FILES, true); }
-    or (file != nil)                  { docs.open(?a, file); }
-    or                                { docs.fresh(?a); }
-    if (tune)                         { views.show(?a, app.SETTINGS, true); }
+    # a project opens where it was left off, and any other folder as its kept arrangement has
+    # it, the keyboard in the file tree when that is there
+    if (a.folder && resume.open(?a, fresh)) {}
+    or (a.folder && layout.start(?a))       {}
+    or (a.folder)                           { views.show(?a, app.FILES, true); }
+    or (file != nil)                        { docs.open(?a, file); }
+    or                                      { docs.fresh(?a); }
+    if (tune)                               { views.show(?a, app.SETTINGS, true); }
 
     var track: session.Track = session.Track.off{};
     if (a.cfg.mouse) { track = session.Track.drag{}; }
@@ -328,6 +378,7 @@ fun main(argc: i64, argv: **u8) i64 {
         ui.begin(?u, in);
         shell.frame(?a);
         val out: io.Output = ui.end(?u);
+        resume.tick(?a, ?in);
 
         val shown: err[session.Error] = session.draw(?s, ui.cells(?u), out.cursor);
         if (sel shown.err) { ret 3; }
@@ -340,6 +391,58 @@ fun main(argc: i64, argv: **u8) i64 {
         # a timer an extension set, or a call it is owed, is not slept through
         val due: i64 = run.due();
         if (due >= 0 && due < wait) { wait = due; }
+        # nor is the state of a project that is owed a write
+        val owed: i64 = resume.due();
+        if (owed >= 0 && owed < wait) { wait = owed; }
     }
+    # what a project is as the editor ends is what it opens to next
+    resume.leave(?a);
+    ret 0;
+}
+
+# `mide projects`: list them, or delete one
+# ---
+# args: what follows the word
+# n:    how many
+# ret:  the exit status
+fun listed(args: *str, n: usize) i64 {
+    if (n == 2 && str_equals(args[0], "--delete")) {
+        var why: Bytes = mem.list[u8]();
+        if (!projects.delete(args[1], ?why)) {
+            print.eprintlnf("mide: {}", mem.z(?why));
+            ret 1;
+        }
+        print.printlnf("deleted the project {}", args[1]);
+        ret 0;
+    }
+    if (n != 0) {
+        print.println(USAGE);
+        ret 2;
+    }
+    var list: Vector[projects.Project] = mem.list[projects.Project]();
+    projects.read(?list);
+    var wide: usize = 0;
+    var i:    usize = 0;
+    for (i < list.len) {
+        if (str_len(list.data[i].name) > wide) { wide = str_len(list.data[i].name); }
+        i = i + 1;
+    }
+    var line: Bytes = mem.list[u8]();
+    i = 0;
+    for (i < list.len) {
+        line.len = 0;
+        mem.puts(?line, list.data[i].name);
+        var pad: usize = str_len(list.data[i].name);
+        for (pad < wide + 2) {
+            mem.putc(?line, ' ');
+            pad = pad + 1;
+        }
+        mem.puts(?line, list.data[i].folder);
+        print.println(mem.z(?line));
+        i = i + 1;
+    }
+    if (list.len == 0) { print.println("no projects: Project: Save This Folder as a Project makes the folder open one"); }
+    mem.drop[u8](?line);
+    projects.list_dnit(?list);
     ret 0;
 }

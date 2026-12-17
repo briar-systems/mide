@@ -1,0 +1,588 @@
+# a project's editor: kept as it changes, and opened where it was left off
+#
+# a folder that is a project has its state written to its file in the state folder as the
+# editor goes: DEBOUNCE after the last change, and as it quits, so a crash loses only the
+# last moment. a change is a frame with input in it, or an edit or a tab made without any,
+# as an agent's are. what is written is all of it each time, and only when it differs from
+# what was written last, so two editors on one project leave it as the last to close had it.
+#
+# what is kept is kept's to say. here it is read from the editor and given back to it: the
+# documents with their cursors and unsaved text, terminals as new shells in their folders,
+# canvases with what was drawn and their programs run again, and the views' searches.
+
+use bid: loom.core.id;
+use loom.core.io;
+use loom.core.ui;
+use tw: loom.widgets.tree;
+use mide.base.clock;
+use mide.base.js;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.base.paths;
+use mide.core.app;
+use mide.core.app.App;
+use mide.core.commands;
+use mide.core.disk;
+use mide.core.docs;
+use mide.core.files;
+use mide.core.kept;
+use mide.core.projects;
+use mide.mcp.paint;
+use mide.term.terminal;
+use tb: mide.text.buffer;
+use mide.text.doc;
+use mide.text.doc.Doc;
+use mide.ui.canvas;
+use mide.ui.extensions;
+use mide.ui.layout;
+use mide.ui.panes;
+use mide.ui.prompt;
+use mide.ui.views;
+use std.collections.vector.Vector;
+use fs: std.filesystem;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.string.str_len;
+
+val DEBOUNCE: i64 = 2000;   # milliseconds after the last change that the state is written
+val LONGEST:  i64 = 10000;  # and the most after the first change not yet written, for one who never stops
+
+# the project an editor keeps
+# ---
+# on:      it keeps one
+# project: which, owned while on
+# changed: when the last change not yet written was seen, in clock milliseconds, 0 for none
+# since:   when the first was
+# stir:    what the editor's documents and panes added up to at the last frame
+# last:    what was last written, or read when it was opened
+# panels:  what extensions' views keep, given back as it was read until they can say it
+# doubts:  the documents whose files changed under the unsaved text kept of them, to ask about
+rec Keeping {
+    on:      bool;
+    project: projects.Project;
+    changed: i64;
+    since:   i64;
+    stir:    u64;
+    last:    Bytes;
+    panels:  Vector[kept.Panel];
+    doubts:  Vector[*Doc];
+}
+
+var keeping: Keeping;
+
+fun begin() {
+    if (keeping.last.a != nil) { ret; }
+    keeping.last   = mem.list[u8]();
+    keeping.panels = mem.list[kept.Panel]();
+    keeping.doubts = mem.list[*Doc]();
+}
+
+fun panels_clear() {
+    var i: usize = 0;
+    for (i < keeping.panels.len) {
+        mem.free(keeping.panels.data[i].name);
+        mem.free(keeping.panels.data[i].state);
+        i = i + 1;
+    }
+    keeping.panels.len = 0;
+}
+
+# keep a project from here, what its state was read to be written again at the next change
+fun keep(a: *App, p: projects.Project) {
+    begin();
+    a.keeps = true;
+    if (keeping.on) { projects.project_dnit(?keeping.project); }
+    keeping.on       = true;
+    keeping.project  = p;
+    keeping.changed  = 0;
+    keeping.last.len = 0;
+}
+
+# keep no project from here
+fun drop(a: *App) {
+    a.keeps = false;
+    if (!keeping.on) { ret; }
+    projects.project_dnit(?keeping.project);
+    keeping.on       = false;
+    keeping.changed  = 0;
+    keeping.last.len = 0;
+    panels_clear();
+}
+
+# what changes in the editor without a key or the pointer: the documents' edits, and the
+# panes and tabs made
+fun stir(a: *App) u64 {
+    var n: u64   = a.lay.born::u64 * 31 + a.docs.len::u64 * 7 + a.lay.focus::u64;
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        n = n + a.docs.data[i].version::u64 + a.docs.data[i].id * 131;
+        i = i + 1;
+    }
+    i = 0;
+    for (i < a.lay.nodes.len) {
+        if (panes.leaf(?a.lay, i)) { n = n * 3 + panes.at(?a.lay, i).tabs.len::u64 + panes.at(?a.lay, i).tab::u64; }
+        i = i + 1;
+    }
+    ret n;
+}
+
+# the file tree's id, as a frame names it at its root, whether or not one is under way
+fun tree_id() u64 {
+    ret bid.of(bid.ROOT, app.VIEWS[app.FILES].widget);
+}
+
+# read the editor into a state
+# ---
+# a:   the app
+# out: receives the state, made empty first
+fun capture(a: *App, out: *kept.State) {
+    kept.init(out);
+    var line: Bytes             = mem.list[u8]();
+    var tabs: Vector[panes.Tab] = mem.list[panes.Tab]();
+    layout.write_numbered(?a.lay, a.editor, ?line, ?tabs, ?out.focus, ?out.docs);
+    out.line = mem.dup(mem.z(?line));
+    mem.drop[u8](?line);
+
+    var seen: Vector[*Doc] = mem.list[*Doc]();
+    var i:    usize        = 0;
+    for (i < tabs.len) {
+        val t: panes.Tab = tabs.data[i];
+        i = i + 1;
+        if (t.kind == app.DOC) {
+            val v: *doc.View = t.item;
+            val d: *Doc      = v.doc;
+            var k: kept.Tab  = kept.tab(kept.FILE);
+            # a page an extension showed is its to show again, and is kept as nothing
+            if (d.page == nil) {
+                if (d.path != nil) { k.path = mem.dup(d.path); }
+                or                 { k.title = mem.dup(d.title); }
+                mem.put_all[doc.Sel](?k.sels, v.sels.data, v.sels.len);
+                k.main = v.main;
+                k.top  = v.top;
+                k.from = v.from;
+                k.left = v.left;
+                var first: bool  = true;
+                var s:     usize = 0;
+                for (s < seen.len) {
+                    if (seen.data[s] == d) { first = false; }
+                    s = s + 1;
+                }
+                # the text of a document shown twice is kept once
+                if (first && doc.dirty(d)) {
+                    k.unsaved = true;
+                    tb.save(?d.buf, ?k.text);
+                    k.disk = d.disk;
+                }
+                mem.push[*Doc](?seen, d);
+            }
+            mem.push[kept.Tab](?out.tabs, k);
+        }
+        or (t.kind == app.TERMINAL) {
+            val sh: *terminal.Terminal = t.item;
+            var k:  kept.Tab           = kept.tab(kept.TERMINAL);
+            var b:  Bytes              = mem.list[u8]();
+            if (terminal.folder(sh, ?b)) { k.dir = mem.dup(mem.z(?b)); }
+            val title: *Bytes = terminal.title(sh);
+            if (title.len > 0) { k.title = mem.dup_n(title.data, title.len); }
+            mem.drop[u8](?b);
+            mem.push[kept.Tab](?out.tabs, k);
+        }
+        or (t.kind == app.CANVAS) {
+            val c: *canvas.Canvas = t.item;
+            var k: kept.Tab       = kept.tab(kept.CANVAS);
+            if (c.title.len > 0) { k.title = mem.dup_n(c.title.data, c.title.len); }
+            if (c.how.len > 0)   { k.run = mem.dup_n(c.how.data, c.how.len); }
+            var b: Bytes = mem.list[u8]();
+            canvas.keep(c, ?b);
+            if (b.len > 0) { k.cells = mem.dup(mem.z(?b)); }
+            mem.drop[u8](?b);
+            mem.push[kept.Tab](?out.tabs, k);
+        }
+        # a kind with things of its own that is not kept still holds its number
+        or { mem.push[kept.Tab](?out.tabs, kept.tab(0 - 1)); }
+    }
+    mem.drop[*Doc](?seen);
+    mem.drop[panes.Tab](?tabs);
+
+    # the folders open in the file tree
+    val tid: u64 = tree_id();
+    i = 0;
+    for (i < a.tree.entries.len) {
+        val e: *files.Entry = ?a.tree.entries.data[i];
+        i = i + 1;
+        if (e.key != 0 && e.dir && tw.is_open(a.u, tid, e.key)) { mem.push[str](?out.views.open, mem.dup(e.path)); }
+    }
+    if (a.set.filter.len > 0) { out.views.settings = mem.dup_n(a.set.filter.data, a.set.filter.len); }
+    var search: Bytes = mem.list[u8]();
+    out.views.filter = mem.dup(extensions.looking(?search));
+    if (search.len > 0) { out.views.extensions = mem.dup(mem.z(?search)); }
+    mem.drop[u8](?search);
+    i = 0;
+    for (i < keeping.panels.len) {
+        mem.push[kept.Panel](?out.panels, kept.Panel{name: mem.dup(keeping.panels.data[i].name), state: mem.dup(keeping.panels.data[i].state)});
+        i = i + 1;
+    }
+}
+
+# write the state of the project the editor keeps, when it is not what was written last
+# ---
+# a:   the app
+# ret: whether the file holds the state now
+pub fun write(a: *App) bool {
+    if (!keeping.on) { ret false; }
+    keeping.changed = 0;
+    var s: kept.State;
+    capture(a, ?s);
+    var b: Bytes = mem.list[u8]();
+    kept.text(?s, ?b);
+    kept.dnit(?s);
+    if (b.len == keeping.last.len && (b.len == 0 || str_equals(mem.z(?b), mem.z(?keeping.last)))) {
+        mem.drop[u8](?b);
+        ret true;
+    }
+    val file: str  = projects.state_path(?keeping.project);
+    var ok:   bool = false;
+    if (file != nil) {
+        val wrote: err[fs.FsError] = fs.replace_bytes_atomic(mem.a, file, b.data, b.len, 0o600, 0o700);
+        ok = !sel wrote.err;
+    }
+    mem.free(file);
+    if (ok) {
+        keeping.last.len = 0;
+        mem.put(?keeping.last, b.data, b.len);
+    }
+    or { app.say(a, app.ERROR, "the state of this project cannot be written in the state folder", nil); }
+    mem.drop[u8](?b);
+    ret ok;
+}
+
+# after a frame: note a change, and write the state once none has come for a while
+# ---
+# a:  the app
+# in: the frame's input
+pub fun tick(a: *App, in: *io.Input) {
+    if (!keeping.on) { ret; }
+    val now:  i64 = clock.now();
+    val mark: u64 = stir(a);
+    if (in.nkeys > 0 || in.npaste > 0 || in.nmouse > 0 || mark != keeping.stir) {
+        if (keeping.changed == 0) { keeping.since = now; }
+        keeping.changed = now;
+    }
+    keeping.stir = mark;
+    if (keeping.changed != 0 && due() == 0) { write(a); }
+}
+
+# how long the loop may sleep before a write is due, in milliseconds, or -1 for none due
+pub fun due() i64 {
+    if (!keeping.on || keeping.changed == 0) { ret -1; }
+    var at: i64 = keeping.changed + DEBOUNCE;
+    if (keeping.since + LONGEST < at) { at = keeping.since + LONGEST; }
+    val left: i64 = at - clock.now();
+    if (left < 0) { ret 0; }
+    ret left;
+}
+
+# as the editor quits: write what it is
+pub fun leave(a: *App) {
+    if (keeping.on) { write(a); }
+}
+
+# a document of a kept tab: the one open for its file, else its file read, with the text kept
+# put over it as one unsaved change
+# ---
+# a:    the app
+# t:    the tab
+# gone: receives the name of a file that is gone, with nothing kept of it to show
+# ret:  the document, or nil for none to show
+fun document(a: *App, t: *kept.Tab, gone: *Bytes) *Doc {
+    if (t.path == nil) {
+        # a document with no file is kept for its text alone
+        if (!t.unsaved) { ret nil; }
+        val d: *Doc = docs.make(a);
+        if (t.title != nil) { d.title = mem.dup(t.title); }
+        disk.overlay(d, t.text.data, t.text.len);
+        disk.speak(d);
+        ret d;
+    }
+    val had: *Doc = docs.doc_at(a, t.path);
+    if (had != nil) { ret had; }
+    val now: doc.Stamp = disk.stamp(t.path);
+    if (!now.there && !t.unsaved) {
+        if (gone.len > 0) { mem.puts(gone, ", "); }
+        mem.puts(gone, app.name(a, t.path));
+        ret nil;
+    }
+    val d: *Doc = docs.loaded(a, t.path);
+    if (d == nil) {
+        if (gone.len > 0) { mem.puts(gone, ", "); }
+        mem.puts(gone, app.name(a, t.path));
+        ret nil;
+    }
+    if (t.unsaved) {
+        disk.overlay(d, t.text.data, t.text.len);
+        # the file changed since its text was kept: which to keep is asked
+        if (now.there && !disk.same(now, t.disk)) {
+            d.stale = true;
+            mem.push[*Doc](?keeping.doubts, d);
+        }
+    }
+    ret d;
+}
+
+# give a document's view the place a kept tab had in it
+fun placed(d: *Doc, v: *doc.View, t: *kept.Tab) {
+    kept.clamp(t, ?d.buf);
+    v.sels.len = 0;
+    mem.put_all[doc.Sel](?v.sels, t.sels.data, t.sels.len);
+    v.main = t.main;
+    v.top  = t.top;
+    v.from = t.from;
+    v.left = t.left;
+    val was: *doc.View = d.v;
+    d.v = v;
+    doc.tidy(d);
+    d.v = was;
+}
+
+# the view a document's tab is to have: its first while no tab of the table has it yet
+fun view_for(d: *Doc, made: *Vector[panes.Tab]) *doc.View {
+    var i: usize = 0;
+    for (i < made.len) {
+        if (made.data[i].kind == app.DOC && made.data[i].item != nil) {
+            val v: *doc.View = made.data[i].item;
+            if (v.doc == d) { ret doc.view(d); }
+        }
+        i = i + 1;
+    }
+    ret d.views.data[0];
+}
+
+# make what a kept tab shows again
+fun remake(a: *App, t: *kept.Tab, made: *Vector[panes.Tab], gone: *Bytes) panes.Tab {
+    if (t.kind == kept.FILE) {
+        val d: *Doc = document(a, t, gone);
+        if (d == nil) { ret panes.Tab{kind: app.DOC}; }
+        val v: *doc.View = view_for(d, made);
+        placed(d, v, t);
+        ret panes.Tab{kind: app.DOC, item: v};
+    }
+    if (t.kind == kept.TERMINAL) {
+        var dir: str = t.dir;
+        if (dir == nil || !disk.stamp(dir).there) { dir = app.base(a); }
+        val sh: *terminal.Terminal = views.shell(a, dir, 24, 80);
+        if (sh != nil && t.title != nil) { terminal.name(sh, t.title); }
+        ret panes.Tab{kind: app.TERMINAL, item: sh};
+    }
+    if (t.kind == kept.CANVAS) {
+        val c: *canvas.Canvas = canvas.make(0, 0);
+        if (t.title != nil) { mem.puts(?c.title, t.title); }
+        if (t.cells != nil) {
+            var v:    js.Value;
+            var said: Bytes = mem.list[u8]();
+            if (js.read(t.cells, str_len(t.cells), ?v)) {
+                canvas.apply(c, ?v, ?said);
+                js.free(?v);
+            }
+            mem.drop[u8](?said);
+        }
+        if (t.run != nil) {
+            mem.puts(?c.how, t.run);
+            c.again = true;
+        }
+        ret panes.Tab{kind: app.CANVAS, item: c};
+    }
+    ret panes.Tab{kind: 255};
+}
+
+# give the editor back what a state keeps, in place of the empty panes it starts with
+# ---
+# a:   the app
+# s:   the state
+# ret: whether its panes could be read: nothing changed when they could not
+fun restore(a: *App, s: *kept.State) bool {
+    var made: Vector[panes.Tab] = mem.list[panes.Tab]();
+    var gone: Bytes             = mem.list[u8]();
+    var i:    usize             = 0;
+    for (i < s.tabs.len) {
+        mem.push[panes.Tab](?made, remake(a, ?s.tabs.data[i], ?made, ?gone));
+        i = i + 1;
+    }
+    var why: Bytes = mem.list[u8]();
+    val ok:  bool  = layout.raise(a, s.line, ?made, s.focus, s.docs, ?why);
+    # what was made and given no place is ended
+    i = 0;
+    for (i < made.len) {
+        val t: panes.Tab = made.data[i];
+        i = i + 1;
+        if (t.kind != layout.USED && t.kind < app.KINDS && t.item != nil) { views.end(a, t); }
+    }
+    mem.drop[panes.Tab](?made);
+    # a document given no tab was closed, with any doubt about it
+    i = 0;
+    for (i < keeping.doubts.len) {
+        var held: bool  = false;
+        var k:    usize = 0;
+        for (k < a.docs.len) {
+            if (a.docs.data[k] == keeping.doubts.data[i]) { held = true; }
+            k = k + 1;
+        }
+        if (held) { i = i + 1; }
+        or        { mem.cut[*Doc](?keeping.doubts, i, 1); }
+    }
+    if (!ok) {
+        app.say(a, app.ERROR, "the state of this project is not used: ", mem.z(?why));
+        mem.drop[u8](?why);
+        mem.drop[u8](?gone);
+        ret false;
+    }
+    mem.drop[u8](?why);
+
+    val tid: u64 = tree_id();
+    i = 0;
+    for (i < s.views.open.len) {
+        if (paths.within(a.root, s.views.open.data[i])) { tw.set_open(a.u, tid, files.key(s.views.open.data[i]), true); }
+        i = i + 1;
+    }
+    a.set.filter.len = 0;
+    mem.puts(?a.set.filter, s.views.settings);
+    extensions.look(s.views.extensions, s.views.filter);
+    panels_clear();
+    i = 0;
+    for (i < s.panels.len) {
+        mem.push[kept.Panel](?keeping.panels, kept.Panel{name: mem.dup(s.panels.data[i].name), state: mem.dup(s.panels.data[i].state)});
+        i = i + 1;
+    }
+    if (gone.len > 0) { app.say(a, app.WARNING, "gone since this project was left, so not opened: ", mem.z(?gone)); }
+    mem.drop[u8](?gone);
+    doubt(a);
+    ret true;
+}
+
+# ask about the next document whose file changed under the unsaved text kept of it
+fun doubt(a: *App) {
+    if (keeping.doubts.len == 0 || a.ask) { ret; }
+    val d: *Doc = keeping.doubts.data[0];
+    app.asking(a, kept_text, took_file);
+    app.question(a, app.ASK_EXT, app.name(a, d.path), " changed on disk since its unsaved text was kept. Keep the unsaved text (no takes the file's)");
+}
+
+# the document a doubt is about, taken off the list
+fun doubted() *Doc {
+    if (keeping.doubts.len == 0) { ret nil; }
+    val d: *Doc = keeping.doubts.data[0];
+    mem.cut[*Doc](?keeping.doubts, 0, 1);
+    ret d;
+}
+
+# yes: the unsaved text stays, over the file as it is now
+fun kept_text(a: *App, answer: str) {
+    val d: *Doc = doubted();
+    if (d != nil) {
+        d.disk  = disk.stamp(d.path);
+        d.stale = false;
+    }
+    doubt(a);
+}
+
+# no: the file's text, which undo takes back
+fun took_file(a: *App) {
+    val d: *Doc = doubted();
+    if (d != nil) { disk.reload(d); }
+    doubt(a);
+}
+
+# open a folder as the project it is, if it is one
+#
+# a project is resumed unless fresh: then it opens as a plain folder does, and its state is
+# left as it was, for the next time.
+# ---
+# a:     the app, its panes empty
+# fresh: open it without its state, and keep none
+# ret:   whether its panes came from its state
+pub fun open(a: *App, fresh: bool) bool {
+    begin();
+    var p: projects.Project;
+    if (fresh || !projects.of_folder(a.root, ?p)) { ret false; }
+    keep(a, p);
+    val file: str = projects.state_path(?keeping.project);
+    if (file == nil) { ret false; }
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, file);
+    mem.free(file);
+    if (sel got.err) { ret false; }
+    var s:  kept.State;
+    var ok: bool = kept.parse_text(got.ok.data, got.ok.len, ?s);
+    if (!ok) { app.say(a, app.ERROR, "the state of this project cannot be read, and it opens as a folder", nil); }
+    or       { ok = restore(a, ?s); }
+    # what is there is what was last written, so nothing is written until something changes
+    if (ok) { mem.put(?keeping.last, got.ok.data, got.ok.len); }
+    kept.dnit(?s);
+    mem.drop[u8](?got.ok);
+    keeping.stir = stir(a);
+    ret ok;
+}
+
+# make the folder open a project, under a name, and keep it from here
+fun named(a: *App, answer: str) {
+    var p:   projects.Project;
+    var why: Bytes = mem.list[u8]();
+    if (!projects.keep(answer, a.root, ?p, ?why)) {
+        app.say(a, app.WARNING, "not made a project: ", mem.z(?why));
+        mem.drop[u8](?why);
+        ret;
+    }
+    mem.drop[u8](?why);
+    val was: bool = keeping.on;
+    keep(a, p);
+    write(a);
+    if (was) { app.say(a, app.INFO, "this project is named ", answer); }
+    or       { app.say(a, app.INFO, "this folder is the project ", answer); }
+}
+
+# add the project commands to the table, which the table cannot name itself: they reach the
+# views, which reach the table
+pub fun declare() {
+    commands.add(commands.Command{name: "project.save", title: "Project: Save This Folder as a Project", keys: "", scope: commands.ALWAYS, run: save_as});
+    commands.add(commands.Command{name: "project.delete", title: "Project: Delete", keys: "", scope: commands.ALWAYS, run: delete});
+}
+
+# Project: Save This Folder as a Project, asking its name, the folder's own by default
+fun save_as(a: *App, arg: i64) {
+    if (!a.folder) {
+        app.say(a, app.INFO, "a project is a folder: open one as mide <folder> to make it one", nil);
+        ret;
+    }
+    var start: str = paths.leaf(a.root);
+    if (keeping.on) { start = keeping.project.name; }
+    app.asking(a, named, nil);
+    prompt.ask(?a.prompt, app.Q_EXT, "save this folder as a project, named", start, true);
+}
+
+# take the project out of the index with its state, the folder a plain folder again
+fun deleted(a: *App, answer: str) {
+    if (!keeping.on) { ret; }
+    var why:  Bytes = mem.list[u8]();
+    val name: str   = mem.dup(keeping.project.name);
+    if (projects.delete(name, ?why)) {
+        drop(a);
+        app.say(a, app.INFO, "no longer a project: ", name);
+    }
+    or { app.say(a, app.WARNING, "not deleted: ", mem.z(?why)); }
+    mem.free(name);
+    mem.drop[u8](?why);
+}
+
+# Project: Delete, asking first
+fun delete(a: *App, arg: i64) {
+    if (!keeping.on) {
+        app.say(a, app.INFO, "this folder is no project, or was opened without it", nil);
+        ret;
+    }
+    app.asking(a, deleted, nil);
+    app.question(a, app.ASK_EXT, "Delete the project ", keeping.project.name);
+}

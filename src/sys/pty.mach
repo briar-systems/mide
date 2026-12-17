@@ -12,6 +12,7 @@ $or {
 }
 
 fwd impl.Pty;
+fwd impl.folder;
 fwd impl.lend;
 fwd impl.open;
 fwd impl.release;

@@ -5,7 +5,7 @@ A terminal IDE. Panes that hold any view (files, documents, an outline, problems
 ```
 mide            an empty document
 mide <file>     edit a file, the tree put away
-mide <folder>   open a folder with its tree
+mide <folder>   open a folder with its tree, where it was left off when it is a project
 ```
 
 ## Build
@@ -52,6 +52,21 @@ layout = "files:28 | (file / problems,terminal:12)"
 A pane is the names of its views with commas between: `file` is where documents open, then `files`, `outline`, `problems`, `terminal`, `output`, `debug`, `settings`, and `empty`. A `*` goes before the view that is shown when it is not the first. `|` is between panes side by side and `/` between panes stacked, with brackets around a group cut the other way. After a pane or a group, `:28` holds it at 28 cells (never more than half the room there is), `:40%` gives it that share of its row, and `:folded` folds it away. Panes with no size share alike. A line that cannot be read is said so in the status bar and the built-in arrangement is used.
 
 Going back to the kept arrangement closes nothing: documents go to the `file` pane, a running terminal takes a `terminal` place, and what has no place goes where it would open.
+
+## Projects
+
+A folder can be made a project, and a project opens where it was left off. "Project: Save This Folder as a Project" in the palette asks a name, the folder's own unless another is typed, and from then on what the editor holds is kept as it changes, two seconds after the last change and as it quits, so a crash loses only the last moment. `mide .` in the folder, or `mide -p <name>` from anywhere, opens it as it was:
+
+- the panes, their sizes, which are folded and which has the keyboard, and each pane's tabs in order with the one shown
+- each file's cursors, selections and scroll. A file that is shorter now has its cursors brought inside it, and a file that is gone is left out and named in the status bar
+- unsaved text, which comes back unsaved. If the file changed on disk since, the editor asks which to keep, and undo takes back what it put in
+- each terminal as a new shell in the folder its own was in, with the title its program gave it
+- each canvas with what was drawn on it, and the program of one started by `mide canvas -- <command>` run again in its folder
+- the folders open in the file tree, and the searches and filters of the Settings and Extensions views
+
+A project quits without asking about unsaved text, since that text is kept. `mide . -n` (`--new`) opens the folder fresh and leaves its state for next time. `mide projects` lists the projects with their folders, and "Project: Delete" or `mide projects --delete <name>` makes the folder a plain one again, its state deleted. A folder that is not a project opens as it always has, with its kept arrangement.
+
+The state is this machine's, as it holds its paths and unsaved text, so it is kept in the state folder and never beside the settings: `$XDG_STATE_HOME/mide`, `~/.local/state/mide` when that is not set, and `%LOCALAPPDATA%\mide` on Windows. `projects.toml` there names each project's folder and the file under `projects/` its state is in, both TOML that can be read. Two editors on one project each keep it as they go, and the one that quits last is what it opens to.
 
 ## Keys
 
@@ -251,7 +266,7 @@ A canvas opens beside the terminal unless something names a pane, takes the keyb
 
 With several editors running, a call goes to the one whose folder holds the folder the agent works in, or to the only one, and `instance` names one outright.
 
-Each editor listens on a socket of its own, in `$XDG_RUNTIME_DIR/mide` (or `~/.local/state/mide/run`, or `%LOCALAPPDATA%\mide\run`), which only you can read, with a card beside it that says which folder it has open. An agent in a terminal pane has a shell, as you have.
+Each editor listens on a socket of its own, in `$XDG_RUNTIME_DIR/mide` (or `run` in the state folder named under Projects, as `~/.local/state/mide/run`), which only you can read, with a card beside it that says which folder it has open. An agent in a terminal pane has a shell, as you have.
 
 ## Extensions
 

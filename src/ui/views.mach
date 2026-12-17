@@ -142,7 +142,14 @@ pub fun take(a: *App, leaf: usize, tab: usize) {
 pub fun close_tab(a: *App, leaf: usize, tab: usize) {
     val p: *panes.Node = panes.at(?a.lay, leaf);
     if (tab >= p.tabs.len) { ret; }
-    val t: panes.Tab = p.tabs.data[tab];
+    end(a, p.tabs.data[tab]);
+    take(a, leaf, tab);
+    app.focus(a, a.lay.focus);
+}
+
+# end what a tab shows that no pane shows any more: a document's view, the document with its
+# last, or the thing of a kind with things of its own
+pub fun end(a: *App, t: panes.Tab) {
     if (t.kind == app.DOC) {
         val v: *doc.View = t.item;
         val d: *Doc      = v.doc;
@@ -161,8 +168,6 @@ pub fun close_tab(a: *App, leaf: usize, tab: usize) {
         }
     }
     if (OWN[t.kind].end != nil) { OWN[t.kind].end(t.item); }
-    take(a, leaf, tab);
-    app.focus(a, a.lay.focus);
 }
 
 # the pane a view opens in when nothing shows its kind: with its group, else beside what
@@ -223,22 +228,35 @@ pub fun terminal_in(a: *App, leaf: usize) bool {
 # dir:  the folder it starts in
 # ret:  whether one runs
 pub fun terminal_at(a: *App, leaf: usize, dir: str) bool {
+    val r:  geom.Rect          = panes.at(?a.lay, leaf).r;
+    val sh: *terminal.Terminal = shell(a, dir, r.h - 1, r.w);
+    if (sh != nil) { add(a, leaf, app.TERMINAL, sh); }
+    ret sh != nil;
+}
+
+# start a shell, for a tab to show
+# ---
+# a:    the app
+# dir:  the folder it starts in
+# rows: the rows it is to have, until it is drawn
+# cols: the columns
+# ret:  the terminal, which the tab it is given owns, or nil when it did not start, which is said
+pub fun shell(a: *App, dir: str, rows: i32, cols: i32) *terminal.Terminal {
     var name: Bytes = mem.list[u8]();
     mem.puts(?name, a.cfg.shell);
     if (name.len == 0) { config.env_text("SHELL", ?name); }
     if (name.len == 0) { mem.puts(?name, "/bin/sh"); }
     var argv: [1]str             = [1]str{mem.z(?name)};
-    val sh:   *terminal.Terminal = mem.new[terminal.Terminal]();
+    var sh:   *terminal.Terminal = mem.new[terminal.Terminal]();
     terminal.init(sh);
-    val r:  geom.Rect = panes.at(?a.lay, leaf).r;
-    val ok: bool      = terminal.start(sh, ?argv[0], 1, dir, geom.max(r.h - 1, 4), geom.max(r.w, 20));
-    if (ok) { add(a, leaf, app.TERMINAL, sh); }
-    or {
+    if (!terminal.start(sh, ?argv[0], 1, dir, geom.max(rows, 4), geom.max(cols, 20))) {
         app.say(a, app.ERROR, "cannot start a terminal running ", argv[0]);
+        terminal.close(sh);
         mem.del[terminal.Terminal](sh);
+        sh = nil;
     }
     mem.drop[u8](?name);
-    ret ok;
+    ret sh;
 }
 
 fun terminal_end(item: ptr) {
