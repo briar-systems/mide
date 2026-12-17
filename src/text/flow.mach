@@ -1,0 +1,336 @@
+# flow: runs of text set in lines of a width
+#
+# a run of parts, each a text that keeps its own look, is set as prose is: each line takes
+# as much as fits its room, cut after the last blank that does and through a word longer
+# than a line, and a line's end in the text ends a line too. the first line may have a room
+# of its own, as one led by a list's bullet has beside the lines that hang under it.
+#
+# tabs become blanks to the next tab stop, counted from the run's start, so what is set is
+# what is drawn. blanks a line is cut at are not on either line, and every line takes one
+# character at least, however little room it has.
+
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.text.wrap;
+use std.collections.vector.Vector;
+use std.text.utf8;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.view.View;
+
+# the cells between tab stops
+pub val TAB: usize = 4;
+
+# a piece of a line: bytes of the set text that one part gave
+# ---
+# part: the part, by its place in the run
+# from: the offset of its first byte in the set text
+# to:   the offset past its last
+pub rec Piece {
+    part: usize;
+    from: usize;
+    to:   usize;
+}
+
+# a line: pieces in order
+# ---
+# first: its first piece
+# n:     how many it has, 0 for an empty line
+pub rec Line {
+    first: usize;
+    n:     usize;
+}
+
+# a run set in lines
+# ---
+# text:   the parts' texts one after another, tabs made blanks
+# starts: where each part begins in text, and one past the last where the text ends
+# pieces: the lines' pieces
+# lines:  the lines
+pub rec Flow {
+    text:   Bytes;
+    starts: Vector[usize];
+    pieces: Vector[Piece];
+    lines:  Vector[Line];
+}
+
+# an empty flow
+pub fun make() Flow {
+    ret Flow{text: mem.list[u8](), starts: mem.list[usize](), pieces: mem.list[Piece](), lines: mem.list[Line]()};
+}
+
+# let go of what a flow holds
+pub fun drop(f: *Flow) {
+    mem.drop[u8](?f.text);
+    mem.drop[usize](?f.starts);
+    mem.drop[Piece](?f.pieces);
+    mem.drop[Line](?f.lines);
+}
+
+fun blank(c: u8) bool {
+    ret c == ' ';
+}
+
+# add a text to a flow's text, tabs made blanks, and give the column it ends at
+fun take(f: *Flow, s: View, col: usize) usize {
+    var at: usize = col;
+    var i:  usize = 0;
+    for (i < s.len) {
+        val c: u8 = s.data[i];
+        i = i + 1;
+        if (c == '\t') {
+            var k: usize = TAB - at % TAB;
+            at = at + k;
+            for (k > 0) {
+                mem.putc(?f.text, ' ');
+                k = k - 1;
+            }
+            cnt;
+        }
+        mem.putc(?f.text, c);
+        if (c == '\n')          { at = 0; }
+        or ((c & 0xc0) != 0x80) { at = at + 1; }
+    }
+    ret at;
+}
+
+# the cells the character at an offset takes, and its bytes
+fun cells(t: *Bytes, i: usize, took: *usize) i32 {
+    var cp: utf8.Codepoint = 0;
+    ret wrap.glyph(t, i, 0, TAB::i32, ?cp, took);
+}
+
+# set a line from an offset in a room, and give where the next begins
+fun line(f: *Flow, from: usize, room: i32) usize {
+    val t:  *Bytes = ?f.text;
+    var i:  usize  = from;
+    var x:  i32    = 0;
+    var at: usize  = from;
+    for (i < t.len && t.data[i] != '\n') {
+        var took: usize = 0;
+        val w:    i32   = cells(t, i, ?took);
+        # a line takes one character at least
+        # a blank that does not fit is where the line is cut, and needs no room
+        if (x + w > room && i > from) {
+            if (!blank(t.data[i]) && at > from) { i = at; }
+            brk;
+        }
+        x = x + w;
+        i = i + took;
+        if (blank(t.data[i - 1])) { at = i; }
+    }
+    var end: usize = i;
+    for (end > from && blank(t.data[end - 1])) { end = end - 1; }
+    pieces(f, from, end);
+    ret i;
+}
+
+# add a line of the bytes between two offsets, a piece for each part that gave some
+fun pieces(f: *Flow, from: usize, to: usize) {
+    var l: Line  = Line{first: f.pieces.len, n: 0};
+    var k: usize = 0;
+    for (k + 1 < f.starts.len) {
+        var a: usize = f.starts.data[k];
+        var b: usize = f.starts.data[k + 1];
+        if (a < from) { a = from; }
+        if (b > to)   { b = to; }
+        if (a < b) {
+            mem.push[Piece](?f.pieces, Piece{part: k, from: a, to: b});
+            l.n = l.n + 1;
+        }
+        k = k + 1;
+    }
+    mem.push[Line](?f.lines, l);
+}
+
+# set a run of parts in lines
+# ---
+# f:     the flow, which holds them after, what it held before gone
+# parts: each part's text
+# n:     how many parts there are
+# first: the cells the first line has
+# rest:  the cells each line after it has
+pub fun set(f: *Flow, parts: *View, n: usize, first: i32, rest: i32) {
+    f.text.len   = 0;
+    f.starts.len = 0;
+    f.pieces.len = 0;
+    f.lines.len  = 0;
+    var col: usize = 0;
+    var k:   usize = 0;
+    for (k < n) {
+        mem.push[usize](?f.starts, f.text.len);
+        col = take(f, parts[k], col);
+        k   = k + 1;
+    }
+    mem.push[usize](?f.starts, f.text.len);
+    val t:    *Bytes = ?f.text;
+    var i:    usize  = 0;
+    var hard: bool   = true;
+    for {
+        var room: i32 = rest;
+        if (f.lines.len == 0) { room = first; }
+        # a line a cut began starts past the blanks it was cut at, one a line's end began does not
+        if (!hard) {
+            for (i < t.len && blank(t.data[i])) { i = i + 1; }
+        }
+        i = line(f, i, room);
+        if (i < t.len && t.data[i] == '\n') {
+            i    = i + 1;
+            hard = true;
+            cnt;
+        }
+        hard = false;
+        if (i >= t.len) { brk; }
+    }
+}
+
+# the cells a text takes on screen, wide characters and tabs counted: its widest line
+# ---
+# s:   the text
+# ret: the cells
+pub fun measure(s: View) i32 {
+    var f: Flow = make();
+    fin { drop(?f); }
+    take(?f, s, 0);
+    var most: i32   = 0;
+    var x:    i32   = 0;
+    var i:    usize = 0;
+    for (i < f.text.len) {
+        if (f.text.data[i] == '\n') {
+            x = 0;
+            i = i + 1;
+            cnt;
+        }
+        var took: usize = 0;
+        x = x + cells(?f.text, i, ?took);
+        i = i + took;
+        if (x > most) { most = x; }
+    }
+    ret most;
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.memory;
+#[testing]
+use std.types.error.err;
+#[testing]
+use std.types.string.str;
+#[testing]
+use std.types.string.str_len;
+
+#[testing]
+fun v(s: str) View {
+    ret View{data: s, len: str_len(s)};
+}
+
+# whether a line's pieces say a text, each piece's part given in order
+#[testing]
+fun says(f: *Flow, at: usize, want: str, parts: str) bool {
+    if (at >= f.lines.len) { ret false; }
+    val l:  Line  = f.lines.data[at];
+    var o:  usize = 0;
+    var i:  usize = 0;
+    val wn: usize = str_len(want);
+    if (l.n != str_len(parts)) { ret false; }
+    for (i < l.n) {
+        val p: Piece = f.pieces.data[l.first + i];
+        val n: usize = p.to - p.from;
+        if (o + n > wn || !memory.equal[u8](?f.text.data[p.from], ?want[o], n)) { ret false; }
+        if (p.part != (parts[i] - '0')::usize)                                  { ret false; }
+        o = o + n;
+        i = i + 1;
+    }
+    ret o == wn;
+}
+
+#[testing]
+fun alloc(al: *A.Allocator) bool {
+    val made: err[A.Error] = page.make(al);
+    if (sel made.err) { ret false; }
+    mem.a = al;
+    ret true;
+}
+
+test set__cuts_after_the_last_blank_that_fits_and_keeps_each_parts_pieces {
+    var al: A.Allocator;
+    if (!alloc(?al)) { ret 1; }
+    var f: Flow = make();
+    fin { drop(?f); }
+    var ps: [3]View = [3]View{v("one "), v("two three"), v(" four")};
+    set(?f, ?ps[0], 3, 10, 10);
+    if (f.lines.len != 2)                 { ret 2; }
+    if (!says(?f, 0, "one two", "01"))    { ret 3; }
+    if (!says(?f, 1, "three four", "12")) { ret 4; }
+    # the first line has a room of its own, as beside a bullet
+    set(?f, ?ps[0], 3, 3, 20);
+    if (f.lines.len != 2)                     { ret 5; }
+    if (!says(?f, 0, "one", "0"))             { ret 6; }
+    if (!says(?f, 1, "two three four", "12")) { ret 7; }
+    # a word that fills its line to the last cell stays on it
+    var full: [1]View = [1]View{v("bold words and")};
+    set(?f, ?full[0], 1, 10, 10);
+    if (f.lines.len != 2 || !says(?f, 0, "bold words", "0") || !says(?f, 1, "and", "0")) { ret 9; }
+    # all of it fits one line
+    set(?f, ?ps[0], 3, 80, 80);
+    if (f.lines.len != 1 || !says(?f, 0, "one two three four", "012")) { ret 8; }
+}
+
+test set__a_word_longer_than_a_line_is_cut_and_no_line_is_empty {
+    var al: A.Allocator;
+    if (!alloc(?al)) { ret 1; }
+    var f: Flow = make();
+    fin { drop(?f); }
+    var ps: [1]View = [1]View{v("ab abcdefgh")};
+    set(?f, ?ps[0], 1, 4, 4);
+    if (f.lines.len != 3)          { ret 2; }
+    if (!says(?f, 0, "ab", "0"))   { ret 3; }
+    if (!says(?f, 1, "abcd", "0")) { ret 4; }
+    if (!says(?f, 2, "efgh", "0")) { ret 5; }
+    # no room still takes a character a line
+    set(?f, ?ps[0], 1, 0, 0);
+    if (f.lines.len != 10 || !says(?f, 0, "a", "0") || !says(?f, 2, "a", "0")) { ret 6; }
+}
+
+test set__a_lines_end_ends_a_line_and_wide_characters_count_two {
+    var al: A.Allocator;
+    if (!alloc(?al)) { ret 1; }
+    var f: Flow = make();
+    fin { drop(?f); }
+    var ps: [2]View = [2]View{v("a\n  b"), v("\n")};
+    set(?f, ?ps[0], 2, 10, 10);
+    # the blanks after a line's end are kept, and a last line's end leaves an empty line
+    if (f.lines.len != 3 || !says(?f, 0, "a", "0") || !says(?f, 1, "  b", "0") || !says(?f, 2, "", "")) { ret 2; }
+    # each of these takes two cells
+    var wide: [1]View = [1]View{v("\xe4\xb8\x80\xe4\xba\x8c \xe4\xb8\x89")};
+    set(?f, ?wide[0], 1, 4, 4);
+    if (f.lines.len != 2 || !says(?f, 0, "\xe4\xb8\x80\xe4\xba\x8c", "0")) { ret 3; }
+    var none: [1]View = [1]View{v("")};
+    set(?f, ?none[0], 1, 4, 4);
+    if (f.lines.len != 1 || f.lines.data[0].n != 0) { ret 4; }
+}
+
+test set__tabs_become_blanks_to_the_next_stop {
+    var al: A.Allocator;
+    if (!alloc(?al)) { ret 1; }
+    var f: Flow = make();
+    fin { drop(?f); }
+    var ps: [2]View = [2]View{v("ab"), v("\tc")};
+    set(?f, ?ps[0], 2, 20, 20);
+    if (!says(?f, 0, "ab  c", "01")) { ret 2; }
+}
+
+test measure__counts_cells_of_the_widest_line {
+    var al: A.Allocator;
+    if (!alloc(?al))                      { ret 9; }
+    if (measure(v("abc")) != 3)           { ret 1; }
+    if (measure(v("\xe4\xb8\x80b")) != 3) { ret 2; }
+    if (measure(v("a\tb")) != 5)          { ret 3; }
+    if (measure(v("ab\nabcd\nc")) != 4)   { ret 4; }
+    if (measure(v("")) != 0)              { ret 5; }
+}

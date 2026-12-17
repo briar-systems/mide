@@ -35,13 +35,18 @@ pub val REF:     Tone  = 16;  # the first badge: a filled label
 pub val HEAD:    Tone  = 17;
 pub val TAG:     Tone  = 18;
 pub val REMOTE:  Tone  = 19;
-pub val TONES:   usize = 20;
-pub val FIRST:   usize = 8;  # the tones before this are api 1.0's
+pub val CODE:    Tone  = 20;  # the first class of code, keyword, colored as the theme colors code
+pub val CODES:   usize = 10;
+pub val TONES:   usize = 30;
+pub val FIRST:   usize = 8;   # the tones before this are api 1.0's
+pub val LATER:   usize = 20;  # the tones from this on are api 1.2's
 
+# the names of the tones. those of code are the syntax classes past plain, in their order
 pub val TONE_NAMES: [TONES]str = [TONES]str{
     "", "muted", "added", "changed", "removed", "error", "warning", "note",
     "lane1", "lane2", "lane3", "lane4", "lane5", "lane6", "lane7", "lane8",
-    "ref", "head", "tag", "remote"
+    "ref", "head", "tag", "remote",
+    "keyword", "type", "function", "constant", "number", "string", "comment", "attribute", "comptime", "punct"
 };
 
 # the tone of a name, or TONES for a name that is none
@@ -53,26 +58,46 @@ pub fun tone_of(name: str) usize {
 
 # whether a tone is drawn as a filled label
 pub fun badge(t: Tone) bool {
-    ret t >= REF;
+    ret t >= REF && t < CODE;
 }
+
+# whether a tone is a class of code
+pub fun coded(t: Tone) bool {
+    ret t >= CODE && t::usize < CODE::usize + CODES;
+}
+
+# how a part's text is set, bits that may be joined
+pub def Style: u8;
+pub val BOLD:      Style = 1;
+pub val ITALIC:    Style = 2;
+pub val UNDERLINE: Style = 4;
+pub val STRIKE:    Style = 8;
+pub val DIM:       Style = 16;
+pub val STYLES:    usize = 5;
+
+# the names of the styles, a bit's after the bit before it
+pub val STYLE_NAMES: [STYLES]str = [STYLES]str{"bold", "italic", "underline", "strike", "dim"};
 
 # where a panel opens
 pub def Side: u8;
 pub val LEFT:   Side = 0;
 pub val BOTTOM: Side = 1;
 pub val MAIN:   Side = 2;  # where documents open, as a tab among them
+pub val BESIDE: Side = 3;  # in a pane beside the document being worked on
 
 # a run of a row's text in one tone
 # ---
-# text: its text, a place in its sheet's store
-# tone: how it is colored
-# stop: the cursor can rest on it, in a panel whose cursor moves by parts
-# cell: the column it is in, for a row of cells
+# text:  its text, a place in its sheet's store
+# tone:  how it is colored
+# stop:  the cursor can rest on it, in a panel whose cursor moves by parts
+# cell:  the column it is in, for a row of cells
+# style: how its text is set
 pub rec Part {
-    text: u32;
-    tone: Tone;
-    stop: bool;
-    cell: u8;
+    text:  u32;
+    tone:  Tone;
+    stop:  bool;
+    cell:  u8;
+    style: Style;
 }
 
 # one row, its texts places in its sheet's store
@@ -184,6 +209,8 @@ pub def Source: fun(*Panel, usize, usize);
 #           extension's
 # rev:      counts every change to what it shows
 # reveal:   the cursor's row is to be scrolled into view
+# width:    the cells a row set in no further has, as it was last drawn, 0 until it is
+# resized:  the function called with the width as it changes
 pub rec Panel {
     name:     str;
     title:    str;
@@ -225,6 +252,8 @@ pub rec Panel {
     run:      str;
     rev:      u64;
     reveal:   bool;
+    width:    usize;
+    resized:  u32;
 }
 
 # the most rows a panel filled on demand keeps filled
@@ -334,6 +363,7 @@ pub fun named(name: str) *Panel {
     p.dpick    = calls.NONE;
     p.dmoved   = calls.NONE;
     p.restore  = calls.NONE;
+    p.resized  = calls.NONE;
     p.handed   = false;
     p.told[0]  = NONE;
     p.dtold    = NONE;
@@ -815,6 +845,24 @@ pub fun tell(p: *Panel) {
     calls.unhold();
 }
 
+# a panel is drawn at a width, and its program is told when that is not the width it was
+# ---
+# p:     the panel
+# width: the cells a row set in no further has
+pub fun resize(p: *Panel, width: usize) {
+    if (width == p.width) { ret; }
+    p.width = width;
+    resized(p);
+}
+
+# tell a panel's program the width it has, when it has one and the program asked to be told
+pub fun resized(p: *Panel) {
+    if (p.owner == 0 || p.resized == calls.NONE || p.width == 0) { ret; }
+    var c: calls.Call = calls.to(p.owner, p.resized, false);
+    calls.num(?c, p.width::f64);
+    calls.post(c);
+}
+
 # whether a panel owes its program where the cursor went: it moved to a row not filled yet,
 # and is told once the fill brings it in. a person's calls to the program wait on it while
 # the panel has the keyboard
@@ -1065,6 +1113,7 @@ pub fun orphan(owner: u16) {
         p.dpick   = calls.NONE;
         p.dmoved  = calls.NONE;
         p.restore = calls.NONE;
+        p.resized = calls.NONE;
         p.source  = nil;
         p.count   = 0;
         p.stops   = false;

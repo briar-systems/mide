@@ -62,6 +62,7 @@ pub fun editor(a: *App) *host.Editor {
         want:    want,
         folder:  folder,
         doc:     shown_doc,
+        docs:    nth_doc,
         edited:  edited,
         open:    open,
         page:    page,
@@ -142,6 +143,12 @@ fun folder(ctx: ptr) str {
 
 fun shown_doc(ctx: ptr) *Doc {
     ret app.shown(ctx);
+}
+
+fun nth_doc(ctx: ptr, i: usize) *Doc {
+    val a: *App = ctx;
+    if (i >= a.docs.len) { ret nil; }
+    ret a.docs.data[i];
 }
 
 fun edited(ctx: ptr, d: *Doc) {

@@ -862,7 +862,7 @@ pub fun info_of(kind: Kind, item: ptr) Info {
         i.dock  = DOCK_BOTTOM;
         i.group = 3;
     }
-    if (p.side == panels.MAIN) {
+    if (p.side == panels.MAIN || p.side == panels.BESIDE) {
         i.dock  = DOCK_NONE;
         i.group = 0;
     }

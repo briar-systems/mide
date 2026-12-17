@@ -52,6 +52,7 @@ val ROUNDS: usize = 1000;  # the turns of calls an extension has to come to rest
 
 # the rows of a panel filled on demand that are on screen, as a script scrolls it
 val SCREEN:  usize = 20;
+val WIDTH:   usize = 80;                     # the cells a view on screen is drawn with, until a script resizes it
 val FOREVER: i64   = 0x7fff_ffff_ffff_ffff;  # a time past every other
 
 # a panel as it was last written down
@@ -245,6 +246,12 @@ fun folder(ctx: ptr) str {
 
 fun doc_of(ctx: ptr) *Doc {
     ret at(ctx).shown;
+}
+
+fun nth_doc(ctx: ptr, i: usize) *Doc {
+    val s: *Stage = at(ctx);
+    if (i >= s.docs.len) { ret nil; }
+    ret s.docs.data[i].d;
 }
 
 fun edited(ctx: ptr, d: *Doc) {}
@@ -685,6 +692,7 @@ fun editor(s: *Stage) *host.Editor {
         want:    want,
         folder:  folder,
         doc:     doc_of,
+        docs:    nth_doc,
         edited:  edited,
         open:    open,
         page:    page,
@@ -711,7 +719,7 @@ fun editor(s: *Stage) *host.Editor {
 }
 
 # write a row of a sheet: what it is, its texts, and its parts, each quoted, its tone
-# after a slash, a * after a stop, a ^ after the stop the cursor is on, and a | between
+# after a slash, each of its styles after a +, a * after a stop, a ^ after the stop the cursor is on, and a | between
 # the cells of a row of cells
 fun put_row(s: *panels.Sheet, r: *panels.Row, stop: usize, out: *Bytes) {
     var d: u8 = 0;
@@ -734,6 +742,14 @@ fun put_row(s: *panels.Sheet, r: *panels.Row, stop: usize, out: *Bytes) {
         if (ps[i].tone != panels.PLAIN) {
             mem.putc(out, '/');
             mem.puts(out, panels.TONE_NAMES[ps[i].tone]);
+        }
+        var k: usize = 0;
+        for (k < panels.STYLES) {
+            if ((ps[i].style & (1 << k)::u8) != 0) {
+                mem.putc(out, '+');
+                mem.puts(out, panels.STYLE_NAMES[k]);
+            }
+            k = k + 1;
         }
         if (ps[i].stop) { mem.putc(out, '*'); }
         if (i == stop)  { mem.putc(out, '^'); }
@@ -786,7 +802,8 @@ fun draw(x: *Ext, p: *panels.Panel, out: *Bytes) {
     trial.quote_z(own(x, p.name), out);
     mem.putc(out, ' ');
     trial.quote_z(p.title, out);
-    if (p.side == panels.MAIN) { mem.puts(out, " main"); }
+    if (p.side == panels.MAIN)   { mem.puts(out, " main"); }
+    if (p.side == panels.BESIDE) { mem.puts(out, " beside"); }
     if (p.path != nil) {
         mem.puts(out, " file ");
         trial.quote_z(under(p.path), out);
@@ -794,6 +811,10 @@ fun draw(x: *Ext, p: *panels.Panel, out: *Bytes) {
     if (panels.on_demand(p)) {
         mem.puts(out, " count ");
         mem.puti(out, p.count::i64);
+    }
+    if (p.resized != calls.NONE) {
+        mem.puts(out, " width ");
+        mem.puti(out, p.width::i64);
     }
     mem.putc(out, '\n');
     put_columns(?p.columns, "  ", out);
@@ -896,7 +917,10 @@ fun demand(s: *Stage) {
     for (i < panels.all.len) {
         val p: *panels.Panel = panels.all.data[i];
         i = i + 1;
-        if (p.owner != s.x.owner || !panels.on_demand(p)) { cnt; }
+        if (p.owner != s.x.owner) { cnt; }
+        # a view on screen is drawn at a width as the editor draws it
+        if (p.width == 0 && on_screen(s, p)) { panels.resize(p, WIDTH); }
+        if (!panels.on_demand(p))            { cnt; }
         val d: *Drawn = drawn_of(s, p);
         d.from   = panels.sight(p, d.from, d.n);
         p.reveal = false;
@@ -1179,6 +1203,23 @@ fun step(s: *Stage, st: *trial.Step) bool {
     if (st.act == trial.DISMISS) {
         if (!s.open) { ret cannot(s, st, "the extension asked nothing to back out of", nil); }
         forget(s);
+        ret true;
+    }
+    if (st.act == trial.EDIT) {
+        val p: str   = whole(st.a, ?path);
+        var i: usize = 0;
+        for (i < s.docs.len && !str_equals(s.docs.data[i].d.path, p)) { i = i + 1; }
+        if (i == s.docs.len) { ret cannot(s, st, "no document is open of ", st.a); }
+        val d: *Doc = s.docs.data[i].d;
+        doc.edit(d, Pos{line: 0, col: 0}, tb.end(?d.buf), st.text.data, st.text.len);
+        ret true;
+    }
+    if (st.act == trial.RESIZE) {
+        val p:     *panels.Panel = view_of(s, st.a);
+        var cells: i64           = 0;
+        if (p == nil)                                                    { ret cannot(s, st, "the extension has no view ", st.a); }
+        if (!trial.integer(st.b, ?cells) || cells < 1 || cells > 100000) { ret cannot(s, st, "a view is from 1 to 100000 cells wide", nil); }
+        panels.resize(p, cells::usize);
         ret true;
     }
     if (st.act == trial.WAIT) {
@@ -1855,6 +1896,135 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
     if (played(x, "", ?out, ?why) || !has(mem.z(?why), "there is no opener of that name")) { ret 14; }
     write_as(dir, "main.mevl", "use mide.view\nview.add(view.spec{name: \"hx.v\", title: \"V\"})\nview.rows(\"hx.v\", [view.row{text: \"a\"}])\nview.select_at(\"hx.v\", 1, 2)\n");
     if (played(x, "", ?out, ?why) || !has(mem.z(?why), "a stop is for a view whose cursor is \"part\"")) { ret 15; }
+}
+
+test play__api_1_2_text_is_styled_wrapped_colored_and_set_at_a_views_width {
+    var al:   A.Allocator;
+    val made: err[A.Error] = pages.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    val dir: str = load.scratch();
+    if (dir == nil) { ret 70; }
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+    write_as(dir, "extension.toml", "id = \"kit\"\nmide = \"0.5.0\"\n");
+    write_as(
+        dir,
+        "main.mevl",
+        \\use mide.command
+        \\use mide.editor
+        \\use mide.event
+        \\use mide.language
+        \\use mide.view
+        \\
+        \\language.add(language.spec{id: "toy", name: "Toy", files: [".toy"], syntax: language.syntax{keywords: ["fun"], regions: [language.region{open: "#", class: "comment"}]}})
+        \\
+        \\var said: str = ""
+        \\
+        \\fun lay(w: num) do
+        \\    var rows: []view.row = []
+        \\    var text: []view.part = [view.part{text: "bold words ", bold: true}, view.part{text: "and more", tone: "note", italic: true, stop: true}]
+        \\    for line in view.wrap(text, w, [view.part{text: "> ", dim: true}], [view.part{text: "  "}]) do
+        \\        rows.push(view.row{parts: line})
+        \\    end
+        \\    for line in view.color("fun x # c\n\tfun", "TOY") do
+        \\        rows.push(view.row{parts: line})
+        \\    end
+        \\    rows.push(view.row{text: "{view.width("kit.page")} {view.measure("a\t")} {said}"})
+        \\    view.rows("kit.page", rows)
+        \\end
+        \\
+        \\view.add(view.spec{name: "kit.page", title: "Page", side: "beside", resized: fun(w: num) do lay(w) end})
+        \\event.on("change", fun(p: str) do
+        \\    said = editor.text(p)
+        \\    lay(view.width("kit.page"))
+        \\end)
+        \\command.add(command.spec{name: "kit.show", title: "Kit: Show", run: fun() do view.show("kit.page") end})
+        );
+    val x:   *Ext  = host.at(dir, host.LOCAL);
+    var out: Bytes = mem.list[u8]();
+    var why: Bytes = mem.list[u8]();
+    fin {
+        mem.drop[u8](?out);
+        mem.drop[u8](?why);
+    }
+    val ok: bool = played(
+        x,
+        \\open a.md
+        \\| one
+        \\run kit.show
+        \\resize kit.page 12
+        \\edit a.md
+        \\| two
+        ,
+        ?out,
+        ?why);
+    if (!ok) { ret 2; }
+    # the view is told its width as it is drawn and as it changes, and the document's change
+    val want: str =
+        \\> start
+        \\view kit.page Page beside width 0
+        \\> open a.md
+        \\> run kit.show
+        \\show kit.page focus
+        \\view kit.page Page beside width 80
+        \\  row "> "+dim "bold words "+bold "and more"/note+italic*
+        \\  row fun/keyword " x " "# c"/comment
+        \\  row "    " fun/keyword
+        \\  row "80 4 "
+        \\> resize kit.page 12
+        \\view kit.page Page beside width 12
+        \\  row "> "+dim "bold words"+bold
+        \\  row "  " "and more"/note+italic*
+        \\  row fun/keyword " x " "# c"/comment
+        \\  row "    " fun/keyword
+        \\  row "12 4 "
+        \\> edit a.md
+        \\view kit.page Page beside width 12
+        \\  row "> "+dim "bold words"+bold
+        \\  row "  " "and more"/note+italic*
+        \\  row fun/keyword " x " "# c"/comment
+        \\  row "    " fun/keyword
+        \\  row "12 4 two\n"
+        \\text a.md
+        \\| two
+        \\
+    ;
+    if (!str_equals(mem.z(?out), want))                                                                                            { ret 3; }
+    if (played(x, "resize kit.page 0\n", ?out, ?why) || !str_equals(mem.z(?why), "line 1: a view is from 1 to 100000 cells wide")) { ret 4; }
+    if (played(x, "edit b.md\n| x\n", ?out, ?why) || !str_equals(mem.z(?why), "line 1: no document is open of b.md"))              { ret 5; }
+
+    # an extension that names an older mide has none of it, each refusal naming the mide that gives it
+    write_as(dir, "extension.toml", "id = \"kit\"\nmide = \"0.4.0\"\n");
+    val uses: [10]str = [10]str{
+        "use mide.view\nview.add(view.spec{name: \"kit.v\", title: \"V\"})\nview.rows(\"kit.v\", [view.row{parts: [view.part{text: \"a\", bold: true}]}])\n",
+        "use mide.view\nview.add(view.spec{name: \"kit.v\", title: \"V\"})\nview.rows(\"kit.v\", [view.row{parts: [view.part{text: \"a\", tone: \"keyword\"}]}])\n",
+        "use mide.view\nview.add(view.spec{name: \"kit.v\", title: \"V\", side: \"beside\"})\n",
+        "use mide.view\nview.add(view.spec{name: \"kit.v\", title: \"V\", resized: fun(w: num) do end})\n",
+        "use mide.view\nview.add(view.spec{name: \"kit.v\", title: \"V\"})\nview.width(\"kit.v\")\n",
+        "use mide.view\nview.measure(\"a\")\n",
+        "use mide.view\nview.wrap([], 4)\n",
+        "use mide.view\nview.color(\"a\", \"toy\")\n",
+        "use mide.event\nevent.on(\"change\", fun(p: str) do end)\n",
+        "use mide.editor\neditor.text(\"a.md\")\n"
+    };
+    var i: usize = 0;
+    for (i < 10) {
+        write_as(dir, "main.mevl", uses[i]);
+        if (played(x, "", ?out, ?why) || !has(mem.z(?why), "came in api 1.2, which mide 0.5.0 gives")) { ret (20 + i)::i32; }
+        i = i + 1;
+    }
+    # what 1.0 had still runs as it did
+    write_as(dir, "main.mevl", "use mide.editor\neditor.say(editor.text())\n");
+    if (!played(x, "", ?out, ?why)) { ret 6; }
+    # a width is a count of cells, and a part a part
+    write_as(dir, "extension.toml", "id = \"kit\"\nmide = \"0.5.0\"\n");
+    write_as(dir, "main.mevl", "use mide.view\nview.wrap([], 0)\n");
+    if (played(x, "", ?out, ?why) || !has(mem.z(?why), "a width is from 1 to 100000 cells")) { ret 7; }
+    write_as(dir, "main.mevl", "use mide.view\nview.wrap([view.part{text: \"a\", tone: \"loud\"}], 4)\n");
+    if (played(x, "", ?out, ?why) || !has(mem.z(?why), "a class of code")) { ret 8; }
 }
 
 test play__a_call_a_person_makes_waits_for_where_the_cursor_went {

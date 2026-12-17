@@ -21,6 +21,7 @@ use mide.core.commands;
 use mide.core.config;
 use mide.core.keymap;
 use mide.core.panels;
+use mide.text.syntax;
 use mide.ui.aside;
 use mide.ui.buttons;
 use mide.ui.columns;
@@ -31,6 +32,8 @@ use std.types.bool.false;
 use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
+#[testing]
+use std.types.string.str_equals;
 
 val OPEN:   str = "\xe2\x96\xbe ";  # before a heading that is open
 val FOLDED: str = "\xe2\x96\xb8 ";  # before one that is folded
@@ -52,6 +55,31 @@ pub fun toned(a: *App, tone: panels.Tone, st: cell.Style) cell.Style {
     if (tone == panels.NOTE)                                                    { out.fg = a.cfg.part[config.P_MARK_NOTE].fg; }
     if (tone >= panels.LANE && tone::usize < panels.LANE::usize + panels.LANES) { out.fg = a.cfg.part[config.P_LANE + (tone - panels.LANE)::usize].fg; }
     if (panels.badge(tone))                                                     { out = a.cfg.part[config.P_REF + (tone - panels.REF)::usize]; }
+    if (panels.coded(tone)) {
+        val code: cell.Style = a.cfg.syntax[class_of(tone)];
+        if (!sel code.fg.none) { out.fg = code.fg; }
+        out.attrs = out.attrs | code.attrs;
+    }
+    ret out;
+}
+
+# the syntax class a tone of code is
+fun class_of(tone: panels.Tone) usize {
+    ret (tone - panels.CODE)::usize + syntax.KEYWORD::usize;
+}
+
+# a style with a part's styles set on it
+# ---
+# st:    the style
+# style: the part's styles
+# ret:   the style with them
+pub fun styled(st: cell.Style, style: panels.Style) cell.Style {
+    var out: cell.Style = st;
+    if ((style & panels.BOLD) != 0)      { out.attrs = out.attrs | cell.BOLD; }
+    if ((style & panels.ITALIC) != 0)    { out.attrs = out.attrs | cell.ITALIC; }
+    if ((style & panels.UNDERLINE) != 0) { out.attrs = out.attrs | cell.UNDERLINE; }
+    if ((style & panels.STRIKE) != 0)    { out.attrs = out.attrs | cell.STRIKE; }
+    if ((style & panels.DIM) != 0)       { out.attrs = out.attrs | cell.DIM; }
     ret out;
 }
 
@@ -132,8 +160,8 @@ fun parts(l: *Line, from: usize, to: usize, x: i32, end: i32, right: bool, took:
     i = from;
     for (i < to && px < end) {
         val part: *panels.Part = ?ps[i];
-        var look: cell.Style   = toned(l.a, part.tone, l.st);
-        if (l.here && !panels.badge(part.tone)) { look = l.st; }
+        var look: cell.Style   = styled(toned(l.a, part.tone, l.st), part.style);
+        if (l.here && !panels.badge(part.tone)) { look = styled(l.st, part.style); }
         if (i == l.stop)                        { look = th.selected(?u.theme, true); }
         val text: str = panels.said(l.s, part.text);
         val pw:   i32 = part_width(l.s, part);
@@ -375,6 +403,8 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
         header(a, ?p.columns, ?cols, lr.y);
         geom.cut_top(?lr, 1);
     }
+    # a row starts a cell in, and a cell is kept at the right for the scroll bar
+    panels.resize(p, geom.max(lr.w - 2, 0)::usize);
 
     # a cursor of parts moves along its row on the arrows, and home and end go to its ends,
     # with ctrl to the first row and the last
@@ -456,4 +486,21 @@ fun panes_item(a: *App, leaf: usize) *panels.Panel {
 fun title(a: *App, leaf: usize) cell.Style {
     if (leaf == a.lay.focus) { ret a.cfg.part[config.P_TITLE]; }
     ret th.title(?a.u.theme, false);
+}
+
+test toned__the_tones_of_code_are_the_syntax_classes_past_plain {
+    var k: usize = 0;
+    for (k < panels.CODES) {
+        if (!str_equals(panels.TONE_NAMES[panels.CODE::usize + k], syntax.CLASS_NAMES[class_of((panels.CODE::usize + k)::u8)])) { ret 1; }
+        k = k + 1;
+    }
+    if (class_of(panels.CODE) != syntax.KEYWORD::usize || panels.CODE::usize + panels.CODES != panels.TONES)                    { ret 2; }
+    if (panels.badge(panels.CODE) || !panels.badge(panels.REMOTE) || !panels.coded(panels.CODE) || panels.coded(panels.REMOTE)) { ret 3; }
+}
+
+test styled__each_style_sets_its_attribute {
+    val st: cell.Style = styled(cell.Style{}, panels.BOLD | panels.STRIKE | panels.DIM);
+    if (st.attrs != (cell.BOLD | cell.STRIKE | cell.DIM))                                               { ret 1; }
+    if (styled(cell.Style{}, panels.ITALIC | panels.UNDERLINE).attrs != (cell.ITALIC | cell.UNDERLINE)) { ret 2; }
+    if (styled(cell.Style{}, 0).attrs != 0)                                                             { ret 3; }
 }

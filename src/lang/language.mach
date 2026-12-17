@@ -455,6 +455,51 @@ pub fun of(path: str, first: *u8, n: usize) usize {
     ret NONE;
 }
 
+# whether two texts are the same but for the case of their ascii letters
+fun same(a: str, b: str) bool {
+    if (a == nil || b == nil) { ret false; }
+    var i: usize = 0;
+    for (a[i] != 0 && b[i] != 0) {
+        var x: u8 = a[i];
+        var y: u8 = b[i];
+        if (x >= 'A' && x <= 'Z') { x = x + 32; }
+        if (y >= 'A' && y <= 'Z') { y = y + 32; }
+        if (x != y)               { ret false; }
+        i = i + 1;
+    }
+    ret a[i] == b[i];
+}
+
+# the language a word names, as the word after a fence of code does: its id, then its id or
+# its name in any case, then a file's whole name or an ending without its dot, as "rs"
+# ---
+# word: the word
+# ret:  the language's place, or NONE for none
+pub fun named(word: str) usize {
+    begin();
+    if (word == nil || word[0] == 0) { ret NONE; }
+    val exact: usize = find(word);
+    if (exact != NONE) { ret exact; }
+    var i: usize = 0;
+    for (i < all.len) {
+        val l: *Language = all.data[i];
+        if (!l.off && (same(l.id, word) || same(l.name, word))) { ret i; }
+        i = i + 1;
+    }
+    i = 0;
+    for (i < all.len) {
+        val l: *Language = all.data[i];
+        var f: usize     = 0;
+        for (!l.off && f < l.files.len) {
+            val file: str = l.files.data[f];
+            f = f + 1;
+            if (same(file, word) || file[0] == '.' && same(?file[1], word)) { ret i; }
+        }
+        i = i + 1;
+    }
+    ret NONE;
+}
+
 #[testing]
 use A: std.allocator;
 #[testing]
@@ -497,4 +542,27 @@ test of__names_endings_first_lines_and_owners {
     drop(1);
     if (of("src/a.c", nil, 0) != NONE || at(0) != nil || epoch == was) { ret 7; }
     if (make("c", 1) != c || find("c") != NONE || count() != 4)        { ret 8; }
+}
+
+test named__an_id_a_name_or_an_ending_in_any_case {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    val r: *Language = make("rust", 1);
+    set(?r.name, "Rust");
+    mem.push[str](?r.files, mem.dup(".rs"));
+    val m: *Language = make("make", 1);
+    mem.push[str](?m.files, mem.dup("Makefile"));
+    val c: *Language = make("c", 1);
+    mem.push[str](?c.files, mem.dup(".c"));
+    seal(r);
+    seal(m);
+    seal(c);
+    val rust: usize = find("rust");
+    if (rust == NONE || named("rust") != rust || named("Rust") != rust || named("RS") != rust) { ret 2; }
+    if (named("makefile") != find("make") || named("c") != find("c"))                          { ret 3; }
+    if (named("") != NONE || named(nil) != NONE || named("rus") != NONE)                       { ret 4; }
+    drop(1);
+    if (named("rust") != NONE) { ret 5; }
 }

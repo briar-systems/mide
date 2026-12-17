@@ -2,6 +2,7 @@
 use mevl.vm;
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.base.paths;
 use mide.core.app;
 use mide.core.calls;
 use mide.core.openers;
@@ -19,6 +20,7 @@ use std.types.bool.false;
 use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
+use std.types.string.str_equals;
 use std.types.view.View;
 
 # the declarations a script sees as mide.editor
@@ -85,8 +87,29 @@ fun file(c: *vm.Call) vm.Value {
     ret text_of(c.vm, d.path);
 }
 
+# the document open on a path a program said, or nil
+fun open_on(said: str) *Doc {
+    val e: *host.Editor = host.editor;
+    if (e == nil) { ret nil; }
+    val path: str   = paths.absolute(e.folder(e.ctx), said);
+    var i:    usize = 0;
+    fin { mem.free(path); }
+    for {
+        val d: *Doc = e.docs(e.ctx, i);
+        if (d == nil)                                                   { ret nil; }
+        if (d.path != nil && d.page == nil && str_equals(d.path, path)) { ret d; }
+        i = i + 1;
+    }
+    ret nil;
+}
+
 fun text(c: *vm.Call) vm.Value {
-    val d: *Doc = shown();
+    var d:    *Doc = shown();
+    val said: str  = read.arg_text(c, 0);
+    if (said[0] != 0) {
+        if (!host.needs(c, vm.host(c), host.V1_2, "the text of a document by its path")) { ret vm.NIL; }
+        d = open_on(said);
+    }
     if (d == nil) { ret text_of(c.vm, ""); }
     var out: Bytes = mem.list[u8]();
     tb.copy(?d.buf, Pos{line: 0, col: 0}, tb.end(?d.buf), ?out);

@@ -14,6 +14,11 @@
 #
 # "closed" tells when a view of this extension has its tab closed, an opener's view of a
 # file among them, which is then gone. the function is given the view's name (api 1.1)
+#
+# "change" tells when the text of a document open on a file changes, by typing, undo, a
+# program or the file changing on disk: once for each time the editor comes round, however
+# often it changed since, and not as it opens, which "open" tells. editor.text with the
+# path reads what it holds now (api 1.2)
 fun on(what: str, then: fun(str))
 
 # call a function again and again, every so many seconds. gives the timer's number
