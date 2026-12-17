@@ -12,6 +12,7 @@ use mide.base.clock;
 use mide.base.js;
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.core.app;
 use mide.core.app.App;
 use mide.core.config;
 use mide.core.keymap;
@@ -215,9 +216,9 @@ fun watched(a: *App, k: *Ask, late: bool) bool {
     val w: *Watch = k.hold;
     if (w.want == nil && w.gone == nil && !w.idle) { ret late; }
     var met: bool = true;
-    if (w.want != nil && !on_screen(a, w.want))       { met = false; }
-    if (w.gone != nil && on_screen(a, w.gone))        { met = false; }
-    if (w.idle && (a.build.running || a.runner.live)) { met = false; }
+    if (w.want != nil && !on_screen(a, w.want))        { met = false; }
+    if (w.gone != nil && on_screen(a, w.gone))         { met = false; }
+    if (w.idle && (a.build.running || app.running(a))) { met = false; }
     if (!met && late) {
         mem.puts(?k.out, "the time is up\n");
         ret true;

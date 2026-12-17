@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Runs and tests: `[[run]]` and `[[test]]` tables in any settings file, each named, saying what is built first, the program or command line started, its arguments, folder and environment. A later file's run replaces one of the same name whole. "Run: Choose What Runs" (`Alt+F5`) picks the run `Ctrl+F5` and `F5` start, kept with the project, begins a new one in the project's or the folder's settings, and copies one into the folder's `.mide.toml`. "Test: Choose the Tests" picks what `F6` runs (#86).
+- A run or a test names runs to start alongside it, `with = ["server"]`, each started before it in a terminal of its own with a tab in the Output view, and stopped with it (#89).
 
 - A project's own settings, private to you and kept beside its state in mide's state folder, read over yours and under the folder's `.mide.toml`. The Settings view's "Changes go to" picks yours, this project's or this folder's, each setting says which file its value comes from, and "File: Open With..." can keep a pattern in any of the three. "Settings: Open This Project's Settings File" opens it. A folder becomes a project at the first setting kept for it (#85).
 

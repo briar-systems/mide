@@ -298,18 +298,93 @@ fun launch(a: *App, argv: *Vector[str], cwd: str, env: *Vector[Pair], what: str)
     app.say(a, app.INFO, "running ", what);
 }
 
+# end the runs started alongside, their terminals gone
+fun along_end(a: *App) {
+    var i: usize = 0;
+    for (i < a.along.len) {
+        terminal.close(a.along.data[i].term);
+        mem.del[terminal.Terminal](a.along.data[i].term);
+        mem.free(a.along.data[i].name);
+        i = i + 1;
+    }
+    a.along.len = 0;
+    a.along_at  = 0;
+}
+
+# start the runs a run or a test names alongside it, each in a terminal of its own, before it
+# ---
+# a:    the app
+# root: the project's folder
+# r:    the run or test, or nil for none
+# ret:  whether they all started, else said, with what did start ended
+fun along_start(a: *App, root: str, r: *runs.Run) bool {
+    along_end(a);
+    if (r == nil || r.with.len == 0) { ret true; }
+    var order: Vector[usize] = mem.list[usize]();
+    var why:   Bytes         = mem.list[u8]();
+    fin {
+        mem.drop[usize](?order);
+        mem.drop[u8](?why);
+    }
+    if (!runs.alongside(?a.cfg.runs.runs, r, ?order, ?why)) {
+        app.say(a, app.WARNING, mem.z(?why), nil);
+        ret false;
+    }
+    var i: usize = 0;
+    for (i < order.len) {
+        val one: *runs.Run = ?a.cfg.runs.runs.data[order.data[i]];
+        i = i + 1;
+        if (one.program == nil && one.command.len == 0) {
+            app.say(a, app.WARNING, "a run started alongside needs a program or a command: ", one.name);
+            along_end(a);
+            ret false;
+        }
+        var s:       Start;
+        val started: bool = resolve(a, root, one, nil, ?s) && along_one(a, one.name, ?s);
+        start_free(?s);
+        if (!started) {
+            app.say(a, app.ERROR, "cannot start ", one.name);
+            along_end(a);
+            ret false;
+        }
+    }
+    ret true;
+}
+
+# start one run alongside in a terminal of its own
+fun along_one(a: *App, name: str, s: *Start) bool {
+    var argv: Vector[str]        = start_argv(s);
+    val t:    *terminal.Terminal = mem.new[terminal.Terminal]();
+    terminal.init(t);
+    val started: bool = terminal.start(t, argv.data, argv.len, s.dir, s.env, a.cfg.panel_height::i32 - 1, a.u.screen.w);
+    mem.push[app.Along](?a.along, app.Along{name: mem.dup(name), term: t});
+    tools.release(?argv);
+    ret started;
+}
+
+# name what the run terminal runs, for the Output view's tabs
+fun ran(a: *App, name: str) {
+    mem.free(a.ran);
+    a.ran = mem.dup(name);
+}
+
 # start the run chosen, once what it needed is built
 fun run_in(a: *App, root: str) {
     val l:    *Language      = language.at(a.tooled);
+    val r:    *runs.Run      = app.run(a);
     var tool: *language.Tool = nil;
     if (l != nil) { tool = ?l.run; }
     var s: Start;
     fin { start_free(?s); }
-    if (!resolve(a, root, app.run(a), tool, ?s)) {
+    if (!resolve(a, root, r, tool, ?s)) {
         app.say(a, app.WARNING, "nothing to run: the build wrote nothing, and no run says what to start", nil);
         ret;
     }
+    debug.stop(a);
+    if (!along_start(a, root, r)) { ret; }
     var argv: Vector[str] = start_argv(?s);
+    if (r != nil) { ran(a, r.name); }
+    or            { ran(a, paths.leaf(argv.data[0])); }
     launch(a, ?argv, s.dir, s.env, app.name(a, argv.data[0]));
     tools.release(?argv);
 }
@@ -327,6 +402,10 @@ fun debug_in(a: *App, root: str) {
         app.say(a, app.WARNING, "nothing to debug: the build wrote nothing, and no run names a program", nil);
         ret;
     }
+    debug.stop(a);
+    if (!along_start(a, root, r)) { ret; }
+    if (r != nil)                 { ran(a, r.name); }
+    or                            { ran(a, paths.leaf(s.program)); }
     debug.launch(a, s.program, s.dir, ?s.args, s.env);
 }
 
@@ -335,12 +414,16 @@ fun test_in(a: *App, root: str) {
     val l:    *Language      = language.at(a.tooled);
     var tool: *language.Tool = nil;
     if (l != nil) { tool = ?l.test; }
+    val t: *runs.Run = app.test(a);
     var s: Start;
     fin { start_free(?s); }
-    if (!resolve(a, root, app.test(a), tool, ?s)) {
+    if (!resolve(a, root, t, tool, ?s)) {
         app.say(a, app.WARNING, "nothing here to test: no language of this file or folder has a test tool, and no test is set", nil);
         ret;
     }
+    debug.stop(a);
+    if (!along_start(a, root, t)) { ret; }
+    ran(a, "tests");
     var argv: Vector[str] = start_argv(?s);
     launch(a, ?argv, s.dir, s.env, "the tests");
     tools.release(?argv);
@@ -380,11 +463,22 @@ pub fun stop(a: *App) {
         build.stop(?a.build);
         app.say(a, app.INFO, "build stopped", nil);
     }
-    or (debug.on(a)) { debug.stop(a); }
-    or (a.runner.live) {
-        terminal.stop(?a.runner);
-        terminal.note(?a.runner, "[stopped]", -1, "");
+    or (debug.on(a) || app.running(a)) {
+        debug.stop(a);
+        stopped(?a.runner);
+        var i: usize = 0;
+        for (i < a.along.len) {
+            stopped(a.along.data[i].term);
+            i = i + 1;
+        }
     }
+}
+
+# end a terminal's program, saying so
+fun stopped(t: *terminal.Terminal) {
+    if (!t.live) { ret; }
+    terminal.stop(t);
+    terminal.note(t, "[stopped]", -1, "");
 }
 
 # act on the build's end
@@ -442,6 +536,14 @@ pub fun tick(a: *App) {
         terminal.note(?a.runner, "[exited with code ", a.runner.code::i64, "]");
         debug.ended(a, a.runner.code::i64);
     }
+    i = 0;
+    for (i < a.along.len) {
+        val t:    *terminal.Terminal = a.along.data[i].term;
+        val went: bool               = t.live;
+        terminal.poll(t);
+        if (went && !t.live) { terminal.note(t, "[exited with code ", t.code::i64, "]"); }
+        i = i + 1;
+    }
 
     debug.tick(a);
 }
@@ -451,6 +553,7 @@ pub fun close(a: *App) {
     build.stop(?a.build);
     debug.stop(a);
     terminal.close(?a.runner);
+    along_end(a);
     var i: usize = 0;
     for (i < a.lay.nodes.len) {
         var k: usize = 0;

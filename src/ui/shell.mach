@@ -476,7 +476,7 @@ fun status(a: *App, r: geom.Rect) {
     or (a.dbg.state == app.DEBUG_STOPPED) { doing = " paused "; }
     or (a.dbg.state == app.DEBUG_RUNNING) { doing = " debugging "; }
     or (debug.on(a))                      { doing = " starting "; }
-    or (a.runner.live)                    { doing = " running "; }
+    or (app.running(a))                   { doing = " running "; }
     if (a.dbg.state == app.DEBUG_STOPPED) { tone = a.cfg.part[config.P_STATUS_PAUSED]; }
     var lx: i32 = r.x;
     if (doing != nil) {
@@ -580,14 +580,49 @@ fun runs_view(a: *App, leaf: usize, r: geom.Rect) {
     if (rs.focused) { app.holding(a, leaf, app.DRAWN); }
 }
 
-# the terminal the project's program and its tests run in
+# the terminal the project's program and its tests run in, and with runs started alongside
+# it a row of their names over it, one to a terminal, a press showing that one
 fun output_view(a: *App, leaf: usize, r: geom.Rect) {
     if (!a.runner.open) {
         hint(a, leaf, r, "nothing has run yet", app.TERM);
         ret;
     }
-    val rs: ui.Response = terminal.view(a.u, app.widget(a, leaf), r, ?a.runner);
+    if (a.along_at > a.along.len) { a.along_at = 0; }
+    var body: geom.Rect          = r;
+    var t:    *terminal.Terminal = ?a.runner;
+    if (a.along.len > 0 && r.h > 2) {
+        output_tabs(a, geom.rect(r.x, r.y, r.w, 1));
+        body = geom.rect(r.x, r.y + 1, r.w, r.h - 1);
+        if (a.along_at > 0) { t = a.along.data[a.along_at - 1].term; }
+    }
+    val rs: ui.Response = terminal.view(a.u, app.widget(a, leaf), body, t);
     if (rs.focused) { app.holding(a, leaf, app.TERM); }
+}
+
+# the row of the Output view's terminals: the run's, then each started alongside it
+fun output_tabs(a: *App, r: geom.Rect) {
+    val u: *ui.Ui = a.u;
+    ui.fill(u, r, a.cfg.part[config.P_TAB]);
+    var x: i32   = r.x;
+    var i: usize = 0;
+    for (i <= a.along.len && x < r.x + r.w) {
+        var name: str                = a.ran;
+        var t:    *terminal.Terminal = ?a.runner;
+        if (i > 0) {
+            name = a.along.data[i - 1].name;
+            t    = a.along.data[i - 1].term;
+        }
+        if (name == nil) { name = "run"; }
+        var look: cell.Style = a.cfg.part[config.P_TAB];
+        if (i == a.along_at) { look = a.cfg.part[config.P_TAB_ACTIVE]; }
+        if (!t.live)         { look.attrs = look.attrs | cell.DIM; }
+        val w:   i32       = ui.text_width(name) + 2;
+        val box: geom.Rect = geom.rect(x, r.y, geom.min(w, r.x + r.w - x), 1);
+        ui.print_in(u, geom.rect(x + 1, r.y, geom.max(box.w - 1, 0), 1), name, look);
+        if (ui.pressed(u, box, io.BUTTON_LEFT) != nil) { a.along_at = i; }
+        x = x + w;
+        i = i + 1;
+    }
 }
 
 # the debugger: the stack, and under it the picked frame's variables
@@ -1019,8 +1054,8 @@ fun keybar(a: *App, r: geom.Rect) {
         settings.bar(a, geom.rect(x, r.y, geom.max(r.x + r.w - x, 0), 1));
         ret;
     }
-    if (a.dbg.state == app.DEBUG_STOPPED)                { x = named(a, hints.AT_PAUSED, r, x); }
-    or (debug.on(a) || a.runner.live || a.build.running) { x = named(a, hints.AT_RUNNING, r, x); }
+    if (a.dbg.state == app.DEBUG_STOPPED)                 { x = named(a, hints.AT_PAUSED, r, x); }
+    or (debug.on(a) || app.running(a) || a.build.running) { x = named(a, hints.AT_RUNNING, r, x); }
     var at: u8 = hints.AT_EDITOR;
     if (a.zone == app.IDLE)                        { at = hints.AT_FOLDED; }
     or (a.zone == app.FIND)                        { at = hints.AT_FIND; }
