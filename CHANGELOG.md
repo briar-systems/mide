@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A pin of `extensions.lock` installs with no question only when someone on this machine agreed to it and every program it may start, as `approved.toml` in the machine's cache records. The others are asked about once, together, so a lock that came with someone else's settings starts nothing unasked (#24).
 
+### Fixed
+
+- A kept arrangement that holds an extension's panel reads back: a view's name with more than letters, digits, `_`, `-` and `.` in it, as `briar-systems/git.changes`, is written in single quotes, so its `/` is not read as a cut (#41).
+
 ## [0.1.0] - 2026-12-16
 
 ### Added
