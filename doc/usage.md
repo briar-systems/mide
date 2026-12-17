@@ -75,9 +75,12 @@ Click the gutter to set a breakpoint. `gdb` is the debugger unless a language na
 "View: Settings" (or `mide --settings`) shows every setting, color and key, searchable and grouped. `Enter` changes a value and `Delete` resets it. The same settings live in plain TOML:
 
 - yours, in `mide/config.toml` in your config folder (`~/.config` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows)
-- a folder's, in `.mide.toml` at its root, read over yours
+- a project's own, kept beside its state in mide's state folder, read over yours. It's yours alone and never in the folder
+- a folder's, in `.mide.toml` at its root, read over both. It goes with the folder, to commit and share
 
-"Settings: Open Your Settings File" opens yours as text, with every setting listed. A change in either file applies at once, in every running editor.
+"Changes go to" at the top of the Settings view picks which file a change is written to, and each setting says which file its value comes from. Choosing this project's settings in a folder that isn't a project yet makes it one at the first change. A setting only your own settings may set, as `[mcp] enabled`, is passed over in a folder's `.mide.toml` and allowed in a project's own.
+
+"Settings: Open Your Settings File", "Settings: Open This Project's Settings File" and "Settings: Open This Folder's Settings File" open each as text, with every setting listed. A change in any of them applies at once, in every running editor.
 
 ```toml
 [editor]
@@ -100,7 +103,7 @@ Some `Ctrl+Shift` keys only reach mide in terminals that report keys in full: ki
 
 "Extensions: Show" opens the list of installed and available extensions. Pick one and press `i` to install, `u` to update, `d` to remove. `Ctrl+U` updates everything. Each extension may start only the programs its manifest names, and you're asked before it can.
 
-An extension can open files in a view of its own, as the hex extension does binary files. `[files] open_with` says which files open where, a file pattern to an opener's id or `text`, in your settings and a folder's `.mide.toml`, the folder's over yours. The longest pattern that fits a file's name is chosen first, before the extensions' own patterns and the check for binary files, however the file is opened. "File: Open With..." (also on the file tree's and a tab's right-click menu) opens a file in any opener that can take it, or as text, and can keep the choice as a pattern.
+An extension can open files in a view of its own, as the hex extension does binary files. `[files] open_with` says which files open where, a file pattern to an opener's id or `text`, in any of the three settings files, each over the one before. The longest pattern that fits a file's name is chosen first, before the extensions' own patterns and the check for binary files, however the file is opened. "File: Open With..." (also on the file tree's and a tab's right-click menu) opens a file in any opener that can take it, or as text, and can keep the choice as a pattern.
 
 ```toml
 [files]

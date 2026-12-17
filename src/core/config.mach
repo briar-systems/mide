@@ -1,12 +1,14 @@
-# settings: one record, filled from defaults, then the user's file, then the project's
+# settings: one record, filled from defaults, then the user's file, then the project's own,
+# then the folder's
 #
 # a setting is a field of Config and one row of the table rows builds, which names the key
 # it is read from and what it holds. load reads a TOML file over the record, so a file sets
-# only what it names and the project's file wins over the user's. the [keys] table maps a
+# only what it names and each file wins over the ones before it. the [keys] table maps a
 # key chord to a command by name, and is kept as written for the command table to resolve.
 #
 # the user's file is mide/config.toml in the host's config folder, as std.process.env.config_dir
-# finds it, and a project's is .mide.toml at its root.
+# finds it. a project's own is private to the user, beside its state in the state folder, as
+# the projects module names it. a folder's is .mide.toml at its root, and goes with the folder.
 
 use loom.core.cell;
 use loom.core.color;
@@ -417,8 +419,10 @@ pub rec Row {
 # whose file settings are read from
 pub def Source: u8;
 
-pub val YOURS:  Source = 0;  # the user's own
-pub val FOLDER: Source = 1;  # the open folder's, which came with the folder
+pub val YOURS:   Source = 0;  # the user's own, in every folder
+pub val PROJECT: Source = 1;  # the user's own for one project, kept in the state folder
+pub val FOLDER:  Source = 2;  # the open folder's, which came with the folder
+pub val SOURCES: usize  = 3;  # how many there are, each read over the one before
 
 # a gray of the look mide starts with
 #
@@ -1048,7 +1052,7 @@ pub fun template(out: *Bytes) {
     var c: Config;
     defaults(?c, color.Depth.truecolor{});
     mem.puts(out, "# mide settings. a line is a default: take its # away and change it.\n");
-    mem.puts(out, "# a project's .mide.toml is read over the user's file.\n");
+    mem.puts(out, "# a project's own settings are read over these, and a folder's .mide.toml over both.\n");
     mem.puts(out, "# a color is a name (red, bright-blue, gray, default), a palette number or \"#rrggbb\".\n");
     mem.puts(out, "# a style is a color with bold, dim, italic, underline or reverse, and \"on\" a background.\n");
     mem.puts(out, "# a line of [interface] follows [theme] until it is set, so most looks change there.\n");
@@ -1662,6 +1666,11 @@ test apply__layers_settings_styles_and_keys {
     problems.len = 0;
     apply(?c, door, str_len(door), YOURS, ?problems);
     if (!c.mcp || problems.len != 0) { ret 8; }
+
+    # a project's own file is the user's too, so it may set what a folder's may not
+    val off: str = "[mcp]\nenabled = false\n";
+    apply(?c, off, str_len(off), PROJECT, ?problems);
+    if (c.mcp || problems.len != 0) { ret 9; }
 
     # a value is tried against one setting: its shape, and a number's bounds
     var table: Rows;

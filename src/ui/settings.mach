@@ -3,8 +3,9 @@
 #
 # the rows are the settings' own table and the command table, so a new setting or a new
 # command shows here with nothing added to this file. a change is one line set in the
-# user's file or the project's, and the settings are then read again, so the view only
-# ever shows what the files say and a hand edit and a change made here are the same thing.
+# user's file, the project's own or the folder's, and the settings are then read again, so
+# the view only ever shows what the files say and a hand edit and a change made here are
+# the same thing.
 #
 # the categories are the rows' own, at the left with how many of each the search leaves.
 # a truth flips where it is. every other kind opens a popup over the view: a number is
@@ -53,35 +54,64 @@ use std.types.string.str_len;
 
 val KEYS: str = "keys";  # the table of the file the chords are in
 
+val NAMES: [config.SOURCES]str = [config.SOURCES]str{"yours", "project", "folder"};
+
 # the file changes go to, owned by the caller, or nil when there is none
-fun target(a: *App) str {
-    if (a.set.local) { ret commands.project_settings(a); }
-    ret config.user_path();
+# ---
+# make: for the project's own, make the folder a project first when it is not one
+fun target(a: *App, make: bool) str {
+    ret commands.settings_file(a, a.set.to, make);
 }
 
-# read the settings as they stand before any file, and under the user's file alone, so a
-# row can say which file its value is from
+# read the settings as they stand under the files before each source, so a row can say
+# which file its value is from
 fun layers(a: *App) {
     val s: *app.Settings = ?a.set;
     if (s.stamp == a.loaded) { ret; }
-    if (s.stamp != 0) {
-        config.free(?s.base);
-        config.free(?s.user);
-    }
-    config.defaults(?s.base, a.depth);
-    config.defaults(?s.user, a.depth);
     var problems: Bytes = mem.list[u8]();
-    val path:     str   = config.user_path();
-    if (path != nil) { config.load(?s.user, path, config.YOURS, ?problems); }
-    mem.free(path);
+    var i:        usize = 0;
+    for (i < config.SOURCES) {
+        if (s.stamp != 0) { config.free(?s.under[i]); }
+        config.defaults(?s.under[i], a.depth);
+        var j: usize = 0;
+        for (j < i) {
+            if (a.set_at[j] != nil) { config.load(?s.under[i], a.set_at[j], j::config.Source, ?problems); }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
     mem.drop[u8](?problems);
     s.stamp = a.loaded;
 }
 
+# the rows of the settings under the files before each source
+# ---
+# at: one per config.Source, as Settings.under holds them
+rec Layers {
+    at: [config.SOURCES]config.Rows;
+}
+
+fun layers_rows(a: *App, out: *Layers) {
+    var i: usize = 0;
+    for (i < config.SOURCES) {
+        config.rows(?a.set.under[i], ?out.at[i]);
+        i = i + 1;
+    }
+}
+
+fun layers_drop(l: *Layers) {
+    var i: usize = 0;
+    for (i < config.SOURCES) {
+        mem.drop[config.Row](?l.at[i]);
+        i = i + 1;
+    }
+}
+
 # append the file changes go to as it is shown: under the folder, or under the home as ~
 fun place(a: *App, out: *Bytes) {
-    val path: str = target(a);
-    if (path == nil) { ret; }
+    val path: str = target(a, false);
+    if (path == nil && a.set.to == config.PROJECT) { mem.puts(out, "the folder is made a project at the first change"); }
+    if (path == nil)                               { ret; }
     var home: Bytes = mem.list[u8]();
     val name: str   = app.name(a, path);
     if (name == path && config.home_text(?home)) {
@@ -263,11 +293,11 @@ fun list(a: *App, table: *config.Rows, count: usize) {
 
 # set a setting in the file changes go to
 fun set(a: *App, r: *config.Row, value: str) {
-    if (r.mine && a.set.local) {
+    if (r.mine && a.set.to == config.FOLDER) {
         app.say(a, app.WARNING, "that one is only set in your own settings, not a folder's", nil);
         ret;
     }
-    val path: str = target(a);
+    val path: str = target(a, true);
     if (path == nil) {
         app.say(a, app.ERROR, "no file to keep that in", nil);
         ret;
@@ -282,7 +312,7 @@ fun set(a: *App, r: *config.Row, value: str) {
 # r:     the setting
 # first: the same setting of the settings every run starts from
 fun unset(a: *App, r: *config.Row, first: *config.Row) {
-    val path: str = target(a);
+    val path: str = target(a, false);
     if (path == nil) { ret; }
     var t:   Bytes = mem.list[u8]();
     var had: Bytes = mem.list[u8]();
@@ -333,7 +363,7 @@ val KEY_FIRST: u8 = 2;  # the chords it starts with
 # how:     a KEY_ value
 # k:       the chord to add
 fun rebind(a: *App, command: usize, how: u8, k: io.Key) {
-    val path: str = target(a);
+    val path: str = target(a, true);
     if (path == nil) {
         app.say(a, app.ERROR, "no file to keep that in", nil);
         ret;
@@ -451,27 +481,54 @@ fun alike(x: *config.Row, y: *config.Row) bool {
     ret same;
 }
 
-# where a setting's value is from: nil for its default, "yours" or "folder"
+# whether a file between two readings of a setting changed it
 # ---
-# row:   the setting as it is now
-# user:  the same under the user's file alone
-# first: the same as every run starts
-fun source(row: *config.Row, user: *config.Row, first: *config.Row) str {
+# x: the setting with the file read
+# y: the same without it
+fun differs(x: *config.Row, y: *config.Row) bool {
+    # one that follows the theme is changed when a file sets it where it was not set
+    if (x.own != nil && @x.own != @y.own) { ret true; }
+    if (x.own != nil && !@x.own)          { ret false; }
+    ret !alike(x, y);
+}
+
+# where a setting's value is from: nil for its default, else the source's name, as "yours"
+# ---
+# row: the setting as it is now
+# l:   the settings under the files before each source
+# i:   the setting's index in them
+fun source(row: *config.Row, l: *Layers, i: usize) str {
     # one that follows the theme is from a file only when a file set it
-    if (row.own != nil && !@row.own)                         { ret nil; }
-    if (row.own != nil && (!@user.own || !alike(row, user))) { ret "folder"; }
-    if (row.own != nil)                                      { ret "yours"; }
-    if (!alike(row, user))                                   { ret "folder"; }
-    if (!alike(row, first))                                  { ret "yours"; }
+    if (row.own != nil && !@row.own) { ret nil; }
+    var above: *config.Row = row;
+    var k:     usize       = config.SOURCES;
+    for (k > 0) {
+        k = k - 1;
+        val below: *config.Row = ?l.at[k].data[i];
+        if (differs(above, below)) { ret NAMES[k]; }
+        above = below;
+    }
     ret nil;
+}
+
+# the next place changes can go to, skipping those there is no file for: a project is a
+# folder opened, and a folder's own settings need a folder to work in
+fun next_place(a: *App, to: config.Source) config.Source {
+    var n: config.Source = to;
+    for {
+        n = ((n::usize + 1) % config.SOURCES)::config.Source;
+        if (n == config.YOURS)                  { ret n; }
+        if (n == config.PROJECT && a.folder)    { ret n; }
+        if (n == config.FOLDER && app.based(a)) { ret n; }
+    }
 }
 
 # open what changes a row: a truth flips at once, the rest open their popup
 fun change(a: *App, e: app.Entry, table: *config.Rows) {
     val s: *app.Settings = ?a.set;
     if (e.what == app.ROW_FILE) {
-        if (app.based(a)) { s.local = !s.local; }
-        or                { app.say(a, app.INFO, "no folder is open to keep settings of its own", nil); }
+        s.to = next_place(a, s.to);
+        if (s.to == config.YOURS && !app.based(a)) { app.say(a, app.INFO, "no folder is open to keep settings of its own", nil); }
         ret;
     }
     s.at = e;
@@ -516,15 +573,13 @@ fun change(a: *App, e: app.Entry, table: *config.Rows) {
     }
     if (r.kind == config.MAP) {
         # a file's keys are read over another's, so the table edited is the one file's own
-        val path: str = target(a);
+        val path: str = target(a, true);
         if (path == nil) {
             app.say(a, app.ERROR, "no file to keep that in", nil);
             ret;
         }
-        var from: config.Source = config.YOURS;
-        if (s.local) { from = config.FOLDER; }
         var m: Vector[Pair];
-        setfile.own_map(a, path, from, r.section, r.key, ?m);
+        setfile.own_map(a, path, s.to, r.section, r.key, ?m);
         tables.begin(?s.table, ?m, r);
         pairs.free(?m);
         mem.free(path);
@@ -564,7 +619,7 @@ fun style_of(r: *config.Row) cell.Style {
 }
 
 # the frame of the popup for a setting, its body's keys and size left to the caller
-fun head_of(a: *App, r: *config.Row, user: *config.Row, first: *config.Row, about: *Bytes) popup.Head {
+fun head_of(a: *App, r: *config.Row, l: *Layers, i: usize, about: *Bytes) popup.Head {
     path_of(r, about);
     val title: usize = about.len;
     mem.putc(about, 0);
@@ -573,7 +628,7 @@ fun head_of(a: *App, r: *config.Row, user: *config.Row, first: *config.Row, abou
     if (r.late)         { mem.puts(about, ". read as mide starts, so it shows at the next start"); }
     if (r.mine)         { mem.puts(about, ". set only in your own settings"); }
     mem.z(about);
-    var from: str = source(r, user, first);
+    var from: str = source(r, l, i);
     if (from == nil) { from = "default"; }
     ret popup.Head{
         key:   "settings.popup",
@@ -590,12 +645,13 @@ fun head_of(a: *App, r: *config.Row, user: *config.Row, first: *config.Row, abou
 }
 
 # the popup open over the view for a setting, and what comes of it
-fun setting(a: *App, now: *config.Rows, count: usize, user: *config.Row, first: *config.Row) {
+fun setting(a: *App, now: *config.Rows, count: usize, l: *Layers) {
     val u:     *ui.Ui              = a.u;
     val s:     *app.Settings       = ?a.set;
     val r:     *config.Row         = ?now.data[s.at.i];
     var about: Bytes               = mem.list[u8]();
-    var h:     popup.Head          = head_of(a, r, user, first, ?about);
+    val first: *config.Row         = ?l.at[0].data[s.at.i];
+    var h:     popup.Head          = head_of(a, r, l, s.at.i, ?about);
     var pal:   Vector[color.Color] = mem.list[color.Color]();
     fin {
         mem.drop[u8](?about);
@@ -788,18 +844,15 @@ pub fun over(a: *App) {
         ret;
     }
     var now:   config.Rows;
-    var user:  config.Rows;
-    var first: config.Rows;
+    var l:     Layers;
     val count: usize = config.rows(?a.cfg, ?now);
-    config.rows(?s.user, ?user);
-    config.rows(?s.base, ?first);
+    layers_rows(a, ?l);
     fin {
         mem.drop[config.Row](?now);
-        mem.drop[config.Row](?user);
-        mem.drop[config.Row](?first);
+        layers_drop(?l);
     }
-    if (seen && s.at.i < count && s.at.i < user.len) {
-        setting(a, ?now, count, ?user.data[s.at.i], ?first.data[s.at.i]);
+    if (seen && s.at.i < count && s.at.i < l.at[0].len) {
+        setting(a, ?now, count, ?l);
         ret;
     }
     if (s.mode == app.SET_COLOR && s.at.i < count) { unpick(a, ?now.data[s.at.i]); }
@@ -862,15 +915,12 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     s.area  = r;
     layers(a);
     var now:   config.Rows;
-    var user:  config.Rows;
-    var first: config.Rows;
+    var l:     Layers;
     val count: usize = config.rows(?a.cfg, ?now);
-    config.rows(?s.user, ?user);
-    config.rows(?s.base, ?first);
+    layers_rows(a, ?l);
     fin {
         mem.drop[config.Row](?now);
-        mem.drop[config.Row](?user);
-        mem.drop[config.Row](?first);
+        layers_drop(?l);
     }
 
     # what is typed over the list narrows it, and tab goes from one category to the next
@@ -959,7 +1009,8 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
 
         if (e.what == app.ROW_FILE) {
             var which: str = "your settings";
-            if (s.local) { which = "this folder's settings"; }
+            if (s.to == config.PROJECT) { which = "this project's settings"; }
+            or (s.to == config.FOLDER)  { which = "this folder's settings"; }
             ui.print_in(u, geom.rect(line.x + 1, line.y, name_w + 1, 1), "Changes go to", st);
             x        = ui.print_in(u, geom.rect(vx, line.y, geom.max(end - vx, 0), 1), which, st);
             text.len = 0;
@@ -980,7 +1031,7 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
 
         # a setting: its name, its value, the file the value is from, and what it does
         val row:  *config.Row = ?now.data[e.i];
-        val from: str         = source(row, ?user.data[e.i], ?first.data[e.i]);
+        val from: str         = source(row, ?l, e.i);
         ui.print_in(u, geom.rect(line.x + 3, line.y, name_w - 1, 1), row.key, st);
         if (from == nil) { value_of(a, row, box, dim); }
         or               { value_of(a, row, box, st); }
@@ -999,7 +1050,7 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
         change(a, s.rows.data[go], ?now);
         ui.redraw(u);
     }
-    or (reset && e.what == app.ROW_SET) { unset(a, ?now.data[e.i], ?first.data[e.i]); }
+    or (reset && e.what == app.ROW_SET) { unset(a, ?now.data[e.i], ?l.at[0].data[e.i]); }
     or (reset && e.what == app.ROW_KEY) { rebind(a, e.i, KEY_FIRST, io.Key{}); }
 }
 
@@ -1038,4 +1089,59 @@ test tally__counts_each_category_and_one_for_each_extension {
     if (!within(?out.data[1 + config.C_FILES], ?table[1]) || !within(?out.data[1 + config.C_FILES], ?table[2])) { ret 9; }
     if (within(?out.data[1 + config.CATEGORIES], ?table[4]) || !within(?out.data[0], ?table[4]))                { ret 10; }
     mem.drop[Group](?out);
+}
+
+test source__names_the_last_file_that_changed_a_setting {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    # under each source: the defaults, yours read, then the project's own read too
+    val files:    [config.SOURCES]str = [config.SOURCES]str{"[editor]\ntab_width = 2\n", "[editor]\nspaces = false\n", "[editor]\ntab_width = 8\n"};
+    var under:    [config.SOURCES]config.Config;
+    var now:      config.Config;
+    var problems: Bytes               = mem.list[u8]();
+    config.defaults(?now, color.Depth.truecolor{});
+    var i: usize = 0;
+    for (i < config.SOURCES) {
+        config.defaults(?under[i], color.Depth.truecolor{});
+        var j: usize = 0;
+        for (j < i) {
+            config.apply(?under[i], files[j], str_len(files[j]), j::config.Source, ?problems);
+            j = j + 1;
+        }
+        config.apply(?now, files[i], str_len(files[i]), i::config.Source, ?problems);
+        i = i + 1;
+    }
+    if (problems.len != 0) { ret 2; }
+
+    var rows:  config.Rows;
+    var l:     Layers;
+    val count: usize = config.rows(?now, ?rows);
+    i = 0;
+    for (i < config.SOURCES) {
+        config.rows(?under[i], ?l.at[i]);
+        i = i + 1;
+    }
+    var tab:    usize = count;
+    var spaces: usize = count;
+    var lines:  usize = count;
+    i = 0;
+    for (i < count) {
+        if (str_equals(rows.data[i].key, "tab_width"))    { tab = i; }
+        if (str_equals(rows.data[i].key, "spaces"))       { spaces = i; }
+        if (str_equals(rows.data[i].key, "line_numbers")) { lines = i; }
+        i = i + 1;
+    }
+    if (tab == count || spaces == count || lines == count) { ret 3; }
+
+    # yours set the tab and the folder's set it again, the project's own the spaces, none the lines
+    if (!str_equals(source(?rows.data[tab], ?l, tab), "folder"))        { ret 4; }
+    if (!str_equals(source(?rows.data[spaces], ?l, spaces), "project")) { ret 5; }
+    if (source(?rows.data[lines], ?l, lines) != nil)                    { ret 6; }
+    if (!str_equals(source(?l.at[2].data[tab], ?l, tab), "yours"))      { ret 7; }
+
+    mem.drop[config.Row](?rows);
+    layers_drop(?l);
 }

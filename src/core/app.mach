@@ -358,7 +358,7 @@ pub val SET_MAP:    u8 = 7;  # a table of text to text being edited
 # the settings view
 # ---
 # row:     the row picked
-# local:   changes go to the project's file, not the user's
+# to:      whose file changes go to
 # filter:  what the rows are narrowed to
 # rows:    the rows shown, made again each frame
 # groups:  the categories, made again each frame
@@ -376,13 +376,12 @@ pub val SET_MAP:    u8 = 7;  # a table of text to text being edited
 # table:   the table popup's body
 # pick:    the color popup's body
 # chord:   the key popup's body
-# base:    the settings every run starts from
-# user:    those under the user's file
-# stamp:   the reading of the settings base and user are of, 0 for none
+# under:   one per config.Source: the settings read with only the files before it
+# stamp:   the reading of the settings under is of, 0 for none
 # drawn:   the view was drawn this frame
 pub rec Settings {
     row:     usize;
-    local:   bool;
+    to:      config.Source;
     filter:  Bytes;
     rows:    Vector[Entry];
     groups:  Vector[Group];
@@ -400,8 +399,7 @@ pub rec Settings {
     table:   tables.Table;
     pick:    colors.Pick;
     chord:   chords.Chord;
-    base:    config.Config;
-    user:    config.Config;
+    under:   [config.SOURCES]config.Config;
     stamp:   u64;
     drawn:   bool;
 }
@@ -556,7 +554,7 @@ pub rec Where {
 # filing:    what the tree's file commands are asking about
 # menu:      the menu a press of the right button opened
 # loaded:    how many times the settings have been read
-# set_at:    the settings files they were read from, the user's and the folder's, owned or nil
+# set_at:    the settings files they were read from, one per config.Source, owned or nil
 # set_as:    each as it was on disk when it was read
 # set_look:  the watch on each, which says when to compare it again, or nil
 # cx:        the column of the screen the cursor was drawn at, -1 when it was not
@@ -632,9 +630,9 @@ pub rec App {
     filing:    Filing;
     menu:      Menu;
     loaded:    u64;
-    set_at:    [2]str;
-    set_as:    [2]doc.Stamp;
-    set_look:  [2]*watch.Look;
+    set_at:    [config.SOURCES]str;
+    set_as:    [config.SOURCES]doc.Stamp;
+    set_look:  [config.SOURCES]*watch.Look;
     cx:        i32;
     cy:        i32;
 }
@@ -784,6 +782,11 @@ pub fun base(a: *App) str {
 pub fun based(a: *App) bool {
     ret a.folder || a.project != nil;
 }
+
+# make the folder opened a project mide keeps, under its own name, when it is not one yet,
+# so something can be kept for it, and say whether it is one now. the module that keeps
+# projects sets it, as it reaches the views and the core cannot name it
+pub var adopt: fun(*App) bool = nil;
 
 # what a view is: its kind's row, but for a panel, which says its own name, title and side
 # ---
