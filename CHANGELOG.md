@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-17
+
 ### Fixed
 
 - `mide ext run` writes what a program writes byte for byte, where it cut each write at its first NUL (#77).
@@ -107,7 +109,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/briar-systems/mide/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/briar-systems/mide/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/briar-systems/mide/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/briar-systems/mide/compare/v0.2.2...v0.2.3
