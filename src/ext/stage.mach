@@ -2033,12 +2033,21 @@ test run_file__an_authors_own_test_is_given_the_disk_and_input_the_editor_holds_
     heard = mem.list[u8]();
     write_as(dir, "extension.toml", "id = \"kit\"\nmide = \"0.2.0\"\n");
     # a fixture written and read back, and the input named, though never read here
+    # its path as a mevl text, a windows folder's backslashes written forward
+    var at: Bytes = mem.list[u8]();
+    var i:  usize = 0;
+    for (dir[i] != 0) {
+        if (dir[i] == '\\') { mem.putc(?at, '/'); }
+        or                  { mem.putc(?at, dir[i]); }
+        i = i + 1;
+    }
     var uses: Bytes = mem.list[u8]();
     mem.puts(?uses, "use std.console\nuse std.file\nfun ask() str do ret console.read() end\nfile.write(\"");
-    mem.puts(?uses, dir);
+    mem.puts(?uses, mem.z(?at));
     mem.puts(?uses, "/fixture.txt\", \"x\")\nconsole.print(file.read(\"");
-    mem.puts(?uses, dir);
+    mem.puts(?uses, mem.z(?at));
     mem.puts(?uses, "/fixture.txt\"))\n");
+    mem.drop[u8](?at);
     write_as(dir, "main.mevl", mem.z(?uses));
     write_as(dir, "own.mevl", mem.z(?uses));
     val x:   *Ext  = host.at(dir, host.LOCAL);
