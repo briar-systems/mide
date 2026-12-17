@@ -813,6 +813,13 @@ test start__a_function_left_is_called_in_its_turn_cut_off_when_it_runs_on_and_go
     stop(x);
 }
 
+# a byte of a path as a mevl text takes it, a backslash written forward
+#[testing]
+fun forward(c: u8) u8 {
+    if (c == '\\') { ret '/'; }
+    ret c;
+}
+
 test start__a_program_is_not_given_the_disk_or_the_editors_input {
     var al:   A.Allocator;
     val made: err[A.Error] = page.make(?al);
@@ -828,11 +835,21 @@ test start__a_program_is_not_given_the_disk_or_the_editors_input {
     write_as(dir, "extension.toml", "id = \"probe\"\nname = \"Probe\"\napi = 1\n");
     val x: *Ext = host.at(dir, host.LOCAL);
 
-    # writing a file is refused before anything of the program runs
-    write(dir, "use std.file\nfile.write(\"written.txt\", \"x\")\n");
+    # writing a file is refused before anything of the program runs. it names a file in the
+    # scratch folder, with forward slashes so the path is a mevl text on windows too
+    val gone: str       = paths.absolute(dir, "written.txt");
+    var prog: mem.Bytes = mem.list[u8]();
+    mem.puts(?prog, "use std.file\nfile.write(\"");
+    var k: usize = 0;
+    for (k < str_len(gone)) {
+        mem.putc(?prog, forward(gone[k]));
+        k = k + 1;
+    }
+    mem.puts(?prog, "\", \"x\")\n");
+    write(dir, mem.z(?prog));
+    mem.drop[u8](?prog);
     if (start(x))        { ret 2; }
     if (x.said.len == 0) { ret 3; }
-    val gone:  str                              = paths.absolute(dir, "written.txt");
     val there: res[fs.Metadata, io_error.Error] = fs.metadata(gone);
     mem.free(gone);
     if (sel there.ok) { ret 4; }
