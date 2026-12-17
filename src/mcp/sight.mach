@@ -597,24 +597,12 @@ fun panel_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
     val p: *panels.Panel = t.item;
     var i: usize         = 0;
     if (from > 0) { i = from::usize; }
-    var end: usize = p.rows.len;
+    var end: usize = panels.shown(p);
     if (count > 0 && i + count::usize < end) { end = i + count::usize; }
     for (i < end) {
-        val r: *panels.Row = ?p.rows.data[i];
-        var d: usize       = 0;
-        for (d < r.depth::usize) {
-            mem.puts(out, "  ");
-            d = d + 1;
-        }
-        if (r.mark != 0) {
-            mem.puts(out, panels.text(p, r.mark));
-            mem.putc(out, ' ');
-        }
-        mem.puts(out, panels.text(p, r.text));
-        if (r.detail != 0) {
-            mem.puts(out, "  ");
-            mem.puts(out, panels.text(p, r.detail));
-        }
+        val r: *panels.Row = panels.row(p, panels.nth_shown(p, i));
+        # a row of a panel filled on demand that is not filled yet reads as nothing
+        if (r != nil) { panels.line(?p.list, r, out); }
         mem.putc(out, '\n');
         i = i + 1;
     }

@@ -465,6 +465,8 @@ val R_INFO:       Role = 13;
 # bg:    the one it takes for its background
 # attrs: how the text is drawn
 # about: what it is, in a line
+# hue:   for a part that is one color no theme color is, the color it takes in place of
+#        fg's, or none
 pub rec Part {
     key:   str;
     kind:  Kind;
@@ -472,6 +474,7 @@ pub rec Part {
     bg:    Role;
     attrs: u8;
     about: str;
+    hue:   color.Color;
 }
 
 pub val P_LIST:          usize = 0;
@@ -508,7 +511,13 @@ pub val P_BAR_TRACK: usize = 28;
 pub val P_BAR_THUMB: usize = 29;
 pub val P_BAR_MATCH: usize = 30;
 
-pub val PARTS: usize       = 31;
+pub val P_LANE:   usize = 31;  # the first of the eight lanes of a graph an extension draws
+pub val P_REF:    usize = 39;  # the badges an extension's rows show
+pub val P_HEAD:   usize = 40;
+pub val P_TAG:    usize = 41;
+pub val P_REMOTE: usize = 42;
+
+pub val PARTS: usize       = 43;
 val     PART:  [PARTS]Part = [PARTS]Part{
     Part{key: "list_selected", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "behind the selected row of the list that has the keyboard"},
     Part{key: "list_selected_text", kind: COLOR, fg: R_ON_PRIMARY, bg: R_ON_PRIMARY, attrs: 0, about: "the text of that row"},
@@ -540,7 +549,19 @@ val     PART:  [PARTS]Part = [PARTS]Part{
     Part{key: "change_removed", kind: COLOR, fg: R_DANGER, bg: R_DANGER, attrs: 0, about: "what is gone, in the same list"},
     Part{key: "scrollbar_track", kind: STYLE, fg: R_BORDER, bg: R_BACKGROUND, attrs: 0, about: "the track of a document's scroll bar"},
     Part{key: "scrollbar_thumb", kind: STYLE, fg: R_MUTED, bg: R_BACKGROUND, attrs: 0, about: "its thumb, the part of the document in view"},
-    Part{key: "scrollbar_match", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "a match of the find bar, marked in the track. problems are marked in their colors and the cursor's line in line_number_current's"}
+    Part{key: "scrollbar_match", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "a match of the find bar, marked in the track. problems are marked in their colors and the cursor's line in line_number_current's"},
+    Part{key: "lane1", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "the first lane of a graph an extension draws, as a branch's line"},
+    Part{key: "lane2", kind: COLOR, fg: R_TEXT, bg: R_TEXT, attrs: 0, about: "the second lane of a graph", hue: color.CYAN},
+    Part{key: "lane3", kind: COLOR, fg: R_TEXT, bg: R_TEXT, attrs: 0, about: "the third lane of a graph", hue: color.GREEN},
+    Part{key: "lane4", kind: COLOR, fg: R_TEXT, bg: R_TEXT, attrs: 0, about: "the fourth lane of a graph", hue: color.YELLOW},
+    Part{key: "lane5", kind: COLOR, fg: R_TEXT, bg: R_TEXT, attrs: 0, about: "the fifth lane of a graph", hue: color.BLUE},
+    Part{key: "lane6", kind: COLOR, fg: R_TEXT, bg: R_TEXT, attrs: 0, about: "the sixth lane of a graph", hue: color.RED},
+    Part{key: "lane7", kind: COLOR, fg: R_TEXT, bg: R_TEXT, attrs: 0, about: "the seventh lane of a graph", hue: color.BRIGHT_MAGENTA},
+    Part{key: "lane8", kind: COLOR, fg: R_TEXT, bg: R_TEXT, attrs: 0, about: "the eighth lane of a graph", hue: color.BRIGHT_CYAN},
+    Part{key: "badge_ref", kind: STYLE, fg: R_ON_PRIMARY, bg: R_SUCCESS, attrs: 0, about: "a badge that names a branch, as an extension's rows show one"},
+    Part{key: "badge_head", kind: STYLE, fg: R_ON_PRIMARY, bg: R_PRIMARY, attrs: cell.BOLD, about: "a badge for what is checked out"},
+    Part{key: "badge_tag", kind: STYLE, fg: R_ON_PRIMARY, bg: R_WARNING, attrs: 0, about: "a badge that names a tag"},
+    Part{key: "badge_remote", kind: STYLE, fg: R_ON_PRIMARY, bg: R_INFO, attrs: 0, about: "a badge that names a branch of a remote"}
 };
 
 fun role(c: *Config, r: Role) color.Color {
@@ -569,6 +590,10 @@ pub fun derive(c: *Config) {
     var i: usize = 0;
     for (i < PARTS) {
         if (!c.own[i]) { c.part[i] = cell.style(role(c, PART[i].fg), role(c, PART[i].bg), PART[i].attrs); }
+        if (!c.own[i] && !sel PART[i].hue.none) {
+            c.part[i].fg = PART[i].hue;
+            c.part[i].bg = PART[i].hue;
+        }
         i = i + 1;
     }
     c.theme.selected    = c.part[P_LIST].fg;
