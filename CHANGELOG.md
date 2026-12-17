@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-17
+
 ### Changed
 
 - Extensions install from indexes, git repositories of pins named by `[extensions] registries`, a list that starts as `https://github.com/briar-systems/mide-ext`. A pin names an extension's own repository, the commit of a release tag and the hash of its files. The editor fetches the source at that commit with no git on the PATH, refuses it when its files do not hash to the pin or its manifest names other programs than the pin does, and only then installs it. The indexes are read in the background as the editor starts. `[extensions] registry` is read once into the list and said, so the file comes to name the list (#10).
@@ -56,5 +58,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/briar-systems/mide/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/briar-systems/mide/releases/tag/v0.1.0
