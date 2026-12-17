@@ -7,11 +7,15 @@
 # takes the word and a triple the line, alt adds a cursor, shift or a drag extends, and the
 # wheel scrolls. it takes no key: typing and everything else a key can do is a command,
 # run by the host in the order the keys came before the view is drawn.
+#
+# a document with more rows than the view has a scroll bar in its last column, its thumb
+# the rows in view and its track marking the cursor's line, matches and problems.
 
 use loom.core.buffer;
 use loom.core.cell;
 use loom.core.color;
 use loom.core.geom;
+use bid: loom.core.id;
 use loom.core.io;
 use loom.core.ui;
 use loom.core.width;
@@ -25,6 +29,7 @@ use mide.text.doc.Sel;
 use mide.text.edit;
 use mide.text.syntax;
 use mide.text.wrap;
+use mide.ui.scrollbar;
 use std.collections.vector.Vector;
 use std.text.utf8;
 use std.types.bool.bool;
@@ -51,6 +56,10 @@ val SCAN_MAX: usize = 8192;  # bytes of a line that are colored, the rest drawn 
 # wrap:       cut a line too long for the view into rows
 # named:      color names by what a language server said they are
 # margin:     rows kept between the cursor and the view's edge
+# bar:        a scroll bar at the right edge of a document taller than the view
+# track:      the bar's track
+# thumb:      its thumb
+# found:      the color of a search match marked in the track
 pub rec Look {
     syntax:     *cell.Style;
     selection:  color.Color;
@@ -64,6 +73,10 @@ pub rec Look {
     wrap:       bool;
     named:      bool;
     margin:     usize;
+    bar:        bool;
+    track:      cell.Style;
+    thumb:      cell.Style;
+    found:      color.Color;
 }
 
 # a span the view underlines, as a diagnostic's
@@ -86,6 +99,8 @@ pub rec Mark {
 # stopped: the line the debugger stopped on, NONE for none
 # others:  the selections of others at work in the document
 # nothers: how many
+# found:   where each match of a search starts, marked in the scroll bar
+# nfound:  how many
 pub rec Marks {
     marks:   *Mark;
     nmarks:  usize;
@@ -94,6 +109,8 @@ pub rec Marks {
     stopped: usize;
     others:  *doc.Sel;
     nothers: usize;
+    found:   *Pos;
+    nfound:  usize;
 }
 
 # what the view did this frame
@@ -126,6 +143,16 @@ rec Shown {
 
 # the rows of the view being drawn, top to bottom, kept between frames
 var shown: Vector[Shown];
+
+# the row each line of the document begins on, and the total after them, found each frame
+# the scroll bar is drawn
+var starts: Vector[usize];
+
+# what each cell of the scroll bar's track marks, found as it is drawn
+var ranks: Bytes;
+
+# the cell of the thumb the pointer holds it by, while a drag of it lasts
+var grip: i32;
 
 # find the rows a view shows, from the row it is scrolled to
 fun lay(d: *Doc, tab: i32, rows: i32) {
@@ -256,7 +283,10 @@ fun reveal(d: *Doc, o: *edit.Opts, look: *Look, text: geom.Rect, head: Pos, far:
 }
 
 # act on the pointer: presses, the drag they start and the wheel
-fun point(u: *ui.Ui, id: u64, d: *Doc, o: *edit.Opts, area: geom.Rect, text: geom.Rect, out: *Out) {
+# ---
+# area: the rect the wheel turns it in
+# body: the rect it is pressed in, all of area but its scroll bar
+fun point(u: *ui.Ui, id: u64, d: *Doc, o: *edit.Opts, area: geom.Rect, body: geom.Rect, text: geom.Rect, out: *Out) {
     val tab:  i32 = o.tab::i32;
     val turn: i32 = ui.wheel(u, area);
     if (turn != 0) {
@@ -264,10 +294,10 @@ fun point(u: *ui.Ui, id: u64, d: *Doc, o: *edit.Opts, area: geom.Rect, text: geo
         lay(d, tab, text.h);
     }
 
-    val m: *io.Mouse = ui.pressed(u, area, io.BUTTON_LEFT);
+    val m: *io.Mouse = ui.pressed(u, body, io.BUTTON_LEFT);
     if (m != nil) {
         if (m.x < text.x) {
-            val row: usize = (m.y - area.y)::usize;
+            val row: usize = (m.y - body.y)::usize;
             if (row < shown.len) { out.gutter = shown.data[row].line; }
         }
         or {
@@ -293,7 +323,7 @@ fun point(u: *ui.Ui, id: u64, d: *Doc, o: *edit.Opts, area: geom.Rect, text: geo
     }
 
     # the right button asks for a menu: of the selection it lands in, else of where it is
-    val alt: *io.Mouse = ui.pressed(u, area, io.BUTTON_RIGHT);
+    val alt: *io.Mouse = ui.pressed(u, body, io.BUTTON_RIGHT);
     if (alt != nil) {
         out.menu = true;
         val p:      Pos   = pos_at(d, o, text, alt.x, alt.y);
@@ -520,6 +550,138 @@ fun stamp(u: *ui.Ui, d: *Doc, o: *edit.Opts, text: geom.Rect, p: Pos, st: cell.S
     if (c != nil) { c.style = st; }
 }
 
+# cut a view's lines into rows for a width of text, or leave them whole where it is not wrapped.
+# wrapped text keeps the last column free, for a cursor at the end of a full row
+fun fit(d: *Doc, look: *Look, w: i32) {
+    d.v.wrap = 0;
+    if (look.wrap) {
+        d.v.wrap = geom.max(w - 1, 1);
+        d.v.left = 0;
+    }
+}
+
+# the text of a view, right of its gutter
+fun text_of(body: geom.Rect, gw: i32) geom.Rect {
+    ret geom.Rect{x: body.x + gw, y: body.y, w: geom.max(body.w - gw, 1), h: body.h};
+}
+
+# find the row each line begins on as the view cuts them
+# ---
+# ret: the rows of the whole document
+fun count_rows(d: *Doc, tab: i32) usize {
+    starts.len = 0;
+    var at: usize = 0;
+    var l:  usize = 0;
+    for (l < tb.count(?d.buf)) {
+        mem.push[usize](?starts, at);
+        at = at + wrap.count(tb.line(?d.buf, l), tab, d.v.wrap);
+        l  = l + 1;
+    }
+    mem.push[usize](?starts, at);
+    ret at;
+}
+
+# the row of the document a place is drawn on
+fun row_in(d: *Doc, tab: i32, p: Pos) usize {
+    val c: Pos = tb.clamp(?d.buf, p);
+    ret starts.data[c.line] + wrap.at(tb.line(?d.buf, c.line), tab, d.v.wrap, c.col).n;
+}
+
+# the row of the document a view shows first
+fun top_row(d: *Doc, tab: i32) usize {
+    ret starts.data[d.v.top] + first_row(d, tab);
+}
+
+# make a row of the document the first a view shows
+fun go(d: *Doc, tab: i32, row: usize) {
+    var n:    usize = 0;
+    val line: usize = scrollbar.line_of(starts.data, tb.count(?d.buf), row, ?n);
+    scroll_to(d, tab, line, n);
+}
+
+# act on the pointer over the scroll bar: a press on the track brings the rows it stands for
+# to the middle of the view, and either press holds the thumb, which a drag then moves
+# ---
+# id:    the bar's id
+# bar:   its rect
+# total: the rows of the document
+# rows:  the rows in view
+fun hold(u: *ui.Ui, id: u64, d: *Doc, tab: i32, bar: geom.Rect, total: usize, rows: usize) {
+    val m: *io.Mouse = ui.pressed(u, bar, io.BUTTON_LEFT);
+    if (m != nil) {
+        val y:     i32             = m.y - bar.y;
+        var first: usize           = top_row(d, tab);
+        var t:     scrollbar.Thumb = scrollbar.thumb(bar.h, total, first, rows);
+        if (y < t.at || y >= t.at + t.size) {
+            first = scrollbar.centered(scrollbar.spot(y, bar.h, total), total, rows);
+            go(d, tab, first);
+            t = scrollbar.thumb(bar.h, total, first, rows);
+        }
+        grip = geom.clamp(y - t.at, 0, t.size - 1);
+        ui.capture(u, id);
+    }
+    for {
+        val g: *io.Mouse = ui.drag(u, id);
+        if (g == nil)         { brk; }
+        if (g.act != io.MOVE) { cnt; }
+        go(d, tab, scrollbar.first_at(g.y - bar.y - grip, bar.h, total, rows));
+    }
+}
+
+# the color a mark of the track is drawn in
+fun ranked(look: *Look, rank: u8) color.Color {
+    if (rank == scrollbar.ERROR)   { ret look.levels[1]; }
+    if (rank == scrollbar.WARNING) { ret look.levels[2]; }
+    if (rank == scrollbar.MATCH)   { ret look.found; }
+    ret look.gutter_now.fg;
+}
+
+# draw the scroll bar: its thumb over its track, and in the track the cursor's line, the
+# matches of a search and the problems, the most severe where several share a cell
+fun paint_bar(u: *ui.Ui, d: *Doc, tab: i32, look: *Look, marks: *Marks, bar: geom.Rect, total: usize, rows: usize) {
+    val h: i32 = bar.h;
+    ranks.len = 0;
+    var y: i32 = 0;
+    for (y < h) {
+        mem.putc(?ranks, scrollbar.NONE);
+        y = y + 1;
+    }
+    scrollbar.mark(ranks.data, h, total, row_in(d, tab, doc.primary(d).head), scrollbar.CURSOR);
+    var i: usize = 0;
+    for (marks != nil && i < marks.nfound) {
+        scrollbar.mark(ranks.data, h, total, row_in(d, tab, marks.found[i]), scrollbar.MATCH);
+        i = i + 1;
+    }
+    i = 0;
+    for (marks != nil && i < marks.nmarks) {
+        val k: *Mark = ?marks.marks[i];
+        if (k.level == 1) { scrollbar.mark(ranks.data, h, total, row_in(d, tab, k.from), scrollbar.ERROR); }
+        if (k.level == 2) { scrollbar.mark(ranks.data, h, total, row_in(d, tab, k.from), scrollbar.WARNING); }
+        i = i + 1;
+    }
+
+    val t: scrollbar.Thumb = scrollbar.thumb(h, total, top_row(d, tab), rows);
+    y = 0;
+    for (y < h) {
+        val on: bool       = y >= t.at && y < t.at + t.size;
+        var st: cell.Style = look.track;
+        var g:  u32        = u.theme.lines.shade;
+        if (on) {
+            st = look.thumb;
+            g  = u.theme.lines.fill;
+        }
+        if (ranks.data[y] != scrollbar.NONE) {
+            # a mark is a tick over the thumb or the track behind it
+            var under: color.Color = look.track.bg;
+            if (on) { under = look.thumb.fg; }
+            st = cell.style(ranked(look, ranks.data[y]), under, 0);
+            g  = 0x2501;
+        }
+        buffer.put(?u.buf, bar.x, bar.y + y, g, st);
+        y = y + 1;
+    }
+}
+
 # draw a document in a rect and take the typing and the pointer meant for it
 # ---
 # u:     the ui to draw into
@@ -540,18 +702,27 @@ pub fun view(u: *ui.Ui, id: u64, area: geom.Rect, d: *Doc, o: *edit.Opts, look: 
     if (classes.a == nil) {
         classes = mem.list[u8]();
         shown   = mem.list[Shown]();
+        starts  = mem.list[usize]();
+        ranks   = mem.list[u8]();
     }
 
-    val gw:   i32       = gutter_width(d, look);
-    val text: geom.Rect = geom.Rect{x: area.x + gw, y: area.y, w: geom.max(area.w - gw, 1), h: area.h};
-    val tab:  i32       = o.tab::i32;
-    # wrapped text keeps the last column free, for a cursor at the end of a full row
+    val gw:      i32  = gutter_width(d, look);
+    val tab:     i32  = o.tab::i32;
     val wrapped: bool = d.v.wrap > 0;
-    d.v.wrap = 0;
-    if (look.wrap) {
-        d.v.wrap = geom.max(text.w - 1, 1);
-        d.v.left = 0;
+    # the scroll bar takes the last column from a document with more rows than the view, as
+    # they are cut for the text beside the bar
+    var body:  geom.Rect = area;
+    var total: usize     = 0;
+    if (look.bar && area.w > gw + 2 && area.h > 0) {
+        body.w = area.w - 1;
+        fit(d, look, text_of(body, gw).w);
+        total = count_rows(d, tab);
+        if (total <= area.h::usize) { body = area; }
     }
+    val barred: bool      = body.w < area.w;
+    val bar:    geom.Rect = geom.Rect{x: body.x + body.w, y: area.y, w: 1, h: area.h};
+    val text:   geom.Rect = text_of(body, gw);
+    fit(d, look, text.w);
     # text that starts or stops being wrapped is laid out anew, so the cursor is found again
     if (wrapped != look.wrap) { d.v.jumped = true; }
     # the row the view is scrolled to is one the text still has
@@ -560,7 +731,11 @@ pub fun view(u: *ui.Ui, id: u64, area: geom.Rect, d: *Doc, o: *edit.Opts, look: 
         d.v.from = 0;
     }
     lay(d, tab, text.h);
-    point(u, id, d, o, area, text, ?out);
+    if (barred) {
+        hold(u, bid.of_int(id, 1), d, tab, bar, total, text.h::usize);
+        lay(d, tab, text.h);
+    }
+    point(u, id, d, o, area, body, text, ?out);
     if (out.rs.focused) { ui.typing(u); }
     if (d.v.jumped || !tb.same(d.v.shown, doc.primary(d).head)) {
         reveal(d, o, look, text, doc.primary(d).head, d.v.jumped);
@@ -643,6 +818,7 @@ pub fun view(u: *ui.Ui, id: u64, area: geom.Rect, d: *Doc, o: *edit.Opts, look: 
         stamp(u, d, o, text, s.head, cell.style(look.on_other, look.other, 0));
         i = i + 1;
     }
+    if (barred) { paint_bar(u, d, tab, look, marks, bar, total, text.h::usize); }
     ui.pop_clip(u);
 
     if (cell_of(d, o, text, head, ?out.cx, ?out.cy) && out.rs.focused) { ui.set_cursor(u, out.cx, out.cy); }

@@ -64,6 +64,7 @@ pub val REGISTRY: str = "https://github.com/briar-systems/mide-ext";
 # scroll_margin:   lines kept between the cursor and the view's edge
 # mouse:           take the mouse
 # mark_open:       draw the file being worked on in the accent in the file tree
+# scrollbar:       a scroll bar at the right edge of a document taller than its view
 # key_bar:         a row under the status bar naming the keys that matter where the keyboard is
 # outline_follow:  the outline follows the cursor, the symbol it is in marked and kept in view
 # tree_follow:     the file tree's row follows the file being worked on
@@ -103,6 +104,7 @@ pub rec Config {
     scroll_margin:   i64;
     mouse:           bool;
     mark_open:       bool;
+    scrollbar:       bool;
     key_bar:         bool;
     outline_follow:  bool;
     tree_follow:     bool;
@@ -426,7 +428,11 @@ pub val P_ADDED:   usize = 25;
 pub val P_CHANGED: usize = 26;
 pub val P_REMOVED: usize = 27;
 
-pub val PARTS: usize       = 28;
+pub val P_BAR_TRACK: usize = 28;
+pub val P_BAR_THUMB: usize = 29;
+pub val P_BAR_MATCH: usize = 30;
+
+pub val PARTS: usize       = 31;
 val     PART:  [PARTS]Part = [PARTS]Part{
     Part{key: "list_selected", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "behind the selected row of the list that has the keyboard"},
     Part{key: "list_selected_text", kind: COLOR, fg: R_ON_PRIMARY, bg: R_ON_PRIMARY, attrs: 0, about: "the text of that row"},
@@ -455,7 +461,10 @@ val     PART:  [PARTS]Part = [PARTS]Part{
     Part{key: "outline_here", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "the symbol the cursor is in, in the outline"},
     Part{key: "change_added", kind: COLOR, fg: R_SUCCESS, bg: R_SUCCESS, attrs: 0, about: "what is new, in a list of changes"},
     Part{key: "change_changed", kind: COLOR, fg: R_WARNING, bg: R_WARNING, attrs: 0, about: "what was changed, in the same list"},
-    Part{key: "change_removed", kind: COLOR, fg: R_DANGER, bg: R_DANGER, attrs: 0, about: "what is gone, in the same list"}
+    Part{key: "change_removed", kind: COLOR, fg: R_DANGER, bg: R_DANGER, attrs: 0, about: "what is gone, in the same list"},
+    Part{key: "scrollbar_track", kind: STYLE, fg: R_BORDER, bg: R_BACKGROUND, attrs: 0, about: "the track of a document's scroll bar"},
+    Part{key: "scrollbar_thumb", kind: STYLE, fg: R_MUTED, bg: R_BACKGROUND, attrs: 0, about: "its thumb, the part of the document in view"},
+    Part{key: "scrollbar_match", kind: COLOR, fg: R_PRIMARY, bg: R_PRIMARY, attrs: 0, about: "a match of the find bar, marked in the track. problems are marked in their colors and the cursor's line in line_number_current's"}
 };
 
 fun role(c: *Config, r: Role) color.Color {
@@ -518,6 +527,7 @@ pub fun rows(c: *Config, out: *Rows) usize {
     row(out, ?n, Row{section: "editor", key: "scroll_margin", kind: INT, at: (?c.scroll_margin)::ptr, about: "lines kept between the cursor and the view's edge", lo: 0, hi: 20});
     row(out, ?n, Row{section: "ui", key: "mouse", kind: BOOL, at: (?c.mouse)::ptr, about: "take the mouse", late: true});
     row(out, ?n, Row{section: "ui", key: "mark_open_file", kind: BOOL, at: (?c.mark_open)::ptr, about: "draw the file being worked on in the accent in the file tree"});
+    row(out, ?n, Row{section: "ui", key: "scrollbar", kind: BOOL, at: (?c.scrollbar)::ptr, about: "a scroll bar at the right edge of a document taller than its view, marking problems, matches and the cursor's line"});
     row(out, ?n, Row{section: "ui", key: "key_bar", kind: BOOL, at: (?c.key_bar)::ptr, about: "a row under the status bar naming the keys for where the keyboard is"});
     row(out, ?n, Row{section: "ui", key: "tree_follows_file", kind: BOOL, at: (?c.tree_follow)::ptr, about: "the file tree's row follows the file being worked on, the folders above it opened"});
     row(out, ?n, Row{section: "ui", key: "outline_follows_cursor", kind: BOOL, at: (?c.outline_follow)::ptr, about: "the outline follows the cursor: the symbol it is in is drawn in the accent and kept in view"});
@@ -609,6 +619,7 @@ pub fun defaults(c: *Config, depth: color.Depth) {
     c.scroll_margin  = 3;
     c.mouse          = true;
     c.mark_open      = true;
+    c.scrollbar      = true;
     c.key_bar        = true;
     c.tree_follow    = true;
     c.outline_follow = true;

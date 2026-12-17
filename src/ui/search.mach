@@ -14,6 +14,7 @@ use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.text.doc.Sel;
 use mide.text.edit;
+use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
@@ -74,6 +75,17 @@ pub fun seek(a: *App, from: Pos, back: bool) bool {
     }
     pick(d, hit);
     ret true;
+}
+
+# where the find bar's text occurs in a document, while the bar is open on it
+# ---
+# a:   the app
+# d:   the document
+# out: receives where each match starts
+pub fun matches(a: *App, d: *Doc, out: *Vector[Pos]) {
+    if (!a.find.open || d != app.shown(a) || a.find.needle.len == 0) { ret; }
+    val n: usize = a.find.needle.len;
+    edit.matches(d, a.find.needle.data, n, folds(a.find.needle.data, n), out);
 }
 
 # go to the next match, or the previous when arg is not 0
