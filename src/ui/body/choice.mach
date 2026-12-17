@@ -1,0 +1,174 @@
+# a popup's body that picks one of a list of choices, each with a line about it
+#
+# the value it has now is marked, the arrows move over the list, a press picks one, and
+# letters typed jump to the first choice they begin. the popup's enter takes the one the
+# list is on.
+
+use loom.core.cell;
+use loom.core.geom;
+use loom.core.io;
+use loom.core.layout;
+use th: loom.core.theme;
+use loom.core.ui;
+use loom.widgets.rows;
+use mide.core.config.Choice;
+use mide.ui.popup;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+val TALL:  usize = 10;  # rows shown at most
+val TYPED: usize = 32;  # bytes of letters typed to jump
+
+# a pick under way
+# ---
+# row:   the choice the list is on
+# typed: the letters typed to jump
+# n:     how many
+# shown: the list was drawn, and scrolled to the value it has
+pub rec Pick {
+    row:   usize;
+    typed: [TYPED]u8;
+    n:     usize;
+    shown: bool;
+}
+
+fun lower(c: u8) u8 {
+    if (c >= 'A' && c <= 'Z') { ret c + 32; }
+    ret c;
+}
+
+# whether a name begins with typed letters, either case alike
+fun begins(name: str, typed: *u8, n: usize) bool {
+    var i: usize = 0;
+    for (i < n) {
+        if (name[i] == 0 || lower(name[i]) != lower(typed[i])) { ret false; }
+        i = i + 1;
+    }
+    ret true;
+}
+
+# the first choice typed letters begin
+# ---
+# choices: the choices
+# count:   how many
+# typed:   the letters
+# n:       how many
+# ret:     its place, or count when none begins with them
+pub fun ahead(choices: *Choice, count: usize, typed: *u8, n: usize) usize {
+    var i: usize = 0;
+    for (i < count && !begins(choices[i].name, typed, n)) { i = i + 1; }
+    ret i;
+}
+
+# start a pick on the value a setting has
+# ---
+# p:   the pick
+# now: the place of the value among the choices, or past them when it is none of them
+pub fun begin(p: *Pick, now: usize) {
+    p.row   = now;
+    p.n     = 0;
+    p.shown = false;
+}
+
+# the rows the body takes
+pub fun height(count: usize) i32 {
+    if (count > TALL) { ret TALL::i32 + 1; }
+    ret count::i32 + 1;
+}
+
+# name the keys the body takes
+pub fun keys(out: *popup.Keys) {
+    popup.add(out, "Up/Down", "Choose", popup.NONE);
+    popup.add(out, "Letters", "Jump", popup.NONE);
+}
+
+# draw the list of choices and take its keys
+# ---
+# u:       the ui
+# pop:     the popup it is the body of, confirmed when a choice is pressed or entered
+# p:       the pick
+# choices: the choices
+# count:   how many
+# now:     the place of the value it has now
+pub fun body(u: *ui.Ui, pop: *popup.Popup, p: *Pick, choices: *Choice, count: usize, now: usize) {
+    val r: geom.Rect = pop.body;
+    if (count == 0)     { ret; }
+    if (p.row >= count) { p.row = 0; }
+    val was: usize = p.row;
+    if (ui.active(u)) {
+        if (p.n > 0 && ui.take(u, io.KEY_BACKSPACE)) { p.n = p.n - 1; }
+        var i: usize = 0;
+        for (i < u.in.nkeys) {
+            val k: *io.Key = ui.key_at(u, i);
+            i = i + 1;
+            if (k == nil || !io.is_text(@k) || k.code > 126) { cnt; }
+            ui.take_at(u, i - 1);
+            if (p.n < TYPED) {
+                p.typed[p.n] = k.code::u8;
+                p.n          = p.n + 1;
+            }
+            # letters no choice begins start over from the last one typed
+            if (ahead(choices, count, ?p.typed[0], p.n) == count) {
+                p.typed[0] = k.code::u8;
+                p.n        = 1;
+            }
+        }
+        if (p.n > 0) {
+            val to: usize = ahead(choices, count, ?p.typed[0], p.n);
+            if (to < count) { p.row = to; }
+        }
+    }
+
+    val list:  geom.Rect = geom.rect(r.x, r.y, r.w, geom.max(r.h - 1, 0));
+    var namew: i32       = 0;
+    var c:     usize     = 0;
+    for (c < count) {
+        namew = geom.max(namew, ui.text_width(choices[c].name));
+        c     = c + 1;
+    }
+    namew = geom.min(namew, r.w / 2);
+    layout.push(u, list, ui.Axis.column{}, 0);
+    var rw: rows.Rows = rows.begin(u, "choices", count, layout.cells(list.h));
+    ui.focus(u, rw.id);
+    for (rows.next(u, ?rw)) {
+        val rs:   ui.Response = rows.select(u, ?rw, ?p.row);
+        val line: geom.Rect   = rw.rect;
+        val st:   cell.Style  = rows.style(u, ?rw, p.row);
+        var dim:  cell.Style  = st;
+        if (rw.index != p.row)          { dim = th.muted(?u.theme); }
+        if (rs.clicked || rs.activated) { popup.confirm(pop); }
+        if (rw.index == now)            { ui.print_in(u, geom.rect(line.x + 1, line.y, 1, 1), "\xe2\x97\x8f", st); }
+        ui.print_in(u, geom.rect(line.x + 3, line.y, namew, 1), choices[rw.index].name, st);
+        val ax: i32 = line.x + 5 + namew;
+        ui.print_in(u, geom.rect(ax, line.y, geom.max(line.x + line.w - ax, 0), 1), choices[rw.index].about, dim);
+    }
+    if (!p.shown || p.row != was && !rw.moved) { rows.reveal(u, ?rw, p.row); }
+    p.shown = true;
+    rows.end(u, ?rw);
+    layout.pop(u);
+
+    # the letters typed, under the list
+    val under: geom.Rect = geom.rect(r.x, r.y + r.h - 1, r.w, 1);
+    if (p.n > 0) {
+        val x: i32 = ui.print_in(u, under, "jump to ", th.muted(?u.theme));
+        ui.print_n(u, x, under.y, ?p.typed[0], p.n, th.title(?u.theme, true));
+    }
+    or (now >= count) { ui.print_in(u, under, "the value set is none of these", th.tint(?u.theme, u.theme.danger)); }
+}
+
+test ahead__jumps_to_the_first_choice_letters_begin {
+    val cs: [3]Choice = [3]Choice{
+        Choice{name: "fast", about: ""},
+        Choice{name: "safe", about: ""},
+        Choice{name: "Silent", about: ""}
+    };
+    val t: [_]u8 = "si";
+    if (ahead(?cs[0], 3, ?t[0], 1) != 1) { ret 1; }
+    if (ahead(?cs[0], 3, ?t[0], 2) != 2) { ret 2; }
+    if (ahead(?cs[0], 3, ?t[0], 0) != 0) { ret 3; }
+    val z: [_]u8 = "z";
+    if (ahead(?cs[0], 3, ?z[0], 1) != 3) { ret 4; }
+}

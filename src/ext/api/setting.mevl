@@ -3,12 +3,20 @@
 # an extension's settings are in the table of the settings file named by the extension's
 # id, as [git] is for the extension git, and show in the settings view with the editor's own.
 
+# one of the values a choice takes
+def choice as {
+    name:  str   # the value, as the settings file holds it
+    about: str   # what it does, in a line, shown beside it where it is picked
+}
+
 # a setting
 def spec as {
-    key:    str             # its name in the extension's table
-    kind:   str = "text"    # "text", "number", "flag" or "list", a list of texts
-    about:  str             # what it does, in a line
-    text:   str             # what a text holds until it is set
+    key:     str             # its name in the extension's table
+    kind:    str = "text"    # "text", "number", "flag", "list", a list of texts, or "choice",
+                             # one of its choices (api 1.1)
+    about:   str             # what it does, in a line
+    text:    str             # what a text or a choice holds until it is set
+    choices: []choice        # the values a choice takes, picked from a list in the settings
     number: num             # what a number holds until it is set
     flag:   bool            # what a flag holds until it is set
     list:   []str           # what a list holds until it is set
@@ -20,5 +28,6 @@ def spec as {
 # declare a setting, or put one this extension declared before back as it is now
 fun add(s: spec)
 
-# what a setting of this extension holds now: a str, a num, a bool or a []str
+# what a setting of this extension holds now: a str, a num, a bool or a []str. a choice is
+# the str of the one taken
 fun get(key: str) any

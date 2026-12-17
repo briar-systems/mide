@@ -138,11 +138,16 @@ Two files in the same format, the project's read over the user's:
 
 ### The Settings view
 
-`View: Settings` in the palette, or `mide --settings`, opens every setting and every command's keys as a list, in a tab beside the documents. Typing narrows the list, and `Esc` shows all of it again. `Enter` changes the row the selection is on, and `Delete` puts it back to its default.
+`View: Settings` in the palette, or `mide --settings`, opens every setting and every command's keys in a tab beside the documents. The categories are at the left, each with how many of its rows the search leaves: All, Editor, Interface, Theme, Syntax, Files, Run and Tools, Extensions, MCP, Keys, and one for each extension with settings, named by its id. `Tab` and `Shift+Tab` go from one to the next, and a click picks one. A category is the setting's own, not its table's, so `[editor]`'s on-save settings are under Files and `[interface]`'s parts under Theme. Typing searches the category shown, or every one under All, and `Esc` clears the search. `Enter` or a click on a value changes it, and `Delete` puts it back to its default.
 
-- A yes or no flips at once. A number, a text and a list are typed, and a value the setting cannot take is refused with what it wants. A number has a range, held to in a file as well.
-- A color opens a picker: the terminal's own color and its 16 named ones, the 256 palette, and `#` to type one as `#rrggbb`. The arrows or the mouse choose, and the interface takes the color on as it is tried. Code only shows behind the picker when a document is on screen too, so move the Settings tab to a pane of its own (`Ctrl+Alt+Right`) to watch the syntax colors, the selection or the line numbers change. A style (the syntax classes and the line numbers) has `Tab` to switch between its text and its background, and `B`, `D`, `I`, `U`, `R` for bold, dim, italic, underline and reverse.
-- A command asks for a key to be pressed, and adds it to the ones the command has. A key another command has is named with that command before it is taken. `Backspace` alone leaves the command with no key.
+A yes or no flips where it is. Every other kind opens a popup over the view, all of them one widget: the setting's name, what it does, where its value is from (`default`, `yours` or `folder`) with a Reset button and `Ctrl+R`, the popup made for its kind, and a key bar under it naming every key the popup takes, each a button. `Enter` saves and `Esc` cancels.
+
+- A number shows its range. The arrows step it by one and `PageUp` and `PageDown` by ten, held to the range, and what is typed is checked as it is typed, with why it is not taken.
+- A text is typed, checked the same way.
+- A choice is a list of its values, each with a line about it, the one set marked. The arrows, a click, or typing the first letters of one picks it. A value set in a file that is none of them is said as the file is read, and the file keeps it as it was written.
+- A list is edited entry by entry: `A` adds after the selected one, `E` edits it, `Delete` removes it and `Alt+Up` and `Alt+Down` move it. Each entry is checked by the setting's rule as it is typed, and refused with the reason: an index is a git repository at `https://<host>/<path>`, a dev folder an absolute path or `account=path`, and neither is named twice.
+- A color is picked from the theme's own colors, the terminal's own color and its 16 named ones, and the 256 palette, or typed as `#` and three or six hex digits, its swatch shown as the digits come. The arrows or the mouse choose, and the interface takes the color on as it is tried. What it was and its default are shown side by side. Code only shows behind the popup when a document is on screen too, so move the Settings tab to a pane of its own (`Ctrl+Alt+Right`) to watch the syntax colors, the selection or the line numbers change. A style (the syntax classes and the line numbers) has `Tab` to switch between its text and its background, `B`, `D`, `I`, `U`, `R` or a click for bold, dim, italic, underline and reverse, and a line of code drawn in it.
+- A command's keys take a pressed chord, added to the ones the command has. A chord another command has is named with every command it runs, and `Enter` takes it from them. `Backspace` alone leaves the command with no key.
 
 The first row says which of the two files changes go to, and `Enter` on it switches. Each value is marked `yours` or `folder` for the file it comes from, so a change in your file that a folder's file overrides does not look like nothing happened. A setting read only as mide starts (`ui.mouse`, `tools.lsp`) says so.
 
@@ -320,7 +325,7 @@ Everything is under `src/`, one module a file, a folder for each part.
 | `mcp/` | what agents reach the editor by: `link`, `agent`, `ask`, `tools`, `hands`, `sight`, `acts`, `hunt`, `runs`, `paint`, `bridge` |
 | `bin/` | `main` |
 
-Adding a command is a row in the command table and a function. Adding a setting is a field in `config.Config` and a row in `config.rows`, which the file, the loader and the Settings view all read. Adding a kind of view is a row in `app.VIEWS` and its drawing function in `shell.DRAW`. Adding a module for extensions is a declaration in `ext/api/`, a file of natives, and a row in `load.MODULES`. None touches anything else.
+Adding a command is a row in the command table and a function. Adding a setting is a field in `config.Config` and a row in `config.rows` naming its category, which the file, the loader and the Settings view all read. Its kind picks its popup in the view. Adding a kind of view is a row in `app.VIEWS` and its drawing function in `shell.DRAW`. Adding a module for extensions is a declaration in `ext/api/`, a file of natives, and a row in `load.MODULES`. None touches anything else.
 
 ## Not yet
 

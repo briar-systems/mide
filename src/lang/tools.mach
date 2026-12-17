@@ -64,8 +64,8 @@ fun hole(f: *Fill, name: *u8, n: usize, out: *Bytes) bool {
     or (f.home != nil) {
         var kind: config.Kind;
         val s:    *config.Slot = config.extra(f.cfg, f.home, k, ?kind);
-        if (s == nil)            { ret false; }
-        if (kind == config.TEXT) { v = s.s; }
+        if (s == nil)                                     { ret false; }
+        if (kind == config.TEXT || kind == config.CHOICE) { v = s.s; }
         or (kind == config.INT) {
             mem.puti(out, s.n);
             ret true;

@@ -594,11 +594,33 @@ test start__a_program_adds_a_language_and_takes_it_away_and_a_bad_one_says_why {
     if (!start(x) || x.api.major != 1 || x.api.minor != 0) { ret 33; }
     stop(x);
     write_as(dir, "extension.toml", "id = \"lua\"\napi = \"1.9\"\n");
-    if (start(x) || !said(x, "it needs api 1.9, and this mide supplies 1.0")) { ret 34; }
+    if (start(x) || !said(x, "it needs api 1.9, and this mide supplies 1.1")) { ret 34; }
     write_as(dir, "extension.toml", "id = \"lua\"\napi = \"2.0\"\n");
     if (start(x)) { ret 35; }
     write_as(dir, "extension.toml", "id = \"lua\"\napi = \"1\"\n");
     if (start(x)) { ret 36; }
+    stop(x);
+
+    # a choice setting came in api 1.1, and it starts as one of its choices
+    write(
+        dir,
+        \\use mide.setting
+        \\setting.add(setting.spec{key: "mode", kind: "choice", choices: [setting.choice{name: "fast", about: "no checks"}, setting.choice{name: "safe"}]})
+        );
+    write_as(dir, "extension.toml", "id = \"lua\"\napi = \"1.0\"\n");
+    if (start(x) || !said(x, "a choice setting came in api 1.1")) { ret 37; }
+    write_as(dir, "extension.toml", "id = \"lua\"\napi = \"1.1\"\n");
+    if (!start(x)) { ret 38; }
+    val mode: *config.Extra = config.declared(x.id, "mode");
+    if (mode == nil || mode.kind != config.CHOICE || mode.choices.len != 2)                        { ret 39; }
+    if (!str_equals(mode.start.s, "fast") || !str_equals(mode.choices.data[0].about, "no checks")) { ret 40; }
+    stop(x);
+    write(
+        dir,
+        \\use mide.setting
+        \\setting.add(setting.spec{key: "mode", kind: "choice", text: "slow", choices: [setting.choice{name: "fast"}]})
+        );
+    if (start(x) || !said(x, "a choice setting starts as one of its choices")) { ret 41; }
     stop(x);
 }
 

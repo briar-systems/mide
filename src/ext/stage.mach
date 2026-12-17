@@ -458,7 +458,7 @@ fun setting(ctx: ptr, x: *Ext, key: str, kind: *config.Kind) *config.Slot {
         if (slot.b) { mem.puts(?s.out, "true"); }
         or          { mem.puts(?s.out, "false"); }
     }
-    or (k == config.TEXT) { trial.quote_z(slot.s, ?s.out); }
+    or (k == config.TEXT || k == config.CHOICE) { trial.quote_z(slot.s, ?s.out); }
     or {
         mem.putc(?s.out, '[');
         var i: usize = 0;
