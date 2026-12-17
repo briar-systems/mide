@@ -58,6 +58,7 @@ use mide.ui.extensions;
 use mide.ui.fit;
 use mide.ui.hints;
 use mide.ui.menu;
+use mide.ui.panel;
 use mide.ui.panes;
 use mide.ui.prompt;
 use mide.ui.search;
@@ -299,7 +300,7 @@ fun files_view(a: *App, leaf: usize, r: geom.Rect) {
         if (e != nil && !e.dir && a.picked != 0) {
             # the path is copied, since opening may reread the tree it lives in
             val path: str = mem.dup(e.path);
-            docs.open(a, path);
+            docs.open_file(a, path);
             mem.free(path);
         }
     }
@@ -558,68 +559,6 @@ fun problems_view(a: *App, leaf: usize, r: geom.Rect) {
     if (go < a.problems.len) { tasks.visit(a, go); }
 }
 
-# the color a tone gives a panel row's mark
-fun toned(a: *App, tone: panels.Tone, st: cell.Style) cell.Style {
-    var out: cell.Style = st;
-    if (tone == panels.MUTED)   { out.fg = a.u.theme.muted; }
-    if (tone == panels.ADDED)   { out.fg = a.cfg.part[config.P_ADDED].fg; }
-    if (tone == panels.CHANGED) { out.fg = a.cfg.part[config.P_CHANGED].fg; }
-    if (tone == panels.REMOVED) { out.fg = a.cfg.part[config.P_REMOVED].fg; }
-    if (tone == panels.ERROR)   { out.fg = a.cfg.part[config.P_MARK_ERROR].fg; }
-    if (tone == panels.WARNING) { out.fg = a.cfg.part[config.P_MARK_WARN].fg; }
-    if (tone == panels.NOTE)    { out.fg = a.cfg.part[config.P_MARK_NOTE].fg; }
-    ret out;
-}
-
-# a panel an extension fills: its rows, enter or a double press choosing one
-fun panel_view(a: *App, leaf: usize, r: geom.Rect) {
-    val u: *ui.Ui        = a.u;
-    val p: *panels.Panel = panes.shown(?a.lay, leaf).item;
-    if (p.rows.len == 0) {
-        var says: str = p.empty;
-        if (!panels.live(p)) { says = "the extension this is of is not running"; }
-        ui.print_in(u, geom.rect(r.x + 1, r.y, r.w - 1, 1), says, th.muted(?u.theme));
-        val rs: ui.Response = ui.interact(u, app.widget(a, leaf), r);
-        if (rs.focused) { app.holding(a, leaf, app.LIST); }
-        ret;
-    }
-    var go: usize = p.rows.len;
-    layout.push(u, r, ui.Axis.column{}, 0);
-    var list: rows.Rows = rows.begin_id(u, app.widget(a, leaf), p.rows.len, layout.fill());
-    if (list.focused) { app.holding(a, leaf, app.LIST); }
-    for (rows.next(u, ?list)) {
-        val row: *panels.Row = ?p.rows.data[list.index];
-        val rs:  ui.Response = rows.select(u, ?list, ?p.at);
-        if (rs.activated && row.id != 0) { go = list.index; }
-        var st:  cell.Style = rows.style(u, ?list, p.at);
-        val end: i32        = list.rect.x + list.rect.w;
-        var x:   i32        = list.rect.x + 1 + row.depth::i32 * 2;
-        if (row.head) {
-            st.attrs = st.attrs | cell.BOLD;
-            if (list.index != p.at) { st.fg = title(a, leaf).fg; }
-        }
-        if (row.mark != 0) {
-            var mark: cell.Style = toned(a, row.tone, st);
-            if (list.index == p.at && list.focused) { mark = st; }
-            x = ui.print_in(u, geom.rect(x, list.rect.y, geom.max(end - x, 0), 1), panels.text(p, row.mark), mark) + 1;
-        }
-        var body: cell.Style = st;
-        if (row.mark == 0 && !(list.index == p.at && list.focused)) { body = toned(a, row.tone, st); }
-        x = ui.print_in(u, geom.rect(x, list.rect.y, geom.max(end - x, 0), 1), panels.text(p, row.text), body);
-        if (row.detail != 0) {
-            var dim: cell.Style = st;
-            if (list.index != p.at) { dim.fg = u.theme.muted; }
-            ui.print_in(u, geom.rect(x + 2, list.rect.y, geom.max(end - x - 2, 0), 1), panels.text(p, row.detail), dim);
-        }
-    }
-    rows.end(u, ?list);
-    layout.pop(u);
-    panels.nudge(p, list.step < 0);
-    if (go >= p.rows.len) { ret; }
-    if (p.run != nil)     { commands.want(a, p.run); }
-    or                    { panels.choose(p, go); }
-}
-
 # a shell's terminal
 fun terminal_view(a: *App, leaf: usize, r: geom.Rect) {
     val sh: *terminal.Terminal = panes.shown(?a.lay, leaf).item;
@@ -863,7 +802,7 @@ fun chooser(a: *App, leaf: usize, r: geom.Rect) {
 
 # what draws each kind of view, in the order of the app's kinds
 val DRAW: [app.KINDS]fun(*App, usize, geom.Rect) = [app.KINDS]fun(*App, usize, geom.Rect){
-    doc_view, files_view, outline_view, problems_view, terminal_view, output_view, debug_view, settings.view, extensions.view, panel_view, canvas_view, runs_view
+    doc_view, files_view, outline_view, problems_view, terminal_view, output_view, debug_view, settings.view, extensions.view, panel.view, canvas_view, runs_view
 };
 
 # a node of the panes: a leaf's tabs and view, or a split's two sides
@@ -1113,7 +1052,7 @@ fun hinted(a: *App, panel: bool, r: geom.Rect, from: i32) i32 {
     for (i < commands.all.len) {
         val c: *commands.Command = ?commands.all.data[i];
         i = i + 1;
-        val one: bool = c.scope == commands.PANEL || c.scope == commands.KIND;
+        val one: bool = c.scope == commands.PANEL || c.scope == commands.KIND || c.scope == commands.PAGE;
         if (c.off || c.hint == nil || one != panel || !commands.holds(a, c)) { cnt; }
         var k: io.Key;
         if (!commands.key_of(a, i - 1, ?k)) { cnt; }

@@ -5,7 +5,7 @@
 # list is narrowed and which row it is on: a filter, what is searched for, and the row.
 #
 # the list is at the left and the picked extension's detail at the right, or under the list
-# where the view is narrower than WIDE columns.
+# where the view is narrower than aside.WIDE columns.
 
 use loom.core.cell;
 use loom.core.geom;
@@ -28,6 +28,9 @@ use mide.ext.host.Ext;
 use mide.ext.index.Entry;
 use mide.ext.manage;
 use mide.ext.manage.Item;
+use mide.ui.aside;
+use mide.ui.buttons;
+use mide.ui.columns;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -48,8 +51,7 @@ pub val FILTERS:   usize  = 5;
 
 val NAMES: [FILTERS]str = [FILTERS]str{"All", "Installed", "Updates", "Available", "Dev"};
 
-# the columns the view needs to show the detail beside the list
-pub val WIDE: i32 = 100;
+val OFFERS: usize = 6;  # the most buttons the detail has
 
 val CAP: usize = 128;  # the bytes a search holds
 
@@ -223,30 +225,6 @@ pub fun state(it: *Item, out: *Bytes) th.Tone {
     ret th.Tone.muted{};
 }
 
-# whether the view is wide enough to show the detail beside the list
-pub fun wide(w: i32) bool {
-    ret w >= WIDE;
-}
-
-# part a view's body into the list and the detail: side by side when it is wide, else the
-# list over the detail
-# ---
-# r:      the body
-# list:   receives the list's part
-# detail: receives the detail's part
-pub fun split(r: geom.Rect, list: *geom.Rect, detail: *geom.Rect) {
-    var rest: geom.Rect = r;
-    if (wide(r.w)) {
-        @list = geom.cut_left(?rest, r.w * 11 / 20);
-        geom.cut_left(?rest, 2);
-    }
-    or {
-        @list = geom.cut_top(?rest, geom.max(r.h / 2, geom.min(r.h, 4)));
-        geom.cut_top(?rest, 1);
-    }
-    @detail = rest;
-}
-
 # how long ago something was, in the largest unit it has
 # ---
 # ms:  the milliseconds since
@@ -290,15 +268,6 @@ pub fun index_said(ix: *manage.Index, now: i64, out: *Bytes) {
         ago(now - ix.at, out);
     }
     or { mem.puts(out, " not read yet"); }
-}
-
-# the key a command is on, as the key bar shows it, appended
-fun key_name(a: *App, name: str, out: *Bytes) {
-    var k: io.Key;
-    if (!commands.key_of(a, commands.find(name), ?k)) { ret; }
-    val from: usize = out.len;
-    keymap.show(k, out);
-    keymap.pretty(out, from);
 }
 
 # make the list again when what it is made of changed
@@ -393,14 +362,15 @@ fun listed(a: *App, leaf: usize, r: geom.Rect) {
     val u:   *ui.Ui     = a.u;
     var box: geom.Rect  = r;
     val top: geom.Rect  = geom.cut_top(?box, 1);
-    val nw:  i32        = widest(0, 8, 24);
-    val ow:  i32        = widest(1, 7, 18);
-    val vw:  i32        = widest(2, 9, 12);
     val dim: cell.Style = th.title(?u.theme, false);
-    ui.print_in(u, geom.rect(top.x + 1, top.y, nw, 1), "NAME", dim);
-    ui.print_in(u, geom.rect(top.x + 1 + nw, top.y, ow, 1), "OWNER", dim);
-    ui.print_in(u, geom.rect(top.x + 1 + nw + ow, top.y, vw, 1), "VERSION", dim);
-    ui.print_in(u, geom.rect(top.x + 1 + nw + ow + vw, top.y, geom.max(top.w - 1 - nw - ow - vw, 0), 1), "STATE", dim);
+    # the widest of each column's texts, the state filling what is left
+    var want:  [4]i32 = [4]i32{widest(0, 8, 24) - 1, widest(1, 7, 18) - 1, widest(2, 9, 12) - 1, 0};
+    var names: [4]str = [4]str{"NAME", "OWNER", "VERSION", "STATE"};
+    var right: [4]bool;
+    var at:    [4]i32;
+    var wide:  [4]i32;
+    columns.lay(?want[0], 4, top.x + 1, geom.max(top.w - 1, 0), ?at[0], ?wide[0]);
+    columns.header(u, top.y, ?names[0], ?at[0], ?wide[0], ?right[0], 4, dim);
 
     layout.push(u, box, ui.Axis.column{}, 0);
     var list: rows.Rows = rows.begin_id(u, app.widget(a, leaf), shown.len, layout.fill());
@@ -412,13 +382,11 @@ fun listed(a: *App, leaf: usize, r: geom.Rect) {
         val st:   cell.Style  = rows.style(u, ?list, row);
         val here: bool        = list.index == row && list.focused;
         val y:    i32         = list.rect.y;
-        val x:    i32         = list.rect.x + 1;
-        val end:  i32         = list.rect.x + list.rect.w;
         var dim2: cell.Style  = st;
         if (!here) { dim2.fg = u.theme.muted; }
-        ui.print_in(u, geom.rect(x, y, geom.min(nw - 1, geom.max(end - x, 0)), 1), it.name, st);
-        ui.print_in(u, geom.rect(x + nw, y, geom.min(ow - 1, geom.max(end - x - nw, 0)), 1), it.account, dim2);
-        ui.print_in(u, geom.rect(x + nw + ow, y, geom.min(vw - 1, geom.max(end - x - nw - ow, 0)), 1), bare(it.version), dim2);
+        columns.text(u, geom.rect(at[0], y, wide[0], 1), it.name, st, false);
+        columns.text(u, geom.rect(at[1], y, wide[1], 1), it.account, dim2, false);
+        columns.text(u, geom.rect(at[2], y, wide[2], 1), bare(it.version), dim2, false);
         text.len = 0;
         val tone: th.Tone    = state(it, ?text);
         var look: cell.Style = st;
@@ -426,8 +394,7 @@ fun listed(a: *App, leaf: usize, r: geom.Rect) {
             look    = th.toned(?u.theme, tone);
             look.bg = st.bg;
         }
-        val sx: i32 = x + nw + ow + vw;
-        ui.print_in(u, geom.rect(sx, y, geom.max(end - sx, 0), 1), mem.z(?text), look);
+        columns.text(u, geom.rect(at[3], y, geom.min(wide[3], geom.max(list.rect.x + list.rect.w - at[3], 0)), 1), mem.z(?text), look, false);
         if (rs.clicked) { ui.focus(u, app.widget(a, leaf)); }
     }
     rows.end(u, ?list);
@@ -510,66 +477,6 @@ fun block(a: *App, r: geom.Rect, y: *i32, label: str, text: *u8, n: usize, last:
     }
 }
 
-# one of the detail's buttons
-# ---
-# command: the command it runs
-# label:   what it says
-# ok:      it applies to the extension
-# why:     why not, said under it
-rec Button {
-    command: str;
-    label:   str;
-    ok:      bool;
-    why:     Bytes;
-}
-
-# draw the buttons in rows, each the key it is on and what it does, and one that does not
-# apply greyed with why under it. a press on one that applies runs its command
-fun buttons(a: *App, leaf: usize, r: geom.Rect, y: *i32, bs: *Vector[Button]) {
-    val u:   *ui.Ui = a.u;
-    var x:   i32    = r.x;
-    var key: Bytes  = mem.list[u8]();
-    var i:   usize  = 0;
-    for (i < bs.len) {
-        val b: *Button = ?bs.data[i];
-        i       = i + 1;
-        key.len = 0;
-        key_name(a, b.command, ?key);
-        val face: i32 = ui.text_width(mem.z(?key)) + ui.text_width(b.label) + 3;
-        var w:    i32 = face;
-        if (!b.ok) { w = geom.max(w, ui.text_width(mem.z(?b.why))); }
-        if (x > r.x && x + w > r.x + r.w) {
-            x  = r.x;
-            @y = @y + 3;
-        }
-        if (@y + 1 >= r.y + r.h) { brk; }
-        val box: geom.Rect = geom.rect(x, @y, geom.min(face, geom.max(r.x + r.w - x, 0)), 1);
-        if (b.ok) {
-            ui.fill(u, box, th.bar(?u.theme));
-            var kx: i32 = ui.print_in(u, geom.rect(box.x + 1, box.y, box.w, 1), mem.z(?key), a.cfg.part[config.P_KEY]);
-            ui.print_in(u, geom.rect(kx + 1, box.y, geom.max(box.x + box.w - kx - 1, 0), 1), b.label, th.bar(?u.theme));
-            if (ui.pressed(u, box, io.BUTTON_LEFT) != nil) {
-                ui.focus(u, app.widget(a, leaf));
-                app.holding(a, leaf, app.LIST);
-                commands.want(a, b.command);
-            }
-        }
-        or {
-            val kx: i32 = ui.print_in(u, geom.rect(box.x + 1, box.y, box.w, 1), mem.z(?key), th.muted(?u.theme));
-            ui.print_in(u, geom.rect(kx + 1, box.y, geom.max(box.x + box.w - kx - 1, 0), 1), b.label, th.muted(?u.theme));
-            ui.print_in(u, geom.rect(x, @y + 1, geom.min(w, geom.max(r.x + r.w - x, 0)), 1), mem.z(?b.why), th.muted(?u.theme));
-        }
-        x = x + w + 2;
-    }
-    @y = @y + 3;
-    mem.drop[u8](?key);
-}
-
-fun button(bs: *Vector[Button], command: str, label: str) *Button {
-    mem.push[Button](bs, Button{command: command, label: label, ok: false, why: mem.list[u8]()});
-    ret ?bs.data[bs.len - 1];
-}
-
 # the first part of a hash or a commit, which is enough to tell it
 fun short(s: str, n: usize, out: *Bytes) {
     var i: usize = 0;
@@ -601,31 +508,42 @@ fun detail(a: *App, leaf: usize, r: geom.Rect) {
     y = y + 1;
 
     # what can be done with it, each on a button that names its key
-    var bs: Vector[Button] = mem.list[Button]();
-    var b:  *Button        = button(?bs, "extensions.install", "Install");
-    b.ok = manage.installable(it.id, ?b.why);
-    b    = button(?bs, "extensions.update_one", "Update");
-    b.ok = manage.updatable(x, ?b.why);
-    b    = button(?bs, "extensions.remove", "Remove");
-    b.ok = manage.removable(x, ?b.why);
-    b    = button(?bs, "extensions.settings", "Settings");
-    b.ok = x != nil && manage.has_settings(x);
-    if (x == nil) { mem.puts(?b.why, "not installed"); }
-    or (!b.ok)    { mem.puts(?b.why, "it has no settings"); }
-    b    = button(?bs, "extensions.folder", "Folder");
-    b.ok = x != nil;
-    if (x == nil) { mem.puts(?b.why, "not installed"); }
-    if (x != nil && x.dev != nil) {
-        b    = button(?bs, "extensions.stop_dev", "Stop dev");
-        b.ok = true;
+    var whys: [OFFERS]Bytes;
+    var bs:   [OFFERS]buttons.Button;
+    var i:    usize = 0;
+    for (i < OFFERS) {
+        whys[i] = mem.list[u8]();
+        i       = i + 1;
     }
-    buttons(a, leaf, r, ?y, ?bs);
-    var i: usize = 0;
-    for (i < bs.len) {
-        mem.drop[u8](?bs.data[i].why);
+    bs[0] = buttons.Button{label: "Install", command: "extensions.install", ok: manage.installable(it.id, ?whys[0])};
+    bs[1] = buttons.Button{label: "Update", command: "extensions.update_one", ok: manage.updatable(x, ?whys[1])};
+    bs[2] = buttons.Button{label: "Remove", command: "extensions.remove", ok: manage.removable(x, ?whys[2])};
+    bs[3] = buttons.Button{label: "Settings", command: "extensions.settings", ok: x != nil && manage.has_settings(x)};
+    if (x == nil)  { mem.puts(?whys[3], "not installed"); }
+    or (!bs[3].ok) { mem.puts(?whys[3], "it has no settings"); }
+    bs[4] = buttons.Button{label: "Folder", command: "extensions.folder", ok: x != nil};
+    if (x == nil) { mem.puts(?whys[4], "not installed"); }
+    var n: usize = 5;
+    if (x != nil && x.dev != nil) {
+        bs[5] = buttons.Button{label: "Stop dev", command: "extensions.stop_dev", ok: true};
+        n     = 6;
+    }
+    i = 0;
+    for (i < n) {
+        bs[i].why = mem.z(?whys[i]);
+        i         = i + 1;
+    }
+    val hit: usize = buttons.draw(a, r, ?y, ?bs[0], n);
+    if (hit != buttons.NONE) {
+        ui.focus(u, app.widget(a, leaf));
+        app.holding(a, leaf, app.LIST);
+        commands.want(a, bs[hit].command);
+    }
+    i = 0;
+    for (i < OFFERS) {
+        mem.drop[u8](?whys[i]);
         i = i + 1;
     }
-    mem.drop[Button](?bs);
 
     # where it loads from
     t.len = 0;
@@ -754,7 +672,7 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     relist();
     var lr: geom.Rect;
     var dr: geom.Rect;
-    split(body, ?lr, ?dr);
+    aside.split(body, ?lr, ?dr);
     listed(a, leaf, lr);
     if (row >= shown.len && shown.len > 0) { row = shown.len - 1; }
     val it: *Item = at();
@@ -896,18 +814,6 @@ test state__says_what_a_person_needs_before_pressing_anything {
     other.needs = true;
     b           = said(?other);
     if (!str_equals(mem.z(?b), "needs a newer mide")) { ret 8; }
-}
-
-test split__puts_the_detail_beside_the_list_only_when_wide {
-    var l: geom.Rect;
-    var d: geom.Rect;
-    if (wide(99) || !wide(100)) { ret 1; }
-    split(geom.rect(0, 0, 120, 40), ?l, ?d);
-    if (l.y != d.y || d.x <= l.x + l.w - 1 || l.h != 40 || d.h != 40) { ret 2; }
-    if (l.w + d.w + 2 != 120)                                         { ret 3; }
-    split(geom.rect(0, 0, 90, 40), ?l, ?d);
-    if (l.x != d.x || l.w != 90 || d.w != 90 || d.y <= l.y + l.h - 1) { ret 4; }
-    if (l.h + d.h + 1 != 40)                                          { ret 5; }
 }
 
 test ago__says_the_largest_unit {

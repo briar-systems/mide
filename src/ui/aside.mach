@@ -1,0 +1,46 @@
+# aside: a view's body parted into its list and the detail of what the list is on
+#
+# the detail is beside the list where the view is at least WIDE columns, and under it where
+# it is narrower.
+
+use loom.core.geom;
+use std.types.bool.bool;
+
+# the columns a view needs to show the detail beside the list
+pub val WIDE: i32 = 100;
+
+# whether a view is wide enough to show the detail beside the list
+pub fun wide(w: i32) bool {
+    ret w >= WIDE;
+}
+
+# part a view's body into the list and the detail: side by side when it is wide, else the
+# list over the detail
+# ---
+# r:      the body
+# list:   receives the list's part
+# detail: receives the detail's part
+pub fun split(r: geom.Rect, list: *geom.Rect, detail: *geom.Rect) {
+    var rest: geom.Rect = r;
+    if (wide(r.w)) {
+        @list = geom.cut_left(?rest, r.w * 11 / 20);
+        geom.cut_left(?rest, 2);
+    }
+    or {
+        @list = geom.cut_top(?rest, geom.max(r.h / 2, geom.min(r.h, 4)));
+        geom.cut_top(?rest, 1);
+    }
+    @detail = rest;
+}
+
+test split__puts_the_detail_beside_the_list_only_when_wide {
+    var l: geom.Rect;
+    var d: geom.Rect;
+    if (wide(99) || !wide(100)) { ret 1; }
+    split(geom.rect(0, 0, 120, 40), ?l, ?d);
+    if (l.y != d.y || d.x <= l.x + l.w - 1 || l.h != 40 || d.h != 40) { ret 2; }
+    if (l.w + d.w + 2 != 120)                                         { ret 3; }
+    split(geom.rect(0, 0, 90, 40), ?l, ?d);
+    if (l.x != d.x || l.w != 90 || d.w != 90 || d.y <= l.y + l.h - 1) { ret 4; }
+    if (l.h + d.h + 1 != 40)                                          { ret 5; }
+}

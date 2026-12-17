@@ -437,8 +437,9 @@ fun put_item(l: *panes.Layout, n: usize, editor: usize, out: *Bytes) {
             any  = true;
             said = true;
         }
-        # what an agent opened is not part of an arrangement
-        or (kind != app.DOC && kind::usize < app.OPENED) {
+        # what an agent opened is not part of an arrangement, nor is a view of a file an
+        # extension opened, which opens with its file
+        or (kind != app.DOC && kind::usize < app.OPENED && !(kind == app.PANEL && panels.of_file(p.tabs.data[i].item))) {
             if (any)               { mem.putc(out, ','); }
             if (i == p.tab && any) { mem.putc(out, '*'); }
             put_name(out, app.info(?p.tabs.data[i]).name);

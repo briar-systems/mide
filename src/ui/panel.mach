@@ -1,0 +1,402 @@
+# the view of a panel an extension fills: its rows, lined up in its columns, and the detail
+# of the row the cursor is on beside them
+#
+# the rows are drawn from what the panel keeps. a panel filled on demand asks for the rows
+# on screen and a page either side as it is drawn, and draws a row not filled yet as
+# nothing until it comes. the cursor moves by rows, or in a panel whose cursor is "part"
+# among the parts of its rows that are stops. tab moves the keyboard between the rows and
+# the detail, which is beside them or under them as aside parts a view.
+
+use loom.core.cell;
+use loom.core.geom;
+use loom.core.io;
+use loom.core.layout;
+use th: loom.core.theme;
+use loom.core.ui;
+use loom.widgets.rows;
+use mide.base.mem;
+use mide.core.app;
+use mide.core.app.App;
+use mide.core.commands;
+use mide.core.config;
+use mide.core.keymap;
+use mide.core.panels;
+use mide.ui.aside;
+use mide.ui.buttons;
+use mide.ui.columns;
+use mide.ui.panes;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+val OPEN:   str = "\xe2\x96\xbe ";  # before a heading that is open
+val FOLDED: str = "\xe2\x96\xb8 ";  # before one that is folded
+
+# the style a tone gives a run of text drawn over a style
+# ---
+# a:    the app
+# tone: the tone
+# st:   the style it is drawn over
+# ret:  the style
+pub fun toned(a: *App, tone: panels.Tone, st: cell.Style) cell.Style {
+    var out: cell.Style = st;
+    if (tone == panels.MUTED)                                                   { out.fg = a.u.theme.muted; }
+    if (tone == panels.ADDED)                                                   { out.fg = a.cfg.part[config.P_ADDED].fg; }
+    if (tone == panels.CHANGED)                                                 { out.fg = a.cfg.part[config.P_CHANGED].fg; }
+    if (tone == panels.REMOVED)                                                 { out.fg = a.cfg.part[config.P_REMOVED].fg; }
+    if (tone == panels.ERROR)                                                   { out.fg = a.cfg.part[config.P_MARK_ERROR].fg; }
+    if (tone == panels.WARNING)                                                 { out.fg = a.cfg.part[config.P_MARK_WARN].fg; }
+    if (tone == panels.NOTE)                                                    { out.fg = a.cfg.part[config.P_MARK_NOTE].fg; }
+    if (tone >= panels.LANE && tone::usize < panels.LANE::usize + panels.LANES) { out.fg = a.cfg.part[config.P_LANE + (tone - panels.LANE)::usize].fg; }
+    if (panels.badge(tone))                                                     { out = a.cfg.part[config.P_REF + (tone - panels.REF)::usize]; }
+    ret out;
+}
+
+# the width a part takes: a badge has a blank either side
+fun part_width(s: *panels.Sheet, part: *panels.Part) i32 {
+    var w: i32 = ui.text_width(panels.said(s, part.text));
+    if (panels.badge(part.tone)) { w = w + 2; }
+    ret w;
+}
+
+# the place a press of this frame landed at in a rect, its x, or -1
+fun pressed_x(u: *ui.Ui, r: geom.Rect) i32 {
+    var i: usize = 0;
+    for (i < u.in.nmouse) {
+        val m: *io.Mouse = ?u.in.mouse[i];
+        if (m.act == io.PRESS && m.button == io.BUTTON_LEFT && geom.contains(r, m.x, m.y)) { ret m.x; }
+        i = i + 1;
+    }
+    ret -1;
+}
+
+# what a row is drawn with
+# ---
+# a:     the app
+# s:     the sheet it is in
+# r:     the row
+# box:   where it is
+# st:    its style
+# here:  the cursor is on it and its list has the keyboard, so its parts take st
+# stop:  the part the cursor's stop is on, or panels.NONE
+# hit:   where a press on it landed, or -1
+# at:    each column's start, for a row of cells
+# wide:  each column's width
+# right: each column set against its right edge
+# n:     how many columns there are
+rec Line {
+    a:     *App;
+    s:     *panels.Sheet;
+    r:     *panels.Row;
+    box:   geom.Rect;
+    st:    cell.Style;
+    here:  bool;
+    stop:  usize;
+    hit:   i32;
+    at:    *i32;
+    wide:  *i32;
+    right: *bool;
+    n:     usize;
+}
+
+# draw a run of a row's parts, from one to before another, in a cell from an x
+# ---
+# l:     the row
+# from:  the first part
+# to:    one past the last
+# x:     where they begin
+# end:   where the cell ends
+# right: they are set against the cell's right edge
+# took:  receives the stop a press landed on, counted among the row's stops, or is left
+# ret:   where they end
+fun parts(l: *Line, from: usize, to: usize, x: i32, end: i32, right: bool, took: *usize) i32 {
+    val u:  *ui.Ui       = l.a.u;
+    val ps: *panels.Part = panels.parts(l.s, l.r);
+    var w:  i32          = 0;
+    var i:  usize        = from;
+    for (i < to) {
+        w = w + part_width(l.s, ?ps[i]);
+        i = i + 1;
+    }
+    var px: i32 = columns.start(geom.rect(x, l.box.y, end - x, 1), w, right);
+    # the stops before the first part, so a press is told by its place in the row
+    var stops: usize = 0;
+    i = 0;
+    for (i < from) {
+        if (ps[i].stop) { stops = stops + 1; }
+        i = i + 1;
+    }
+    i = from;
+    for (i < to && px < end) {
+        val part: *panels.Part = ?ps[i];
+        var look: cell.Style   = toned(l.a, part.tone, l.st);
+        if (l.here && !panels.badge(part.tone)) { look = l.st; }
+        if (i == l.stop)                        { look = th.selected(?u.theme, true); }
+        val text: str = panels.said(l.s, part.text);
+        val pw:   i32 = part_width(l.s, part);
+        if (panels.badge(part.tone)) {
+            ui.fill(u, geom.rect(px, l.box.y, geom.min(pw, end - px), 1), look);
+            ui.print_in(u, geom.rect(px + 1, l.box.y, geom.max(geom.min(pw - 1, end - px - 1), 0), 1), text, look);
+        }
+        or                                               { ui.print_in(u, geom.rect(px, l.box.y, end - px, 1), text, look); }
+        if (part.stop && l.hit >= px && l.hit < px + pw) { @took = stops; }
+        if (part.stop)                                   { stops = stops + 1; }
+        px = px + pw;
+        i  = i + 1;
+    }
+    ret geom.min(px, end);
+}
+
+# draw a row, and say which stop a press on it landed on, or panels.NONE
+fun line(l: *Line, fold: bool) usize {
+    val u:    *ui.Ui      = l.a.u;
+    val r:    *panels.Row = l.r;
+    val end:  i32         = l.box.x + l.box.w;
+    var x:    i32         = l.box.x + 1 + r.depth::i32 * 2;
+    var took: usize       = panels.NONE;
+    if (fold) {
+        var arrow: str = OPEN;
+        if (r.folded) { arrow = FOLDED; }
+        x = ui.print_in(u, geom.rect(x, l.box.y, geom.max(end - x, 0), 1), arrow, l.st);
+    }
+    if (r.mark != 0) {
+        var mark: cell.Style = toned(l.a, r.tone, l.st);
+        if (l.here) { mark = l.st; }
+        x = ui.print_in(u, geom.rect(x, l.box.y, geom.max(end - x, 0), 1), panels.said(l.s, r.mark), mark) + 1;
+    }
+    if (r.cells && l.n > 0) {
+        val ps: *panels.Part = panels.parts(l.s, r);
+        var i:  usize        = 0;
+        for (i < r.n::usize) {
+            val c: usize = ps[i].cell::usize;
+            var k: usize = i;
+            for (k < r.n::usize && ps[k].cell::usize == c) { k = k + 1; }
+            if (c < l.n && l.wide[c] > 0) { parts(l, i, k, l.at[c], geom.min(l.at[c] + l.wide[c], end), l.right[c], ?took); }
+            i = k;
+        }
+        ret took;
+    }
+    if (r.n > 0) { x = parts(l, 0, r.n::usize, x, end, false, ?took); }
+    or {
+        var body: cell.Style = l.st;
+        if (r.mark == 0 && !l.here) { body = toned(l.a, r.tone, l.st); }
+        x = ui.print_in(u, geom.rect(x, l.box.y, geom.max(end - x, 0), 1), panels.said(l.s, r.text), body);
+    }
+    if (r.detail != 0) {
+        var dim: cell.Style = l.st;
+        if (!l.here) { dim.fg = u.theme.muted; }
+        ui.print_in(u, geom.rect(x + 2, l.box.y, geom.max(end - x - 2, 0), 1), panels.said(l.s, r.detail), dim);
+    }
+    ret took;
+}
+
+# the id the detail's rows take the keyboard by
+fun detail_id(a: *App, p: *panels.Panel) u64 {
+    ret ui.id_int(a.u, p::u64 + 1);
+}
+
+# press a key in a panel, as a button that runs no command does: enter chooses the row
+# the cursor is on, and any other key runs the command it is bound to there
+fun press(a: *App, p: *panels.Panel, name: str) {
+    var k: io.Key;
+    if (!keymap.parse(name, ?k)) { ret; }
+    if (k.code == io.KEY_ENTER && k.mods == 0) {
+        if (p.inside) { panels.choose_detail(p, p.dat); }
+        or            { panels.choose(p, p.at); }
+        ret;
+    }
+    val to: usize = commands.bound(a, k);
+    if (to != keymap.NONE) { commands.want(a, commands.all.data[to].name); }
+}
+
+# the detail: its buttons, and its rows under them
+fun detail(a: *App, leaf: usize, p: *panels.Panel, r: geom.Rect) {
+    val u: *ui.Ui = a.u;
+    var y: i32    = r.y;
+    if (p.buttons.len > 0) {
+        var bs: [16]buttons.Button;
+        var n:  usize = 0;
+        for (n < p.buttons.len && n < 16) {
+            val b: *panels.Button = ?p.buttons.data[n];
+            bs[n] = buttons.Button{
+                label:   panels.said(?p.detail, b.label),
+                command: panels.said(?p.detail, b.command),
+                key:     panels.said(?p.detail, b.key),
+                ok:      b.off == 0,
+                why:     panels.said(?p.detail, b.off)
+            };
+            n = n + 1;
+        }
+        val hit: usize = buttons.draw(a, r, ?y, ?bs[0], n);
+        if (hit != buttons.NONE) {
+            app.focus(a, leaf);
+            app.holding(a, leaf, app.LIST);
+            if (bs[hit].command[0] != 0) { commands.want(a, bs[hit].command); }
+            or                           { press(a, p, bs[hit].key); }
+        }
+    }
+    val rest: geom.Rect = geom.rect(r.x, y, r.w, geom.max(r.y + r.h - y, 0));
+    if (p.detail.rows.len == 0 || rest.h <= 0) { ret; }
+    var go: usize = panels.NONE;
+    layout.push(u, rest, ui.Axis.column{}, 0);
+    var list: rows.Rows = rows.begin_id(u, detail_id(a, p), p.detail.rows.len, layout.fill());
+    if (list.focused) {
+        app.holding(a, leaf, app.LIST);
+        p.inside = true;
+    }
+    for (rows.next(u, ?list)) {
+        val row: *panels.Row = ?p.detail.rows.data[list.index];
+        val rs:  ui.Response = rows.select(u, ?list, ?p.dat);
+        if (rs.activated && row.id != 0) { go = list.index; }
+        if (rs.clicked) {
+            ui.focus(u, detail_id(a, p));
+            p.inside = true;
+        }
+        var st: cell.Style = rows.style(u, ?list, p.dat);
+        if (row.head) { st.attrs = st.attrs | cell.BOLD; }
+        var l: Line = Line{a: a, s: ?p.detail, r: row, box: list.rect, st: st, here: list.index == p.dat && list.focused, stop: panels.NONE, hit: -1};
+        line(?l, false);
+    }
+    rows.end(u, ?list);
+    layout.pop(u);
+    # the cursor rests only on rows with an id
+    for (p.dat < p.detail.rows.len && p.detail.rows.data[p.dat].id == 0 && p.dat + 1 < p.detail.rows.len && list.step >= 0) { p.dat = p.dat + 1; }
+    for (p.dat > 0 && p.detail.rows.data[p.dat].id == 0 && list.step < 0) { p.dat = p.dat - 1; }
+    if (list.focused)      { panels.tell_detail(p); }
+    if (go != panels.NONE) { panels.choose_detail(p, go); }
+}
+
+# a panel an extension fills: its rows, enter or a double press choosing one, and the
+# detail beside them
+# ---
+# a:    the app
+# leaf: the pane it is in
+# r:    where it is drawn
+pub fun view(a: *App, leaf: usize, r: geom.Rect) {
+    val u:      *ui.Ui        = a.u;
+    val p:      *panels.Panel = panes_item(a, leaf);
+    val id:     u64           = app.widget(a, leaf);
+    val beside: bool          = p.detail.rows.len > 0 || p.buttons.len > 0;
+    if (panels.total(p) == 0 && !beside) {
+        var says: str = p.empty;
+        if (!panels.live(p)) { says = "the extension this is of is not running"; }
+        ui.print_in(u, geom.rect(r.x + 1, r.y, r.w - 1, 1), says, th.muted(?u.theme));
+        val rs: ui.Response = ui.interact(u, id, r);
+        if (rs.focused) { app.holding(a, leaf, app.LIST); }
+        ret;
+    }
+
+    # tab moves the keyboard between the rows and the detail
+    val mine: bool = ui.active(u) && (ui.focused(u, id) || ui.focused(u, detail_id(a, p)));
+    if (mine && beside && ui.take(u, io.KEY_TAB)) {
+        p.inside = !p.inside;
+        if (p.inside) { ui.focus(u, detail_id(a, p)); }
+        or            { ui.focus(u, id); }
+    }
+    if (ui.focused(u, id)) { p.inside = false; }
+
+    var lr: geom.Rect = r;
+    var dr: geom.Rect;
+    if (beside) { aside.split(r, ?lr, ?dr); }
+
+    # the columns, under a header of their names
+    var at:    [columns.MOST]i32;
+    var wide:  [columns.MOST]i32;
+    var right: [columns.MOST]bool;
+    var names: [columns.MOST]str;
+    val n:     usize = p.columns.len;
+    if (n > 0) {
+        var want: [columns.MOST]i32;
+        var i:    usize = 0;
+        for (i < n) {
+            want[i]  = p.columns.data[i].width;
+            right[i] = p.columns.data[i].right;
+            names[i] = p.columns.data[i].name;
+            i        = i + 1;
+        }
+        columns.lay(?want[0], n, lr.x + 1, geom.max(lr.w - 2, 0), ?at[0], ?wide[0]);
+        columns.header(u, lr.y, ?names[0], ?at[0], ?wide[0], ?right[0], n, th.title(?u.theme, false));
+        geom.cut_top(?lr, 1);
+    }
+
+    # a cursor of parts moves along its row on the arrows, and home and end go to its ends,
+    # with ctrl to the first row and the last
+    if (p.stops && ui.active(u) && ui.focused(u, id)) {
+        for (ui.take(u, io.KEY_LEFT)) { panels.step(p, -1); }
+        for (ui.take(u, io.KEY_RIGHT)) { panels.step(p, 1); }
+        if (ui.take_chord(u, io.KEY_HOME, io.MOD_CTRL))                       { panels.select_at(p, 0); }
+        if (ui.take_chord(u, io.KEY_END, io.MOD_CTRL) && panels.total(p) > 0) { panels.select_at(p, panels.total(p) - 1); }
+        if (ui.take(u, io.KEY_HOME))                                          { panels.step(p, -2); }
+        if (ui.take(u, io.KEY_END))                                           { panels.step(p, 2); }
+    }
+
+    var cur: usize = panels.place(p, p.at);
+    var go:  usize = panels.NONE;
+    layout.push(u, lr, ui.Axis.column{}, 0);
+    var list: rows.Rows = rows.begin_id(u, id, panels.shown(p), layout.fill());
+    if (list.focused) { app.holding(a, leaf, app.LIST); }
+    if (p.reveal) {
+        rows.reveal(u, ?list, cur);
+        p.reveal = false;
+    }
+    # the rows on screen and a page either side are filled, when they are not
+    val page: usize = (list.last - list.first) + 1;
+    var lo:   usize = 0;
+    if (list.first > page) { lo = list.first - page; }
+    panels.want(p, lo, list.last + page - lo);
+    for (rows.next(u, ?list)) {
+        val i:   usize       = panels.nth_shown(p, list.index);
+        val row: *panels.Row = panels.row(p, i);
+        val rs:  ui.Response = rows.select(u, ?list, ?cur);
+        if (row == nil)                                               { cnt; }
+        if (rs.activated && (row.id != 0 || panels.foldable(p, row))) { go = i; }
+        var st: cell.Style = rows.style(u, ?list, cur);
+        val on: bool       = list.index == cur;
+        # a cursor of parts shows on its stop, the row behind it quieter
+        if (on && p.stops && panels.stops(p, row) > 0) { st = th.selected(?u.theme, false); }
+        if (row.head) {
+            st.attrs = st.attrs | cell.BOLD;
+            if (!on) { st.fg = title(a, leaf).fg; }
+        }
+        var stop: usize = panels.NONE;
+        if (on && p.stops && list.focused) { stop = panels.stop_part(p, row); }
+        var hit: i32 = -1;
+        if (rs.clicked) {
+            hit = pressed_x(u, list.rect);
+            ui.focus(u, id);
+        }
+        var l:    Line = Line{a: a, s: ?p.list, r: row, box: list.rect, st: st, here: on && list.focused && !p.stops, stop: stop, hit: hit, at: ?at[0], wide: ?wide[0], right: ?right[0], n: n};
+        val fold: bool = panels.foldable(p, row);
+        # a press on a heading's arrow folds it
+        if (fold && rs.clicked && hit >= 0 && hit < list.rect.x + 3 + row.depth::i32 * 2) { go = i; }
+        val took: usize = line(?l, fold);
+        if (took != panels.NONE) {
+            cur    = list.index;
+            p.stop = took;
+        }
+    }
+    rows.end(u, ?list);
+    layout.pop(u);
+    val was: usize = p.at;
+    if (panels.shown(p) > 0) { p.at = panels.nth_shown(p, cur); }
+    if (p.at != was)         { panels.hold_stop(p); }
+    panels.nudge(p, list.step < 0);
+    if (list.focused)      { panels.tell(p); }
+    if (beside)            { detail(a, leaf, p, geom.pad(dr, geom.Edges{top: 0, right: 0, bottom: 0, left: 1})); }
+    if (go == panels.NONE) { ret; }
+    if (p.run != nil)      { commands.want(a, p.run); }
+    or                     { panels.choose(p, go); }
+}
+
+# the panel a pane shows
+fun panes_item(a: *App, leaf: usize) *panels.Panel {
+    ret panes.shown(?a.lay, leaf).item;
+}
+
+# the style a view's title is drawn in: the accent's while its pane has the keyboard
+fun title(a: *App, leaf: usize) cell.Style {
+    if (leaf == a.lay.focus) { ret a.cfg.part[config.P_TITLE]; }
+    ret th.title(?a.u.theme, false);
+}

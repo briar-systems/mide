@@ -1,0 +1,99 @@
+# buttons: what can be done, each naming the key it is on, drawn in rows
+#
+# a button that can be pressed is filled, its key first. one that cannot is greyed, with
+# why under it. a command's key is read from the bindings as it is drawn, so a key bound
+# anew shows as it is.
+
+use loom.core.geom;
+use loom.core.io;
+use th: loom.core.theme;
+use loom.core.ui;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.core.app.App;
+use mide.core.commands;
+use mide.core.config;
+use mide.core.keymap;
+use std.types.bool.bool;
+use std.types.size.usize;
+use std.types.string.str;
+
+# no button
+pub val NONE: usize = 0 - 1;
+
+# a button
+# ---
+# label:   what it says
+# command: the command whose key it names, or nil
+# key:     the key it names where it runs no command, or nil
+# ok:      it can be pressed
+# why:     why not, said under it
+pub rec Button {
+    label:   str;
+    command: str;
+    key:     str;
+    ok:      bool;
+    why:     str;
+}
+
+# the name of the key a button names, appended
+pub fun key_name(a: *App, b: *Button, out: *Bytes) {
+    val from: usize = out.len;
+    if (b.command != nil && b.command[0] != 0) {
+        var k: io.Key;
+        if (!commands.key_of(a, commands.find(b.command), ?k)) { ret; }
+        keymap.show(k, out);
+    }
+    or { mem.puts(out, b.key); }
+    keymap.pretty(out, from);
+}
+
+# draw buttons in rows from a line down, each its key and what it does, a row of them and
+# the line under it for why one cannot be pressed
+# ---
+# a:   the app
+# r:   where they may go
+# y:   the line they start on, moved past them
+# bs:  the buttons
+# n:   how many there are
+# ret: the one pressed, or NONE
+pub fun draw(a: *App, r: geom.Rect, y: *i32, bs: *Button, n: usize) usize {
+    val u:   *ui.Ui = a.u;
+    var x:   i32    = r.x;
+    var key: Bytes  = mem.list[u8]();
+    var hit: usize  = NONE;
+    var i:   usize  = 0;
+    for (i < n) {
+        val b: *Button = ?bs[i];
+        i       = i + 1;
+        key.len = 0;
+        key_name(a, b, ?key);
+        # a key that is bound has a blank after it, before what the button does
+        var gap: i32 = 0;
+        if (key.len > 0) { gap = 1; }
+        val face: i32 = ui.text_width(mem.z(?key)) + gap + ui.text_width(b.label) + 2;
+        var w:    i32 = face;
+        if (!b.ok) { w = geom.max(w, ui.text_width(b.why)); }
+        if (x > r.x && x + w > r.x + r.w) {
+            x  = r.x;
+            @y = @y + 3;
+        }
+        if (@y + 1 >= r.y + r.h) { brk; }
+        val box: geom.Rect = geom.rect(x, @y, geom.min(face, geom.max(r.x + r.w - x, 0)), 1);
+        if (b.ok) {
+            ui.fill(u, box, th.bar(?u.theme));
+            val kx: i32 = ui.print_in(u, geom.rect(box.x + 1, box.y, box.w, 1), mem.z(?key), a.cfg.part[config.P_KEY]) + gap;
+            ui.print_in(u, geom.rect(kx, box.y, geom.max(box.x + box.w - kx, 0), 1), b.label, th.bar(?u.theme));
+            if (ui.pressed(u, box, io.BUTTON_LEFT) != nil) { hit = i - 1; }
+        }
+        or {
+            val kx: i32 = ui.print_in(u, geom.rect(box.x + 1, box.y, box.w, 1), mem.z(?key), th.muted(?u.theme)) + gap;
+            ui.print_in(u, geom.rect(kx, box.y, geom.max(box.x + box.w - kx, 0), 1), b.label, th.muted(?u.theme));
+            ui.print_in(u, geom.rect(x, @y + 1, geom.min(w, geom.max(r.x + r.w - x, 0)), 1), b.why, th.muted(?u.theme));
+        }
+        x = x + w + 2;
+    }
+    if (n > 0) { @y = @y + 3; }
+    mem.drop[u8](?key);
+    ret hit;
+}
