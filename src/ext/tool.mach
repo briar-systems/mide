@@ -1,22 +1,38 @@
 # extensions from the command line, with no editor: for whoever writes one, and for a
-# repository of them to check what it is sent
-use mide.core.commands;
+# repository of them to check what it is sent. mide is the whole of an extension's
+# toolchain, the mevl it embeds compiling, running and serving an editor its programs, so
+# none needs a mevl of its own
+use A: std.allocator;
+use mevl.build;
+use mevl.core.list;
+use mevl.core.list.List;
+use vm_mem: mevl.core.mem;
+use mevl.core.view;
+use mevl.front.program;
+use mevl.lsp.stdio;
+use mevl.opt.passes;
+use mevl.vm;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.paths;
+use mide.core.commands;
+use mide.core.config;
 use mide.core.panels;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.index;
 use mide.ext.load;
 use mide.ext.manage;
+use mide.ext.manifest;
 use mide.ext.stage;
 use mide.ext.trial;
 use mide.lang.language;
 use mide.text.buffer;
 use mide.text.syntax;
+use std.allocator.arena;
 use std.collections.vector.Vector;
 use fs: std.filesystem;
+use std.memory;
 use std.print;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -28,6 +44,7 @@ use std.types.string.str;
 use std.types.string.str_compare;
 use std.types.string.str_ends_with;
 use std.types.string.str_len;
+use std.types.view.View;
 
 # one letter for each class of text, in class order
 val LETTERS: [syntax.CLASSES]u8 = [syntax.CLASSES]u8{' ', 'k', 't', 'f', 'c', 'n', 's', '#', 'a', '$', '.'};
@@ -66,6 +83,103 @@ pub fun api(dir: str) i64 {
         ret 1;
     }
     ret 0;
+}
+
+# the folder of the extension a file is in: the nearest at or above it with an
+# extension.toml, owned, or nil when there is none
+fun home(file: str) str {
+    var dir: str = paths.absolute(file, "..");
+    for (!load.holds(dir)) {
+        val up: str = paths.absolute(dir, "..");
+        if (str_compare(up, dir) == 0) {
+            mem.free(up);
+            mem.free(dir);
+            ret nil;
+        }
+        mem.free(dir);
+        dir = up;
+    }
+    ret dir;
+}
+
+# say a text of the compiler or the vm on stderr, ending its line
+fun complain(text: View) {
+    var b: Bytes = mem.list[u8]();
+    mem.put(?b, text.data, text.len);
+    if (b.len > 0 && b.data[b.len - 1] != '\n') { mem.putc(?b, '\n'); }
+    print.eprint(mem.z(?b));
+    mem.drop[u8](?b);
+}
+
+# the editor's own text for a module, for a compiler's resolver. ctx is the Ext
+fun served(ctx: ptr, path: View, out: *program.Source) bool {
+    ret load.find(ctx, path, ?out.text);
+}
+
+# run a mevl program with no editor, as an extension's own tests are: its uses are found in
+# the folder of the extension it is in, then beside it, and mide.* is the editor's own
+# declarations at the api the extension's manifest is given. a program that calls into the
+# editor fails there, as nothing is behind them
+# ---
+# file: the program's first file
+# ret:  0 when it ran to its end, 1 when it did not compile, load or run
+pub fun run(file: str) i64 {
+    val full: str = paths.absolute(nil, file);
+    fin { mem.free(full); }
+    val dir: str = home(full);
+    if (dir == nil) {
+        print.eprintlnf("mide: {} is in no extension: no folder at or above it has an extension.toml", file);
+        ret 1;
+    }
+    val x: *Ext = host.at(dir, host.LOCAL);
+    mem.free(dir);
+    if (!manifest.read(x)) {
+        print.eprint(mem.z(?x.said));
+        ret 1;
+    }
+    var ar:    arena.Arena;
+    var inner: A.Allocator;
+    val begun: err[A.Error] = arena.init(?ar, mem.a, 1 << 20);
+    val made:  err[A.Error] = arena.allocator(?inner, ?ar);
+    if (sel begun.err || sel made.err) { ret 70; }
+    fin { val gone: err[A.Error] = arena.dnit(?ar); }
+    var files: build.Files = build.Files{a: ?inner, host: program.Resolver{ctx: x, find: served}, shared: list.init[View](?inner)};
+    list.push[View](?files.shared, view.of(x.dir));
+    var image:    View;
+    var problems: View;
+    if (!build.file(?files, view.of(full), passes.FULL, ?image, ?problems)) {
+        complain(problems);
+        ret 1;
+    }
+    # an image is read in words, so it sits on an 8-byte boundary
+    val words: *u64 = vm_mem.make[u64](?inner, (image.len + 7) / 8);
+    memory.raw_copy(words::*u8, image.data, image.len);
+    var v: vm.Vm;
+    vm.init(?v, mem.a, vm.Options{});
+    fin { vm.dnit(?v); }
+    if (!vm.load(?v, View{data: words::*u8, len: image.len})) {
+        complain(vm.failure(?v));
+        ret 1;
+    }
+    vm.drain(?v);
+    ret 0;
+}
+
+# serve an editor the mevl language over stdin and stdout, the editor's own declarations of
+# mide.* written where it finds them, as `mide ext api` writes them
+# ---
+# ret: 0 once the editor asked to shut down and leave, 1 when it left another way or there
+#      is no folder to write the declarations to
+pub fun lsp() i64 {
+    val dir: str = config.api_path();
+    if (dir == nil || !load.declare(dir)) {
+        print.eprintln("mide: there is no folder to write the declarations of mide.* to");
+        mem.free(dir);
+        ret 1;
+    }
+    var shared: List[View] = list.init[View](mem.a);
+    list.push[View](?shared, view.of(dir));
+    ret stdio.serve(mem.a, shared);
 }
 
 # load an extension and say what it added
