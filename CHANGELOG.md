@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A `shift+<letter>` chord fires from a terminal that sends shift with a letter as the plain capital, as tmux does without extended keys. A capital is read as its lowercase with shift, whatever else is held, and the settings no longer call such a chord one some terminals cannot send (#49).
 - A list setting reaches an extension's program as a `[]str` when the program names that type, so `var words: []str = setting.get("words")` holds it. A program that never names `[]str` still gets a `[]any` (#34).
 - A kept arrangement that holds an extension's panel reads back: a view's name with more than letters, digits, `_`, `-` and `.` in it, as `briar-systems/git.changes`, is written in single quotes, so its `/` is not read as a cut (#41).
 

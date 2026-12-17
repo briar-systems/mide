@@ -71,15 +71,15 @@ fun word_is(s: *u8, n: usize, w: str) bool {
     ret w[n] == 0;
 }
 
-# the one spelling of a key: a letter held with ctrl or alt is its lowercase with shift named
-# apart, since a terminal may send either, and ctrl with a slash is the byte most terminals
-# send for it, which reads as ctrl with an underscore
+# the one spelling of a key: a capital letter is its lowercase with shift named apart, since a
+# terminal may send either, and ctrl with a slash is the byte most terminals send for it,
+# which reads as ctrl with an underscore
 # ---
 # k:   the key as decoded or parsed
 # ret: the key as the table holds it
 pub fun normal(k: io.Key) io.Key {
     var r: io.Key = k;
-    if (r.code >= 'A' && r.code <= 'Z' && (r.mods & (io.MOD_CTRL | io.MOD_ALT)) != 0) {
+    if (r.code >= 'A' && r.code <= 'Z') {
         r.code = r.code + 32;
         r.mods = r.mods | io.MOD_SHIFT;
     }
@@ -107,8 +107,9 @@ pub fun plain(k: io.Key) bool {
     if (k.code >= 'a' && k.code <= 'z') {
         # ctrl with h, i, j and m are backspace, tab and the two line ends
         if (ctrl) { ret !shift && k.code != 'h' && k.code != 'i' && k.code != 'j' && k.code != 'm'; }
-        # alt with shift sends escape and a capital, and escape with O begins a function key
-        ret !shift || alt && k.code != 'o';
+        # shift sends the capital, and with alt escape before it, and escape with O begins a
+        # function key
+        ret !(alt && shift) || k.code != 'o';
     }
     if (shift) { ret false; }
     # escape and [ begin every key the terminal sends as a sequence
@@ -248,6 +249,12 @@ test parse__chords_and_one_spelling_of_a_key {
     val legacy: io.Key = normal(io.Key{code: 'F', mods: io.MOD_ALT});
     if (!parse("alt+shift+f", ?k) || k.code != legacy.code || k.mods != legacy.mods) { ret 6; }
 
+    # shift-p arrives as a capital alone from one terminal and with shift named from another
+    val capital: io.Key = normal(io.Key{code: 'P', mods: 0});
+    val named:   io.Key = normal(io.Key{code: 'P', mods: io.MOD_SHIFT});
+    if (!parse("shift+p", ?k) || k.code != capital.code || k.mods != capital.mods) { ret 8; }
+    if (k.code != named.code || k.mods != named.mods)                              { ret 9; }
+
     # ctrl with a slash is the byte that reads as ctrl with an underscore
     val slash: io.Key = normal(io.Key{code: '_', mods: io.MOD_CTRL});
     if (!parse("ctrl+/", ?k) || k.code != slash.code || k.mods != slash.mods) { ret 7; }
@@ -262,6 +269,7 @@ fun is_plain(s: str) bool {
 test plain__tells_the_chords_every_terminal_sends {
     if (!is_plain("ctrl+p") || !is_plain("alt+shift+f") || !is_plain("ctrl+alt+s") || !is_plain("ctrl+/"))         { ret 1; }
     if (!is_plain("ctrl+shift+left") || !is_plain("shift+f5") || !is_plain("alt+enter") || !is_plain("shift+tab")) { ret 2; }
+    if (!is_plain("shift+p") || !is_plain("alt+shift+p") || is_plain("alt+shift+o"))                               { ret 6; }
     if (!is_plain("alt+\\") || !is_plain("alt+1") || !is_plain("ctrl+space") || !is_plain("alt+backspace"))        { ret 3; }
     if (is_plain("ctrl+shift+p") || is_plain("ctrl+.") || is_plain("ctrl+backspace") || is_plain("ctrl+enter"))    { ret 4; }
     if (is_plain("ctrl+i") || is_plain("ctrl+m") || is_plain("shift+enter") || is_plain("alt+shift+1"))            { ret 5; }
