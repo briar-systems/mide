@@ -17,6 +17,7 @@
 # an entry's account is the folder it is in and its name its file's, which together are
 # the id the extension is installed as, and the source must be a repository of the account.
 
+use mide.base.ids;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.paths;
@@ -214,7 +215,7 @@ fun field(t: *value.Table, key: str) str {
 # why:      receives why it is not
 # ret:      whether it is an entry
 pub fun parse_entry(text: *u8, n: usize, account: str, name: str, registry: str, out: *Entry, why: *Bytes) bool {
-    if (!host.named(account) || !host.named(name)) {
+    if (!ids.word(account) || !ids.word(name)) {
         mem.puts(why, "an entry's account and name are lowercase letters, digits and dashes");
         ret false;
     }

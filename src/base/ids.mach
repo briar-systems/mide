@@ -1,0 +1,70 @@
+# the words extensions are named by, and the entries of the list of folders being written
+#
+# the settings check an entry of [extensions] dev as it is typed and the extension loader
+# reads the same entry, so both go by these rules and neither keeps a copy of them.
+
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.base.paths;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+# whether a word is a part of an id: lowercase letters, digits, dashes and underscores, as a
+# folder can be named
+pub fun word(w: str) bool {
+    var i: usize = 0;
+    for (w[i] != 0) {
+        val c: u8 = w[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) { ret false; }
+        i = i + 1;
+    }
+    ret i > 0 && i <= 64;
+}
+
+# read an entry of the list of folders extensions are loaded from as they are written
+# ---
+# entry:   the entry: an absolute path, or account=path
+# path:    receives the path, borrowed from the entry
+# account: receives the account it names, left empty when it names none
+# ret:     whether it is one of those
+pub fun dev(entry: str, path: *str, account: *Bytes) bool {
+    account.len = 0;
+    if (paths.is_abs(entry)) {
+        @path = entry;
+        ret true;
+    }
+    var i: usize = 0;
+    for (entry[i] != 0 && entry[i] != '=') { i = i + 1; }
+    if (entry[i] != '=' || !paths.is_abs(?entry[i + 1])) { ret false; }
+    mem.put(account, entry, i);
+    if (!word(mem.z(account))) { ret false; }
+    @path = ?entry[i + 1];
+    ret true;
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+
+test dev__reads_a_path_or_an_account_and_a_path {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var who:  Bytes = mem.list[u8]();
+    var path: str   = nil;
+    if (!word("ann") || word("Ann") || word("") || word("a/b")) { ret 2; }
+    # a path of the form a host does not take as absolute leaves the rest untried
+    if (!paths.is_abs("/src/x"))                               { ret 0; }
+    if (!dev("/src/x", ?path, ?who) || who.len != 0)           { ret 3; }
+    if (!dev("ann=/src/x", ?path, ?who) || path[0] != '/')     { ret 4; }
+    if (dev("src/x", ?path, ?who) || dev("A=/x", ?path, ?who)) { ret 5; }
+    mem.drop[u8](?who);
+}

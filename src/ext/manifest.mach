@@ -10,6 +10,7 @@
 # it says what the extension is before any of its program runs, and above all which
 # programs it may start, which a person can read before they let it.
 
+use mide.base.ids;
 use mide.base.mem;
 use mide.base.paths;
 use mide.core.commands;
@@ -63,9 +64,9 @@ pub fun read(x: *Ext) bool {
     # the id is its account's and the manifest's, so it cannot be named as the editor's own
     # settings or commands are, which have no account
     val id: opt[str] = lookup.get_str(t, "id");
-    if (sel id.none)            { ret refuse(x, "extension.toml does not say what the extension is called: id = \"name\"", nil); }
-    if (!host.named(id.some))   { ret refuse(x, "an extension's id is lowercase letters, digits and dashes: ", id.some); }
-    if (!host.named(x.account)) { ret refuse(x, "an extension's account is lowercase letters, digits and dashes: ", x.account); }
+    if (sel id.none)          { ret refuse(x, "extension.toml does not say what the extension is called: id = \"name\"", nil); }
+    if (!ids.word(id.some))   { ret refuse(x, "an extension's id is lowercase letters, digits and dashes: ", id.some); }
+    if (!ids.word(x.account)) { ret refuse(x, "an extension's account is lowercase letters, digits and dashes: ", x.account); }
     host.identify(x, id.some);
     mem.free(x.name);
     x.name = mem.dup(x.local);

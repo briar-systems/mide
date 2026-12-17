@@ -132,11 +132,36 @@ fun read(t: *Bytes, at: usize, out: *Line) bool {
     for (i < l.to && blank(t.data[i])) { i = i + 1; }
     l.val = i;
     if (l.live && i < l.to && t.data[i] == '[') { l.to = closes(t, i, l.to); }
-    var e: usize = l.to;
-    for (e > i && blank(t.data[e - 1])) { e = e - 1; }
-    l.val_n = e - i;
+    l.val_n = value_end(t, i, l.to) - i;
     @out    = l;
     ret true;
+}
+
+# where a value ends: after its last byte that is neither blank nor in a comment, so a
+# comment after it on its line is not part of it
+fun value_end(t: *Bytes, from: usize, to: usize) usize {
+    var quote: u8    = 0;
+    var end:   usize = from;
+    var i:     usize = from;
+    for (i < to) {
+        val c: u8 = t.data[i];
+        if (c == '\n') { quote = 0; }
+        or (quote != 0) {
+            if (c == '\\' && quote == '"') { i = i + 1; }
+            or (c == quote)                { quote = 0; }
+            end = i + 1;
+        }
+        or (c == '#') {
+            i = line_end(t, i);
+            cnt;
+        }
+        or (!blank(c)) {
+            if (c == '"' || c == '\'') { quote = c; }
+            end = i + 1;
+        }
+        i = i + 1;
+    }
+    ret end;
 }
 
 # whether a table's name is written as it is, with no quotes: letters, digits, - and _
@@ -222,7 +247,8 @@ fun line(out: *Bytes, key: str, value: str, live: bool) {
 
 # set a key of a table
 #
-# a line that sets it already, live or commented out, is rewritten in place. with none, a
+# a line that sets it already, live or commented out, is rewritten in place, a comment after
+# its value kept. with none, a
 # live line goes at the table's end, the table made at the file's end when it is missing,
 # and a commented one is not written at all.
 # ---
@@ -236,6 +262,8 @@ pub fun put(t: *Bytes, section: str, key: str, value: str, live: bool) {
     line(?text, key, value, live);
     var l: Line;
     if (find(t, section, key, ?l)) {
+        # what follows the value on its line, as a comment, is the person's and stays
+        mem.put(?text, ?t.data[l.val + l.val_n], l.to - l.val - l.val_n);
         mem.cut[u8](t, l.from, l.to - l.from);
         mem.splice(t, l.from, text.data, text.len);
         mem.drop[u8](?text);
@@ -348,12 +376,12 @@ test put__rewrites_a_line_in_place_and_adds_what_is_missing {
     # a commented default becomes live where it stands, and a live line is rewritten
     put(?t, "editor", "tab_width", "2", true);
     put(?t, "editor", "spaces", "false", true);
-    if (!is(?t, "# notes\n[editor]\ntab_width = 2\nspaces = false\n\n[keys]\n\"alt+=\" = \"pane.add\"\n")) { ret 2; }
+    if (!is(?t, "# notes\n[editor]\ntab_width = 2\nspaces = false  # mine\n\n[keys]\n\"alt+=\" = \"pane.add\"\n")) { ret 2; }
 
     # a key the table lacks goes at its end, above the blank line, and a table the file lacks at the end
     put(?t, "editor", "line_numbers", "false", true);
     put(?t, "theme", "primary", "\"#00ff00\"", true);
-    if (!is(?t, "# notes\n[editor]\ntab_width = 2\nspaces = false\nline_numbers = false\n\n[keys]\n\"alt+=\" = \"pane.add\"\n\n[theme]\nprimary = \"#00ff00\"\n")) { ret 3; }
+    if (!is(?t, "# notes\n[editor]\ntab_width = 2\nspaces = false  # mine\nline_numbers = false\n\n[keys]\n\"alt+=\" = \"pane.add\"\n\n[theme]\nprimary = \"#00ff00\"\n")) { ret 3; }
 
     # back to a default is the line commented out, and never a new line
     put(?t, "editor", "tab_width", "4", false);
@@ -365,8 +393,8 @@ test put__rewrites_a_line_in_place_and_adds_what_is_missing {
     got.len = 0;
     if (!get(?t, "keys", "\"alt+=\"", ?got) || !is(?got, "\"pane.add\"")) { ret 5; }
     put(?t, "keys", "\"ctrl+e\"", "\"pane.add\"", true);
-    if (drop_valued(?t, "keys", "\"pane.add\"") != 2 || drop(?t, "keys", "\"alt+=\""))                                                     { ret 6; }
-    if (!is(?t, "# notes\n[editor]\n# tab_width = 4\nspaces = false\nline_numbers = false\n\n[keys]\n\n[theme]\nprimary = \"#00ff00\"\n")) { ret 7; }
+    if (drop_valued(?t, "keys", "\"pane.add\"") != 2 || drop(?t, "keys", "\"alt+=\""))                                                             { ret 6; }
+    if (!is(?t, "# notes\n[editor]\n# tab_width = 4\nspaces = false  # mine\nline_numbers = false\n\n[keys]\n\n[theme]\nprimary = \"#00ff00\"\n")) { ret 7; }
 
     # a list written over several lines is one value, replaced whole, a ] in a string or a comment no end of it
     t.len = 0;

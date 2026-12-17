@@ -37,7 +37,7 @@ pub rec Api {
 
 # the version of the mide.* modules this editor supplies. an extension says the least it
 # needs, and one that needs what this editor does not supply is not loaded
-pub val API: Api = Api{major: 1, minor: 0};
+pub val API: Api = Api{major: 1, minor: 1};
 
 # whether an editor that supplies one version runs a program that needs another
 pub fun satisfies(have: Api, need: Api) bool {
@@ -296,18 +296,6 @@ pub var settings: *config.Config = nil;
 # the account of an extension that came from nowhere a person installs from: one run by
 # `mide ext` from a folder, or one being written
 pub val LOCAL: str = "local";
-
-# whether a word is a part of an id: lowercase letters, digits, dashes and underscores, as a
-# folder can be named
-pub fun named(word: str) bool {
-    var i: usize = 0;
-    for (word[i] != 0) {
-        val c: u8 = word[i];
-        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) { ret false; }
-        i = i + 1;
-    }
-    ret i > 0 && i <= 64;
-}
 
 # set an extension's id from its account and its manifest's id
 # ---
