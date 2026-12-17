@@ -207,12 +207,22 @@ pub fun dock_as(a: *App, want: app.Info) usize {
     ret panes.split(?a.lay, n, panes.COL, false, panes.SECOND, a.cfg.panel_height::i32);
 }
 
-# start a shell in a new tab of a pane
+# start a shell in a new tab of a pane, in the folder tools run in
 # ---
 # a:    the app
 # leaf: the pane
 # ret:  whether one runs
 pub fun terminal_in(a: *App, leaf: usize) bool {
+    ret terminal_at(a, leaf, app.base(a));
+}
+
+# start a shell in a new tab of a pane
+# ---
+# a:    the app
+# leaf: the pane
+# dir:  the folder it starts in
+# ret:  whether one runs
+pub fun terminal_at(a: *App, leaf: usize, dir: str) bool {
     var name: Bytes = mem.list[u8]();
     mem.puts(?name, a.cfg.shell);
     if (name.len == 0) { config.env_text("SHELL", ?name); }
@@ -221,7 +231,7 @@ pub fun terminal_in(a: *App, leaf: usize) bool {
     val sh:   *terminal.Terminal = mem.new[terminal.Terminal]();
     terminal.init(sh);
     val r:  geom.Rect = panes.at(?a.lay, leaf).r;
-    val ok: bool      = terminal.start(sh, ?argv[0], 1, app.base(a), geom.max(r.h - 1, 4), geom.max(r.w, 20));
+    val ok: bool      = terminal.start(sh, ?argv[0], 1, dir, geom.max(r.h - 1, 4), geom.max(r.w, 20));
     if (ok) { add(a, leaf, app.TERMINAL, sh); }
     or {
         app.say(a, app.ERROR, "cannot start a terminal running ", argv[0]);
@@ -279,6 +289,7 @@ pub val OWN: [app.KINDS]Own = [app.KINDS]Own{
     Own{},
     Own{},
     Own{make: terminal_in, end: terminal_end, runs: terminal_runs, tick: terminal_tick},
+    Own{},
     Own{},
     Own{},
     Own{},

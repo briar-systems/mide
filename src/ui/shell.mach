@@ -52,6 +52,7 @@ use mide.text.edit;
 use mide.ui.arrange;
 use mide.ui.canvas;
 use mide.ui.editor;
+use mide.ui.extensions;
 use mide.ui.fit;
 use mide.ui.hints;
 use mide.ui.menu;
@@ -728,7 +729,7 @@ fun chooser(a: *App, leaf: usize, r: geom.Rect) {
 
 # what draws each kind of view, in the order of the app's kinds
 val DRAW: [app.KINDS]fun(*App, usize, geom.Rect) = [app.KINDS]fun(*App, usize, geom.Rect){
-    doc_view, files_view, outline_view, problems_view, terminal_view, output_view, debug_view, settings.view, panel_view, canvas_view, runs_view
+    doc_view, files_view, outline_view, problems_view, terminal_view, output_view, debug_view, settings.view, extensions.view, panel_view, canvas_view, runs_view
 };
 
 # a node of the panes: a leaf's tabs and view, or a split's two sides
@@ -925,10 +926,12 @@ fun keybar(a: *App, r: geom.Rect) {
     or (debug.on(a) || a.runner.live || a.build.running) { x = named(a, hints.AT_RUNNING, r, x); }
     var at: u8 = hints.AT_EDITOR;
     if (a.zone == app.IDLE)                        { at = hints.AT_FOLDED; }
+    or (a.zone == app.TYPE)                        { at = hints.AT_SEARCH; }
     or (a.zone == app.FIND)                        { at = hints.AT_FIND; }
     or (a.zone == app.TERM || a.zone == app.DRAWN) { at = hints.AT_TERM; }
     or (panes.shown(?a.lay, a.lay.focus) == nil)   { at = hints.AT_EMPTY; }
     or (app.holds_shown(a, app.SETTINGS))          { at = hints.AT_SET; }
+    or (app.holds_shown(a, app.EXTENSIONS))        { at = hints.AT_EXT; }
     or (app.holds_shown(a, app.FILES))             { at = hints.AT_FILES; }
     or (a.zone == app.LIST)                        { at = hints.AT_LIST; }
     x = hinted(a, true, r, x);
@@ -936,11 +939,11 @@ fun keybar(a: *App, r: geom.Rect) {
     hinted(a, false, r, x);
 }
 
-# the keys of the commands extensions added that say something on the key bar: the ones
-# for the panel the keyboard is in, or the rest that apply where it is
+# the keys of the commands that say something on the key bar: the ones for the panel or
+# view the keyboard is in, or the rest that apply where it is
 # ---
 # a:     the app
-# panel: the ones for one panel, not the others
+# panel: the ones for one panel or kind of view, not the others
 # r:     the bar
 # from:  where the first goes
 # ret:   where the next thing goes
@@ -952,7 +955,8 @@ fun hinted(a: *App, panel: bool, r: geom.Rect, from: i32) i32 {
     for (i < commands.all.len) {
         val c: *commands.Command = ?commands.all.data[i];
         i = i + 1;
-        if (c.off || c.hint == nil || (c.scope == commands.PANEL) != panel || !commands.holds(a, c)) { cnt; }
+        val one: bool = c.scope == commands.PANEL || c.scope == commands.KIND;
+        if (c.off || c.hint == nil || one != panel || !commands.holds(a, c)) { cnt; }
         var k: io.Key;
         if (!commands.key_of(a, i - 1, ?k)) { cnt; }
         name.len = 0;

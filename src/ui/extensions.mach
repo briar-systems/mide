@@ -1,0 +1,907 @@
+# the extensions view: the list of extensions beside what the picked one is
+#
+# what is listed and what each extension is are manage's, and every action is one of its
+# commands, run by a key or by the button that names the key. the view keeps only how the
+# list is narrowed and which row it is on: a filter, what is searched for, and the row.
+#
+# the list is at the left and the picked extension's detail at the right, or under the list
+# where the view is narrower than WIDE columns.
+
+use loom.core.cell;
+use loom.core.geom;
+use loom.core.io;
+use loom.core.layout;
+use th: loom.core.theme;
+use loom.core.ui;
+use loom.widgets.field;
+use loom.widgets.rows;
+use mide.base.clock;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.core.app;
+use mide.core.app.App;
+use mide.core.commands;
+use mide.core.config;
+use mide.core.keymap;
+use mide.ext.host;
+use mide.ext.host.Ext;
+use mide.ext.index.Entry;
+use mide.ext.manage;
+use mide.ext.manage.Item;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+
+# which extensions the list shows
+pub def Filter: u8;
+pub val ALL:       Filter = 0;
+pub val INSTALLED: Filter = 1;
+pub val UPDATES:   Filter = 2;  # installed, with a newer pin in its index
+pub val AVAILABLE: Filter = 3;  # in an index, and not installed
+pub val DEV:       Filter = 4;
+pub val FILTERS:   usize  = 5;
+
+val NAMES: [FILTERS]str = [FILTERS]str{"All", "Installed", "Updates", "Available", "Dev"};
+
+# the columns the view needs to show the detail beside the list
+pub val WIDE: i32 = 100;
+
+val CAP: usize = 128;  # the bytes a search holds
+
+var filter: Filter = ALL;
+var row:    usize  = 0;     # the row the list is on, of those shown
+var shown:  Vector[usize];  # the items the list shows, in its order
+var made:   u64    = 0;     # manage's rev the list was made at
+var made_f: Filter = ALL;   # the filter it was made with
+var made_s: Bytes;          # the search it was made with
+var data:   [CAP]u8;
+var search: field.Text;
+
+fun begin() {
+    if (shown.a != nil) { ret; }
+    shown  = mem.list[usize]();
+    made_s = mem.list[u8]();
+    search = field.text(?data[0], CAP, nil);
+    made   = 0 - 1;
+}
+
+fun lower(c: u8) u8 {
+    if (c >= 'A' && c <= 'Z') { ret c + 32; }
+    ret c;
+}
+
+# whether a text holds a needle, letters of either case alike
+fun holds(text: str, needle: *u8, n: usize) bool {
+    if (n == 0) { ret true; }
+    var i: usize = 0;
+    for (text[i] != 0) {
+        var k: usize = 0;
+        for (k < n && text[i + k] != 0 && lower(text[i + k]) == lower(needle[k])) { k = k + 1; }
+        if (k == n) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# whether a filter shows an item
+pub fun fits(it: *Item, f: Filter) bool {
+    if (f == INSTALLED) { ret it.x != nil; }
+    if (f == UPDATES)   { ret it.x != nil && it.to[0] != 0; }
+    if (f == AVAILABLE) { ret it.x == nil; }
+    if (f == DEV)       { ret it.dev[0] != 0; }
+    ret true;
+}
+
+# whether a search finds an item, in its id, its name or what it says it does
+pub fun matches(it: *Item, needle: *u8, n: usize) bool {
+    ret holds(it.id, needle, n) || holds(it.title, needle, n) || holds(it.about, needle, n);
+}
+
+# whether one name comes before another
+fun ahead(a: str, b: str) bool {
+    var i: usize = 0;
+    for (a[i] != 0 && a[i] == b[i]) { i = i + 1; }
+    ret a[i] < b[i];
+}
+
+# whether an item comes before another: by name, and by account where two share one
+pub fun before(p: *Item, q: *Item) bool {
+    if (!str_equals(p.name, q.name)) { ret ahead(p.name, q.name); }
+    ret ahead(p.account, q.account);
+}
+
+# the items a filter and a search leave, in the list's order
+# ---
+# items:  every item
+# f:      the filter
+# needle: what is searched for
+# n:      its length
+# out:    receives each item's index
+pub fun narrow(items: *Vector[Item], f: Filter, needle: *u8, n: usize, out: *Vector[usize]) {
+    out.len = 0;
+    var i: usize = 0;
+    for (i < items.len) {
+        val it: *Item = ?items.data[i];
+        if (fits(it, f) && matches(it, needle, n)) {
+            var at: usize = out.len;
+            for (at > 0 && before(it, ?items.data[out.data[at - 1]])) { at = at - 1; }
+            mem.insert[usize](out, at, i);
+        }
+        i = i + 1;
+    }
+}
+
+# how many items a filter and a search leave
+pub fun count(items: *Vector[Item], f: Filter, needle: *u8, n: usize) usize {
+    var k: usize = 0;
+    var i: usize = 0;
+    for (i < items.len) {
+        if (fits(?items.data[i], f) && matches(?items.data[i], needle, n)) { k = k + 1; }
+        i = i + 1;
+    }
+    ret k;
+}
+
+# a version without the v it may begin with
+fun bare(v: str) str {
+    if (v[0] == 'v') { ret ?v[1]; }
+    ret v;
+}
+
+# what a person needs to know of an item before pressing anything, for its state column
+# ---
+# it:  the item
+# out: receives the text
+# ret: how it is colored
+pub fun state(it: *Item, out: *Bytes) th.Tone {
+    if (it.busy) {
+        mem.puts(out, "being fetched");
+        ret th.Tone.muted{};
+    }
+    if (it.failed) {
+        mem.puts(out, "did not load");
+        ret th.Tone.danger{};
+    }
+    if (it.dev[0] != 0) {
+        mem.puts(out, "dev ");
+        mem.puts(out, it.dev);
+        ret th.Tone.accent{};
+    }
+    if (it.to[0] != 0 && it.needs) {
+        mem.puts(out, bare(it.to));
+        mem.puts(out, " needs a newer mide");
+        ret th.Tone.muted{};
+    }
+    if (it.gains[0] != 0) {
+        mem.puts(out, "asks: starts ");
+        mem.puts(out, it.gains);
+        ret th.Tone.warning{};
+    }
+    if (it.to[0] != 0) {
+        mem.putc(out, 'v');
+        mem.puts(out, bare(it.version));
+        mem.puts(out, " \xe2\x86\x92 ");
+        mem.puts(out, bare(it.to));
+        ret th.Tone.success{};
+    }
+    if (it.url) {
+        mem.puts(out, "from a repository");
+        ret th.Tone.text{};
+    }
+    if (it.x == nil && it.needs) {
+        mem.puts(out, "needs a newer mide");
+        ret th.Tone.muted{};
+    }
+    mem.puts(out, it.index);
+    ret th.Tone.muted{};
+}
+
+# whether the view is wide enough to show the detail beside the list
+pub fun wide(w: i32) bool {
+    ret w >= WIDE;
+}
+
+# part a view's body into the list and the detail: side by side when it is wide, else the
+# list over the detail
+# ---
+# r:      the body
+# list:   receives the list's part
+# detail: receives the detail's part
+pub fun split(r: geom.Rect, list: *geom.Rect, detail: *geom.Rect) {
+    var rest: geom.Rect = r;
+    if (wide(r.w)) {
+        @list = geom.cut_left(?rest, r.w * 11 / 20);
+        geom.cut_left(?rest, 2);
+    }
+    or {
+        @list = geom.cut_top(?rest, geom.max(r.h / 2, geom.min(r.h, 4)));
+        geom.cut_top(?rest, 1);
+    }
+    @detail = rest;
+}
+
+# how long ago something was, in the largest unit it has
+# ---
+# ms:  the milliseconds since
+# out: receives it, as 3m ago
+pub fun ago(ms: i64, out: *Bytes) {
+    val s: i64 = ms / 1000;
+    if (s < 60) {
+        mem.puts(out, "just now");
+        ret;
+    }
+    if (s < 3600) {
+        mem.puti(out, s / 60);
+        mem.puts(out, "m ago");
+        ret;
+    }
+    if (s < 86400) {
+        mem.puti(out, s / 3600);
+        mem.puts(out, "h ago");
+        ret;
+    }
+    mem.puti(out, s / 86400);
+    mem.puts(out, "d ago");
+}
+
+# what an index's last read came to
+# ---
+# ix:  the index
+# now: the time now, as clock.now has it
+# out: receives it, its name first
+pub fun index_said(ix: *manage.Index, now: i64, out: *Bytes) {
+    val name: str = manage.index_name(ix.url);
+    mem.puts(out, name);
+    mem.free(name);
+    if (ix.job != nil) { mem.puts(out, " reading"); }
+    or (ix.why.len > 0) {
+        mem.puts(out, " failed: ");
+        mem.put(out, ix.why.data, ix.why.len);
+    }
+    or (ix.at != 0) {
+        mem.puts(out, " read ");
+        ago(now - ix.at, out);
+    }
+    or { mem.puts(out, " not read yet"); }
+}
+
+# the key a command is on, as the key bar shows it, appended
+fun key_name(a: *App, name: str, out: *Bytes) {
+    var k: io.Key;
+    if (!commands.key_of(a, commands.find(name), ?k)) { ret; }
+    val from: usize = out.len;
+    keymap.show(k, out);
+    keymap.pretty(out, from);
+}
+
+# make the list again when what it is made of changed
+fun relist() {
+    if (made == manage.rev && made_f == filter && made_s.len == search.len && (search.len == 0 || str_equals(mem.z(?made_s), search.data))) { ret; }
+    narrow(?manage.items, filter, search.data, search.len, ?shown);
+    made       = manage.rev;
+    made_f     = filter;
+    made_s.len = 0;
+    mem.put(?made_s, search.data, search.len);
+    # the row stays on the extension it was on
+    val id: str   = manage.picked_id();
+    var i:  usize = 0;
+    for (i < shown.len && !str_equals(manage.items.data[shown.data[i]].id, id)) { i = i + 1; }
+    if (i < shown.len)    { row = i; }
+    or (row >= shown.len) { row = 0; }
+}
+
+# the item the list is on, or nil
+fun at() *Item {
+    if (row >= shown.len) { ret nil; }
+    ret ?manage.items.data[shown.data[row]];
+}
+
+# the filters, each with its count, and the search under them
+fun header(a: *App, leaf: usize, r: geom.Rect) {
+    val u: *ui.Ui = a.u;
+    # the key that moves between them first, so a narrow view still shows it
+    var x:    i32   = ui.print_in(u, geom.rect(r.x + 1, r.y, geom.max(r.w - 1, 0), 1), "Tab", a.cfg.part[config.P_KEY]) + 1;
+    var text: Bytes = mem.list[u8]();
+    var f:    usize = 0;
+    for (f < FILTERS) {
+        text.len = 0;
+        mem.puts(?text, NAMES[f]);
+        mem.putc(?text, ' ');
+        mem.puti(?text, count(?manage.items, f::u8, search.data, search.len)::i64);
+        val w:   i32        = ui.text_width(mem.z(?text)) + 2;
+        val box: geom.Rect  = geom.rect(x, r.y, geom.min(w, geom.max(r.x + r.w - x, 0)), 1);
+        var st:  cell.Style = th.muted(?u.theme);
+        if (f::u8 == filter) { st = th.selected(?u.theme, true); }
+        ui.fill(u, box, st);
+        ui.print_in(u, geom.rect(box.x + 1, r.y, geom.max(box.w - 1, 0), 1), mem.z(?text), st);
+        if (ui.pressed(u, box, io.BUTTON_LEFT) != nil) {
+            filter = f::u8;
+            ui.focus(u, app.widget(a, leaf));
+        }
+        x = x + w + 1;
+        f = f + 1;
+    }
+    mem.drop[u8](?text);
+
+    # the search, and the state of every index after it
+    val line: geom.Rect = geom.rect(r.x + 1, r.y + 1, geom.max(r.w - 2, 0), 1);
+    ui.print_in(u, line, "/", a.cfg.part[config.P_KEY]);
+    val fw: i32 = geom.clamp(line.w / 3, 10, 40);
+    layout.push(u, geom.rect(line.x + 2, line.y, geom.min(fw, geom.max(line.w - 2, 0)), 1), ui.Axis.column{}, 0);
+    field.field(u, "extensions.search", ?search, "search", nil);
+    layout.pop(u);
+
+    var said: Bytes = mem.list[u8]();
+    val now:  i64   = clock.now();
+    var i:    usize = 0;
+    for (i < manage.indexes.len) {
+        if (i > 0) { mem.puts(?said, "   "); }
+        index_said(?manage.indexes.data[i], now, ?said);
+        i = i + 1;
+    }
+    if (manage.indexes.len == 0) { mem.puts(?said, "no index is set: [extensions] registries names them"); }
+    val ix: geom.Rect = geom.rect(r.x + 1, r.y + 2, geom.max(r.w - 2, 0), 1);
+    x = ui.print_in(u, ix, "Indexes ", th.muted(?u.theme));
+    ui.print_in(u, geom.rect(x, ix.y, geom.max(ix.x + ix.w - x, 0), 1), mem.z(?said), th.muted(?u.theme));
+    mem.drop[u8](?said);
+}
+
+# the widest of a column's texts, kept within bounds
+fun widest(which: u8, lo: i32, hi: i32) i32 {
+    var w: i32   = lo;
+    var i: usize = 0;
+    for (i < shown.len) {
+        val it: *Item = ?manage.items.data[shown.data[i]];
+        var s:  str   = it.name;
+        if (which == 1) { s = it.account; }
+        if (which == 2) { s = bare(it.version); }
+        w = geom.max(w, ui.text_width(s) + 2);
+        i = i + 1;
+    }
+    ret geom.min(w, hi);
+}
+
+# the list, its columns' names over it
+fun listed(a: *App, leaf: usize, r: geom.Rect) {
+    val u:   *ui.Ui     = a.u;
+    var box: geom.Rect  = r;
+    val top: geom.Rect  = geom.cut_top(?box, 1);
+    val nw:  i32        = widest(0, 8, 24);
+    val ow:  i32        = widest(1, 7, 18);
+    val vw:  i32        = widest(2, 9, 12);
+    val dim: cell.Style = th.title(?u.theme, false);
+    ui.print_in(u, geom.rect(top.x + 1, top.y, nw, 1), "NAME", dim);
+    ui.print_in(u, geom.rect(top.x + 1 + nw, top.y, ow, 1), "OWNER", dim);
+    ui.print_in(u, geom.rect(top.x + 1 + nw + ow, top.y, vw, 1), "VERSION", dim);
+    ui.print_in(u, geom.rect(top.x + 1 + nw + ow + vw, top.y, geom.max(top.w - 1 - nw - ow - vw, 0), 1), "STATE", dim);
+
+    layout.push(u, box, ui.Axis.column{}, 0);
+    var list: rows.Rows = rows.begin_id(u, app.widget(a, leaf), shown.len, layout.fill());
+    if (list.focused) { app.holding(a, leaf, app.LIST); }
+    var text: Bytes = mem.list[u8]();
+    for (rows.next(u, ?list)) {
+        val it:   *Item       = ?manage.items.data[shown.data[list.index]];
+        val rs:   ui.Response = rows.select(u, ?list, ?row);
+        val st:   cell.Style  = rows.style(u, ?list, row);
+        val here: bool        = list.index == row && list.focused;
+        val y:    i32         = list.rect.y;
+        val x:    i32         = list.rect.x + 1;
+        val end:  i32         = list.rect.x + list.rect.w;
+        var dim2: cell.Style  = st;
+        if (!here) { dim2.fg = u.theme.muted; }
+        ui.print_in(u, geom.rect(x, y, geom.min(nw - 1, geom.max(end - x, 0)), 1), it.name, st);
+        ui.print_in(u, geom.rect(x + nw, y, geom.min(ow - 1, geom.max(end - x - nw, 0)), 1), it.account, dim2);
+        ui.print_in(u, geom.rect(x + nw + ow, y, geom.min(vw - 1, geom.max(end - x - nw - ow, 0)), 1), bare(it.version), dim2);
+        text.len = 0;
+        val tone: th.Tone    = state(it, ?text);
+        var look: cell.Style = st;
+        if (!here) {
+            look    = th.toned(?u.theme, tone);
+            look.bg = st.bg;
+        }
+        val sx: i32 = x + nw + ow + vw;
+        ui.print_in(u, geom.rect(sx, y, geom.max(end - sx, 0), 1), mem.z(?text), look);
+        if (rs.clicked) { ui.focus(u, app.widget(a, leaf)); }
+    }
+    rows.end(u, ?list);
+    layout.pop(u);
+    mem.drop[u8](?text);
+    if (shown.len == 0) {
+        var says: str = "nothing here";
+        if (search.len > 0)   { says = "nothing is found: Esc in the search clears it"; }
+        or (manage.reading()) { says = "the indexes are being read"; }
+        ui.print_in(u, geom.rect(box.x + 1, box.y, geom.max(box.w - 1, 0), 1), says, th.muted(?u.theme));
+    }
+}
+
+# a line of the detail: what it is, then what it says, cut to the width
+fun line(a: *App, r: geom.Rect, y: *i32, label: str, text: str) {
+    if (@y >= r.y + r.h) { ret; }
+    val u: *ui.Ui = a.u;
+    ui.print_in(u, geom.rect(r.x, @y, geom.min(12, r.w), 1), label, th.muted(?u.theme));
+    ui.print_in(u, geom.rect(r.x + 12, @y, geom.max(r.w - 12, 0), 1), text, th.text(?u.theme));
+    @y = @y + 1;
+}
+
+# where a piece of a line ends that fits in a width of bytes, never inside a character
+fun piece(text: *u8, i: usize, e: usize, cols: usize) usize {
+    if (e - i <= cols) { ret e; }
+    var k: usize = i + cols;
+    for (k > i + 1 && (text[k] & 0xc0) == 0x80) { k = k - 1; }
+    ret k;
+}
+
+# the rows a line of text takes, broken to a width
+fun rows_of(text: *u8, i: usize, e: usize, cols: usize) i32 {
+    var n: i32   = 1;
+    var k: usize = piece(text, i, e, cols);
+    for (k < e) {
+        k = piece(text, k, e, cols);
+        n = n + 1;
+    }
+    ret n;
+}
+
+# lines of text set in under a label, each broken to the width, the last ones kept where
+# they do not all fit
+fun block(a: *App, r: geom.Rect, y: *i32, label: str, text: *u8, n: usize, last: bool) {
+    if (@y >= r.y + r.h || n == 0 || r.w <= 12) { ret; }
+    val u:    *ui.Ui = a.u;
+    val cols: usize  = (r.w - 12)::usize;
+    var end:  usize  = n;
+    if (text[end - 1] == '\n') { end = end - 1; }
+    var from: usize = 0;
+    if (last) {
+        # as many lines from the end as there is room for
+        var room: i32   = r.y + r.h - @y;
+        var e:    usize = end;
+        for (e > 0) {
+            var i: usize = e;
+            for (i > 0 && text[i - 1] != '\n') { i = i - 1; }
+            val need: i32 = rows_of(text, i, e, cols);
+            if (need > room) { brk; }
+            room = room - need;
+            from = i;
+            if (i == 0) { brk; }
+            e = i - 1;
+        }
+    }
+    ui.print_in(u, geom.rect(r.x, @y, geom.min(12, r.w), 1), label, th.muted(?u.theme));
+    var i: usize = from;
+    for (i <= end && @y < r.y + r.h) {
+        var e: usize = i;
+        for (e < end && text[e] != '\n') { e = e + 1; }
+        var k: usize = i;
+        for (@y < r.y + r.h) {
+            val stop: usize = piece(text, k, e, cols);
+            ui.print_fit(u, geom.rect(r.x + 12, @y, cols::i32, 1), ?text[k], stop - k, th.text(?u.theme));
+            @y = @y + 1;
+            k  = stop;
+            if (k >= e) { brk; }
+        }
+        i = e + 1;
+    }
+}
+
+# one of the detail's buttons
+# ---
+# command: the command it runs
+# label:   what it says
+# ok:      it applies to the extension
+# why:     why not, said under it
+rec Button {
+    command: str;
+    label:   str;
+    ok:      bool;
+    why:     Bytes;
+}
+
+# draw the buttons in rows, each the key it is on and what it does, and one that does not
+# apply greyed with why under it. a press on one that applies runs its command
+fun buttons(a: *App, leaf: usize, r: geom.Rect, y: *i32, bs: *Vector[Button]) {
+    val u:   *ui.Ui = a.u;
+    var x:   i32    = r.x;
+    var key: Bytes  = mem.list[u8]();
+    var i:   usize  = 0;
+    for (i < bs.len) {
+        val b: *Button = ?bs.data[i];
+        i       = i + 1;
+        key.len = 0;
+        key_name(a, b.command, ?key);
+        val face: i32 = ui.text_width(mem.z(?key)) + ui.text_width(b.label) + 3;
+        var w:    i32 = face;
+        if (!b.ok) { w = geom.max(w, ui.text_width(mem.z(?b.why))); }
+        if (x > r.x && x + w > r.x + r.w) {
+            x  = r.x;
+            @y = @y + 3;
+        }
+        if (@y + 1 >= r.y + r.h) { brk; }
+        val box: geom.Rect = geom.rect(x, @y, geom.min(face, geom.max(r.x + r.w - x, 0)), 1);
+        if (b.ok) {
+            ui.fill(u, box, th.bar(?u.theme));
+            var kx: i32 = ui.print_in(u, geom.rect(box.x + 1, box.y, box.w, 1), mem.z(?key), a.cfg.part[config.P_KEY]);
+            ui.print_in(u, geom.rect(kx + 1, box.y, geom.max(box.x + box.w - kx - 1, 0), 1), b.label, th.bar(?u.theme));
+            if (ui.pressed(u, box, io.BUTTON_LEFT) != nil) {
+                ui.focus(u, app.widget(a, leaf));
+                app.holding(a, leaf, app.LIST);
+                commands.want(a, b.command);
+            }
+        }
+        or {
+            val kx: i32 = ui.print_in(u, geom.rect(box.x + 1, box.y, box.w, 1), mem.z(?key), th.muted(?u.theme));
+            ui.print_in(u, geom.rect(kx + 1, box.y, geom.max(box.x + box.w - kx - 1, 0), 1), b.label, th.muted(?u.theme));
+            ui.print_in(u, geom.rect(x, @y + 1, geom.min(w, geom.max(r.x + r.w - x, 0)), 1), mem.z(?b.why), th.muted(?u.theme));
+        }
+        x = x + w + 2;
+    }
+    @y = @y + 3;
+    mem.drop[u8](?key);
+}
+
+fun button(bs: *Vector[Button], command: str, label: str) *Button {
+    mem.push[Button](bs, Button{command: command, label: label, ok: false, why: mem.list[u8]()});
+    ret ?bs.data[bs.len - 1];
+}
+
+# the first part of a hash or a commit, which is enough to tell it
+fun short(s: str, n: usize, out: *Bytes) {
+    var i: usize = 0;
+    for (s[i] != 0 && i < n) { i = i + 1; }
+    mem.put(out, s, i);
+}
+
+# what the extension the list is on is
+fun detail(a: *App, leaf: usize, r: geom.Rect) {
+    val u:  *ui.Ui = a.u;
+    val it: *Item  = at();
+    if (it == nil) { ret; }
+    val x: *Ext   = it.x;
+    val e: *Entry = manage.entry(it.id);
+    val p: *Entry = manage.pin_of(it.id);
+    var y: i32    = r.y;
+    var t: Bytes  = mem.list[u8]();
+    fin { mem.drop[u8](?t); }
+
+    var st: cell.Style = th.title(?u.theme, true);
+    st.attrs = st.attrs | cell.BOLD;
+    val nx: i32 = ui.print_in(u, geom.rect(r.x, y, r.w, 1), it.title, st);
+    ui.print_in(u, geom.rect(nx + 2, y, geom.max(r.x + r.w - nx - 2, 0), 1), it.id, th.muted(?u.theme));
+    y = y + 1;
+    if (it.about[0] != 0) {
+        ui.print_in(u, geom.rect(r.x, y, r.w, 1), it.about, th.text(?u.theme));
+        y = y + 1;
+    }
+    y = y + 1;
+
+    # what can be done with it, each on a button that names its key
+    var bs: Vector[Button] = mem.list[Button]();
+    var b:  *Button        = button(?bs, "extensions.install", "Install");
+    b.ok = manage.installable(it.id, ?b.why);
+    b    = button(?bs, "extensions.update_one", "Update");
+    b.ok = manage.updatable(x, ?b.why);
+    b    = button(?bs, "extensions.remove", "Remove");
+    b.ok = manage.removable(x, ?b.why);
+    b    = button(?bs, "extensions.settings", "Settings");
+    b.ok = x != nil && manage.has_settings(x);
+    if (x == nil) { mem.puts(?b.why, "not installed"); }
+    or (!b.ok)    { mem.puts(?b.why, "it has no settings"); }
+    b    = button(?bs, "extensions.folder", "Folder");
+    b.ok = x != nil;
+    if (x == nil) { mem.puts(?b.why, "not installed"); }
+    if (x != nil && x.dev != nil) {
+        b    = button(?bs, "extensions.stop_dev", "Stop dev");
+        b.ok = true;
+    }
+    buttons(a, leaf, r, ?y, ?bs);
+    var i: usize = 0;
+    for (i < bs.len) {
+        mem.drop[u8](?bs.data[i].why);
+        i = i + 1;
+    }
+    mem.drop[Button](?bs);
+
+    # where it loads from
+    t.len = 0;
+    if (x == nil) { mem.puts(?t, "not installed"); }
+    or (x.dev != nil) {
+        mem.puts(?t, x.dev);
+        mem.puts(?t, ", as ");
+        mem.puts(?t, x.account);
+    }
+    or { mem.puts(?t, x.dir); }
+    block(a, r, ?y, "Loads from", t.data, t.len, false);
+
+    # the pin installed, and whether a dev folder has set it aside
+    t.len = 0;
+    if (x != nil && x.dev != nil && manage.installed(x.id) == nil) { mem.puts(?t, "no, only the dev folder"); }
+    or (x == nil && p == nil)                                      { mem.puts(?t, "no"); }
+    or (p != nil) {
+        if (p.tag[0] != 0) { mem.puts(?t, p.tag); }
+        or                 { mem.puts(?t, "from its repository"); }
+        mem.puts(?t, " at ");
+        short(p.commit, 12, ?t);
+        if (x != nil && x.dev != nil) { mem.puts(?t, ", set aside for the dev extension"); }
+    }
+    or { mem.puts(?t, "put there by hand, with no pin"); }
+    line(a, r, ?y, "Installed", mem.z(?t));
+
+    # where it comes from, and what it needs of this mide
+    var from: *Entry = e;
+    if (from == nil) { from = p; }
+    if (from != nil) {
+        line(a, r, ?y, "Source", from.source);
+        t.len = 0;
+        if (e != nil) {
+            val name: str = manage.index_name(e.registry);
+            mem.puts(?t, name);
+            mem.free(name);
+            mem.putc(?t, ' ');
+            mem.puts(?t, e.tag);
+            mem.puts(?t, "  ");
+            short(e.commit, 12, ?t);
+            mem.puts(?t, "  ");
+            short(e.hash, 23, ?t);
+        }
+        or { mem.puts(?t, "none, installed from its repository"); }
+        line(a, r, ?y, "Index", mem.z(?t));
+    }
+    t.len = 0;
+    mem.puts(?t, "needs ");
+    if (x != nil) { host.api_write(x.api, ?t); }
+    or (e != nil) { host.api_write(e.api, ?t); }
+    mem.puts(?t, ", this mide gives ");
+    host.api_write(host.API, ?t);
+    line(a, r, ?y, "API", mem.z(?t));
+
+    # the programs it may start, and whether this machine agreed to them
+    var runs: *Vector[str] = nil;
+    if (x != nil) { runs = ?x.runs; }
+    or (e != nil) { runs = ?e.runs; }
+    t.len = 0;
+    if (runs == nil || runs.len == 0) { mem.puts(?t, "no programs"); }
+    or {
+        i = 0;
+        for (i < runs.len) {
+            if (i > 0) { mem.puts(?t, ", "); }
+            mem.puts(?t, runs.data[i]);
+            i = i + 1;
+        }
+        if (manage.agreed_here(it.id, runs)) { mem.puts(?t, " (agreed here)"); }
+        or                                   { mem.puts(?t, " (not agreed here, so installing asks)"); }
+    }
+    line(a, r, ?y, "May start", mem.z(?t));
+    if (it.gains[0] != 0) {
+        t.len = 0;
+        mem.puts(?t, it.to);
+        mem.puts(?t, " would start ");
+        mem.puts(?t, it.gains);
+        mem.puts(?t, " too, so updating asks");
+        line(a, r, ?y, "", mem.z(?t));
+    }
+
+    # what it adds, and what it said last
+    if (x != nil) {
+        t.len = 0;
+        manage.adds(x, ?t, "");
+        if (t.len == 0) { mem.puts(?t, "nothing yet"); }
+        block(a, r, ?y, "Adds", t.data, t.len, false);
+        if (x.said.len > 0) { block(a, r, ?y, "Said", x.said.data, x.said.len, true); }
+    }
+}
+
+# the extensions view
+# ---
+# a:    the app
+# leaf: the pane it is in
+# r:    where it is drawn
+pub fun view(a: *App, leaf: usize, r: geom.Rect) {
+    val u: *ui.Ui = a.u;
+    begin();
+    val find: u64  = ui.id(u, "extensions.search");
+    val list: u64  = app.widget(a, leaf);
+    val in:   bool = ui.active(u) && (ui.focused(u, find) || ui.focused(u, list));
+
+    # tab goes to the next filter, / to the search, and the search keeps the arrows for the list
+    if (in && ui.take(u, io.KEY_TAB))                 { filter = ((filter::usize + 1) % FILTERS)::u8; }
+    if (in && ui.focused(u, list) && ui.take(u, '/')) { ui.focus(u, find); }
+    if (in && ui.focused(u, find)) {
+        app.holding(a, leaf, app.TYPE);
+        if (ui.take(u, io.KEY_ESCAPE)) {
+            search.len = 0;
+            data[0]    = 0;
+            ui.focus(u, list);
+        }
+        or (ui.take(u, io.KEY_ENTER)) { ui.focus(u, list); }
+        for (ui.take(u, io.KEY_UP)) {
+            if (row > 0) { row = row - 1; }
+        }
+        for (ui.take(u, io.KEY_DOWN)) {
+            if (row + 1 < shown.len) { row = row + 1; }
+        }
+    }
+
+    var body: geom.Rect = r;
+    val top:  geom.Rect = geom.cut_top(?body, 3);
+    geom.cut_top(?body, 1);
+    header(a, leaf, top);
+    relist();
+    var lr: geom.Rect;
+    var dr: geom.Rect;
+    split(body, ?lr, ?dr);
+    listed(a, leaf, lr);
+    if (row >= shown.len && shown.len > 0) { row = shown.len - 1; }
+    val it: *Item = at();
+    if (it != nil) { manage.pick(it.id); }
+    or             { manage.pick(""); }
+    detail(a, leaf, geom.pad(dr, geom.Edges{top: 0, right: 0, bottom: 0, left: 1}));
+}
+
+# the list as text, a row for each extension as it reads: its name, its owner, its version
+# and its state
+# ---
+# out: receives it
+pub fun text(out: *Bytes) {
+    begin();
+    relist();
+    var i: usize = 0;
+    for (i < shown.len) {
+        val it: *Item = ?manage.items.data[shown.data[i]];
+        mem.puts(out, it.name);
+        mem.puts(out, "  ");
+        mem.puts(out, it.account);
+        mem.puts(out, "  ");
+        mem.puts(out, bare(it.version));
+        val from: usize = out.len;
+        mem.puts(out, "  ");
+        state(it, out);
+        if (out.len == from + 2) { out.len = from; }
+        mem.putc(out, '\n');
+        i = i + 1;
+    }
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+
+#[testing]
+fun item(name: str, account: str) Item {
+    var id: Bytes = mem.list[u8]();
+    mem.puts(?id, account);
+    mem.putc(?id, '/');
+    mem.puts(?id, name);
+    ret Item{
+        id:      mem.z(?id),
+        account: account,
+        name:    name,
+        title:   name,
+        version: "0.1.0",
+        about:   "",
+        dev:     "",
+        to:      "",
+        gains:   "",
+        index:   "",
+    };
+}
+
+#[testing]
+fun said(it: *Item) Bytes {
+    var b: Bytes = mem.list[u8]();
+    state(it, ?b);
+    ret b;
+}
+
+test narrow__filters_searches_and_sorts_by_name_then_owner {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 9; }
+    mem.a = ?al;
+    var all: Vector[Item] = mem.list[Item]();
+    var x:   Ext;
+    mem.push[Item](?all, item("zig", "ann"));
+    mem.push[Item](?all, item("lua", "bob"));
+    mem.push[Item](?all, item("lua", "ann"));
+    mem.push[Item](?all, item("git", "ann"));
+    all.data[0].x     = ?x;
+    all.data[0].to    = "v0.2.0";
+    all.data[1].x     = ?x;
+    all.data[1].dev   = "/src/lua";
+    all.data[3].about = "a panel of what CHANGED";
+    var out: Vector[usize] = mem.list[usize]();
+    narrow(?all, ALL, "", 0, ?out);
+    if (out.len != 4 || out.data[0] != 3 || out.data[1] != 2 || out.data[2] != 1 || out.data[3] != 0) { ret 1; }
+    narrow(?all, INSTALLED, "", 0, ?out);
+    if (out.len != 2 || out.data[0] != 1 || out.data[1] != 0) { ret 2; }
+    narrow(?all, UPDATES, "", 0, ?out);
+    if (out.len != 1 || out.data[0] != 0) { ret 3; }
+    narrow(?all, AVAILABLE, "", 0, ?out);
+    if (out.len != 2 || out.data[0] != 3 || out.data[1] != 2) { ret 4; }
+    narrow(?all, DEV, "", 0, ?out);
+    if (out.len != 1 || out.data[0] != 1) { ret 5; }
+    # the search reads the id, the name and the about, letters of either case alike
+    narrow(?all, ALL, "changed", 7, ?out);
+    if (out.len != 1 || out.data[0] != 3) { ret 6; }
+    narrow(?all, ALL, "BOB/", 4, ?out);
+    if (out.len != 1 || out.data[0] != 1) { ret 7; }
+    narrow(?all, INSTALLED, "lua", 3, ?out);
+    if (out.len != 1 || out.data[0] != 1)                                      { ret 8; }
+    if (count(?all, ALL, "lua", 3) != 2 || count(?all, AVAILABLE, "", 0) != 2) { ret 10; }
+}
+
+test state__says_what_a_person_needs_before_pressing_anything {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 9; }
+    mem.a = ?al;
+    var x:  Ext;
+    var it: Item = item("lua", "ann");
+    it.x       = ?x;
+    it.version = "0.1.1";
+    it.to      = "v0.1.2";
+    var b: Bytes = said(?it);
+    if (!str_equals(mem.z(?b), "v0.1.1 \xe2\x86\x92 0.1.2")) { ret 1; }
+    it.gains = "lua-language-server, stylua";
+    b        = said(?it);
+    if (!str_equals(mem.z(?b), "asks: starts lua-language-server, stylua")) { ret 2; }
+    it.failed = true;
+    b.len     = 0;
+    val tone: th.Tone = state(?it, ?b);
+    if (!str_equals(mem.z(?b), "did not load") || !sel tone.danger) { ret 3; }
+    it.failed = false;
+    it.dev    = "/src/mide-ext-lua";
+    b         = said(?it);
+    if (!str_equals(mem.z(?b), "dev /src/mide-ext-lua")) { ret 4; }
+    var url: Item = item("thing", "ann");
+    url.x   = ?x;
+    url.url = true;
+    b       = said(?url);
+    if (!str_equals(mem.z(?b), "from a repository")) { ret 5; }
+    var other: Item = item("go", "bob");
+    other.index = "more";
+    b           = said(?other);
+    if (!str_equals(mem.z(?b), "more")) { ret 6; }
+    other.index = "";
+    b           = said(?other);
+    if (b.len != 0) { ret 7; }
+    other.needs = true;
+    b           = said(?other);
+    if (!str_equals(mem.z(?b), "needs a newer mide")) { ret 8; }
+}
+
+test split__puts_the_detail_beside_the_list_only_when_wide {
+    var l: geom.Rect;
+    var d: geom.Rect;
+    if (wide(99) || !wide(100)) { ret 1; }
+    split(geom.rect(0, 0, 120, 40), ?l, ?d);
+    if (l.y != d.y || d.x <= l.x + l.w - 1 || l.h != 40 || d.h != 40) { ret 2; }
+    if (l.w + d.w + 2 != 120)                                         { ret 3; }
+    split(geom.rect(0, 0, 90, 40), ?l, ?d);
+    if (l.x != d.x || l.w != 90 || d.w != 90 || d.y <= l.y + l.h - 1) { ret 4; }
+    if (l.h + d.h + 1 != 40)                                          { ret 5; }
+}
+
+test ago__says_the_largest_unit {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 9; }
+    mem.a = ?al;
+    var b: Bytes = mem.list[u8]();
+    ago(5000, ?b);
+    if (!str_equals(mem.z(?b), "just now")) { ret 1; }
+    b.len = 0;
+    ago(3 * 60 * 1000 + 5, ?b);
+    if (!str_equals(mem.z(?b), "3m ago")) { ret 2; }
+    b.len = 0;
+    ago(2 * 3600 * 1000, ?b);
+    if (!str_equals(mem.z(?b), "2h ago")) { ret 3; }
+    b.len = 0;
+    ago(3 * 86400 * 1000, ?b);
+    if (!str_equals(mem.z(?b), "3d ago")) { ret 4; }
+}

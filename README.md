@@ -256,18 +256,26 @@ An extension is a folder in `~/.config/mide/extensions/<account>/<name>/` with a
 
 Extensions are installed from indexes, git repositories of pins named by `[extensions] registries`, which starts as `https://github.com/briar-systems/mide-ext`. A pin names an extension's own repository, the commit a release tag of it named, and the hash of its files. The indexes are read in the background as the editor starts, and an extension is fetched from its own repository at that commit, checked against the hash and the programs the pin says it may start, and only then installed. What is installed is kept in `~/.config/mide/extensions.lock`, and a settings folder with a lock installs the same pins where they are missing, from a cache when it has them. A pin installs that way with no question only when someone on this machine agreed to it and every program it may start. The others are asked about once, together, as a lock that came with someone else's settings is no yes of yours. What was agreed to is kept in `approved.toml` in the machine's cache, which does not travel with the settings.
 
-`Extensions: Show` opens the Extensions panel. It lists what is installed, then what the indexes have besides, and the rest is done in the panel by key:
+`Extensions: Show` opens the Extensions view as a tab where documents open, and so does choosing Extensions in an empty pane. It is one list of every extension, installed or in an index, sorted by name, with the picked one's detail beside it, or under it in a pane narrower than 100 columns. `Tab` moves between the filters All, Installed, Updates, Available and Dev, each with its count, and `/` searches ids, names and what each says it does. The header says how each index's last read went: how long ago, still reading, or why it failed. Nothing waits on a read.
+
+The list's STATE column says what to know before pressing anything: `v0.1.1 → 0.1.2` for an update, `asks: starts <program>` for an update that would start a program the extension does not now, `did not load` in red, `dev <path>` for a dev extension, `from a repository` for one installed by its url, and the index's name for one from an index other than the first. The detail says where the extension loads from, the pin installed and whether a dev folder has set it aside, its source, index pin and api, the programs it may start and whether this machine agreed to them, what it adds, and what it said last, which is where one that did not load says why.
+
+What the picked extension can do is on buttons in the detail, each with its key, and a button that does not apply is greyed with the reason under it. What applies to the whole list is on the key bar:
 
 | | |
 |---|---|
-| `enter` or a double press | on an extension that is installed, a page of what it adds, where it came from and what it said, which is where one that did not load says why. On one in an index, install it |
-| `space` | mark an extension in an index, to install several with one question |
-| `i` | install what is marked, or the one under the cursor. On one installed that has a newer pin, bring it up to date |
-| `u` | bring every extension the editor installed to the pin its index has |
-| `d` | remove one the editor installed |
+| `i` | install it, after a question naming the programs it may start |
+| `u` | bring it to the pin its index has |
+| `d` | remove it, when the editor installed it |
+| `s` | open the Settings view on its settings |
+| `o` | open a terminal in its folder |
+| `x` | on a dev extension, stop loading it from its folder, as `mide ext dev --remove` does |
+| `ctrl+u` | bring every extension the editor installed to the pin its index has |
 | `r` | read the indexes again |
+| `a` | add a repository: install an extension from its repository's default branch with no index, pinned to the commit it was fetched at |
+| `n` | add a dev extension: a folder to load from, as `mide ext dev <path>` adds |
 
-Installing asks first, naming the programs each extension may start, and so does an update that would start a program the extension does not now. A row marked `!` did not load, `^` has a newer pin in its index and `d` is loaded from a dev folder. `Extensions: Install From a Repository` installs one from its repository's default branch with no index, pinned to the commit it was fetched at. `Extensions: Load Again` loads them all again, and one whose files change is loaded again by itself.
+An update that would start a program the extension does not now asks first. `Extensions: Bring Up to Date` does what `ctrl+u` does from anywhere, `Extensions: Load Again` loads them all again, and one whose files change is loaded again by itself.
 
 An extension starts only the programs its manifest lists, each with its words given one by one and never through a shell. A setting that names a program is read only from your own settings file, never a folder's. A program of an extension runs for two seconds as it loads and a quarter of a second each time it is called, and is cut off past that.
 

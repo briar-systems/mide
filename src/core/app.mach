@@ -55,22 +55,24 @@ pub val FIND:   Zone = 2;  # the find bar
 pub val TERM:   Zone = 3;  # a terminal, which takes nearly every key
 pub val IDLE:   Zone = 4;  # a folded pane, which takes none
 pub val DRAWN:  Zone = 5;  # a canvas, which takes every key no command is bound to
+pub val TYPE:   Zone = 6;  # a field in a view, which takes the keys that type
 
 # what a tab shows
 pub def Kind: u8;
-pub val DOC:      Kind  = 0;
-pub val FILES:    Kind  = 1;
-pub val OUTLINE:  Kind  = 2;
-pub val PROBLEMS: Kind  = 3;
-pub val TERMINAL: Kind  = 4;
-pub val OUTPUT:   Kind  = 5;
-pub val DEBUG:    Kind  = 6;
-pub val SETTINGS: Kind  = 7;
-pub val PANEL:    Kind  = 8;  # a list an extension fills, which one its item says
-pub val CANVAS:   Kind  = 9;
-pub val RUNS:     Kind  = 10;
-pub val KINDS:    usize = 11;
-pub val OPENED:   usize = 9;  # the kinds a user opens and an arrangement names: the rest are an agent's
+pub val DOC:        Kind  = 0;
+pub val FILES:      Kind  = 1;
+pub val OUTLINE:    Kind  = 2;
+pub val PROBLEMS:   Kind  = 3;
+pub val TERMINAL:   Kind  = 4;
+pub val OUTPUT:     Kind  = 5;
+pub val DEBUG:      Kind  = 6;
+pub val SETTINGS:   Kind  = 7;
+pub val EXTENSIONS: Kind  = 8;
+pub val PANEL:      Kind  = 9;  # a list an extension fills, which one its item says
+pub val CANVAS:     Kind  = 10;
+pub val RUNS:       Kind  = 11;
+pub val KINDS:      usize = 12;
+pub val OPENED:     usize = 10;  # the kinds a user opens and an arrangement names: the rest are an agent's
 
 # the side of the screen a kind opens at
 pub val DOCK_NONE:   u8 = 0;  # where a document was last
@@ -103,6 +105,7 @@ pub val VIEWS: [KINDS]Info = [KINDS]Info{
     Info{name: "output", title: "Output", widget: "runner", zone: TERM, dock: DOCK_BOTTOM, group: 3},
     Info{name: "debug", title: "Debugger", widget: "debug", zone: LIST, dock: DOCK_BOTTOM, group: 4},
     Info{name: "settings", title: "Settings", widget: "settings", zone: LIST, dock: DOCK_NONE, group: 0},
+    Info{name: "extensions", title: "Extensions", widget: "extensions", zone: LIST, dock: DOCK_NONE, group: 0},
     Info{name: "panel", title: "Panel", zone: LIST, dock: DOCK_LEFT, group: 1},
     Info{name: "canvas", title: "Canvas", zone: DRAWN, dock: DOCK_BOTTOM, group: 3},
     Info{name: "runs", title: "Runs", zone: DRAWN, dock: DOCK_BOTTOM, group: 3}
