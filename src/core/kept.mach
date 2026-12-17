@@ -20,7 +20,7 @@
 #     [[tab]]
 #     kind   = "file"
 #     path   = "/home/ann/src/mide/firmware.bin"
-#     opener = "briar-systems/hex.hex"
+#     opener = "briar-systems/hex.bytes"
 #
 #     [[tab]]
 #     kind  = "terminal"

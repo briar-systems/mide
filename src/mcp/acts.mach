@@ -83,7 +83,7 @@ pub fun open(a: *App, args: *js.Value, k: *Ask) {
         mem.free(with);
     }
     if (with != nil && !str_equals(with, openers.TEXT) && openers.named(with) == openers.NONE) {
-        ask.refuse(k, "no opener has that name: one is an extension's id and the opener's name, as briar-systems/hex.hex, or text. ", with);
+        ask.refuse(k, "no opener has that name: one is an extension's id and the opener's name, as briar-systems/hex.bytes, or text. ", with);
         ret;
     }
     # a file an opener takes opens in its view, as it does for the user

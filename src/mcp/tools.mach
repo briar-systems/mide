@@ -123,7 +123,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
     Tool{
         name:  "open",
         about: "Show a file to the user: open it where documents open, give it the keyboard, and with line put the cursor there in view. It opens in what the user's open_with setting and the extensions' openers choose for it, a view of an extension's own or a text document, unless with names one. A path that names no file opens empty, and the file is made when it is saved.",
-        props: "\"path\":{\"type\":\"string\",\"description\":\"The file, by its whole path or from the folder the editor has open.\"},\"line\":{\"type\":\"integer\",\"description\":\"The line to go to, from 1, in a text document.\"},\"col\":{\"type\":\"integer\",\"description\":\"The column there, from 1. Default 1.\"},\"with\":{\"type\":\"string\",\"description\":\"What to open it in: an opener by its id, an extension's id and the opener's name, as briar-systems/hex.hex, or text for a text document. Default what is chosen for the file.\"}",
+        props: "\"path\":{\"type\":\"string\",\"description\":\"The file, by its whole path or from the folder the editor has open.\"},\"line\":{\"type\":\"integer\",\"description\":\"The line to go to, from 1, in a text document.\"},\"col\":{\"type\":\"integer\",\"description\":\"The column there, from 1. Default 1.\"},\"with\":{\"type\":\"string\",\"description\":\"What to open it in: an opener by its id, an extension's id and the opener's name, as briar-systems/hex.bytes, or text for a text document. Default what is chosen for the file.\"}",
         needs: "\"path\"",
         shows: ask.ASKED,
         run:   acts.open
