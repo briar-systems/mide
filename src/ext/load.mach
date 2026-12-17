@@ -233,10 +233,13 @@ fun held(v: *vm.Vm) {
 # entry: the program's first file, a path in the extension's folder
 # limit: the seconds it may run as it loads, 0 for as long as it takes
 # out:   where what it writes goes, nil to keep it with the extension for a person to read
+# own:   the program is its author's own test, run by them on their own machine, which is
+#        given what an extension is held from, as a test reads its fixtures from disk
 pub rec Way {
     entry: str;
     limit: f64;
     out:   vm.Output;
+    own:   bool;
 }
 
 # the use path of a file in an extension's folder, a/b.mevl as a.b, or false when it is not
@@ -299,7 +302,7 @@ pub fun begin(x: *Ext, way: Way) bool {
         MODULES[i].bind(x.vm);
         i = i + 1;
     }
-    held(x.vm);
+    if (!way.own) { held(x.vm); }
     # compiled from its source, every file it uses found by find, never taken as an image
     val ok: bool = vm.load_text(x.vm, mem.z(?path), View{data: text.ok.data, len: text.ok.len});
     mem.drop[u8](?text.ok);

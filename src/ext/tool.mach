@@ -121,7 +121,8 @@ pub fun run(file: str) i64 {
     manage.declare();
     var why: Bytes = mem.list[u8]();
     fin { mem.drop[u8](?why); }
-    if (!stage.run_file(x, full, shout, ?why)) {
+    # its author runs their own tests, which may print and read their fixtures as they will
+    if (!stage.run_file(x, load.Way{entry: full, out: shout, own: true}, ?why)) {
         print.eprint(mem.z(?why));
         ret 1;
     }

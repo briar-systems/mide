@@ -107,7 +107,8 @@ val USAGE:   str =
     \\  mide ext run file
     \\          run one of an extension's files with no editor, as its own tests,
     \\          test/unit/all.mevl, loaded as the editor loads its main.mevl with
-    \\          the stage of ext test behind mide.*
+    \\          the stage of ext test behind mide.*, and given std.file and
+    \\          std.console.read as the author's own tests
     \\  mide ext lsp
     \\          serve an editor the mevl language over stdin and stdout, with the
     \\          declarations of mide.* written where it finds them
