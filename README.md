@@ -52,7 +52,7 @@ A key bar along the bottom always shows the keys that matter where you are. [Usa
 
 Open the Extensions view ("Extensions: Show" in the palette) and install what you need. The default index has Mach, mevl, C, C++, C#, Go, Java, Rust, Zig, Python, JavaScript, TypeScript, Ruby, PHP, Lua, shell, fish and the common formats (TOML, JSON, YAML, Markdown, HTML, CSS, SQL, make, INI, Dockerfile, diff, gitignore), plus git and a hex viewer.
 
-An extension can color text, run a language server, a build, a formatter and a debugger, and add its own commands, panels and settings. It starts only the programs its manifest names, and you approve them before it's installed. To write one, start from [mide-ext-template](https://github.com/briar-systems/mide-ext-template).
+An extension can color text, run a language server, a build, a formatter and a debugger, and add its own commands, panels and settings. It starts only the programs its manifest names, and you approve them before it's installed. Its manifest also names the least mide it runs on. To write one, start from [mide-ext-template](https://github.com/briar-systems/mide-ext-template). mide itself checks, tests, runs and serves an editor its program (`mide ext check`, `test`, `run`, `lsp`), so you need no other tool.
 
 ## Agents
 

@@ -17,6 +17,7 @@ Uses types from [`mide.ext.host`](host.md).
 | Functions | |
 | :--- | :--- |
 | [`same`](#same) | whether text of a length is a word |
+| [`find`](#find) | the editor's own text for a module a program uses, as mide.language |
 | [`declare`](#declare) | write what a script can use of the editor to a folder, as mide/\<module>.mevl, for a tool that reads scripts to find where the editor's own programs do |
 | [`stop`](#stop) | take away everything an extension added and end its program |
 | [`start`](#start) | compile and run an extension's program, in place of the one it was running |
@@ -37,6 +38,15 @@ pub fun same(text: *u8, n: usize, word: str) bool
 ```
 
 whether text of a length is a word
+
+### find
+
+```mach
+pub fun find(ctx: ptr, name: View, out: *View) bool
+```
+
+the editor's own text for a module a program uses, as mide.language. ctx is the Ext, and
+a module that came in a later api than the mide it names gives is not there for it
 
 ### declare
 

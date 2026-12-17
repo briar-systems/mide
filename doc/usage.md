@@ -102,7 +102,18 @@ Some `Ctrl+Shift` keys only reach mide in terminals that report keys in full: ki
 
 A program is given what mide offers it and mevl's std, except `std.file` and `std.console.read`: it reads files through `mide.file`, and whatever it prints is kept with it.
 
-To work on one, `mide ext dev <folder>` loads it from that folder and reloads it on save, and `mide ext test <folder>` runs its tests without an editor. [mide-ext-template](https://github.com/briar-systems/mide-ext-template) is the guide.
+An extension's `extension.toml` names the least mide it runs on, `mide = "0.3.0"`, and is given what that release gives: the `mide.*` modules as they were in it, and the mevl it embeds. One that names a newer mide than yours is refused at install and at load, saying both versions, and the Extensions view shows it as needing a newer mide rather than as installable. A manifest from before there was a `mide` key says `api` instead, and still loads: `api = 1` or `"1.0"` reads as mide 0.1.0, and `api = "1.1"` as 0.2.0.
+
+mide is the whole toolchain for writing one, with no mevl of its own to install:
+
+- `mide ext dev <folder>` loads it from that folder and reloads it on save.
+- `mide ext check <folder>` loads it with no editor, its program compiled by the mevl mide embeds, and says what it adds.
+- `mide ext test <folder>` plays its `test/<name>.test` scripts with no editor and compares what it did with `test/<name>.out`.
+- `mide ext run <file>` runs a mevl program with no editor, as an extension's own unit tests, `mide ext run test/unit/all.mevl`. Its uses are found in the extension's folder, and `mide.*` is what that extension is given.
+- `mide ext lsp` is a language server for mevl over stdin and stdout, for your editor, which knows `mide.*`.
+- `mide ext api <folder>` writes the declarations of `mide.*` to a folder, for any other tool that reads them.
+
+[mide-ext-template](https://github.com/briar-systems/mide-ext-template) is the guide.
 
 ## Not there yet
 

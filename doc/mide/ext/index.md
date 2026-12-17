@@ -10,13 +10,14 @@ an index is a git repository of entries, one a file at index/\<account>/\<name>.
     tag    = "v0.1.1"
     commit = "baa67d922bf3e8940c96a5d698b6d0eda1067fe0"
     hash   = "sha256:3ee30ecd..."
-    api    = "1.0"
+    mide   = "0.3.0"
     runs   = ["lua", "lua-language-server", "stylua"]
 
 each pins one release of an extension's own repository: the commit its tag named, the
-hash of the files an install takes from it, the api it needs and the programs it may
-start. the editor fetches the source at that commit and installs it only when all of
-that is so. an index keeps the latest pin of each extension and nothing more.
+hash of the files an install takes from it, the least mide it runs on and the programs
+it may start. the editor fetches the source at that commit and installs it only when all
+of that is so, and only on a mide at least as new as the one it names. an index keeps the
+latest pin of each extension and nothing more.
 
 an entry's account is the folder it is in and its name its file's, which together are
 the id the extension is installed as, and the source must be a repository of the account.
@@ -57,7 +58,7 @@ pub rec Entry {
     tag:      str;
     commit:   str;
     hash:     str;
-    api:      mide.ext.host.Api;
+    mide:     mide.ext.host.Version;
     runs:     Vector[str];
 }
 ```
@@ -74,7 +75,7 @@ an extension as an index pins it
 | `tag` | `str` | the release the pin is of |
 | `commit` | `str` | the commit the tag named, in hex |
 | `hash` | `str` | the hash of what an install takes, sha256:\<hex> |
-| `api` | `mide.ext.host.Api` | the least api it needs |
+| `mide` | `mide.ext.host.Version` | the least mide it runs on |
 | `runs` | `Vector[str]` | the programs it may start |
 
 ## Functions

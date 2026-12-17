@@ -3,13 +3,17 @@
 # mide.ext.tool
 
 extensions from the command line, with no editor: for whoever writes one, and for a
-repository of them to check what it is sent
+repository of them to check what it is sent. mide is the whole of an extension's
+toolchain, the mevl it embeds compiling, running and serving an editor its programs, so
+none needs a mevl of its own
 
 Source: [`src/ext/tool.mach`](../../../src/ext/tool.mach)
 
 | Functions | |
 | :--- | :--- |
 | [`api`](#api) | write what a script can use of the editor to a folder, for a tool that reads scripts |
+| [`run`](#run) | run a mevl program with no editor, as an extension's own tests are: its uses are found in the folder of the extension it is in, then beside it, and mide.* is the editor's own declarations at the api the extension's manifest is given |
+| [`lsp`](#lsp) | serve an editor the mevl language over stdin and stdout, the editor's own declarations of mide.* written where it finds them, as `mide ext api` writes them |
 | [`check`](#check) | load an extension and say what it added |
 | [`paint`](#paint) | load an extension and show how it colors a file: each line, and under it a letter for the class of each byte |
 | [`test`](#test) | run an extension's tests: each script under test/ played on a stage, what the extension did set against the golden beside it, \<name>.out, and where they part said |
@@ -30,6 +34,35 @@ write what a script can use of the editor to a folder, for a tool that reads scr
 | :--- | :--- |
 | `dir` | the folder |
 | **returns** | 0 when it is written, 1 when not |
+
+### run
+
+```mach
+pub fun run(file: str) i64
+```
+
+run a mevl program with no editor, as an extension's own tests are: its uses are found in
+the folder of the extension it is in, then beside it, and mide.* is the editor's own
+declarations at the api the extension's manifest is given. a program that calls into the
+editor fails there, as nothing is behind them
+
+| Parameter | |
+| :--- | :--- |
+| `file` | the program's first file |
+| **returns** | 0 when it ran to its end, 1 when it did not compile, load or run |
+
+### lsp
+
+```mach
+pub fun lsp() i64
+```
+
+serve an editor the mevl language over stdin and stdout, the editor's own declarations of
+mide.* written where it finds them, as `mide ext api` writes them
+
+| Parameter | |
+| :--- | :--- |
+| **returns** | 0 once the editor asked to shut down and leave, 1 when it left another way or there is no folder to write the declarations to |
 
 ### check
 

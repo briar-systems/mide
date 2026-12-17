@@ -122,7 +122,7 @@ texts are owned, and empty where they say nothing
 | `gains` | `str` | the programs that pin starts that it may not now, parted by commas |
 | `url` | `bool` | it was installed from a repository no index names |
 | `index` | `str` | the name of the index it is from, when that is not the first |
-| `needs` | `bool` | the pin it would install needs an api this mide does not give |
+| `needs` | `bool` | the pin it would install needs a newer mide than this one |
 | `busy` | `bool` | it is being fetched |
 
 ## Functions

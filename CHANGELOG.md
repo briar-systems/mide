@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- An extension's `extension.toml` names the least mide it runs on, `mide = "0.3.0"`, in place of the api it needs, and is given what that release gives: the `mide.*` modules at the api it gives and the mevl it embeds. An extension that needs a newer mide is refused at install and at load with both versions named, and the Extensions view shows it as needing a newer mide, never as installable. An index's entry and `extensions.lock` record the mide a pin needs the same way (#67).
+- mide is the whole toolchain for an extension, with no mevl binary of its own: `mide ext run <file>` runs a mevl program with no editor, as an extension's unit tests in `test/unit/all.mevl`, with the extension's folder and `mide.*` on its use path, and `mide ext lsp` serves an editor the mevl language with `mide.*` known (#67).
+
+### Changed
+
+- A manifest, an index entry or a lock pin with only `api` still loads: `api = 1` or `"1.0"` reads as mide 0.1.0 and `"1.1"` as 0.2.0. A call that uses what came in a later api than the extension is given now names the mide that gives it, `mide = "0.2.0"` (#67).
+
 ## [0.2.4] - 2026-12-17
 
 ### Security
