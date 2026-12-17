@@ -2,7 +2,6 @@
 use mevl.vm;
 use mide.base.mem;
 use mide.base.mem.Bytes;
-use mide.base.paths;
 use mide.core.app;
 use mide.core.calls;
 use mide.core.openers;
@@ -20,7 +19,6 @@ use std.types.bool.false;
 use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
-use std.types.string.str_equals;
 use std.types.view.View;
 
 # the declarations a script sees as mide.editor
@@ -87,20 +85,13 @@ fun file(c: *vm.Call) vm.Value {
     ret text_of(c.vm, d.path);
 }
 
-# the document open on a path a program said, or nil
+# the document open on a path a program said, or nil: a page is no document of a path
 fun open_on(said: str) *Doc {
     val e: *host.Editor = host.editor;
     if (e == nil) { ret nil; }
-    val path: str   = paths.absolute(e.folder(e.ctx), said);
-    var i:    usize = 0;
-    fin { mem.free(path); }
-    for {
-        val d: *Doc = e.docs(e.ctx, i);
-        if (d == nil)                                                   { ret nil; }
-        if (d.path != nil && d.page == nil && str_equals(d.path, path)) { ret d; }
-        i = i + 1;
-    }
-    ret nil;
+    val d: *Doc = e.doc_at(e.ctx, said);
+    if (d == nil || d.page != nil) { ret nil; }
+    ret d;
 }
 
 fun text(c: *vm.Call) vm.Value {

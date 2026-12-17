@@ -338,6 +338,7 @@ pub rec Run {
 # folder:  the folder the editor is open on
 # doc:     the document being worked on, or nil
 # docs:    the open documents, one by its place from 0, nil past the last
+# doc_at:  the document open on a path a program said, or nil
 # edited:  a program changed the text of a document
 # open:    open a file by the path a program said, at a line and a column counted from 1,
 #          0 for none, taking the keyboard when grab is set: in the view of the opener of a
@@ -377,6 +378,7 @@ pub rec Editor {
     folder:  fun(ptr) str;
     doc:     fun(ptr) *Doc;
     docs:    fun(ptr, usize) *Doc;
+    doc_at:  fun(ptr, str) *Doc;
     edited:  fun(ptr, *Doc);
     open:    fun(ptr, str, usize, usize, bool, str);
     page:    fun(ptr, *Page);

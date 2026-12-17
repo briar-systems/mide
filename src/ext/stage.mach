@@ -254,6 +254,19 @@ fun nth_doc(ctx: ptr, i: usize) *Doc {
     ret s.docs.data[i].d;
 }
 
+fun doc_at(ctx: ptr, said: str) *Doc {
+    val s:    *Stage = at(ctx);
+    var path: Bytes  = mem.list[u8]();
+    fin { mem.drop[u8](?path); }
+    val p: str   = whole(said, ?path);
+    var i: usize = 0;
+    for (i < s.docs.len) {
+        if (str_equals(s.docs.data[i].d.path, p)) { ret s.docs.data[i].d; }
+        i = i + 1;
+    }
+    ret nil;
+}
+
 fun edited(ctx: ptr, d: *Doc) {}
 
 # the whole path of a path a program or a script said, under the folder when it does
@@ -693,6 +706,7 @@ fun editor(s: *Stage) *host.Editor {
         folder:  folder,
         doc:     doc_of,
         docs:    nth_doc,
+        doc_at:  doc_at,
         edited:  edited,
         open:    open,
         page:    page,

@@ -63,6 +63,7 @@ pub fun editor(a: *App) *host.Editor {
         folder:  folder,
         doc:     shown_doc,
         docs:    nth_doc,
+        doc_at:  doc_at,
         edited:  edited,
         open:    open,
         page:    page,
@@ -149,6 +150,14 @@ fun nth_doc(ctx: ptr, i: usize) *Doc {
     val a: *App = ctx;
     if (i >= a.docs.len) { ret nil; }
     ret a.docs.data[i];
+}
+
+fun doc_at(ctx: ptr, said: str) *Doc {
+    val a:    *App = ctx;
+    val path: str  = paths.absolute(app.base(a), said);
+    val d:    *Doc = docs.doc_at(a, path);
+    mem.free(path);
+    ret d;
 }
 
 fun edited(ctx: ptr, d: *Doc) {
