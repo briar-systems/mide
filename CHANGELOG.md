@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-17
+
 ### Security
 
 - A project keeps a canvas's command and its folder, and not the environment `mide canvas` was started in, which held whatever the shell held, tokens included. A restored canvas runs its command with the editor's environment, and a state written before keeps its environment no longer: it is not used, and the next save leaves it out (#57).
@@ -68,7 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/briar-systems/mide/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/briar-systems/mide/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/briar-systems/mide/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/briar-systems/mide/releases/tag/v0.1.0
