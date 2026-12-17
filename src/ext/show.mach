@@ -8,6 +8,9 @@ use mide.core.panels;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.read;
+use mide.lang.language;
+use mide.text.flow;
+use mide.text.syntax;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -22,11 +25,28 @@ use std.types.view.View;
 #[embed("api/view.mevl")]
 pub val SOURCE: [_]u8;
 
-val DEEPEST: usize = 32;        # how far in a row is set at the most
-val COLUMNS: usize = 64;        # the most columns a view has
-val WIDEST:  usize = 500;       # the most cells a column is wide
-val MOST:    usize = 4096;      # the most rows one fill gives that are taken
-val STATE:   usize = 64 << 10;  # the most a view keeps
+val DEEPEST:     usize = 32;        # how far in a row is set at the most
+val COLUMNS:     usize = 64;        # the most columns a view has
+val WIDEST:      usize = 500;       # the most cells a column is wide
+val MOST:        usize = 4096;      # the most rows one fill gives that are taken
+val STATE:       usize = 64 << 10;  # the most a view keeps
+val LINES:       usize = 1 << 20;   # the most lines view.wrap and view.color give
+val WIDEST_LINE: f64   = 100000.0;  # the most cells view.wrap sets a line in
+
+# a part a program handed over, its text kept in a store of the caller's
+# ---
+# at:    where its text begins in the store
+# n:     its bytes
+# tone:  how it is colored
+# stop:  the cursor can rest on it
+# style: how its text is set
+rec Given {
+    at:    usize;
+    n:     usize;
+    tone:  panels.Tone;
+    stop:  bool;
+    style: panels.Style;
+}
 
 # the panel of this extension an argument names, or nil with why said
 fun panel(c: *vm.Call, x: *Ext) *panels.Panel {
@@ -50,11 +70,91 @@ fun redraw(p: *panels.Panel) {
 fun tone(c: *vm.Call, x: *Ext, name: str) usize {
     val t: usize = panels.tone_of(name);
     if (t == panels.TONES) {
-        if (c != nil) { vm.fail(c, "a tone is \"\", \"muted\", \"added\", \"changed\", \"removed\", \"error\", \"warning\", \"note\", \"lane1\" to \"lane8\", \"ref\", \"head\", \"tag\" or \"remote\""); }
+        if (c != nil) { vm.fail(c, "a tone is \"\", \"muted\", \"added\", \"changed\", \"removed\", \"error\", \"warning\", \"note\", \"lane1\" to \"lane8\", \"ref\", \"head\", \"tag\", \"remote\", or a class of code: \"keyword\", \"type\", \"function\", \"constant\", \"number\", \"string\", \"comment\", \"attribute\", \"comptime\" or \"punct\""); }
         ret t;
     }
+    if (t >= panels.LATER && c != nil && !host.needs(c, x, host.V1_2, "a tone of code"))         { ret panels.TONES; }
     if (t >= panels.FIRST && c != nil && !host.needs(c, x, host.V1_1, "a lane or a badge tone")) { ret panels.TONES; }
     ret t;
+}
+
+# the styles a part sets, false with why said when the extension may not set them
+# ---
+# c:   the call, or nil to take them as they are
+# x:   the extension
+# m:   its vm
+# of:  the part
+# out: receives the styles
+fun style(c: *vm.Call, x: *Ext, m: *vm.Vm, of: vm.Value, out: *panels.Style) bool {
+    var st: panels.Style = 0;
+    var k:  usize        = 0;
+    for (k < panels.STYLES) {
+        if (read.flag(m, of, panels.STYLE_NAMES[k])) { st = st | (1 << k)::u8; }
+        k = k + 1;
+    }
+    @out = st;
+    ret st == 0 || c == nil || host.needs(c, x, host.V1_2, "a part's style");
+}
+
+# read a part a program handed over, its text copied into a store, false with why said
+fun given(c: *vm.Call, x: *Ext, m: *vm.Vm, of: vm.Value, store: *Bytes, out: *Given) bool {
+    if (!vm.is_record(of)) {
+        vm.fail(c, "a part is a view.part");
+        ret false;
+    }
+    val t: usize = tone(c, x, read.text(m, of, "tone"));
+    if (t == panels.TONES) { ret false; }
+    var st: panels.Style = 0;
+    if (!style(c, x, m, of, ?st)) { ret false; }
+    val text: View = vm.as_str(vm.at(m, of, "text"));
+    @out = Given{at: store.len, n: text.len, tone: t::u8, stop: read.flag(m, of, "stop"), style: st};
+    if (text.len > 0) { mem.put(store, text.data, text.len); }
+    ret true;
+}
+
+# read a list of parts a program handed over, false with why said
+fun givens(c: *vm.Call, x: *Ext, m: *vm.Vm, list: vm.Value, store: *Bytes, out: *Vector[Given]) bool {
+    if (!vm.is_array(list)) { ret true; }
+    val n: usize = vm.len(list)::usize;
+    var i: usize = 0;
+    for (i < n) {
+        var g: Given;
+        if (!given(c, x, m, vm.item(list, i::u64), store, ?g)) { ret false; }
+        mem.push[Given](out, g);
+        i = i + 1;
+    }
+    ret true;
+}
+
+# a view.part made for a program
+# ---
+# m:     its vm
+# text:  what it says
+# tone:  how it is colored
+# stop:  the cursor can rest on it
+# style: how its text is set
+fun made(m: *vm.Vm, text: View, t: panels.Tone, stop: bool, st: panels.Style) vm.Value {
+    val p:    vm.Value = vm.make(m, "mide.view", "part");
+    val name: str      = panels.TONE_NAMES[t];
+    vm.put(m, p, "text", vm.str(m, text));
+    vm.put(m, p, "tone", vm.str(m, View{data: name, len: str_len(name)}));
+    vm.put(m, p, "stop", vm.bool(stop));
+    var k: usize = 0;
+    for (k < panels.STYLES) {
+        vm.put(m, p, panels.STYLE_NAMES[k], vm.bool((st & (1 << k)::u8) != 0));
+        k = k + 1;
+    }
+    ret p;
+}
+
+# a list of lines of parts, each a []view.part, for a program
+fun lines_of(m: *vm.Vm) vm.Value {
+    ret vm.array_of(m, vm.type(m, "mide.view", "[]part"));
+}
+
+# a line of parts for a program
+fun line_of(m: *vm.Vm) vm.Value {
+    ret vm.array_of(m, vm.type(m, "mide.view", "part"));
 }
 
 # add the parts of a list to a row
@@ -79,9 +179,11 @@ fun add_parts(c: *vm.Call, x: *Ext, m: *vm.Vm, list: vm.Value, s: *panels.Sheet,
             if (c != nil) { ret false; }
             cnt;
         }
-        if (r.n == 0) { r.parts = s.parts.len::u32; }
+        var st: panels.Style = 0;
+        if (!style(c, x, m, of, ?st)) { ret false; }
+        if (r.n == 0)                 { r.parts = s.parts.len::u32; }
         val text: View = vm.as_str(vm.at(m, of, "text"));
-        mem.push[panels.Part](?s.parts, panels.Part{text: panels.keep_n(s, text.data, text.len), tone: t::u8, stop: read.flag(m, of, "stop"), cell: cell::u8});
+        mem.push[panels.Part](?s.parts, panels.Part{text: panels.keep_n(s, text.data, text.len), tone: t::u8, stop: read.flag(m, of, "stop"), cell: cell::u8, style: st});
         r.n = r.n + 1;
     }
     ret true;
@@ -264,7 +366,11 @@ fun add(c: *vm.Call) vm.Value {
         if (!host.needs(c, x, host.V1_1, "a view at main")) { ret vm.NIL; }
         at = panels.MAIN;
     }
-    or (!str_equals(side, "left")) { ret vm.fail(c, "a view's side is \"left\", \"bottom\" or \"main\""); }
+    or (str_equals(side, "beside")) {
+        if (!host.needs(c, x, host.V1_2, "a view beside the document")) { ret vm.NIL; }
+        at = panels.BESIDE;
+    }
+    or (!str_equals(side, "left")) { ret vm.fail(c, "a view's side is \"left\", \"bottom\", \"main\" or \"beside\""); }
     val fill:   vm.Value = vm.at(m, of, "fill");
     val moved:  vm.Value = vm.at(m, of, "moved");
     val cursor: str      = read.text(m, of, "cursor");
@@ -287,8 +393,12 @@ fun add(c: *vm.Call) vm.Value {
     p.dmoved = host.hold(x, vm.at(m, of, "detail_moved"));
     if (vm.is_fun(vm.at(m, of, "restore")) && !host.needs(c, x, host.V1_1, "a view's restore")) { ret vm.NIL; }
     p.restore = host.hold(x, vm.at(m, of, "restore"));
-    p.stops   = str_equals(cursor, "part");
-    p.fill    = host.hold(x, fill);
+    if (vm.is_fun(vm.at(m, of, "resized")) && !host.needs(c, x, host.V1_2, "a view's resized")) { ret vm.NIL; }
+    p.resized = host.hold(x, vm.at(m, of, "resized"));
+    # a view drawn already is told its width at once
+    panels.resized(p);
+    p.stops = str_equals(cursor, "part");
+    p.fill  = host.hold(x, fill);
     if (p.fill != calls.NONE) { panels.demand(p, ask, read.count(m, of, "count", 1 << 40)); }
     or (panels.on_demand(p)) {
         p.source = nil;
@@ -498,6 +608,179 @@ fun focused(c: *vm.Call) vm.Value {
     ret vm.str(c.vm, View{data: name, len: str_len(name)});
 }
 
+fun width(c: *vm.Call) vm.Value {
+    val x: *Ext = vm.host(c);
+    if (!host.needs(c, x, host.V1_2, "view.width")) { ret vm.NIL; }
+    val p: *panels.Panel = panel(c, x);
+    if (p == nil) { ret vm.NIL; }
+    ret vm.num(p.width::f64);
+}
+
+fun measure(c: *vm.Call) vm.Value {
+    if (!host.needs(c, vm.host(c), host.V1_2, "view.measure")) { ret vm.NIL; }
+    ret vm.num(flow.measure(vm.as_str(vm.arg(c, 0)))::f64);
+}
+
+# the cells a list of parts takes, set on one line
+fun led(store: *Bytes, gs: *Vector[Given]) i32 {
+    var w: i32   = 0;
+    var i: usize = 0;
+    for (i < gs.len) {
+        w = w + flow.measure(View{data: ?store.data[gs.data[i].at], len: gs.data[i].n});
+        i = i + 1;
+    }
+    ret w;
+}
+
+# put copies of a lead's parts on a line
+fun lead(m: *vm.Vm, line: vm.Value, store: *Bytes, gs: *Vector[Given]) {
+    var i: usize = 0;
+    for (i < gs.len) {
+        val g: Given = gs.data[i];
+        vm.push(m, line, made(m, View{data: ?store.data[g.at], len: g.n}, g.tone, g.stop, g.style));
+        i = i + 1;
+    }
+}
+
+fun wrap(c: *vm.Call) vm.Value {
+    val x: *Ext = vm.host(c);
+    if (!host.needs(c, x, host.V1_2, "view.wrap")) { ret vm.NIL; }
+    val m:    *vm.Vm = c.vm;
+    val wide: f64    = vm.as_num(vm.arg(c, 1));
+    if (!(wide >= 1.0) || wide > WIDEST_LINE) { ret vm.fail(c, "a width is from 1 to 100000 cells"); }
+    # every text is copied out of the vm before anything is made in it
+    var store: Bytes         = mem.list[u8]();
+    var parts: Vector[Given] = mem.list[Given]();
+    var first: Vector[Given] = mem.list[Given]();
+    var rest:  Vector[Given] = mem.list[Given]();
+    var f:     flow.Flow     = flow.make();
+    var texts: Vector[View]  = mem.list[View]();
+    fin {
+        mem.drop[u8](?store);
+        mem.drop[Given](?parts);
+        mem.drop[Given](?first);
+        mem.drop[Given](?rest);
+        mem.drop[View](?texts);
+        flow.drop(?f);
+    }
+    if (!givens(c, x, m, vm.arg(c, 0), ?store, ?parts) || !givens(c, x, m, vm.arg(c, 2), ?store, ?first) || !givens(c, x, m, vm.arg(c, 3), ?store, ?rest)) { ret vm.NIL; }
+    var i: usize = 0;
+    for (i < parts.len) {
+        mem.push[View](?texts, View{data: ?store.data[parts.data[i].at], len: parts.data[i].n});
+        i = i + 1;
+    }
+    flow.set(?f, texts.data, texts.len, wide::i32 - led(?store, ?first), wide::i32 - led(?store, ?rest));
+    if (f.lines.len > LINES) { ret vm.fail(c, "that wraps to more than 1048576 lines"); }
+    val out: vm.Value = lines_of(m);
+    var l:   usize    = 0;
+    for (l < f.lines.len) {
+        val line: vm.Value = line_of(m);
+        if (l == 0) { lead(m, line, ?store, ?first); }
+        or          { lead(m, line, ?store, ?rest); }
+        val ln: flow.Line = f.lines.data[l];
+        var k:  usize     = 0;
+        for (k < ln.n) {
+            val pc: flow.Piece = f.pieces.data[ln.first + k];
+            val g:  Given      = parts.data[pc.part];
+            # a part cut across lines is a stop on its first piece alone
+            val stop: bool = g.stop && pc.from == f.starts.data[pc.part];
+            vm.push(m, line, made(m, View{data: ?f.text.data[pc.from], len: pc.to - pc.from}, g.tone, stop, g.style));
+            k = k + 1;
+        }
+        vm.push(m, out, line);
+        l = l + 1;
+    }
+    ret out;
+}
+
+# the tone of code a syntax class is drawn in
+fun coded(class: syntax.Class) panels.Tone {
+    if (class == syntax.PLAIN) { ret panels.PLAIN; }
+    ret panels.CODE + class - syntax.KEYWORD;
+}
+
+# put a run of a line, its tabs made blanks to the stop after them, on a line of parts
+# ---
+# col: the column the run starts at, which receives the one it ends at
+fun run(m: *vm.Vm, line: vm.Value, s: *u8, n: usize, class: syntax.Class, tab: usize, col: *usize, buf: *Bytes) {
+    buf.len = 0;
+    var i: usize = 0;
+    for (i < n) {
+        val b: u8 = s[i];
+        i = i + 1;
+        if (b == '\t') {
+            var k: usize = tab - @col % tab;
+            @col = @col + k;
+            for (k > 0) {
+                mem.putc(buf, ' ');
+                k = k - 1;
+            }
+            cnt;
+        }
+        mem.putc(buf, b);
+        if ((b & 0xc0) != 0x80) { @col = @col + 1; }
+    }
+    vm.push(m, line, made(m, View{data: buf.data, len: buf.len}, coded(class), false, 0));
+}
+
+fun color(c: *vm.Call) vm.Value {
+    val x: *Ext = vm.host(c);
+    if (!host.needs(c, x, host.V1_2, "view.color")) { ret vm.NIL; }
+    val m:   *vm.Vm               = c.vm;
+    var src: Bytes                = mem.list[u8]();
+    var buf: Bytes                = mem.list[u8]();
+    var cls: Vector[syntax.Class] = mem.list[syntax.Class]();
+    fin {
+        mem.drop[u8](?src);
+        mem.drop[u8](?buf);
+        mem.drop[syntax.Class](?cls);
+    }
+    val text: View = vm.as_str(vm.arg(c, 0));
+    if (text.len > 0) { mem.put(?src, text.data, text.len); }
+    var sx:  *syntax.Syntax = nil;
+    var tab: usize          = flow.TAB;
+    val at:  usize          = language.named(read.arg_text(c, 1));
+    if (at != language.NONE) {
+        val l: *language.Language = language.at(at);
+        sx = ?l.syntax;
+        if (l.tab > 0) { tab = l.tab::usize; }
+    }
+    val out:   vm.Value     = lines_of(m);
+    var state: syntax.State = 0;
+    var from:  usize        = 0;
+    var count: usize        = 0;
+    for {
+        var to: usize = from;
+        for (to < src.len && src.data[to] != '\n') { to = to + 1; }
+        # a line's end at the very end makes no line after it
+        if (from == src.len && from > 0) { brk; }
+        count = count + 1;
+        if (count > LINES) { ret vm.fail(c, "that is more than 1048576 lines"); }
+        var n: usize = to - from;
+        if (n > 0 && src.data[to - 1] == '\r') { n = n - 1; }
+        cls.len = 0;
+        var k: usize = 0;
+        for (k < n) {
+            mem.push[syntax.Class](?cls, syntax.PLAIN);
+            k = k + 1;
+        }
+        state = syntax.scan(sx, ?src.data[from], n, state, cls.data);
+        val line: vm.Value = line_of(m);
+        var col:  usize    = 0;
+        var i:    usize    = 0;
+        for (i < n) {
+            var e: usize = i;
+            for (e < n && cls.data[e] == cls.data[i]) { e = e + 1; }
+            run(m, line, ?src.data[from + i], e - i, cls.data[i], tab, ?col, ?buf);
+            i = e;
+        }
+        vm.push(m, out, line);
+        if (to >= src.len) { brk; }
+        from = to + 1;
+    }
+    ret out;
+}
+
 # supply what mide.view declares
 pub fun bind(m: *vm.Vm) {
     vm.native(m, "mide.view.add", add);
@@ -514,4 +797,8 @@ pub fun bind(m: *vm.Vm) {
     vm.native(m, "mide.view.detail", detail);
     vm.native(m, "mide.view.state", state);
     vm.native(m, "mide.view.focused", focused);
+    vm.native(m, "mide.view.width", width);
+    vm.native(m, "mide.view.measure", measure);
+    vm.native(m, "mide.view.wrap", wrap);
+    vm.native(m, "mide.view.color", color);
 }

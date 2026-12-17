@@ -23,7 +23,8 @@ use std.types.string.str_equals;
 #[embed("api/event.mevl")]
 pub val SOURCE: [_]u8;
 
-val SOONEST: i64 = 50;  # the milliseconds a timer that repeats waits at the least
+val SOONEST:  i64 = 50;     # the milliseconds a timer that repeats waits at the least
+val NONE_REV: u64 = 0 - 1;  # no version: a document not seen yet
 
 # a function waiting to be told of what happens to files
 rec Ear {
@@ -45,6 +46,15 @@ rec Timer {
     every: i64;
 }
 
+# an open document as it was last seen, so a change to its text is told of
+# ---
+# id:  the document
+# rev: its text's version then
+rec Seen {
+    id:  u64;
+    rev: u64;
+}
+
 # a function waiting on a path on disk
 # ---
 # said: the path as the program gave it, owned
@@ -59,6 +69,7 @@ rec Eye {
 var ears:   Vector[Ear];
 var timers: Vector[Timer];
 var eyes:   Vector[Eye];
+var seen:   Vector[Seen];
 var shown:  u64 = 0;  # the document last told of as the one being worked on
 var born:   u32 = 0;  # the number the last timer was given
 
@@ -67,6 +78,36 @@ fun begin() {
     ears   = mem.list[Ear]();
     timers = mem.list[Timer]();
     eyes   = mem.list[Eye]();
+    seen   = mem.list[Seen]();
+}
+
+# the version a document's text was last seen at, NONE_REV when it was not seen
+fun seen_rev(id: u64) u64 {
+    var i: usize = 0;
+    for (i < seen.len) {
+        if (seen.data[i].id == id) { ret seen.data[i].rev; }
+        i = i + 1;
+    }
+    ret NONE_REV;
+}
+
+# tell of each open document whose text is not as it was last seen: once a turn, however
+# often it changed, and not as it opens, which open tells of. a document of no file, and a
+# page an extension showed, is told of by no one
+fun changes(e: *host.Editor) {
+    var now: Vector[Seen] = mem.list[Seen]();
+    var i:   usize        = 0;
+    for {
+        val d: *Doc = e.docs(e.ctx, i);
+        if (d == nil) { brk; }
+        i = i + 1;
+        if (d.path == nil || d.page != nil) { cnt; }
+        val was: u64 = seen_rev(d.id);
+        if (was != NONE_REV && was != d.rev) { calls.event(calls.CHANGE, d.path); }
+        mem.push[Seen](?now, Seen{id: d.id, rev: d.rev});
+    }
+    mem.drop[Seen](?seen);
+    seen = now;
 }
 
 fun on(c: *vm.Call) vm.Value {
@@ -74,8 +115,9 @@ fun on(c: *vm.Call) vm.Value {
     val what: str   = read.arg_text(c, 0);
     var i:    usize = 0;
     for (i < calls.EVENTS && !str_equals(calls.EVENT_NAMES[i], what)) { i = i + 1; }
-    if (i == calls.EVENTS)                                                            { ret vm.fail(c, "what is told of is \"open\", \"save\", \"close\", \"show\", \"settings\" or \"closed\""); }
-    if (i >= calls.FIRST && !host.needs(c, x, host.V1_1, "being told a view closed")) { ret vm.NIL; }
+    if (i == calls.EVENTS)                                                                 { ret vm.fail(c, "what is told of is \"open\", \"save\", \"close\", \"show\", \"settings\", \"closed\" or \"change\""); }
+    if (i >= calls.LATER && !host.needs(c, x, host.V1_2, "being told a document changed")) { ret vm.NIL; }
+    if (i >= calls.FIRST && !host.needs(c, x, host.V1_1, "being told a view closed"))      { ret vm.NIL; }
     val hook: u32 = host.hold(x, vm.arg(c, 1));
     if (hook == calls.NONE) { ret vm.fail(c, "there is no function to tell"); }
     begin();
@@ -176,6 +218,7 @@ pub fun poll() {
         shown = d.id;
         calls.event(calls.SHOW, d.path);
     }
+    if (e != nil && calls.heard[calls.CHANGE] > 0) { changes(e); }
 
     var i: usize = 0;
     for (calls.events.a != nil && i < calls.events.len) {

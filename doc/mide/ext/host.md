@@ -61,6 +61,7 @@ Uses types from [`mide.core.config`](../core/config.md), [`mide.core.panels`](..
 | `MIDE` | `Version` |  | this mide, as its project says |
 | `V1_0` | `Api` |  | the versions the mide.* modules grew in, each what a release gives an extension that names it or a later one |
 | `V1_1` | `Api` |  |  |
+| `V1_2` | `Api` |  |  |
 | `LINE` | `Kind` | `0` | a line of text, handed to the function |
 | `PICK` | `Kind` | `1` | one of a list, whose id is handed to the function |
 | `YES` | `Kind` | `2` | a yes or a no, the function called on a yes |
@@ -230,6 +231,8 @@ pub rec Editor {
     want:    fun(ptr, str) bool;
     folder:  fun(ptr) str;
     doc:     fun(ptr) *Doc;
+    docs:    fun(ptr, usize) *Doc;
+    doc_at:  fun(ptr, str) *Doc;
     edited:  fun(ptr, *Doc);
     open:    fun(ptr, str, usize, usize, bool, str);
     page:    fun(ptr, *Page);
@@ -272,6 +275,8 @@ what it is asked and answers from a script. every function takes ctx first
 | `want` | `fun(ptr, str) bool` | run a command by its full name, as a key bound to it would, once the function that asked has given back. false when there is no such command |
 | `folder` | `fun(ptr) str` | the folder the editor is open on |
 | `doc` | `fun(ptr) *Doc` | the document being worked on, or nil |
+| `docs` | `fun(ptr, usize) *Doc` | the open documents, one by its place from 0, nil past the last |
+| `doc_at` | `fun(ptr, str) *Doc` | the document open on a path a program said, or nil |
 | `edited` | `fun(ptr, *Doc)` | a program changed the text of a document |
 | `open` | `fun(ptr, str, usize, usize, bool, str)` | open a file by the path a program said, at a line and a column counted from 1, 0 for none, taking the keyboard when grab is set: in the view of the opener of a full name it is given, or "" for the opener that takes it, else as text |
 | `page` | `fun(ptr, *Page)` | show a page |

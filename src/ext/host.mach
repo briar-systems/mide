@@ -53,9 +53,12 @@ pub rec Api {
 # the versions the mide.* modules grew in, each what a release gives an extension that names
 # it or a later one. 1.1: rows of parts and columns, rows on demand, views as tabs with a
 # detail, folding, file openers and mide.file, page languages and commands, copy, lines asked
-# for, a program's env, the closed event, and choice settings
+# for, a program's env, the closed event, and choice settings. 1.2: styles and the classes of
+# code on parts, text colored as a language, measured and wrapped, a view's width and its
+# resized, views beside the document, the change event and the text of a document by its path
 pub val V1_0: Api = Api{major: 1, minor: 0};
 pub val V1_1: Api = Api{major: 1, minor: 1};
+pub val V1_2: Api = Api{major: 1, minor: 2};
 
 # the release an api was first given in
 # ---
@@ -68,10 +71,11 @@ rec Level {
 
 # the api each release gives, oldest first. a release gives the api of the last row at or
 # before it, so a release that adds to the mide.* modules is a row here
-val LEVELS_N: usize           = 2;
+val LEVELS_N: usize           = 3;
 val LEVELS:   [LEVELS_N]Level = [LEVELS_N]Level{
     Level{mide: Version{major: 0, minor: 1, patch: 0}, api: V1_0},
-    Level{mide: Version{major: 0, minor: 2, patch: 0}, api: V1_1}
+    Level{mide: Version{major: 0, minor: 2, patch: 0}, api: V1_1},
+    Level{mide: Version{major: 0, minor: 5, patch: 0}, api: V1_2}
 };
 
 # whether one release came before another
@@ -333,6 +337,8 @@ pub rec Run {
 #          that asked has given back. false when there is no such command
 # folder:  the folder the editor is open on
 # doc:     the document being worked on, or nil
+# docs:    the open documents, one by its place from 0, nil past the last
+# doc_at:  the document open on a path a program said, or nil
 # edited:  a program changed the text of a document
 # open:    open a file by the path a program said, at a line and a column counted from 1,
 #          0 for none, taking the keyboard when grab is set: in the view of the opener of a
@@ -371,6 +377,8 @@ pub rec Editor {
     want:    fun(ptr, str) bool;
     folder:  fun(ptr) str;
     doc:     fun(ptr) *Doc;
+    docs:    fun(ptr, usize) *Doc;
+    doc_at:  fun(ptr, str) *Doc;
     edited:  fun(ptr, *Doc);
     open:    fun(ptr, str, usize, usize, bool, str);
     page:    fun(ptr, *Page);
@@ -632,13 +640,14 @@ pub fun may_run(x: *Ext, program: str) bool {
 }
 
 test api_of__a_release_gives_the_api_of_the_last_level_at_or_before_it {
-    if (!satisfies(api_of(Version{major: 0, minor: 1, patch: 0}), V1_0) || satisfies(api_of(Version{major: 0, minor: 1, patch: 9}), V1_1))  { ret 1; }
-    if (!satisfies(api_of(Version{major: 0, minor: 2, patch: 0}), V1_1) || !satisfies(api_of(Version{major: 0, minor: 3, patch: 0}), V1_1)) { ret 2; }
+    if (!satisfies(api_of(Version{major: 0, minor: 1, patch: 0}), V1_0) || satisfies(api_of(Version{major: 0, minor: 1, patch: 9}), V1_1))                                                                    { ret 1; }
+    if (!satisfies(api_of(Version{major: 0, minor: 2, patch: 0}), V1_1) || !satisfies(api_of(Version{major: 0, minor: 4, patch: 9}), V1_1) || satisfies(api_of(Version{major: 0, minor: 4, patch: 9}), V1_2)) { ret 2; }
+    if (!satisfies(api_of(Version{major: 0, minor: 5, patch: 0}), V1_2))                                                                                                                                      { ret 6; }
     # every api is given from the release that first gave it, and none past the newest
-    if (!satisfies(api(), V1_1)) { ret 3; }
+    if (!satisfies(api(), V1_2)) { ret 3; }
     var from: Version;
-    if (!given_from(V1_0, ?from) || from.minor != 1 || !given_from(V1_1, ?from) || from.minor != 2) { ret 4; }
-    if (given_from(Api{major: 1, minor: 9}, ?from) || given_from(Api{major: 2, minor: 0}, ?from))   { ret 5; }
+    if (!given_from(V1_0, ?from) || from.minor != 1 || !given_from(V1_1, ?from) || from.minor != 2 || !given_from(V1_2, ?from) || from.minor != 5) { ret 4; }
+    if (given_from(Api{major: 1, minor: 9}, ?from) || given_from(Api{major: 2, minor: 0}, ?from))                                                  { ret 5; }
 }
 
 test version_read__takes_major_minor_patch_and_orders_them {

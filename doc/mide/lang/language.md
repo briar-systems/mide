@@ -34,6 +34,7 @@ Uses types from [`mide.text.syntax`](../text/syntax.md).
 | [`find`](#find) | the place of the language with an id, or NONE |
 | [`project`](#project) | the project a folder is in: the nearest folder at or above it that holds a root mark of some language |
 | [`of`](#of) | the language of a file: by its whole name, then by the longest ending that is some language's, then by its first line |
+| [`named`](#named) | the language a word names, as the word after a fence of code does: its id, then its id or its name in any case, then a file's whole name or an ending without its dot, as "rs" |
 
 ---
 
@@ -302,4 +303,18 @@ language's, then by its first line
 | `first` | its first line, or nil |
 | `n` | that line's length in bytes |
 | **returns** | the language's place, or NONE for plain text |
+
+### named
+
+```mach
+pub fun named(word: str) usize
+```
+
+the language a word names, as the word after a fence of code does: its id, then its id or
+its name in any case, then a file's whole name or an ending without its dot, as "rs"
+
+| Parameter | |
+| :--- | :--- |
+| `word` | the word |
+| **returns** | the language's place, or NONE for none |
 

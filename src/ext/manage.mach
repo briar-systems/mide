@@ -208,6 +208,7 @@ pub fun adds(x: *Ext, b: *Bytes, lead: str) {
         mem.puts(b, p.name);
         if (p.side == panels.BOTTOM) { mem.puts(b, " bottom"); }
         or (p.side == panels.MAIN)   { mem.puts(b, " main"); }
+        or (p.side == panels.BESIDE) { mem.puts(b, " beside"); }
         or                           { mem.puts(b, " left"); }
         mem.putc(b, '\n');
     }

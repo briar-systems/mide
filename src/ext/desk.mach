@@ -85,8 +85,22 @@ fun file(c: *vm.Call) vm.Value {
     ret text_of(c.vm, d.path);
 }
 
+# the document open on a path a program said, or nil: a page is no document of a path
+fun open_on(said: str) *Doc {
+    val e: *host.Editor = host.editor;
+    if (e == nil) { ret nil; }
+    val d: *Doc = e.doc_at(e.ctx, said);
+    if (d == nil || d.page != nil) { ret nil; }
+    ret d;
+}
+
 fun text(c: *vm.Call) vm.Value {
-    val d: *Doc = shown();
+    var d:    *Doc = shown();
+    val said: str  = read.arg_text(c, 0);
+    if (said[0] != 0) {
+        if (!host.needs(c, vm.host(c), host.V1_2, "the text of a document by its path")) { ret vm.NIL; }
+        d = open_on(said);
+    }
     if (d == nil) { ret text_of(c.vm, ""); }
     var out: Bytes = mem.list[u8]();
     tb.copy(?d.buf, Pos{line: 0, col: 0}, tb.end(?d.buf), ?out);

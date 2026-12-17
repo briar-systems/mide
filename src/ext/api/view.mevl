@@ -6,7 +6,8 @@
 # a hint.
 #
 # what is marked (api 1.1) came in mide 0.2.0, and is there for an extension whose manifest
-# says mide = "0.2.0" or later, and refused one that names an older mide.
+# says mide = "0.2.0" or later, and refused one that names an older mide. what is marked
+# (api 1.2) came in mide 0.5.0 the same way.
 #
 # a view's rows are given as a list with rows, or on demand: a count, and a fill function
 # the editor calls for the rows on screen alone, so a view of millions of rows costs what
@@ -22,13 +23,28 @@
 # a view's columns change with view.columns, and the count of one filled on demand with
 # view.count. add is for adding a view, and a view added again is handed restore no more
 # than once for each time its project is opened.
+#
+# a view can show text laid out as a page is (api 1.2): the extension sets it in rows at
+# the view's width, told by resized as it changes, and each row is a line of parts styled
+# as they need. measure gives the cells a text takes, wrap sets parts in lines of a width
+# behind a lead such as a bullet or a quote's bar, and color gives the lines of a text
+# colored as a language is, so a table, a list and a block of code can be set inside one
+# another to any depth by the extension alone.
 
 # a run of a row's text in one tone (api 1.1)
 def part as {
     text: str   # what it says
     tone: str   # as a row's tone, or "lane1" to "lane8" for the lanes of a graph, or "ref",
-                # "head", "tag" or "remote" for a badge, drawn as a filled label
+                # "head", "tag" or "remote" for a badge, drawn as a filled label. from api 1.2
+                # also a class of code, colored as the theme colors code: "keyword", "type",
+                # "function", "constant", "number", "string", "comment", "attribute",
+                # "comptime" or "punct"
     stop: bool  # the cursor can rest on it, in a view whose cursor is "part"
+    bold:      bool  # its text is bold (api 1.2)
+    italic:    bool  # italic (api 1.2)
+    underline: bool  # underlined (api 1.2)
+    strike:    bool  # struck through (api 1.2)
+    dim:       bool  # dimmer than its tone (api 1.2)
 }
 
 # a column the editor lines rows of cells up in (api 1.1)
@@ -70,7 +86,9 @@ def spec as {
     name:    str               # what settings call it, which begins with the extension's id and a dot
     title:   str               # what its tab says
     side:    str = "left"      # where it opens: "left", "bottom", or "main" where documents
-                               # open, as a tab among them (api 1.1)
+                               # open, as a tab among them (api 1.1), or "beside" in a pane
+                               # of its own to the right of the document being worked on,
+                               # where documents' views open too (api 1.2)
     empty:   str               # what it says while it has no rows
     pick:    fun(str) = nil    # called with a row's id when enter or a second press chooses it
     columns: []column          # the columns rows of cells are set in, under a header of their
@@ -89,6 +107,9 @@ def spec as {
     detail_pick:  fun(str) = nil  # called with a detail row's id when it is chosen (api 1.1)
     detail_moved: fun(str) = nil  # called as the detail's cursor comes to rest on a row, with
                                # its id (api 1.1)
+    resized: fun(num) = nil    # called with the view's width, as view.width gives it, once it
+                               # is drawn and whenever its width changes after, and at once
+                               # when it is added drawn already (api 1.2)
     restore: fun(str) = nil    # handed what the view kept with view.state when its project
                                # was last left, once the project opens where it was left off:
                                # at once when it is open already, and not at all in a folder
@@ -154,3 +175,31 @@ fun state(name: str, keep: str)
 # whose `at` is a view or an opener, or that a detail's button ran, runs in that view, so
 # with two views of one opener it names the one the command is for (api 1.1)
 fun focused() str
+
+# the cells a row set in no further than the first has in a view, as it was last drawn:
+# what a row of parts may take before it is cut short. 0 until the view is first drawn
+# (api 1.2)
+fun width(name: str) num
+
+# the cells a text takes on screen, a wide character two and a tab to the next stop of 4.
+# for a text of several lines, its widest (api 1.2)
+fun measure(text: str) num
+
+# set parts in lines so many cells wide, as prose is: each line takes as much as fits, cut after
+# the last blank that fits and through a word longer than a line, and a "\n" in a part's
+# text ends a line. the first line is led by the parts of first and each after it by those
+# of rest, whose cells count in its width, so a list's bullet hangs its lines under the
+# text after it and a quote's bar leads every line. each part keeps its tone and style
+# across the lines it is cut over, and a stop is one on its first piece alone. tabs become
+# blanks to the next stop of 4, and the blanks a line is cut at are on neither line. every
+# line takes one character at least. the lines are given as lists of parts, each ready to
+# be a row's parts (api 1.2)
+fun wrap(parts: []part, cells: num, first: []part = [], rest: []part = []) [][]part
+
+# the lines of a text colored as a language is, by whichever extension added it, each a
+# list of parts toned by the class of code they are. a language is named as the word
+# after a fence of code names it: its id, its id or name in any case, or a file's ending
+# without its dot or whole name, as "rs" or "Makefile". one no extension added is plain
+# text. tabs become blanks to the language's tab stops, and a line's end at the very end
+# makes no line after it (api 1.2)
+fun color(text: str, language: str) [][]part

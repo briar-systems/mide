@@ -393,7 +393,7 @@ test parse_entry__takes_a_pin_and_refuses_one_that_is_not_whole {
     entry_dnit(?e);
     val none: str = "source = \"https://github.com/ann/x\"\ntag = \"v1\"\ncommit = \"baa67d922bf3e8940c96a5d698b6d0eda1067fe0\"\nhash = \"sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04\"\n";
     if (parse_entry(none, str_len(none), "ann", "x", "r", ?e, ?why)) { ret 11; }
-    val far: str = "source = \"https://github.com/ann/x\"\ntag = \"v1\"\ncommit = \"baa67d922bf3e8940c96a5d698b6d0eda1067fe0\"\nhash = \"sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04\"\napi = \"1.2\"\n";
+    val far: str = "source = \"https://github.com/ann/x\"\ntag = \"v1\"\ncommit = \"baa67d922bf3e8940c96a5d698b6d0eda1067fe0\"\nhash = \"sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04\"\napi = \"1.9\"\n";
     if (parse_entry(far, str_len(far), "ann", "x", "r", ?e, ?why)) { ret 12; }
 
     # a source of another account, a short commit and a hash of another kind are each refused

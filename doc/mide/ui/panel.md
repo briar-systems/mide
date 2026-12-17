@@ -18,6 +18,7 @@ Uses types from [`mide.core.panels`](../core/panels.md).
 | Functions | |
 | :--- | :--- |
 | [`toned`](#toned) | the style a tone gives a run of text drawn over a style |
+| [`styled`](#styled) | a style with a part's styles set on it |
 | [`view`](#view) | a panel an extension fills: its rows, enter or a double press choosing one, and the detail beside them |
 
 ---
@@ -38,6 +39,20 @@ the style a tone gives a run of text drawn over a style
 | `tone` | the tone |
 | `st` | the style it is drawn over |
 | **returns** | the style |
+
+### styled
+
+```mach
+pub fun styled(st: loom.core.cell.Style, style: mide.core.panels.Style) loom.core.cell.Style
+```
+
+a style with a part's styles set on it
+
+| Parameter | |
+| :--- | :--- |
+| `st` | the style |
+| `style` | the part's styles |
+| **returns** | the style with them |
 
 ### view
 
