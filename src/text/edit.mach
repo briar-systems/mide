@@ -17,6 +17,7 @@ use mide.text.wrap;
 use A: std.allocator;
 #[testing]
 use std.allocator.page;
+use std.collections.vector.Vector;
 use std.memory;
 use std.text.utf8;
 use std.types.bool.bool;
@@ -312,6 +313,31 @@ pub fun find(d: *Doc, needle: *u8, n: usize, from: Pos, back: bool, fold: bool, 
         seen = seen + 1;
     }
     ret false;
+}
+
+# every place some text occurs, without overlap, in order
+# ---
+# d:      the document
+# needle: the text, holding no newline
+# n:      its length in bytes
+# fold:   ignore ascii case
+# out:    receives where each match starts, after what it held
+pub fun matches(d: *Doc, needle: *u8, n: usize, fold: bool, out: *Vector[Pos]) {
+    if (n == 0) { ret; }
+    var l: usize = 0;
+    for (l < buffer.count(?d.buf)) {
+        val ln: *Bytes = buffer.line(?d.buf, l);
+        var c:  usize  = 0;
+        for (c + n <= ln.len) {
+            if (same_text(?ln.data[c], needle, n, fold)) {
+                mem.push[Pos](out, Pos{line: l, col: c});
+                c = c + n;
+                cnt;
+            }
+            c = c + 1;
+        }
+        l = l + 1;
+    }
 }
 
 fun lower(c: u8) u8 {
@@ -921,5 +947,22 @@ test edits__indent_comment_lines_and_find {
     add_next(?d);
     add_next(?d);
     if (d.v.sels.len != 1 || doc.primary(?d).anchor.col != 4 || doc.primary(?d).head.col != 6) { ret 14; }
+    doc.free(?d);
+}
+
+test matches__finds_every_place_without_overlap {
+    var al: A.Allocator;
+    var d:  Doc;
+    if (!made(?d, ?al, "aaa ab\nnone\nAB ab")) { ret 1; }
+    var at: Vector[Pos] = mem.list[Pos]();
+    matches(?d, "aa", 2, true, ?at);
+    if (at.len != 1 || at.data[0].col != 0) { ret 2; }
+    at.len = 0;
+    matches(?d, "ab", 2, true, ?at);
+    if (at.len != 3 || at.data[1].line != 2 || at.data[1].col != 0 || at.data[2].col != 3) { ret 3; }
+    at.len = 0;
+    matches(?d, "AB", 2, false, ?at);
+    if (at.len != 1 || at.data[0].line != 2) { ret 4; }
+    mem.drop[Pos](?at);
     doc.free(?d);
 }

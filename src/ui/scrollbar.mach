@@ -1,0 +1,185 @@
+# a document's scroll bar: where its thumb is, what a cell of its track stands for, and the
+# marks folded into its cells
+#
+# a bar is h cells tall and stands for the total rows of a document, shown of them in view
+# from the first. rows are as the view lays them out, so a wrapped line is as many rows as it
+# is drawn on, and starts[l] is the row line l begins on.
+
+use std.types.size.usize;
+
+# what a cell of the track marks, the most severe winning where several fall on one
+pub val NONE:    u8 = 0;
+pub val CURSOR:  u8 = 1;
+pub val MATCH:   u8 = 2;
+pub val WARNING: u8 = 3;
+pub val ERROR:   u8 = 4;
+
+# the thumb of a bar
+# ---
+# at:   its first cell, counted from the bar's top
+# size: the cells it takes
+pub rec Thumb {
+    at:   i32;
+    size: i32;
+}
+
+# the thumb of a bar, as tall as the part in view and as far down as the view is
+# ---
+# h:     the bar's cells
+# total: the document's rows
+# first: the first row in view, held to the last a full view starts at
+# shown: the rows in view
+pub fun thumb(h: i32, total: usize, first: usize, shown: usize) Thumb {
+    if (h <= 0 || total <= shown) { ret Thumb{at: 0, size: h}; }
+    var size: i32 = (h::usize * shown / total)::i32;
+    if (size < 1) { size = 1; }
+    val room: i32   = h - size;
+    val most: usize = total - shown;
+    var top:  usize = first;
+    if (top > most) { top = most; }
+    ret Thumb{at: (room::usize * top / most)::i32, size: size};
+}
+
+# the first row in view that puts the thumb's top at a cell, the inverse of thumb
+# ---
+# top: the cell, held inside the track
+# ret: the least first row whose thumb starts there
+pub fun first_at(top: i32, h: i32, total: usize, shown: usize) usize {
+    if (total <= shown) { ret 0; }
+    val room: i32   = h - thumb(h, total, 0, shown).size;
+    val most: usize = total - shown;
+    if (room <= 0 || top <= 0) { ret 0; }
+    if (top >= room)           { ret most; }
+    ret (top::usize * most + room::usize - 1) / room::usize;
+}
+
+# the row of the document a cell of the track stands for, at the cell's middle
+# ---
+# y: the cell, counted from the bar's top
+pub fun spot(y: i32, h: i32, total: usize) usize {
+    if (h <= 0 || total == 0 || y < 0) { ret 0; }
+    val row: usize = ((2 * y::usize + 1) * total) / (2 * h::usize);
+    if (row >= total) { ret total - 1; }
+    ret row;
+}
+
+# the first row in view that puts a row in the view's middle, held inside the document
+pub fun centered(row: usize, total: usize, shown: usize) usize {
+    if (total <= shown) { ret 0; }
+    val most: usize = total - shown;
+    if (row < shown / 2)        { ret 0; }
+    if (row - shown / 2 > most) { ret most; }
+    ret row - shown / 2;
+}
+
+# the cell of the track a row of the document falls in
+pub fun cell(row: usize, h: i32, total: usize) i32 {
+    if (h <= 0 || total == 0) { ret 0; }
+    val y: usize = row * h::usize / total;
+    if (y >= h::usize) { ret h - 1; }
+    ret y::i32;
+}
+
+# fold a mark of a row into the cells of the track, keeping the most severe in each
+# ---
+# cells: one rank for each of the h cells
+# rank:  what the row is marked with
+pub fun mark(cells: *u8, h: i32, total: usize, row: usize, rank: u8) {
+    if (h <= 0) { ret; }
+    val y: i32 = cell(row, h, total);
+    if (rank > cells[y]) { cells[y] = rank; }
+}
+
+# the line a row of the document is of
+# ---
+# starts: the row each line begins on, lines + 1 of them, the last the total
+# lines:  the lines
+# row:    the row, held to the last
+# n:      receives which of the line's rows it is
+pub fun line_of(starts: *usize, lines: usize, row: usize, n: *usize) usize {
+    @n = 0;
+    if (lines == 0) { ret 0; }
+    var lo: usize = 0;
+    var hi: usize = lines - 1;
+    for (lo < hi) {
+        val mid: usize = (lo + hi + 1) / 2;
+        if (starts[mid] <= row) { lo = mid; }
+        or                      { hi = mid - 1; }
+    }
+    var r: usize = row;
+    if (r >= starts[lines]) { r = starts[lines] - 1; }
+    if (r >= starts[lo])    { @n = r - starts[lo]; }
+    ret lo;
+}
+
+test thumb__is_the_view_over_the_document {
+    # a quarter in view is a quarter of the track
+    val t: Thumb = thumb(20, 400, 0, 100);
+    if (t.size != 5 || t.at != 0) { ret 1; }
+    # scrolled to the end, it sits at the bottom
+    val e: Thumb = thumb(20, 400, 300, 100);
+    if (e.at != 15) { ret 2; }
+    # scrolled past the end, it stays there
+    val p: Thumb = thumb(20, 400, 399, 100);
+    if (p.at != 15) { ret 3; }
+    # a long document still has a thumb of one cell
+    val l: Thumb = thumb(10, 100000, 50000, 10);
+    if (l.size != 1 || l.at != 4) { ret 4; }
+    # a document that fits is all thumb
+    val f: Thumb = thumb(10, 5, 0, 10);
+    if (f.size != 10 || f.at != 0) { ret 5; }
+}
+
+test first_at__puts_the_thumb_where_it_was_dragged {
+    var top: i32 = 0;
+    for (top <= 15) {
+        val first: usize = first_at(top, 20, 400, 100);
+        if (thumb(20, 400, first, 100).at != top) { ret 1; }
+        top = top + 1;
+    }
+    if (first_at(-3, 20, 400, 100) != 0)   { ret 2; }
+    if (first_at(40, 20, 400, 100) != 300) { ret 3; }
+    if (first_at(5, 20, 50, 100) != 0)     { ret 4; }
+}
+
+test spot__is_the_row_at_a_cells_middle {
+    if (spot(0, 10, 100) != 5)   { ret 1; }
+    if (spot(9, 10, 100) != 95)  { ret 2; }
+    if (spot(0, 10, 3) != 0)     { ret 3; }
+    if (spot(9, 10, 3) != 2)     { ret 4; }
+    if (spot(50, 10, 100) != 99) { ret 5; }
+}
+
+test centered__holds_the_view_inside_the_document {
+    if (centered(50, 100, 20) != 40) { ret 1; }
+    if (centered(3, 100, 20) != 0)   { ret 2; }
+    if (centered(98, 100, 20) != 80) { ret 3; }
+    if (centered(5, 10, 20) != 0)    { ret 4; }
+}
+
+test mark__keeps_the_most_severe_in_a_cell {
+    var cells: [4]u8;
+    # rows 0 to 24 fall in the first cell of four over a hundred
+    mark(?cells[0], 4, 100, 3, CURSOR);
+    mark(?cells[0], 4, 100, 10, ERROR);
+    mark(?cells[0], 4, 100, 20, MATCH);
+    mark(?cells[0], 4, 100, 99, WARNING);
+    mark(?cells[0], 4, 100, 50, MATCH);
+    if (cells[0] != ERROR)   { ret 1; }
+    if (cells[1] != NONE)    { ret 2; }
+    if (cells[2] != MATCH)   { ret 3; }
+    if (cells[3] != WARNING) { ret 4; }
+    # a document shorter than the track marks one cell a row
+    if (cell(2, 10, 3) != 6) { ret 5; }
+}
+
+test line_of__maps_a_row_to_its_line {
+    # three lines of one, three and two rows
+    var starts: [4]usize = [4]usize{0, 1, 4, 6};
+    var n:      usize    = 0;
+    if (line_of(?starts[0], 3, 0, ?n) != 0 || n != 0) { ret 1; }
+    if (line_of(?starts[0], 3, 1, ?n) != 1 || n != 0) { ret 2; }
+    if (line_of(?starts[0], 3, 3, ?n) != 1 || n != 2) { ret 3; }
+    if (line_of(?starts[0], 3, 5, ?n) != 2 || n != 1) { ret 4; }
+    if (line_of(?starts[0], 3, 9, ?n) != 2 || n != 1) { ret 5; }
+}

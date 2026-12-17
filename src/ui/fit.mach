@@ -13,6 +13,7 @@ use mide.core.app;
 use mide.core.app.App;
 use mide.core.files;
 use mide.lang.problems;
+use tb: mide.text.buffer;
 use mide.text.doc.Doc;
 use mide.ui.editor;
 use mide.ui.panes;
@@ -33,11 +34,14 @@ fun digits(n: usize) i32 {
     ret d;
 }
 
-# a document: its gutter, its longest line and a cell for the cursor after it
+# a document: its gutter, its longest line, a cell for the cursor after it, and the scroll
+# bar's column where it has more lines than the rows under the pane's header
 fun doc_wide(a: *App, leaf: usize) i32 {
     val d: *Doc = app.doc_of(panes.shown(?a.lay, leaf));
     if (d == nil) { ret 0; }
-    ret editor.wide(d, app.opts(a, d).tab, a.cfg.numbers) + 1;
+    var bar: i32 = 0;
+    if (a.cfg.scrollbar && tb.count(?d.buf) + 1 > panes.at(?a.lay, leaf).r.h::usize) { bar = 1; }
+    ret editor.wide(d, app.opts(a, d).tab, a.cfg.numbers) + 1 + bar;
 }
 
 # the file tree: the folder's name over it, and its widest open row

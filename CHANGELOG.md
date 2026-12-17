@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An open document taller than its pane has a scroll bar at its right edge, its thumb the part in view. A press on the track brings that place to the middle of the view, and the thumb drags to scroll. The track marks errors and warnings in their problem colors, the find bar's matches and the cursor's line, the most severe where several share a cell, as they change. `ui.scrollbar` turns it off, and `scrollbar_track`, `scrollbar_thumb` and `scrollbar_match` under `[interface]` color it (#38).
 - A tab moves within its pane. `Pane: Move Tab One Place Left` and `Right` (`Alt+Shift+PageUp` and `Alt+Shift+PageDown`, also `Ctrl+Shift+PageUp` and `Ctrl+Shift+PageDown`) are on the tab's menu too. A tab dragged along a row of tabs, its own pane's or another's, goes to the place between two tabs it is let go at, which the `drop_target` style shows as it is dragged. A kept arrangement keeps where `file` stands among a pane's views (#19).
 - `extensions.lock` beside the settings records each installed extension's pin. A settings folder with a lock installs the same pins where they are missing, from a cache of verified sources when it has them (#10).
 - `Extensions: Install From a Repository` installs an extension from a repository no index names, at its default branch, pinned to the commit it was fetched at (#10).

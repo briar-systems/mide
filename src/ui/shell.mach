@@ -47,6 +47,7 @@ use mide.lang.servers;
 use mide.mcp.agent;
 use mide.term.tape;
 use mide.term.terminal;
+use mide.text.buffer.Pos;
 use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.text.edit;
@@ -355,6 +356,10 @@ fun doc_view(a: *App, leaf: usize, r: geom.Rect) {
     look.wrap      = a.cfg.wrap;
     look.named     = a.cfg.semantic;
     look.margin    = geom.max(a.cfg.scroll_margin::i32, 0)::usize;
+    look.bar       = a.cfg.scrollbar;
+    look.track     = a.cfg.part[config.P_BAR_TRACK];
+    look.thumb     = a.cfg.part[config.P_BAR_THUMB];
+    look.found     = a.cfg.part[config.P_BAR_MATCH].fg;
 
     var o: edit.Opts = app.opts(a, d);
     # this file's problems, as the marks the view draws
@@ -375,6 +380,8 @@ fun doc_view(a: *App, leaf: usize, r: geom.Rect) {
         if (v != nil && v.doc == d) { mem.put_all[doc.Sel](?others, v.sels.data, v.sels.len); }
         i = i + 1;
     }
+    var hits: Vector[Pos] = mem.list[Pos]();
+    search.matches(a, d, ?hits);
     var marks: editor.Marks;
     marks.others  = others.data;
     marks.nothers = others.len;
@@ -383,11 +390,14 @@ fun doc_view(a: *App, leaf: usize, r: geom.Rect) {
     marks.breaks  = stops.data;
     marks.nbreaks = stops.len;
     marks.stopped = debug.stopped(a, d.path);
+    marks.found   = hits.data;
+    marks.nfound  = hits.len;
 
     val out: editor.Out = editor.view(u, app.widget(a, leaf), area, d, ?o, ?look, ?marks);
     mem.drop[editor.Mark](?found);
     mem.drop[usize](?stops);
     mem.drop[doc.Sel](?others);
+    mem.drop[Pos](?hits);
     if (out.gutter != editor.NONE) { debug.toggle(a, d, out.gutter); }
     if (out.menu) {
         app.focus(a, leaf);
