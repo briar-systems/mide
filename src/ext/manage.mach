@@ -255,14 +255,13 @@ pub fun has_settings(x: *Ext) bool {
     ret false;
 }
 
-# the first line of why an extension last failed, with no folder before its file's name
+# the first line of why an extension last failed, which names its files as they are in
+# its folder
 fun first_said(x: *Ext, out: *Bytes) {
     var from: usize = x.why;
     if (from > x.said.len) { from = 0; }
     var i: usize = from;
     for (i < x.said.len && x.said.data[i] != '\n') { i = i + 1; }
-    val n: usize = read.size(x.dir);
-    if (i - from > n + 1 && load.same(?x.said.data[from], n, x.dir) && paths.is_separator(x.said.data[from + n])) { from = from + n + 1; }
     mem.put(out, ?x.said.data[from], i - from);
 }
 

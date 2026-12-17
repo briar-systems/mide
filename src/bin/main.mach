@@ -105,9 +105,9 @@ val USAGE:   str =
     \\          set against test/<name>.out. --write writes what it did there
     \\          in place. fails when one does not match
     \\  mide ext run file
-    \\          run a mevl program with no editor, as an extension's own tests,
-    \\          test/unit/all.mevl: its uses are found in the folder of the
-    \\          extension it is in, and mide.* is what that extension is given
+    \\          run one of an extension's files with no editor, as its own tests,
+    \\          test/unit/all.mevl, loaded as the editor loads its main.mevl with
+    \\          the stage of ext test behind mide.*
     \\  mide ext lsp
     \\          serve an editor the mevl language over stdin and stdout, with the
     \\          declarations of mide.* written where it finds them

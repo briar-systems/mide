@@ -2,16 +2,10 @@
 # repository of them to check what it is sent. mide is the whole of an extension's
 # toolchain, the mevl it embeds compiling, running and serving an editor its programs, so
 # none needs a mevl of its own
-use A: std.allocator;
-use mevl.build;
 use mevl.core.list;
 use mevl.core.list.List;
-use vm_mem: mevl.core.mem;
 use mevl.core.view;
-use mevl.front.program;
 use mevl.lsp.stdio;
-use mevl.opt.passes;
-use mevl.vm;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.paths;
@@ -23,16 +17,13 @@ use mide.ext.host.Ext;
 use mide.ext.index;
 use mide.ext.load;
 use mide.ext.manage;
-use mide.ext.manifest;
 use mide.ext.stage;
 use mide.ext.trial;
 use mide.lang.language;
 use mide.text.buffer;
 use mide.text.syntax;
-use std.allocator.arena;
 use std.collections.vector.Vector;
 use fs: std.filesystem;
-use std.memory;
 use std.print;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -102,24 +93,17 @@ fun home(file: str) str {
     ret dir;
 }
 
-# say a text of the compiler or the vm on stderr, ending its line
-fun complain(text: View) {
+# what a program run from the command line writes, put on stdout as it is written
+fun shout(ctx: ptr, text: View) {
     var b: Bytes = mem.list[u8]();
     mem.put(?b, text.data, text.len);
-    if (b.len > 0 && b.data[b.len - 1] != '\n') { mem.putc(?b, '\n'); }
-    print.eprint(mem.z(?b));
+    print.print(mem.z(?b));
     mem.drop[u8](?b);
 }
 
-# the editor's own text for a module, for a compiler's resolver. ctx is the Ext
-fun served(ctx: ptr, path: View, out: *program.Source) bool {
-    ret load.find(ctx, path, ?out.text);
-}
-
-# run a mevl program with no editor, as an extension's own tests are: its uses are found in
-# the folder of the extension it is in, then beside it, and mide.* is the editor's own
-# declarations at the api the extension's manifest is given. a program that calls into the
-# editor fails there, as nothing is behind them
+# run a program of an extension with no editor, as its own tests are: loaded as the editor
+# loads its main.mevl, its uses found in the folder of the extension it is in and mide.*
+# what that extension is given, with a stage behind every mide.* it calls
 # ---
 # file: the program's first file
 # ret:  0 when it ran to its end, 1 when it did not compile, load or run
@@ -133,35 +117,14 @@ pub fun run(file: str) i64 {
     }
     val x: *Ext = host.at(dir, host.LOCAL);
     mem.free(dir);
-    if (!manifest.read(x)) {
-        print.eprint(mem.z(?x.said));
+    # the editor's own names are there first, as they are when it runs
+    manage.declare();
+    var why: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?why); }
+    if (!stage.run_file(x, full, shout, ?why)) {
+        print.eprint(mem.z(?why));
         ret 1;
     }
-    var ar:    arena.Arena;
-    var inner: A.Allocator;
-    val begun: err[A.Error] = arena.init(?ar, mem.a, 1 << 20);
-    val made:  err[A.Error] = arena.allocator(?inner, ?ar);
-    if (sel begun.err || sel made.err) { ret 70; }
-    fin { val gone: err[A.Error] = arena.dnit(?ar); }
-    var files: build.Files = build.Files{a: ?inner, host: program.Resolver{ctx: x, find: served}, shared: list.init[View](?inner)};
-    list.push[View](?files.shared, view.of(x.dir));
-    var image:    View;
-    var problems: View;
-    if (!build.file(?files, view.of(full), passes.FULL, ?image, ?problems)) {
-        complain(problems);
-        ret 1;
-    }
-    # an image is read in words, so it sits on an 8-byte boundary
-    val words: *u64 = vm_mem.make[u64](?inner, (image.len + 7) / 8);
-    memory.raw_copy(words::*u8, image.data, image.len);
-    var v: vm.Vm;
-    vm.init(?v, mem.a, vm.Options{});
-    fin { vm.dnit(?v); }
-    if (!vm.load(?v, View{data: words::*u8, len: image.len})) {
-        complain(vm.failure(?v));
-        ret 1;
-    }
-    vm.drain(?v);
     ret 0;
 }
 
