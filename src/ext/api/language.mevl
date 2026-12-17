@@ -133,6 +133,10 @@ def reader as {
     manifest:   str    # the file a problem that names none is about, as "Cargo.toml"
     built_when: str    # as when, for the record that says what was built
     built:      str    # where in that record the program it built is
+    outputs:    str    # where in that record a list of everything it built is (api 1.2)
+    output_name: str   # where in an item of outputs the artifact it is is named, as a run's
+                       # artifact names it (api 1.2)
+    output_path: str   # where in an item the file it is is (api 1.2)
 }
 
 # a program run on a project
@@ -172,5 +176,28 @@ def spec as {
     debug:   tool       # the debug adapter for it. left out, the one tools.debugger names
 }
 
+# a run or a test offered for the folder, as a [[run]] or [[test]] table in settings is
+# (api 1.2). it starts one of a program, a command or an artifact, or with none of them what
+# the language's tool or the build starts
+def offered as {
+    name:     str          # what it is called, among those this extension offers
+    program:  str          # a path in the project
+    command:  []str        # a command line, with the holes a tool's has
+    artifact: str          # what the last build wrote of this name, as a reader's outputs say
+    args:     []str        # given after the program or the command
+    dir:      str          # the folder it starts in, under the project. left out, the project's
+    env:      rec          # variables it is given, each a name and a text
+    build:    any          # true for the language's build first, false for none, or a command
+                           # line. left out, a run builds and a test does not
+    with:     []str        # names of runs started before it, each in a terminal of its own
+    default:  bool         # chosen until the user chooses another
+}
+
 # add a language, or put one this extension added before back as it is now
 fun add(l: spec)
+
+# offer runs and tests for the folder, in place of those this extension offered before, and
+# none with empty lists. each sits beneath the settings: a run of the same name in any
+# settings file is the one there is, and the user can keep an offered one in their project's
+# settings to change it. what an extension offers goes with it (api 1.2)
+fun offer(runs: []offered, tests: []offered = [])

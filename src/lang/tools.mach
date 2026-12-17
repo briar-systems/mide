@@ -6,6 +6,8 @@
 use mide.base.js;
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.base.pairs;
+use mide.base.pairs.Pair;
 use mide.base.paths;
 use mide.core.config;
 use mide.lang.language;
@@ -452,6 +454,28 @@ fun place(line: i64, column: i64) Pos {
     ret p;
 }
 
+# take each output of a record that names what was built by its artifact
+fun outputs(r: *Reader, root: str, v: *js.Value, outs: *Vector[Pair]) {
+    val list: *js.Value = at(v, r.outputs);
+    var name: Bytes     = mem.list[u8]();
+    var path: Bytes     = mem.list[u8]();
+    var k:    usize     = 0;
+    for (k < js.count(list)) {
+        val item: *js.Value = js.at(list, k);
+        k        = k + 1;
+        name.len = 0;
+        path.len = 0;
+        js.text(at(item, r.output_name), ?name);
+        js.text(at(item, r.output_path), ?path);
+        if (name.len == 0 || path.len == 0) { cnt; }
+        val full: str = paths.absolute(root, mem.z(?path));
+        pairs.put(outs, mem.z(?name), full);
+        mem.free(full);
+    }
+    mem.drop[u8](?name);
+    mem.drop[u8](?path);
+}
+
 # the longest line a pattern is fitted to
 val LONGEST: usize = 2048;
 
@@ -466,8 +490,9 @@ pub val NOTHING: u8 = 255;
 # n:     its length
 # list:  receives a problem the line reports, unless a language server reported it there already
 # built: set to the file the line says was built, owned, the one it held released
+# outs:  receives each output the line names by its artifact, its path absolute, or nil
 # ret:   the level of the problem the line reports, or NOTHING
-pub fun read(r: *Reader, root: str, line: *u8, n: usize, list: *problems.List, built: *str) u8 {
+pub fun read(r: *Reader, root: str, line: *u8, n: usize, list: *problems.List, built: *str, outs: *Vector[Pair]) u8 {
     if (r.json) {
         var v: js.Value;
         if (n == 0 || line[0] != '{' || !js.read(line, n, ?v)) { ret NOTHING; }
@@ -481,7 +506,8 @@ pub fun read(r: *Reader, root: str, line: *u8, n: usize, list: *problems.List, b
             }
             mem.drop[u8](?out);
         }
-        if (r.message == nil || !is(?v, r.when)) { ret NOTHING; }
+        if (r.outputs != nil && outs != nil && is(?v, r.built_when)) { outputs(r, root, ?v, outs); }
+        if (r.message == nil || !is(?v, r.when))                     { ret NOTHING; }
         var text: Bytes = mem.list[u8]();
         js.text(at(?v, r.message), ?text);
         if (text.len == 0) {
@@ -704,7 +730,7 @@ test read__problems_by_pattern_and_by_json_path {
     mem.push[str](?r.lines, mem.dup("{file}:{line}: {message}"));
 
     val a: str = "src/main.c:12:5: warning: unused variable 'x'";
-    read(?r, ROOT, a, str_len(a), ?list, ?built);
+    read(?r, ROOT, a, str_len(a), ?list, ?built, nil);
     if (list.len != 1) { ret 2; }
     var p: *problems.Problem = ?list.data[0];
     if (p.level != problems.WARNING || !at_root(p.path, "src/main.c") || p.from.line != 11 || p.from.col != 4) { ret 3; }
@@ -712,7 +738,7 @@ test read__problems_by_pattern_and_by_json_path {
 
     # a colon in the message, a code in brackets, and a file with a colon in its name
     val b: str = "C:/x/y.rs:3:9: error[E0308]: mismatched types: expected `i32`";
-    read(?r, ROOT, b, str_len(b), ?list, ?built);
+    read(?r, ROOT, b, str_len(b), ?list, ?built, nil);
     if (list.len != 2) { ret 5; }
     # the list is in path order, and a drive's path is whole on windows and under ROOT elsewhere
     p = ?list.data[0];
@@ -725,10 +751,10 @@ test read__problems_by_pattern_and_by_json_path {
 
     # a line with no column, and lines that report nothing
     val c: str = "./a.go:7: undefined: x";
-    read(?r, ROOT, c, str_len(c), ?list, ?built);
+    read(?r, ROOT, c, str_len(c), ?list, ?built, nil);
     val d: str = "make: *** [all] Error 1";
-    read(?r, ROOT, d, str_len(d), ?list, ?built);
-    read(?r, ROOT, "", 0, ?list, ?built);
+    read(?r, ROOT, d, str_len(d), ?list, ?built, nil);
+    read(?r, ROOT, "", 0, ?list, ?built, nil);
     if (list.len != 3) { ret 8; }
 
     problems.clear(?list, problems.BUILD, nil);
@@ -746,7 +772,7 @@ test read__problems_by_pattern_and_by_json_path {
     language.set(?r.built_when, "reason=compiler-artifact");
     language.set(?r.built, "executable");
     val j: str = "{\"reason\":\"compiler-message\",\"message\":{\"level\":\"error\",\"message\":\"mismatched types\",\"code\":{\"code\":\"E0308\"},\"spans\":[{\"file_name\":\"src/lib.rs\",\"line_start\":1,\"column_start\":1,\"is_primary\":false},{\"file_name\":\"src/main.rs\",\"line_start\":4,\"column_start\":18,\"is_primary\":true}]}}";
-    read(?r, ROOT, j, str_len(j), ?list, ?built);
+    read(?r, ROOT, j, str_len(j), ?list, ?built, nil);
     if (list.len != 1 || built != nil) { ret 9; }
     p = ?list.data[0];
     if (p.level != problems.ERROR || !at_root(p.path, "src/main.rs") || p.from.line != 3 || p.from.col != 17) { ret 10; }
@@ -758,9 +784,9 @@ test read__problems_by_pattern_and_by_json_path {
     $or {
         val k: str = "{\"reason\":\"compiler-artifact\",\"executable\":\"/p/target/debug/app\"}";
     }
-    read(?r, ROOT, k, str_len(k), ?list, ?built);
+    read(?r, ROOT, k, str_len(k), ?list, ?built, nil);
     val m: str = "{\"reason\":\"compiler-artifact\",\"executable\":null}";
-    read(?r, ROOT, m, str_len(m), ?list, ?built);
+    read(?r, ROOT, m, str_len(m), ?list, ?built, nil);
     if (list.len != 1 || built == nil || !at_root(built, "target/debug/app")) { ret 12; }
 
     # help said after the message, a problem with no file put on the manifest, a place's end
@@ -783,17 +809,27 @@ test read__problems_by_pattern_and_by_json_path {
     language.set(?r.built_when, "record=summary");
     language.set(?r.built, "built[0].out");
     val d1: str = "{\"schema\":4,\"record\":\"diagnostic\",\"severity\":\"error\",\"code\":\"name.unresolved\",\"message\":\"unresolved identifier `bb`\",\"primary\":{\"file\":\"src/bin/main.mach\",\"line\":10,\"column\":22,\"end_line\":10,\"end_column\":24},\"help\":[\"did you mean `b`?\"]}";
-    if (read(?r, ROOT, d1, str_len(d1), ?list, ?built) != problems.ERROR || list.len != 1) { ret 13; }
+    if (read(?r, ROOT, d1, str_len(d1), ?list, ?built, nil) != problems.ERROR || list.len != 1) { ret 13; }
     p = ?list.data[0];
     if (!at_root(p.path, "src/bin/main.mach") || p.from.line != 9 || p.from.col != 21 || p.to.col != 23)                 { ret 14; }
     if (!str_equals(p.text, "unresolved identifier `bb` (did you mean `b`?)") || !str_equals(p.code, "name.unresolved")) { ret 15; }
     val d2: str = "{\"record\":\"diagnostic\",\"severity\":\"warning\",\"message\":\"no artifact\"}";
-    if (read(?r, ROOT, d2, str_len(d2), ?list, ?built) != problems.WARNING || list.len != 2) { ret 16; }
+    if (read(?r, ROOT, d2, str_len(d2), ?list, ?built, nil) != problems.WARNING || list.len != 2) { ret 16; }
     var k2: usize = 0;
     for (k2 < list.len && !at_root(list.data[k2].path, "mach.toml")) { k2 = k2 + 1; }
     if (k2 == list.len) { ret 17; }
     val d3: str = "{\"record\":\"summary\",\"outcome\":\"success\",\"built\":[{\"out\":\"out/bin/app\"}]}";
-    if (read(?r, ROOT, d3, str_len(d3), ?list, ?built) != NOTHING || !at_root(built, "out/bin/app")) { ret 18; }
+    if (read(?r, ROOT, d3, str_len(d3), ?list, ?built, nil) != NOTHING || !at_root(built, "out/bin/app")) { ret 18; }
+
+    # each output is taken by its artifact, from a summary that names them
+    language.set(?r.outputs, "built");
+    language.set(?r.output_name, "artifact");
+    language.set(?r.output_path, "out");
+    var outs: Vector[Pair] = pairs.make();
+    val d4:   str          = "{\"record\":\"summary\",\"built\":[{\"out\":\"out/shader.spv\",\"artifact\":\"shader\",\"kind\":\"module\"},{\"out\":\"out/bin/game\",\"artifact\":\"game\",\"kind\":\"bin\"},{\"out\":\"out/x\"}]}";
+    read(?r, ROOT, d4, str_len(d4), ?list, ?built, ?outs);
+    if (outs.len != 2 || !at_root(pairs.get(?outs, "game"), "out/bin/game") || !at_root(pairs.get(?outs, "shader"), "out/shader.spv")) { ret 19; }
+    pairs.free(?outs);
 
     # a line too long to be a report is passed over
     language.reader_free(?r);
@@ -805,5 +841,5 @@ test read__problems_by_pattern_and_by_json_path {
         mem.puts(?long, "a:1:");
         n = n + 1;
     }
-    if (read(?r, ROOT, long.data, long.len, ?list, ?built) != NOTHING || list.len != 2) { ret 19; }
+    if (read(?r, ROOT, long.data, long.len, ?list, ?built, nil) != NOTHING || list.len != 2) { ret 19; }
 }

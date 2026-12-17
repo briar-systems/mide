@@ -8,6 +8,7 @@
 | [`aside`](aside.md) | aside: a view's body parted into its list and the detail of what the list is on |
 | [`buttons`](buttons.md) | buttons: what can be done, each naming the key it is on, drawn in rows |
 | [`canvas`](canvas.md) | a canvas: a pane an agent draws in, a grid of cells like a screen of low resolution |
+| [`choosing`](choosing.md) | Run: Choose What Runs and Test: Choose the Tests: the run or the test the user picks from those the settings have, kept with the project |
 | [`columns`](columns.md) | columns: rows lined up in columns the editor sets, under a header of their names |
 | [`editor`](editor.md) | the editor: one document drawn in a rect, typed into and pointed at |
 | [`extensions`](extensions.md) | the extensions view: the list of extensions beside what the picked one is |

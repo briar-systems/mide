@@ -72,21 +72,24 @@ one word of a tool's command line
 
 ```mach
 pub rec Reader {
-    lines:      Vector[str];
-    json:       bool;
-    when:       str;
-    file:       str;
-    line:       str;
-    column:     str;
-    end_line:   str;
-    end_column: str;
-    level:      str;
-    message:    str;
-    code:       str;
-    help:       str;
-    manifest:   str;
-    built_when: str;
-    built:      str;
+    lines:       Vector[str];
+    json:        bool;
+    when:        str;
+    file:        str;
+    line:        str;
+    column:      str;
+    end_line:    str;
+    end_column:  str;
+    level:       str;
+    message:     str;
+    code:        str;
+    help:        str;
+    manifest:    str;
+    built_when:  str;
+    built:       str;
+    outputs:     str;
+    output_name: str;
+    output_path: str;
 }
 ```
 
@@ -101,6 +104,9 @@ how the lines a tool writes are read for problems
 | `manifest` | `str` | the file a problem that names none is about, as the project's own file |
 | `built_when` | `str` | the same for the record that says what was built |
 | `built` | `str` | where in that record the file it built is |
+| `outputs` | `str` | where in that record a list of everything it built is, one item an output |
+| `output_name` | `str` | where in an item the artifact it is is named |
+| `output_path` | `str` | where in an item the file it is is |
 
 ### Tool
 

@@ -14,7 +14,7 @@ document, so a burst of keys does what the same keys would one at a time.
 
 Source: [`src/core/commands.mach`](../../../src/core/commands.mach)
 
-Uses types from [`mide.core.app`](app.md), [`mide.core.choices`](choices.md), [`mide.core.panels`](panels.md), [`mide.ui.prompt`](../ui/prompt.md).
+Uses types from [`mide.core.app`](app.md), [`mide.core.choices`](choices.md), [`mide.core.config`](config.md), [`mide.core.panels`](panels.md), [`mide.ui.prompt`](../ui/prompt.md).
 
 | Type | | |
 | :--- | :--- | :--- |
@@ -43,7 +43,7 @@ Uses types from [`mide.core.app`](app.md), [`mide.core.choices`](choices.md), [`
 | [`find`](#find) | the command with a name, or keymap.NONE |
 | [`reload`](#reload) | read the settings again and build the key map from the table and the settings' [keys] |
 | [`follow`](#follow) | read the settings again when one of their files was changed by something else, as by another editor that is running, so every editor goes by what the files say now |
-| [`project_settings`](#project_settings) | the project's settings file, owned by the caller, or nil with no folder to hold one |
+| [`settings_file`](#settings_file) | the file one source of settings is kept in, owned by the caller, or nil when there is none |
 | [`run`](#run) | run one command, when it applies here |
 | [`dispatch`](#dispatch) | run this frame's keys, in order: a bound chord its command, text into the document |
 | [`write`](#write) | write a document to its file, and do what follows a save |
@@ -353,13 +353,19 @@ another editor that is running, so every editor goes by what the files say now
 | :--- | :--- |
 | `a` | the app |
 
-### project_settings
+### settings_file
 
 ```mach
-pub fun project_settings(a: *App) str
+pub fun settings_file(a: *App, from: mide.core.config.Source, make: bool) str
 ```
 
-the project's settings file, owned by the caller, or nil with no folder to hold one
+the file one source of settings is kept in, owned by the caller, or nil when there is none
+
+| Parameter | |
+| :--- | :--- |
+| `from` | yours, the project's own, or the folder's |
+| `make` | for the project's own, make the folder a project first when it is not one |
+| **returns** | yours whenever the host has a config folder, the project's own when the folder opened is a project mide keeps, and the folder's when one is open |
 
 ### run
 

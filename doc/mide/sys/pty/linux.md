@@ -115,7 +115,7 @@ give back the end kept open for a terminal lent out
 ### open
 
 ```mach
-pub fun open(p: *Pty, argv: *str, n: usize, cwd: str, rows: u16, cols: u16) bool
+pub fun open(p: *Pty, argv: *str, n: usize, cwd: str, env: *Vector[Pair], rows: u16, cols: u16) bool
 ```
 
 start a program on a new pseudo terminal
@@ -126,6 +126,7 @@ start a program on a new pseudo terminal
 | `argv` | the program and its arguments, the program looked up on PATH |
 | `n` | how many |
 | `cwd` | the directory it runs in, or nil for this one |
+| `env` | names set in its environment over this one's, or nil |
 | `rows` | the terminal's rows |
 | `cols` | its columns |
 | **returns** | whether it started |

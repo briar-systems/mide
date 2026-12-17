@@ -12,8 +12,8 @@ Source: [`src/core/tasks.mach`](../../../src/core/tasks.mach)
 
 | Functions | |
 | :--- | :--- |
-| [`compile`](#compile) | build the project, or go straight to what follows when its language has nothing to build |
-| [`test`](#test) | run the project's tests |
+| [`compile`](#compile) | build what a run or the tests need first, then start them, or build alone |
+| [`test`](#test) | run the project's tests, building first when the test chosen says to |
 | [`debug_run`](#debug_run) | build, then run what was built under the debugger, or run on when it has stopped |
 | [`stop`](#stop) | end whatever runs: the build, then the debugger, then the program |
 | [`tick`](#tick) | move along everything that runs, once a frame |
@@ -31,7 +31,10 @@ Source: [`src/core/tasks.mach`](../../../src/core/tasks.mach)
 pub fun compile(a: *App, then: u8)
 ```
 
-build the project, or go straight to what follows when its language has nothing to build
+build what a run or the tests need first, then start them, or build alone
+
+a run builds with the language's build unless it says to build nothing or names a build of
+its own, and a language with no build goes straight to what follows.
 
 | Parameter | |
 | :--- | :--- |
@@ -44,7 +47,7 @@ build the project, or go straight to what follows when its language has nothing 
 pub fun test(a: *App)
 ```
 
-run the project's tests
+run the project's tests, building first when the test chosen says to
 
 ### debug_run
 

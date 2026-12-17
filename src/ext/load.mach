@@ -17,6 +17,7 @@ use mide.core.config;
 use mide.core.keymap;
 use mide.core.openers;
 use mide.core.panels;
+use mide.core.runs;
 use mide.ext.act;
 use mide.ext.desk;
 use mide.ext.file;
@@ -197,6 +198,7 @@ fun rest(x: *Ext) {
 # take away everything an extension added and end its program
 pub fun stop(x: *Ext) {
     language.drop(x.owner);
+    runs.withdraw(x.owner);
     config.undeclare(x.owner);
     commands.drop(x.owner);
     menu.drop(x.owner);

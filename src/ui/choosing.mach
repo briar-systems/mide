@@ -1,10 +1,11 @@
 # Run: Choose What Runs and Test: Choose the Tests: the run or the test the user picks from
 # those the settings have, kept with the project
 #
-# each run is listed with what it starts and the file it is from. what the build wrote is
-# chosen as no run at all. a new one is begun in the project's own settings or the folder's
-# .mide.toml, and a run from the project's own can be kept in the folder's, to share. a
-# choice in a folder that is not a project makes it one, so the choice is kept.
+# each run is listed with what it starts and the file it is from, or the extension that offered
+# it. what the build wrote is chosen as no run at all. a new one is begun in the project's own
+# settings or the folder's .mide.toml, an offered run can be kept in the project's own, and a
+# run from the project's own in the folder's, to share. a choice in a folder that is not a
+# project makes it one, so the choice is kept.
 
 use mide.base.mem;
 use mide.base.mem.Bytes;
@@ -32,6 +33,7 @@ val NONE:        str = "none";
 val NEW_PROJECT: str = "new:project";
 val NEW_FOLDER:  str = "new:folder";
 val SHARE:       str = "share";
+val KEEP:        str = "keep";
 
 val FROM: [config.SOURCES]str = [config.SOURCES]str{"your settings", "this project's settings", "this folder's .mide.toml"};
 
@@ -51,8 +53,9 @@ fun key() str {
 }
 
 fun list(a: *App) *Vector[runs.Run] {
-    if (tests) { ret ?a.cfg.runs.tests; }
-    ret ?a.cfg.runs.runs;
+    val all: *runs.Runs = app.runs_all(a);
+    if (tests) { ret ?all.tests; }
+    ret ?all.runs;
 }
 
 fun chose(a: *App) str {
@@ -77,9 +80,19 @@ fun starts(r: *runs.Run, out: *Bytes) {
         }
     }
     or (r.program != nil) { mem.puts(out, r.program); }
-    or                    { mem.puts(out, "the language's own"); }
-    mem.puts(out, ", in ");
-    mem.puts(out, FROM[r.from]);
+    or (r.artifact != nil) {
+        mem.puts(out, "what the build wrote of ");
+        mem.puts(out, r.artifact);
+    }
+    or { mem.puts(out, "the language's own"); }
+    if (r.from == runs.OFFERED) {
+        mem.puts(out, ", offered by ");
+        mem.puts(out, r.by);
+    }
+    or {
+        mem.puts(out, ", in ");
+        mem.puts(out, FROM[r.from]);
+    }
 }
 
 # Run: Choose What Runs with 0, Test: Choose the Tests with 1
@@ -128,6 +141,13 @@ fun choose(a: *App, arg: i64) {
         item(a, "What the Build Wrote", mem.z(?text), NONE);
     }
     if (a.folder) { item(a, "New, in This Project's Settings", "kept with the project, yours alone", NEW_PROJECT); }
+    if (a.folder && now != runs.NONE && all.data[now].from == runs.OFFERED) {
+        text.len = 0;
+        mem.puts(?text, "Keep ");
+        mem.puts(?text, all.data[now].name);
+        mem.puts(?text, " in This Project's Settings");
+        item(a, mem.z(?text), "to change it as yours", KEEP);
+    }
     if (app.based(a)) {
         item(a, "New, in This Folder's .mide.toml", "goes with the folder, to share", NEW_FOLDER);
         if (now != runs.NONE && all.data[now].from == config.PROJECT) {
@@ -146,7 +166,8 @@ fun picked(a: *App, id: str) {
     or (str_equals(id, NONE))        { set(a, ""); }
     or (str_equals(id, NEW_PROJECT)) { begin(a, config.PROJECT); }
     or (str_equals(id, NEW_FOLDER))  { begin(a, config.FOLDER); }
-    or (str_equals(id, SHARE))       { share(a); }
+    or (str_equals(id, SHARE))       { keep(a, config.FOLDER); }
+    or (str_equals(id, KEEP))        { keep(a, config.PROJECT); }
 }
 
 # choose a run by name, empty for none of them, and keep the choice with the project
@@ -231,13 +252,14 @@ fun begin(a: *App, from: config.Source) {
     append(a, from, ?add, 2);
 }
 
-# keep the run chosen, from the project's own settings, in the folder's too
-fun share(a: *App) {
+# keep the run chosen in a settings file: one offered in the project's own, or one from the
+# project's own in the folder's, to share
+fun keep(a: *App, from: config.Source) {
     val all: *Vector[runs.Run] = list(a);
     val now: usize             = runs.chosen(all, chose(a));
     if (now == runs.NONE) { ret; }
     var add: Bytes = mem.list[u8]();
     runs.text(?all.data[now], key(), ?add);
-    append(a, config.FOLDER, ?add, 0);
+    append(a, from, ?add, 0);
     mem.drop[u8](?add);
 }

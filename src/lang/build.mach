@@ -5,6 +5,8 @@
 
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.base.pairs;
+use mide.base.pairs.Pair;
 use mide.lang.language;
 use mide.lang.problems;
 use mide.lang.tools;
@@ -24,6 +26,7 @@ use std.types.string.str;
 # reader:   how its lines are read, a copy the build owns
 # root:     the folder it runs in, owned
 # out:      the file the last good build wrote, as an absolute path, or nil
+# outs:     each output it names by its artifact, to its absolute path
 # ok:       the last build succeeded
 # errors:   errors the last build reported
 # warnings: warnings the last build reported
@@ -34,6 +37,7 @@ pub rec Build {
     reader:   language.Reader;
     root:     str;
     out:      str;
+    outs:     Vector[Pair];
     ok:       bool;
     errors:   usize;
     warnings: usize;
@@ -45,6 +49,7 @@ pub fun init(b: *Build) {
     b.raw     = mem.list[u8]();
     b.root    = nil;
     b.out     = nil;
+    b.outs    = pairs.make();
     b.ok      = false;
     language.reader_init(?b.reader);
 }
@@ -65,7 +70,8 @@ pub fun start(b: *Build, argv: *Vector[str], root: str, reader: *language.Reader
     b.raw.len = 0;
     # what an earlier build wrote is not what this one will
     mem.free(b.out);
-    b.out      = nil;
+    b.out = nil;
+    pairs.clear(?b.outs);
     b.ok       = false;
     b.errors   = 0;
     b.warnings = 0;
@@ -90,7 +96,7 @@ pub fun poll(b: *Build, list: *problems.List) bool {
         if (b.raw.data[i] == '\n') {
             var n: usize = i - from;
             if (n > 0 && b.raw.data[i - 1] == '\r') { n = n - 1; }
-            val what: u8 = tools.read(?b.reader, b.root, ?b.raw.data[from], n, list, ?b.out);
+            val what: u8 = tools.read(?b.reader, b.root, ?b.raw.data[from], n, list, ?b.out, ?b.outs);
             if (what == problems.ERROR)   { b.errors = b.errors + 1; }
             if (what == problems.WARNING) { b.warnings = b.warnings + 1; }
             from = i + 1;

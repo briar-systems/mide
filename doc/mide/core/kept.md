@@ -8,6 +8,8 @@ what a project keeps of the editor, as the text of its state file and back
     layout  = "files:28 | (file#0,*file#1 / terminal#2:12)"
     focus   = 1
     docs    = 1
+    run     = "game"
+    test    = "unit"
 
     [views]
     open       = ["/home/ann/src/mide/src"]
@@ -40,7 +42,8 @@ scroll and, when it is unsaved, its text as base64 and its file as it was then; 
 extension's opener showed, by the opener's name; a terminal's
 folder and title; a canvas's command and its cells, each as the message that does it. focus
 and docs are the places among the line's panes of the one with the keyboard and the one
-documents open in. a [panel] table is what an extension's view keeps, by the view's name.
+documents open in. run and test name the run and the test the user chose, empty for none
+of them. a [panel] table is what an extension's view keeps, by the view's name.
 
 nothing here knows the editor: the records are filled from it and given back to it by
 resume. TOML, as the settings and extensions.lock are, so the toml dependency reads it,
@@ -165,6 +168,8 @@ pub rec State {
     line:   str;
     focus:  usize;
     docs:   usize;
+    run:    str;
+    test:   str;
     tabs:   Vector[Tab];
     views:  Views;
     panels: Vector[Panel];
@@ -178,6 +183,8 @@ everything kept
 | `line` | `str` | the panes as a numbered line, owned |
 | `focus` | `usize` | the place among its panes of the one with the keyboard |
 | `docs` | `usize` | that of the one documents open in, or all ones for none |
+| `run` | `str` | the name of the run chosen, empty for none, owned, or nil when none was chosen |
+| `test` | `str` | that of the test chosen, the same |
 | `tabs` | `Vector[Tab]` | the tab of each number |
 | `views` | `Views` | what the other views keep |
 | `panels` | `Vector[Panel]` | what extensions' views keep |

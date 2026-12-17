@@ -21,6 +21,8 @@ Uses types from [`mide.core.config`](../core/config.md), [`mide.lang.problems`](
 | [`has`](#has) | whether a tool is there to run |
 | [`wants`](#wants) | whether a tool's command line has a hole of a name |
 | [`command`](#command) | a tool's command line with its holes filled |
+| [`filled`](#filled) | words with their holes filled, as a run's command line and arguments are |
+| [`filled_one`](#filled_one) | one word with its holes filled, owned by the caller, or nil when a hole stood for nothing |
 | [`release`](#release) | release a command line |
 | [`read`](#read) | read one line a build wrote |
 
@@ -107,6 +109,29 @@ a tool's command line with its holes filled
 | `out` | receives the words, owned by the caller |
 | **returns** | whether there is a command to run |
 
+### filled
+
+```mach
+pub fun filled(f: *Fill, words: *Vector[str], out: *Vector[str]) bool
+```
+
+words with their holes filled, as a run's command line and arguments are
+
+| Parameter | |
+| :--- | :--- |
+| `f` | what fills the holes |
+| `words` | the words |
+| `out` | receives each filled, owned by the caller, a hole that stands for nothing left empty |
+| **returns** | whether every hole stood for something |
+
+### filled_one
+
+```mach
+pub fun filled_one(f: *Fill, text: str) str
+```
+
+one word with its holes filled, owned by the caller, or nil when a hole stood for nothing
+
 ### release
 
 ```mach
@@ -118,7 +143,7 @@ release a command line
 ### read
 
 ```mach
-pub fun read(r: *Reader, root: str, line: *u8, n: usize, list: *mide.lang.problems.List, built: *str) u8
+pub fun read(r: *Reader, root: str, line: *u8, n: usize, list: *mide.lang.problems.List, built: *str, outs: *Vector[Pair]) u8
 ```
 
 read one line a build wrote
@@ -131,5 +156,6 @@ read one line a build wrote
 | `n` | its length |
 | `list` | receives a problem the line reports, unless a language server reported it there already |
 | `built` | set to the file the line says was built, owned, the one it held released |
+| `outs` | receives each output the line names by its artifact, its path absolute, or nil |
 | **returns** | the level of the problem the line reports, or NOTHING |
 
