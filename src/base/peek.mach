@@ -71,9 +71,13 @@ pub fun binary(path: str) bool {
 }
 
 #[testing]
+use mide.base.paths;
+#[testing]
 use A: std.allocator;
 #[testing]
 use std.allocator.page;
+#[testing]
+use std.filesystem.native;
 #[testing]
 use std.types.string.str_len;
 
@@ -82,10 +86,13 @@ test read__gives_a_part_of_a_file_and_less_at_its_end {
     val made: err[A.Error] = page.make(?al);
     if (sel made.err) { ret 99; }
     mem.a = ?al;
-    val path:  str             = "/tmp/mide-peek-test";
+    # the temporary folder, which every host mide ships to has
+    var temp: [512]u8;
+    if (native.temp_dir(?temp[0], 400) <= 0) { ret 8; }
+    val path:  str             = paths.absolute(?temp[0], "mide-peek-test");
     val text:  str             = "0123456789";
     val wrote: err[fs.FsError] = fs.write_bytes(path, text, str_len(text), 0o644);
-    if (sel wrote.err) { ret 77; }
+    if (sel wrote.err) { ret 9; }
     fin { val gone: err[io_error.Error] = fs.remove_file(path); }
     var out: Bytes = mem.list[u8]();
     if (!read(path, 3, 4, ?out) || out.len != 4 || out.data[0] != '3' || out.data[3] != '6') { ret 1; }
