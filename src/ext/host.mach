@@ -269,6 +269,22 @@ pub rec Editor {
 # the editor programs reach, set as it starts. nil in a tool that has none
 pub var editor: *Editor = nil;
 
+# set the editor programs reach, or nil for none, and so what a person's calls to them
+# wait on
+pub fun attach(e: *Editor) {
+    editor     = e;
+    calls.gate = nil;
+    if (e != nil) { calls.gate = waits; }
+}
+
+# whether a call a person made to an extension waits: while the view that has the keyboard
+# is the extension's, and owes it where the cursor went
+fun waits(owner: u16) bool {
+    if (editor == nil) { ret false; }
+    val p: *panels.Panel = editor.focused(editor.ctx);
+    ret p != nil && p.owner == owner && panels.owes(p);
+}
+
 # the time by the editor's clock in milliseconds, the system's where there is no editor
 pub fun now() i64 {
     if (editor == nil) { ret clock.now(); }

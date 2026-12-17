@@ -17,10 +17,13 @@ use mide.ext.hear;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.spawn;
+use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
 use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
 use std.types.view.View;
 
 val FRAME_MS:    i64   = 4;
@@ -73,9 +76,11 @@ fun make(c: *calls.Call) {
         or      { c.back(c, nil, nil); }
     }
     host.user = false;
-    if (ok) { ret; }
+    if (!ok) { complain(x, vm.failure(m)); }
+}
 
-    val why: View = vm.failure(m);
+# keep why with what an extension said, and say its first line on the status bar
+fun complain(x: *Ext, why: View) {
     x.why = x.said.len;
     mem.put(?x.said, why.data, why.len);
     mem.putc(?x.said, '\n');
@@ -83,11 +88,29 @@ fun make(c: *calls.Call) {
     val e: *host.Editor = host.editor;
     if (e == nil) { ret; }
     var first: Bytes = mem.list[u8]();
-    i = 0;
+    var i:     usize = 0;
     for (i < why.len && why.data[i] != '\n') { i = i + 1; }
     mem.put(?first, why.data, i);
     e.say(e.ctx, app.ERROR, x.id, mem.z(?first));
     mem.drop[u8](?first);
+}
+
+# let go of the calls a person made that waited past calls.HOLD_MS for what their gate
+# owed, which never came: a bug of the editor's, said where the extension's failures are
+# ---
+# now: the time by clock, or a time past every call's to let go of all of them
+pub fun overdue(now: i64) {
+    var late: Vector[u16] = mem.list[u16]();
+    fin { mem.drop[u16](?late); }
+    calls.expire(now, ?late);
+    var i: usize = 0;
+    for (i < late.len) {
+        val x: *Ext = host.of(late.data[i]);
+        i = i + 1;
+        if (x == nil) { cnt; }
+        val why: str = "a key or a command waited for where a view's cursor went, which was never told, and ran without it. this is a bug in mide";
+        complain(x, View{data: why, len: str_len(why)});
+    }
 }
 
 # take in what programs wait on and make the calls that are owed
@@ -109,7 +132,10 @@ pub fun drain() bool {
 }
 
 fun dispatch(until: i64) bool {
-    if (dispatching || calls.count() == 0) { ret false; }
+    if (dispatching) { ret false; }
+    calls.unhold();
+    overdue(clock.now());
+    if (calls.count() == 0) { ret false; }
     dispatching = true;
     fin { dispatching = false; }
 
@@ -130,6 +156,15 @@ fun dispatch(until: i64) bool {
 # how long the editor may wait for input before something here is due, in milliseconds,
 # or -1 for as long as it likes
 pub fun due() i64 {
+    calls.unhold();
+    overdue(clock.now());
     if (calls.waiting() || spawn.owed()) { ret 0; }
-    ret hear.due();
+    # a call that waits is let go by its time, should what it waits on never come
+    var wait: i64 = hear.due();
+    val by:   i64 = calls.deadline();
+    if (by < 0) { ret wait; }
+    var left: i64 = by - clock.now();
+    if (left < 0)                { left = 0; }
+    if (wait < 0 || left < wait) { wait = left; }
+    ret wait;
 }

@@ -284,7 +284,7 @@ fun main(argc: i64, argv: **u8) i64 {
     manage.declare();
     resume.declare();
     host.settings = ?a.cfg;
-    host.editor   = running.editor(?a);
+    host.attach(running.editor(?a));
     val home: str = config.extensions_path();
     if (home != nil) {
         manage.settle(home);

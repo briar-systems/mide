@@ -392,15 +392,17 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     layout.push(u, lr, ui.Axis.column{}, 0);
     var list: rows.Rows = rows.begin_id(u, id, panels.shown(p), layout.fill());
     if (list.focused) { app.holding(a, leaf, app.LIST); }
+    # the rows on screen and a page either side are filled, when they are not, the screen
+    # taken where it scrolls to for a cursor to be seen, which is from the next frame
+    val page:  usize = (list.last - list.first) + 1;
+    val first: usize = panels.sight(p, list.first, page);
     if (p.reveal) {
         rows.reveal(u, ?list, cur);
         p.reveal = false;
     }
-    # the rows on screen and a page either side are filled, when they are not
-    val page: usize = (list.last - list.first) + 1;
-    var lo:   usize = 0;
-    if (list.first > page) { lo = list.first - page; }
-    panels.want(p, lo, list.last + page - lo);
+    var lo: usize = 0;
+    if (first > page) { lo = first - page; }
+    panels.want(p, lo, first + 2 * page - 1 - lo);
     for (rows.next(u, ?list)) {
         val i:   usize       = panels.nth_shown(p, list.index);
         val row: *panels.Row = panels.row(p, i);

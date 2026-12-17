@@ -49,7 +49,8 @@ pub val FOLDER: str = "/work";
 val ROUNDS: usize = 1000;  # the turns of calls an extension has to come to rest in a step
 
 # the rows of a panel filled on demand that are on screen, as a script scrolls it
-val SCREEN: usize = 20;
+val SCREEN:  usize = 20;
+val FOREVER: i64   = 0x7fff_ffff_ffff_ffff;  # a time past every other
 
 # a panel as it was last written down
 # ---
@@ -886,7 +887,8 @@ fun flush(s: *Stage) {
     }
 }
 
-# ask for the rows on screen of each panel filled on demand
+# ask for the rows on screen of each panel filled on demand, scrolled first to a cursor put
+# out of sight, as the editor scrolls to it
 fun demand(s: *Stage) {
     var i: usize = 0;
     for (i < panels.all.len) {
@@ -894,6 +896,8 @@ fun demand(s: *Stage) {
         i = i + 1;
         if (p.owner != s.x.owner || !panels.on_demand(p)) { cnt; }
         val d: *Drawn = drawn_of(s, p);
+        d.from   = panels.sight(p, d.from, d.n);
+        p.reveal = false;
         panels.want(p, d.from, d.n);
     }
 }
@@ -924,8 +928,11 @@ fun settle(s: *Stage) bool {
         spawn.poll();
         hear.poll();
         demand(s);
-        if (run.drain())                                                      { ran = true; }
-        if (!ran && s.wanted.len == 0 && !spawn.owed() && calls.count() == 0) { ret true; }
+        if (run.drain())                                                  { ran = true; }
+        if (ran || s.wanted.len > 0 || spawn.owed() || calls.count() > 0) { cnt; }
+        if (calls.holding() == 0)                                         { ret true; }
+        # with nothing left to happen, the time a call waits runs out, as in the editor
+        run.overdue(FOREVER);
     }
     put(s, "the extension did not come to rest");
     ret false;
@@ -1228,7 +1235,7 @@ fun clear(s: *Stage) {
     config.free(?s.cfg);
     host.settings = nil;
     s.x.cfg       = nil;
-    host.editor   = nil;
+    host.attach(nil);
 }
 
 # play a script: load the extension on a stage, read the settings the script starts
@@ -1262,7 +1269,7 @@ pub fun play(x: *Ext, t: *Trial, out: *Bytes, why: *Bytes) bool {
     config.defaults(?s.cfg, color.Depth.truecolor{});
     host.settings = ?s.cfg;
     x.cfg         = ?s.cfg;
-    host.editor   = editor(?s);
+    host.attach(editor(?s));
     fin {
         clear(?s);
         mem.put(out, s.out.data, s.out.len);
@@ -1812,4 +1819,89 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
     if (played(x, "", ?out, ?why) || !has(mem.z(?why), "there is no opener of that name")) { ret 14; }
     write_as(dir, "main.mevl", "use mide.view\nview.add(view.spec{name: \"hx.v\", title: \"V\"})\nview.rows(\"hx.v\", [view.row{text: \"a\"}])\nview.select_at(\"hx.v\", 1, 2)\n");
     if (played(x, "", ?out, ?why) || !has(mem.z(?why), "a stop is for a view whose cursor is \"part\"")) { ret 15; }
+}
+
+test play__a_call_a_person_makes_waits_for_where_the_cursor_went {
+    var al:   A.Allocator;
+    val made: err[A.Error] = pages.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    val dir: str = load.scratch();
+    if (dir == nil) { ret 70; }
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+    write_as(dir, "extension.toml", "id = \"go\"\napi = \"1.1\"\n");
+    write_as(
+        dir,
+        "main.mevl",
+        \\use mide.command
+        \\use mide.editor
+        \\use mide.view
+        \\
+        \\var at: str = ""
+        \\view.add(view.spec{name: "go.v", title: "V", count: 100,
+        \\    moved: fun(id: str, stop: num) do
+        \\        at = id
+        \\        editor.say("moved {id}")
+        \\    end,
+        \\    fill: fun(from: num, k: num) []view.row do
+        \\        if from > 80 do fail "no" end
+        \\        var out: []view.row = []
+        \\        for i in from..from + k - 1 do out.push(view.row{id: "{i}", text: "r{i}"}) end
+        \\        ret out
+        \\    end})
+        \\command.add(command.spec{name: "go.g", title: "Go: G", run: fun() do editor.say("g at {at}") end})
+        \\command.add(command.spec{name: "go.far", title: "Go: Far", run: fun() do
+        \\    view.select_at("go.v", 60)
+        \\    command.run("go.g")
+        \\end})
+        \\command.add(command.spec{name: "go.shrink", title: "Go: Shrink", run: fun() do
+        \\    view.count("go.v", 50)
+        \\    command.run("go.g")
+        \\end})
+        \\command.add(command.spec{name: "go.end", title: "Go: End", run: fun() do
+        \\    view.select_at("go.v", 100)
+        \\    command.run("go.g")
+        \\end})
+        );
+    val x: *Ext = host.at(dir, host.LOCAL);
+    manage.declare();
+    var out: Bytes = mem.list[u8]();
+    var why: Bytes = mem.list[u8]();
+    fin {
+        mem.drop[u8](?out);
+        mem.drop[u8](?why);
+    }
+    # a command run while the row the cursor went to is filled runs once it is told so
+    if (!played(x, "move go.v 10\nrun go.far\n", ?out, ?why)) { ret 2; }
+    val far: str =
+        \\> run go.far
+        \\command go.g
+        \\say "moved 60"
+        \\say "g at 60"
+        \\
+    ;
+    if (!has(mem.z(?out), far)) { ret 3; }
+    # a fill that fails lets it run where the cursor was last told
+    if (!played(x, "move go.v 10\nrun go.end\n", ?out, ?why)) { ret 4; }
+    val end: str =
+        \\> run go.end
+        \\command go.g
+        \\error "main.mevl:12: no"
+        \\say "g at 10"
+        \\
+    ;
+    if (!has(mem.z(?out), end) || has(mem.z(?out), "moved 100")) { ret 5; }
+    # a count that pulls the cursor back onto the last row scrolls to it, so it is told
+    if (!played(x, "move go.v 90\nrun go.shrink\n", ?out, ?why)) { ret 6; }
+    val shrink: str =
+        \\> run go.shrink
+        \\command go.g
+        \\say "moved 50"
+        \\say "g at 50"
+        \\
+    ;
+    if (!has(mem.z(?out), shrink)) { ret 7; }
 }
