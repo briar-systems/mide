@@ -1,0 +1,558 @@
+# what a project keeps of the editor, as the text of its state file and back
+#
+#     version = 1
+#     layout  = "files:28 | (file#0,*file#1 / terminal#2:12)"
+#     focus   = 1
+#     docs    = 1
+#
+#     [views]
+#     open       = ["/home/ann/src/mide/src"]
+#     settings   = "tab"
+#     extensions = "lua"
+#     filter     = "Installed"
+#
+#     [[tab]]
+#     kind    = "file"
+#     path    = "/home/ann/src/mide/src/main.mach"
+#     cursors = [[12, 4, 12, 9]]
+#     top     = 3
+#
+#     [[tab]]
+#     kind  = "terminal"
+#     dir   = "/home/ann/src/mide"
+#     title = "fish"
+#
+#     [panel."ann/git.status"]
+#     state = "..."
+#
+# the panes are the layout module's numbered line, and the tab of each number is a [[tab]]
+# in that order: a document's view with its cursors (anchor line and column, then head), its
+# scroll and, when it is unsaved, its text as base64 and its file as it was then; a terminal's
+# folder and title; a canvas's command and its cells, each as the message that does it. focus
+# and docs are the places among the line's panes of the one with the keyboard and the one
+# documents open in. a [panel] table is what an extension's view keeps, by the view's name.
+#
+# nothing here knows the editor: the records are filled from it and given back to it by
+# resume. TOML, as the settings and extensions.lock are, so the toml dependency reads it,
+# typed and escaped, and a person can read what is kept.
+
+use mide.base.b64;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.core.config;
+use tb: mide.text.buffer;
+use mide.text.buffer.Pos;
+use mide.text.doc.Sel;
+use mide.text.doc.Stamp;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.option.opt;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use toml.error.TomlError;
+use toml.lookup;
+use toml.parse;
+use toml.tree;
+use toml.value;
+
+pub val VERSION: i64 = 1;
+
+# what a tab is
+pub val FILE:     u8         = 0;
+pub val TERMINAL: u8         = 1;
+pub val CANVAS:   u8         = 2;
+val     KINDS:    usize      = 3;
+val     NAMES:    [KINDS]str = [KINDS]str{"file", "terminal", "canvas"};
+
+# one tab of the table
+# ---
+# kind:    what it is
+# path:    a document's file, or nil for one with none. owned
+# title:   a terminal's or a canvas's title, or a document's with no file. owned or nil
+# sels:    a document's selections
+# main:    which is the primary
+# top:     the first line shown
+# from:    an offset in it on the first row shown
+# left:    the first column shown
+# unsaved: the document holds text not on disk, which text is
+# text:    that text, as its file would hold it
+# disk:    its file as it was when the text was kept
+# dir:     a terminal's folder, owned or nil
+# run:     a canvas's command, as the message that asks for it, owned or nil
+# cells:   what is drawn on a canvas, as the message that draws it, owned or nil
+pub rec Tab {
+    kind:    u8;
+    path:    str;
+    title:   str;
+    sels:    Vector[Sel];
+    main:    usize;
+    top:     usize;
+    from:    usize;
+    left:    i32;
+    unsaved: bool;
+    text:    Bytes;
+    disk:    Stamp;
+    dir:     str;
+    run:     str;
+    cells:   str;
+}
+
+# what an extension's view keeps
+# ---
+# name:  the view's name, owned
+# state: what it said to keep, owned
+pub rec Panel {
+    name:  str;
+    state: str;
+}
+
+# what the views with no tab of their own number keep
+# ---
+# open:       the folders open in the file tree, owned
+# settings:   what the settings view is narrowed to, owned or nil
+# extensions: what the extensions view is searched for, owned or nil
+# filter:     the extensions view's filter by name, owned or nil
+pub rec Views {
+    open:       Vector[str];
+    settings:   str;
+    extensions: str;
+    filter:     str;
+}
+
+# everything kept
+# ---
+# line:   the panes as a numbered line, owned
+# focus:  the place among its panes of the one with the keyboard
+# docs:   that of the one documents open in, or all ones for none
+# tabs:   the tab of each number
+# views:  what the other views keep
+# panels: what extensions' views keep
+pub rec State {
+    line:   str;
+    focus:  usize;
+    docs:   usize;
+    tabs:   Vector[Tab];
+    views:  Views;
+    panels: Vector[Panel];
+}
+
+# an empty state
+pub fun init(s: *State) {
+    @s       = State{docs: 0 - 1};
+    s.tabs   = mem.list[Tab]();
+    s.panels = mem.list[Panel]();
+    s.views  = Views{open: mem.list[str]()};
+}
+
+# an empty tab of a kind
+pub fun tab(kind: u8) Tab {
+    ret Tab{kind: kind, sels: mem.list[Sel](), text: mem.list[u8]()};
+}
+
+# release a tab's text
+pub fun tab_dnit(t: *Tab) {
+    mem.free(t.path);
+    mem.free(t.title);
+    mem.free(t.dir);
+    mem.free(t.run);
+    mem.free(t.cells);
+    mem.drop[Sel](?t.sels);
+    mem.drop[u8](?t.text);
+}
+
+# release everything a state holds
+pub fun dnit(s: *State) {
+    mem.free(s.line);
+    var i: usize = 0;
+    for (i < s.tabs.len) {
+        tab_dnit(?s.tabs.data[i]);
+        i = i + 1;
+    }
+    mem.drop[Tab](?s.tabs);
+    i = 0;
+    for (i < s.panels.len) {
+        mem.free(s.panels.data[i].name);
+        mem.free(s.panels.data[i].state);
+        i = i + 1;
+    }
+    mem.drop[Panel](?s.panels);
+    i = 0;
+    for (i < s.views.open.len) {
+        mem.free(s.views.open.data[i]);
+        i = i + 1;
+    }
+    mem.drop[str](?s.views.open);
+    mem.free(s.views.settings);
+    mem.free(s.views.extensions);
+    mem.free(s.views.filter);
+}
+
+# hold a tab's place in a text that may be shorter than it was: every cursor and the first
+# line shown are put at the nearest place there is
+pub fun clamp(t: *Tab, b: *tb.Buffer) {
+    if (t.sels.len == 0) { mem.push[Sel](?t.sels, Sel{want: -1}); }
+    var i: usize = 0;
+    for (i < t.sels.len) {
+        t.sels.data[i].anchor = tb.clamp(b, t.sels.data[i].anchor);
+        t.sels.data[i].head   = tb.clamp(b, t.sels.data[i].head);
+        t.sels.data[i].want   = -1;
+        i                     = i + 1;
+    }
+    if (t.main >= t.sels.len) { t.main = t.sels.len - 1; }
+    if (t.top >= tb.count(b)) {
+        t.top  = tb.count(b) - 1;
+        t.from = 0;
+    }
+    if (t.from > tb.line(b, t.top).len) { t.from = 0; }
+    if (t.left < 0)                     { t.left = 0; }
+}
+
+fun line(out: *Bytes, key: str) {
+    mem.puts(out, key);
+    mem.puts(out, " = ");
+}
+
+fun text_of(out: *Bytes, key: str, s: str) {
+    if (s == nil) { ret; }
+    line(out, key);
+    config.quote(s, out);
+    mem.putc(out, '\n');
+}
+
+fun int_of(out: *Bytes, key: str, v: i64) {
+    line(out, key);
+    mem.puti(out, v);
+    mem.putc(out, '\n');
+}
+
+# the text of a state
+pub fun text(s: *State, out: *Bytes) {
+    mem.puts(out, "# what mide keeps of a project, to open it where it was left off. mide writes this file\n");
+    int_of(out, "version", VERSION);
+    text_of(out, "layout", s.line);
+    int_of(out, "focus", s.focus::i64);
+    if (s.docs != 0 - 1) { int_of(out, "docs", s.docs::i64); }
+
+    mem.puts(out, "\n[views]\nopen = [");
+    var i: usize = 0;
+    for (i < s.views.open.len) {
+        if (i > 0) { mem.puts(out, ", "); }
+        config.quote(s.views.open.data[i], out);
+        i = i + 1;
+    }
+    mem.puts(out, "]\n");
+    text_of(out, "settings", s.views.settings);
+    text_of(out, "extensions", s.views.extensions);
+    text_of(out, "filter", s.views.filter);
+
+    i = 0;
+    for (i < s.tabs.len) {
+        val t: *Tab = ?s.tabs.data[i];
+        i = i + 1;
+        mem.puts(out, "\n[[tab]]\n");
+        # a tab of a kind not kept holds its number, and nothing comes of it
+        if (t.kind::usize < KINDS) { text_of(out, "kind", NAMES[t.kind]); }
+        text_of(out, "path", t.path);
+        text_of(out, "title", t.title);
+        if (t.kind == FILE) {
+            mem.puts(out, "cursors = [");
+            var k: usize = 0;
+            for (k < t.sels.len) {
+                val c: *Sel = ?t.sels.data[k];
+                if (k > 0) { mem.puts(out, ", "); }
+                mem.putc(out, '[');
+                mem.puti(out, c.anchor.line::i64);
+                mem.puts(out, ", ");
+                mem.puti(out, c.anchor.col::i64);
+                mem.puts(out, ", ");
+                mem.puti(out, c.head.line::i64);
+                mem.puts(out, ", ");
+                mem.puti(out, c.head.col::i64);
+                mem.putc(out, ']');
+                k = k + 1;
+            }
+            mem.puts(out, "]\n");
+            int_of(out, "main", t.main::i64);
+            int_of(out, "top", t.top::i64);
+            int_of(out, "from", t.from::i64);
+            int_of(out, "left", t.left::i64);
+        }
+        if (t.unsaved) {
+            line(out, "text");
+            mem.putc(out, '"');
+            b64.encode(out, t.text.data, t.text.len);
+            mem.puts(out, "\"\n");
+            var size: i64 = -1;
+            if (t.disk.there) { size = t.disk.size::i64; }
+            mem.puts(out, "disk = [");
+            mem.puti(out, size);
+            mem.puts(out, ", ");
+            mem.puti(out, t.disk.sec);
+            mem.puts(out, ", ");
+            mem.puti(out, t.disk.nsec);
+            mem.puts(out, "]\n");
+        }
+        text_of(out, "dir", t.dir);
+        text_of(out, "run", t.run);
+        text_of(out, "cells", t.cells);
+    }
+
+    i = 0;
+    for (i < s.panels.len) {
+        mem.puts(out, "\n[panel.");
+        config.quote(s.panels.data[i].name, out);
+        mem.puts(out, "]\n");
+        text_of(out, "state", s.panels.data[i].state);
+        i = i + 1;
+    }
+}
+
+# a text field of a table, owned, or nil when it is not there
+fun field(t: *value.Table, key: str) str {
+    val got: opt[str] = lookup.get_str(t, key);
+    if (sel got.none) { ret nil; }
+    ret mem.dup(got.some);
+}
+
+# a whole number of a table, or a default when it is not there
+fun number(t: *value.Table, key: str, none: i64) i64 {
+    val got: opt[i64] = lookup.get_int(t, key);
+    if (sel got.none) { ret none; }
+    ret got.some;
+}
+
+# an array of a table, or nil when it is not there
+fun array(t: *value.Table, key: str) *value.Array {
+    val got: opt[*value.Array] = lookup.get_array(t, key);
+    if (sel got.none) { ret nil; }
+    ret got.some;
+}
+
+# a list of whole numbers, as many as asked for and none of them below zero but where allowed
+fun numbers(v: *value.Value, n: usize, out: *i64) bool {
+    if (v.tag != value.TYPE_ARRAY || lookup.array_len(?v.data.array) != n) { ret false; }
+    var i: usize = 0;
+    for (i < n) {
+        val one: opt[*value.Value] = lookup.array_get(?v.data.array, i);
+        if (sel one.none)                       { ret false; }
+        if (one.some.tag != value.TYPE_INTEGER) { ret false; }
+        out[i] = one.some.data.integer;
+        i      = i + 1;
+    }
+    ret true;
+}
+
+# read one [[tab]]
+fun tab_of(t: *value.Table, out: *Tab) bool {
+    val kind: opt[str] = lookup.get_str(t, "kind");
+    if (sel kind.none) { ret false; }
+    var k: usize = 0;
+    for (k < KINDS && !str_equals(NAMES[k], kind.some)) { k = k + 1; }
+    if (k == KINDS) { ret false; }
+    @out      = tab(k::u8);
+    out.path  = field(t, "path");
+    out.title = field(t, "title");
+    out.dir   = field(t, "dir");
+    out.run   = field(t, "run");
+    out.cells = field(t, "cells");
+    out.main  = at_least(number(t, "main", 0), 0)::usize;
+    out.top   = at_least(number(t, "top", 0), 0)::usize;
+    out.from  = at_least(number(t, "from", 0), 0)::usize;
+    out.left  = at_least(number(t, "left", 0), 0)::i32;
+    val cursors: *value.Array = array(t, "cursors");
+    var i:       usize        = 0;
+    for (cursors != nil && i < lookup.array_len(cursors)) {
+        val one: opt[*value.Value] = lookup.array_get(cursors, i);
+        i = i + 1;
+        var c: [4]i64;
+        if (sel one.none)                                 { cnt; }
+        if (!numbers(one.some, 4, ?c[0]))                 { cnt; }
+        if (c[0] < 0 || c[1] < 0 || c[2] < 0 || c[3] < 0) { cnt; }
+        mem.push[Sel](?out.sels, Sel{anchor: Pos{line: c[0]::usize, col: c[1]::usize}, head: Pos{line: c[2]::usize, col: c[3]::usize}, want: -1});
+    }
+    val text: opt[str] = lookup.get_str(t, "text");
+    if (sel text.some) {
+        var n: usize = 0;
+        for (text.some[n] != 0) { n = n + 1; }
+        out.unsaved = b64.decode(?out.text, text.some, n);
+        val disk: opt[*value.Value] = lookup.get(t, "disk");
+        var d:    [3]i64;
+        if (sel disk.some) {
+            if (out.unsaved && numbers(disk.some, 3, ?d[0])) { out.disk = Stamp{there: d[0] >= 0, size: at_least(d[0], 0)::usize, sec: d[1], nsec: d[2]}; }
+        }
+    }
+    ret true;
+}
+
+fun at_least(v: i64, least: i64) i64 {
+    if (v > least) { ret v; }
+    ret least;
+}
+
+# read a state's text
+# ---
+# text: its bytes
+# n:    how many
+# out:  receives the state, made empty first
+# ret:  whether it is a state this editor reads: TOML, of a version it knows, with a layout
+pub fun parse_text(text: *u8, n: usize, out: *State) bool {
+    init(out);
+    var parsed: res[value.Table, TomlError] = parse.parse_bytes(mem.a, text, n);
+    if (sel parsed.err) { ret false; }
+    val t: *value.Table = ?parsed.ok;
+    fin { tree.dnit(mem.a, t); }
+    if (number(t, "version", 0) != VERSION) { ret false; }
+    out.line = field(t, "layout");
+    if (out.line == nil) { ret false; }
+    out.focus = at_least(number(t, "focus", 0), 0)::usize;
+    val docs: i64 = number(t, "docs", -1);
+    if (docs >= 0) { out.docs = docs::usize; }
+
+    val views: opt[*value.Table] = lookup.get_table(t, "views");
+    if (sel views.some) {
+        out.views.settings   = field(views.some, "settings");
+        out.views.extensions = field(views.some, "extensions");
+        out.views.filter     = field(views.some, "filter");
+        val open: *value.Array = array(views.some, "open");
+        var i:    usize        = 0;
+        for (open != nil && i < lookup.array_len(open)) {
+            val one: opt[*value.Value] = lookup.array_get(open, i);
+            i = i + 1;
+            if (sel one.none)                      { cnt; }
+            if (one.some.tag == value.TYPE_STRING) { mem.push[str](?out.views.open, mem.dup(one.some.data.string)); }
+        }
+    }
+
+    # a tab that cannot be read keeps its number, so the line still points at the rest
+    val tabs: *value.Array = array(t, "tab");
+    var i:    usize        = 0;
+    for (tabs != nil && i < lookup.array_len(tabs)) {
+        val one: opt[*value.Value] = lookup.array_get(tabs, i);
+        i = i + 1;
+        var got: Tab = tab(0 - 1);
+        if (sel one.some) {
+            var read: Tab;
+            if (one.some.tag == value.TYPE_TABLE && tab_of(?one.some.data.table, ?read)) {
+                tab_dnit(?got);
+                got = read;
+            }
+        }
+        mem.push[Tab](?out.tabs, got);
+    }
+
+    val found:  opt[*value.Table] = lookup.get_table(t, "panel");
+    var panels: *value.Table      = nil;
+    if (sel found.some) { panels = found.some; }
+    i = 0;
+    for (panels != nil && i < lookup.table_len(panels)) {
+        val key:  opt[str]          = lookup.table_key(panels, i);
+        val held: opt[*value.Value] = lookup.table_value(panels, i);
+        i = i + 1;
+        if (sel key.none)                      { cnt; }
+        if (sel held.none)                     { cnt; }
+        if (held.some.tag != value.TYPE_TABLE) { cnt; }
+        val state: str = field(?held.some.data.table, "state");
+        if (state != nil) { mem.push[Panel](?out.panels, Panel{name: mem.dup(key.some), state: state}); }
+    }
+    ret true;
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+#[testing]
+use std.types.string.str_len;
+
+test kept__a_state_reads_back_as_it_was_written {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var s: State;
+    init(?s);
+    s.line  = mem.dup("files:28 | (file#0,*file#1 / terminal#2:12)");
+    s.focus = 1;
+    s.docs  = 1;
+    mem.push[str](?s.views.open, mem.dup("/src/a"));
+    s.views.filter = mem.dup("Installed");
+
+    var f: Tab = tab(FILE);
+    f.path = mem.dup("/src/a/main.mach");
+    mem.push[Sel](?f.sels, Sel{anchor: Pos{line: 3, col: 1}, head: Pos{line: 4, col: 7}, want: 9});
+    mem.push[Sel](?f.sels, Sel{anchor: Pos{line: 9, col: 0}, head: Pos{line: 9, col: 0}});
+    f.main    = 1;
+    f.top     = 2;
+    f.unsaved = true;
+    mem.puts(?f.text, "a \"quoted\"\nline\x01\n");
+    f.disk = Stamp{there: true, size: 12, sec: 1700000000, nsec: 5};
+    mem.push[Tab](?s.tabs, f);
+    var u: Tab = tab(FILE);
+    u.title   = mem.dup("untitled");
+    u.unsaved = true;
+    mem.puts(?u.text, "new");
+    mem.push[Tab](?s.tabs, u);
+    var t: Tab = tab(TERMINAL);
+    t.dir   = mem.dup("/src/a/b");
+    t.title = mem.dup("fish \\ there");
+    mem.push[Tab](?s.tabs, t);
+    var c: Tab = tab(CANVAS);
+    c.run   = mem.dup("{\"run\":[\"top\"],\"dir\":\"/src\"}");
+    c.cells = mem.dup("{\"cells\":{\"at\":[0,0],\"size\":[1,1],\"text\":\"x\"}}");
+    mem.push[Tab](?s.tabs, c);
+    mem.push[Panel](?s.panels, Panel{name: mem.dup("ann/git.status"), state: mem.dup("open: src")});
+
+    var b: Bytes = mem.list[u8]();
+    text(?s, ?b);
+    var r: State;
+    if (!parse_text(b.data, b.len, ?r))                                                               { ret 2; }
+    if (!str_equals(r.line, s.line) || r.focus != 1 || r.docs != 1 || r.tabs.len != 4)                { ret 3; }
+    if (r.views.open.len != 1 || !str_equals(r.views.filter, "Installed") || r.views.settings != nil) { ret 4; }
+    val rf: *Tab = ?r.tabs.data[0];
+    if (rf.kind != FILE || !str_equals(rf.path, "/src/a/main.mach") || rf.sels.len != 2 || rf.main != 1 || rf.top != 2) { ret 5; }
+    if (rf.sels.data[0].head.line != 4 || rf.sels.data[0].head.col != 7 || rf.sels.data[0].anchor.line != 3)            { ret 6; }
+    if (!rf.unsaved || rf.text.len != f.text.len || rf.text.data[15] != 1 || !rf.disk.there || rf.disk.nsec != 5)       { ret 7; }
+    val ru: *Tab = ?r.tabs.data[1];
+    if (ru.path != nil || !str_equals(ru.title, "untitled") || !ru.unsaved || ru.text.len != 3 || ru.disk.there)                              { ret 8; }
+    if (r.tabs.data[2].kind != TERMINAL || !str_equals(r.tabs.data[2].dir, "/src/a/b") || !str_equals(r.tabs.data[2].title, "fish \\ there")) { ret 9; }
+    if (r.tabs.data[3].kind != CANVAS || !str_equals(r.tabs.data[3].run, c.run) || !str_equals(r.tabs.data[3].cells, c.cells))                { ret 10; }
+    if (r.panels.len != 1 || !str_equals(r.panels.data[0].name, "ann/git.status") || !str_equals(r.panels.data[0].state, "open: src"))        { ret 11; }
+
+    # a tab that is not one keeps its place, and a state of another version is not read
+    val odd: str = "version = 1\nlayout = \"file#1\"\n[[tab]]\nkind = \"spreadsheet\"\n[[tab]]\nkind = \"file\"\npath = \"/x\"\n";
+    var o:   State;
+    if (!parse_text(odd, str_len(odd), ?o) || o.tabs.len != 2 || o.tabs.data[0].kind != 0 - 1 || o.tabs.data[1].kind != FILE) { ret 12; }
+    val later: str = "version = 2\nlayout = \"file\"\n";
+    var l:     State;
+    if (parse_text(later, str_len(later), ?l)) { ret 13; }
+    dnit(?s);
+    dnit(?r);
+}
+
+test kept__cursors_are_held_to_a_shorter_text {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var b: tb.Buffer;
+    tb.init(?b);
+    tb.load(?b, "one\ntwo\n", 8);
+    var t: Tab = tab(FILE);
+    mem.push[Sel](?t.sels, Sel{anchor: Pos{line: 1, col: 1}, head: Pos{line: 1, col: 40}, want: 30});
+    mem.push[Sel](?t.sels, Sel{anchor: Pos{line: 80, col: 2}, head: Pos{line: 90, col: 0}});
+    t.main = 7;
+    t.top  = 50;
+    t.from = 9;
+    clamp(?t, ?b);
+    val end: Pos = tb.end(?b);
+    if (t.sels.data[0].head.line != 1 || t.sels.data[0].head.col != 3 || t.sels.data[0].anchor.col != 1 || t.sels.data[0].want != -1) { ret 2; }
+    if (!tb.same(t.sels.data[1].head, end) || !tb.same(t.sels.data[1].anchor, end))                                                   { ret 3; }
+    if (t.main != 1 || t.top != tb.count(?b) - 1 || t.from != 0)                                                                      { ret 4; }
+    tab_dnit(?t);
+}

@@ -514,6 +514,34 @@ fun read(c: *Canvas, v: *js.Value, out: *Bytes) bool {
         ret no(out, "read is [x, y, w, h], the cells to say, or true for all that is shown");
     }
     if (r[2] * r[3] > READ) { ret no(out, "a read says at most 16384 cells: read it a part at a time"); }
+    drawn(c, ?r[0], out);
+    mem.putc(out, '\n');
+    ret true;
+}
+
+# write what every cell that was written to holds, as the message that would draw it, or
+# nothing when none was: what a canvas is kept as
+# ---
+# c:   the canvas
+# out: receives the message
+pub fun keep(c: *Canvas, out: *Bytes) {
+    var r: [4]i32;
+    var i: usize = 0;
+    for (i < c.rows.len) {
+        if (c.rows.data[i].len::i32 > r[2]) { r[2] = c.rows.data[i].len::i32; }
+        i = i + 1;
+    }
+    r[3] = c.rows.len::i32;
+    if (r[2] == 0 || r[3] == 0) { ret; }
+    drawn(c, ?r[0], out);
+}
+
+# write a rectangle of cells as the message that would draw it
+# ---
+# c:   the canvas
+# r:   x, y, w and h
+# out: receives the message
+fun drawn(c: *Canvas, r: *i32, out: *Bytes) {
     var s:     Bytes = mem.list[u8]();
     var fg:    Bytes = mem.list[u8]();
     var bg:    Bytes = mem.list[u8]();
@@ -566,9 +594,7 @@ fun read(c: *Canvas, v: *js.Value, out: *Bytes) bool {
     }
     js.close(out, '}');
     js.close(out, '}');
-    mem.putc(out, '\n');
     mem.drop[u8](?s);
-    ret true;
 }
 
 # do what one message says, each thing it names in the order they are here

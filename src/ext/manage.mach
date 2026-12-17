@@ -301,8 +301,7 @@ fun again(a: *App, x: *Ext) {
 
 # note that the editor asks something, and what the answer goes to
 fun asking(a: *App, then: fun(*App, str)) {
-    a.asked.owner = 0;
-    a.asked.then  = then;
+    app.asking(a, then, nil);
 }
 
 # the pin of an id in the lock, or nil

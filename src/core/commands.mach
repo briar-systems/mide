@@ -1219,6 +1219,12 @@ pub fun answer(a: *App, ans: prompt.Answer) {
     ui.redraw(a.u);
 }
 
+# act on a no to the open question, which does nothing but for a question the editor asked
+# that has something for it to do
+pub fun declined(a: *App) {
+    if (a.asking == app.ASK_EXT && a.asked.owner == 0 && a.asked.else != nil) { a.asked.else(a); }
+}
+
 # act on a yes to the open question
 # ---
 # a: the app

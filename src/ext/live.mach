@@ -175,6 +175,7 @@ fun ask(ctx: ptr, q: *host.Question) {
     val a: *App = ctx;
     a.asked.owner     = q.owner;
     a.asked.then      = nil;
+    a.asked.else      = nil;
     a.asked.hook      = q.hook;
     a.asked.title.len = 0;
     mem.puts(?a.asked.title, q.title);
