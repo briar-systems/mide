@@ -24,6 +24,7 @@ use mide.core.disk;
 use mide.core.docs;
 use mide.core.panels;
 use mide.ext.approved;
+use mide.ext.dev;
 use mide.ext.fetch;
 use mide.ext.host;
 use mide.ext.host.Ext;
@@ -79,23 +80,25 @@ rec Getting {
 
 val LIST: str = "extensions.list";  # the panel's name, as an arrangement keeps it
 
-var pane:    *panels.Panel = nil;     # the panel
-var known:   Vector[Entry];           # every index's entries, by id, the first index's where two have one
-var pins:    Vector[Entry];           # the lock
-var reading: Vector[*fetch.Job];      # the indexes being fetched
-var getting: Vector[Getting];         # the sources being fetched
-var held:    Vector[Getting];         # sources fetched by url, waiting on a person's yes
-var marks:   Vector[str];             # the ids of the rows marked to be installed together
-var wanted:  Vector[str];             # the ids a question about installing is about
-var owed:    Vector[str];             # the ids whose newer pin starts more, asked about together
-var strays:  Vector[str];             # folders in the extensions folder itself, which loads none
-var grants:  Vector[approved.Grant];  # what a person on this machine agreed extensions may start
-var unasked: Vector[str];             # the ids of the lock's pins no one here agreed to, asked about together
-var chosen:  Bytes;                   # the id of the extension a question about removing is about
-var done:    Bytes;                   # what the sources fetched since the last word came to
-var bad:     Bytes;                   # what they did not, and why
-var listed:  bool          = false;   # the panel was given its first rows
-var stamp:   usize         = 0;       # the last staging folder's number
+var pane:     *panels.Panel = nil;     # the panel
+var known:    Vector[Entry];           # every index's entries, by id, the first index's where two have one
+var pins:     Vector[Entry];           # the lock
+var reading:  Vector[*fetch.Job];      # the indexes being fetched
+var getting:  Vector[Getting];         # the sources being fetched
+var held:     Vector[Getting];         # sources fetched by url, waiting on a person's yes
+var marks:    Vector[str];             # the ids of the rows marked to be installed together
+var wanted:   Vector[str];             # the ids a question about installing is about
+var owed:     Vector[str];             # the ids whose newer pin starts more, asked about together
+var strays:   Vector[str];             # folders in the extensions folder itself, which loads none
+var grants:   Vector[approved.Grant];  # what a person on this machine agreed extensions may start
+var unasked:  Vector[str];             # the ids of the lock's pins no one here agreed to, asked about together
+var chosen:   Bytes;                   # the id of the extension a question about removing is about
+var done:     Bytes;                   # what the sources fetched since the last word came to
+var bad:      Bytes;                   # what they did not, and why
+var arranged: Vector[str];             # [extensions] dev as the extensions were last loaded by it
+var heard:    u64           = 0;       # the settings' reading the dev list was last compared at
+var listed:   bool          = false;   # the panel was given its first rows
+var stamp:    usize         = 0;       # the last staging folder's number
 
 # say what an extension is and what it adds
 # ---
@@ -185,8 +188,15 @@ fun watched(x: *Ext) {
 
 # load an extension again and say how it went
 fun again(a: *App, x: *Ext) {
-    val ok: bool = load.start(x);
+    val ok: bool = load.again(x);
     watched(x);
+    # an installed copy a dev one no longer stands in for is back, and watched again
+    var i: usize = 0;
+    for (i < host.all.len) {
+        val back: *Ext = host.all.data[i];
+        i = i + 1;
+        if (!back.gone && back.seen[0] == nil) { watched(back); }
+    }
     var said: Bytes = mem.list[u8]();
     mem.puts(?said, x.id);
     if (ok) {
@@ -228,6 +238,17 @@ fun entry(id: str) *Entry {
     ret nil;
 }
 
+# the installed copy a dev extension of an id is loaded in place of, or nil
+fun installed(id: str) *Ext {
+    var i: usize = 0;
+    for (i < host.all.len) {
+        val x: *Ext = host.all.data[i];
+        i = i + 1;
+        if (x.aside && str_equals(x.id, id)) { ret x; }
+    }
+    ret nil;
+}
+
 # a page that says everything known of one extension
 fun shown(a: *App, id: str) {
     val x: *Ext = host.find(id);
@@ -243,7 +264,18 @@ fun shown(a: *App, id: str) {
     mem.puts(?b, x.id);
     mem.puts(?b, "\nfolder  ");
     mem.puts(?b, x.dir);
-    val p: *Entry = pin_of(x.id);
+    # a dev one loads from where it is written, and the pin is its installed copy's
+    var p: *Entry = pin_of(x.id);
+    if (x.dev != nil) {
+        mem.puts(?b, "\ndev     loaded from where it is written, as [extensions] dev names ");
+        mem.puts(?b, x.dev);
+        val was: *Ext = installed(x.id);
+        if (was != nil) {
+            mem.puts(?b, "\naside   the installed copy, kept in ");
+            mem.puts(?b, was.dir);
+        }
+        p = nil;
+    }
     if (p != nil) {
         mem.puts(?b, "\nsource  ");
         mem.puts(?b, p.source);
@@ -414,8 +446,11 @@ fun marked(dir: str) bool {
 
 # the index's entry of an installed extension when it pins another commit than the lock
 # does, or nil. one with no pin that came from the registry before indexes takes its
-# index's pin, and one put there by hand is a person's own to bring up to date
+# index's pin, and one put there by hand, or loaded from a dev folder, is a person's own
+# to bring up to date
 fun newer(x: *Ext) *Entry {
+    # a dev one is its author's, and the indexes never write over it
+    if (x.dev != nil) { ret nil; }
     val e: *Entry = entry(x.id);
     if (e == nil) { ret nil; }
     val p: *Entry = pin_of(x.id);
@@ -507,9 +542,15 @@ fun fill(a: *App) {
         said.len = 0;
         if (busy(x.id)) { row(x.id, x.id, x.version, "being fetched", "~", panels.MUTED); }
         or (!x.ok) {
+            if (x.dev != nil) { mem.puts(?said, "dev, "); }
             mem.puts(?said, "did not load: ");
             first_said(x, ?said);
             row(x.id, x.id, x.version, mem.z(?said), "!", panels.ERROR);
+        }
+        or (x.dev != nil) {
+            mem.puts(?said, "dev, from ");
+            mem.puts(?said, x.dir);
+            row(x.id, x.id, x.version, mem.z(?said), "d", panels.NOTE);
         }
         or (to != nil) {
             mem.puts(?said, to.tag);
@@ -557,12 +598,45 @@ fun show(a: *App, arg: i64) {
 
 # load every extension there is again, and any new folder of one
 fun reload(a: *App, arg: i64) {
-    val home: str = config.extensions_path();
-    if (home == nil) { ret; }
-    load.all(home);
-    mem.free(home);
+    arrange(a, ?a.cfg.dev, true);
     report(a, "extensions loaded again");
     fill(a);
+}
+
+# load the extensions installed and those of [extensions] dev, each id from one place
+# ---
+# a:       the app
+# folders: [extensions] dev, as the settings have it
+# fresh:   start again what is running already, where false starts what is not and puts
+#          away what dev no longer names
+pub fun arrange(a: *App, folders: *Vector[str], fresh: bool) {
+    var places: Vector[host.Place] = mem.list[host.Place]();
+    var why:    Bytes              = mem.list[u8]();
+    dev.places(folders, ?places, ?why);
+    val home: str = config.extensions_path();
+    load.all(home, ?places, fresh);
+    mem.free(home);
+    dev.places_dnit(?places);
+    if (why.len > 0) { app.say(a, app.WARNING, "[extensions] dev: ", mem.z(?why)); }
+    mem.drop[u8](?why);
+    index.strings_dnit(?arranged);
+    arranged = mem.list[str]();
+    var i: usize = 0;
+    for (i < folders.len) {
+        mem.push[str](?arranged, mem.dup(folders.data[i]));
+        i = i + 1;
+    }
+}
+
+# whether the settings' dev list is the one the extensions were loaded by
+fun arranged_by(list: *Vector[str]) bool {
+    if (list.len != arranged.len) { ret false; }
+    var i: usize = 0;
+    for (i < list.len) {
+        if (!str_equals(list.data[i], arranged.data[i])) { ret false; }
+        i = i + 1;
+    }
+    ret true;
 }
 
 # watch every extension's files, and say which did not load
@@ -816,6 +890,12 @@ fun copy(from: str, to: str, depth: usize) bool {
 # g:   the source, verified
 # why: receives why it is not in place, or did not load
 fun settle_in(g: *Getting, why: *Bytes) bool {
+    val old: *Ext = host.find(g.pin.id);
+    if (old != nil && old.dev != nil) {
+        mem.puts(why, "a dev folder holds that id, and is never written over: ");
+        mem.puts(why, old.dir);
+        ret false;
+    }
     val to: str = place(g.pin.account, g.pin.name);
     fin { mem.free(to); }
     val there: res[bool, io_error.Error] = fs.exists(to);
@@ -835,7 +915,6 @@ fun settle_in(g: *Getting, why: *Bytes) bool {
     }
     mem.free(keep);
 
-    val old: *Ext = host.find(g.pin.id);
     if (old != nil) { load.stop(old); }
     if (was)        { val cleared: err[fs.FsError] = fs.remove_all(mem.a, to); }
     val up:    str             = paths.absolute(to, "..");
@@ -1207,7 +1286,7 @@ fun update_ask(a: *App, arg: i64) {
 fun from_url(a: *App, answer: str) {
     var whose: Bytes = mem.list[u8]();
     fin { mem.drop[u8](?whose); }
-    if (!index.account_of(answer, ?whose)) {
+    if (!index.fetched(answer) || !index.account_of(answer, ?whose)) {
         app.say(a, app.WARNING, "an extension's repository is named https://<host>/<account>/<repository>: ", answer);
         ret;
     }
@@ -1235,15 +1314,10 @@ fun url_ask(a: *App, arg: i64) {
 
 fun removed(a: *App, answer: str) {
     val x: *Ext = host.find(mem.z(?chosen));
-    if (x == nil) { ret; }
-    load.stop(x);
-    watch.drop(x.seen[0]);
-    watch.drop(x.seen[1]);
-    x.seen[0] = nil;
-    x.seen[1] = nil;
+    if (x == nil || x.dev != nil) { ret; }
+    load.away(x);
     val gone: err[fs.FsError] = fs.remove_all(mem.a, x.dir);
-    x.gone = true;
-    var i: usize = 0;
+    var i:    usize           = 0;
     for (i < pins.len) {
         if (str_equals(pins.data[i].id, x.id)) {
             index.entry_dnit(?pins.data[i]);
@@ -1262,6 +1336,10 @@ fun remove(a: *App, arg: i64) {
     val x: *Ext = host.find(panels.picked(pane));
     if (x == nil) {
         app.say(a, app.INFO, "only what is installed can be removed", nil);
+        ret;
+    }
+    if (x.dev != nil) {
+        app.say(a, app.INFO, "a dev folder is not removed here: `mide ext dev --remove <path>` stops loading from it", nil);
         ret;
     }
     if (pin_of(x.id) == nil && !marked(x.dir)) {
@@ -1330,6 +1408,7 @@ pub fun declare() {
     owed     = mem.list[str]();
     unasked  = mem.list[str]();
     grants   = mem.list[approved.Grant]();
+    arranged = mem.list[str]();
     pane     = panels.named(LIST);
     pane.run = "extensions.open";
     panels.retitle(pane, "Extensions");
@@ -1384,6 +1463,15 @@ pub fun tick(a: *App) {
     if (!listed) {
         listed = true;
         fill(a);
+    }
+    # a change to [extensions] dev, as `mide ext dev` makes from another terminal, loads by it
+    if (a.loaded != heard) {
+        heard = a.loaded;
+        if (!arranged_by(?a.cfg.dev)) {
+            arrange(a, ?a.cfg.dev, false);
+            report(a, "extensions loaded by [extensions] dev as it now is");
+            fill(a);
+        }
     }
     var i: usize = 0;
     for (host.all.a != nil && i < host.all.len) {

@@ -238,7 +238,7 @@ fun empty(l: *Language) {
     l.comment = nil;
 }
 
-# a language to fill in and add, or the one an owner took away given back
+# a language to fill in and add, in the place of one of that id that was taken away
 # ---
 # id:    its id, copied
 # owner: the extension adding it
@@ -252,7 +252,7 @@ pub fun make(id: str, owner: u16) *Language {
         i = i + 1;
     }
     if (l != nil) {
-        if (l.owner != owner || !l.off) { ret nil; }
+        if (!l.off) { ret nil; }
         empty(l);
     }
     or {

@@ -76,6 +76,7 @@ pub val REGISTRY: str = "https://github.com/briar-systems/mide-ext";
 # semantic:        color names by what a language server says they are
 # shell:           the terminal's shell, empty for $SHELL
 # registries:      the indexes extensions are installed from, each a git repository
+# dev:             the folders extensions are loaded from as they are written, each a path or account=path
 # debugger:        the debug adapter's command line, {tty} in it standing for the terminal the program is put on
 # args:            arguments the program is run with
 # program:         the program run and debugged when a build does not say what it wrote
@@ -114,6 +115,7 @@ pub rec Config {
     semantic:        bool;
     shell:           str;
     registries:      Vector[str];
+    dev:             Vector[str];
     debugger:        Vector[str];
     args:            Vector[str];
     program:         str;
@@ -194,7 +196,8 @@ fun slot_copy(of: *Slot) Slot {
     ret s;
 }
 
-# declare a setting for an extension, or put one it declared before back as it is now
+# declare a setting for an extension, in the place of one of that name that was taken away,
+# as its own was when it is loaded again or another extension of its id is loaded in its place
 # ---
 # e:   the setting, everything it holds copied
 # ret: its place, or all ones when another extension has declared it
@@ -204,7 +207,7 @@ pub fun declare(e: Extra) usize {
     for (at < extras.len && !(str_equals(extras.data[at].section, e.section) && str_equals(extras.data[at].key, e.key))) { at = at + 1; }
     if (at < extras.len) {
         val was: *Extra = ?extras.data[at];
-        if (was.owner != e.owner || !was.off) { ret 0 - 1; }
+        if (!was.off) { ret 0 - 1; }
         mem.free(was.section);
         mem.free(was.key);
         mem.free(was.about);
@@ -528,6 +531,7 @@ pub fun rows(c: *Config, out: *Rows) usize {
     row(out, ?n, Row{section: "tools", key: "shell", kind: TEXT, at: (?c.shell)::ptr, about: "the terminal's shell, empty for $SHELL", mine: true});
     row(out, ?n, Row{section: "tools", key: "debugger", kind: LIST, at: (?c.debugger)::ptr, about: "the debug adapter's command line, {tty} standing for the program's terminal", mine: true});
     row(out, ?n, Row{section: "extensions", key: "registries", kind: LIST, at: (?c.registries)::ptr, about: "the indexes extensions are installed from and brought up to date with, each a git repository", mine: true});
+    row(out, ?n, Row{section: "extensions", key: "dev", kind: LIST, at: (?c.dev)::ptr, about: "folders of extensions being written, each loaded from where it is in place of an installed one of its id: a path, or account=path to name whose it is. `mide ext dev` keeps it", mine: true});
     row(out, ?n, Row{section: "run", key: "args", kind: LIST, at: (?c.args)::ptr, about: "arguments the program is run with"});
     row(out, ?n, Row{section: "run", key: "program", kind: TEXT, at: (?c.program)::ptr, about: "the program run and debugged, for a build that does not say what it wrote. empty for what the build wrote"});
     row(out, ?n, Row{section: "mcp", key: "enabled", kind: BOOL, at: (?c.mcp)::ptr, about: "let an agent drive this editor over MCP, through `mide mcp`: its keys, its pointer and its screen", mine: true});
@@ -619,6 +623,7 @@ pub fun defaults(c: *Config, depth: color.Depth) {
     c.shell          = mem.dup("");
     c.registries     = mem.list[str]();
     mem.push[str](?c.registries, mem.dup(REGISTRY));
+    c.dev      = mem.list[str]();
     c.debugger = mem.list[str]();
     mem.push[str](?c.debugger, mem.dup("gdb"));
     mem.push[str](?c.debugger, mem.dup("-q"));
@@ -680,6 +685,8 @@ pub fun free(c: *Config) {
     mem.free(c.shell);
     list_clear(?c.registries);
     mem.drop[str](?c.registries);
+    list_clear(?c.dev);
+    mem.drop[str](?c.dev);
     list_clear(?c.debugger);
     list_clear(?c.args);
     mem.drop[str](?c.debugger);

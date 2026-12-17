@@ -1,0 +1,686 @@
+# extensions loaded from the folders their authors work in
+#
+# [extensions] dev in the user's settings names each folder, as a path or as account=path.
+# a folder holding extension.toml is one extension, and any other holds one in each of its
+# folders that does. each loads from where it is, in place of an installed one of its id.
+#
+# its account is the one its git repository's origin names, as an index would have it, so
+# a clone of an installed extension is that extension, or local with no origin. account=
+# names it instead. a path is absolute, and an absolute path never begins with a name and
+# =, so the two are told apart.
+
+use loom.core.color;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.base.paths;
+use mide.base.store;
+use mide.core.config;
+use mide.ext.host;
+use mide.ext.host.Ext;
+use mide.ext.index;
+use mide.ext.load;
+use mide.ext.manifest;
+use std.collections.vector.Vector;
+use fs:       std.filesystem;
+use io_error: std.io.error;
+use std.print;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+
+# the table and key the folders are kept under
+val SECTION: str = "extensions";
+val KEY:     str = "dev";
+
+# read an entry of the list
+# ---
+# entry:   the entry: a path, or account=path
+# path:    receives the path, borrowed from the entry
+# account: receives the account it names, left empty when it names none
+# ret:     whether it is one of those
+pub fun parse(entry: str, path: *str, account: *Bytes) bool {
+    account.len = 0;
+    if (paths.is_abs(entry)) {
+        @path = entry;
+        ret true;
+    }
+    var i: usize = 0;
+    for (entry[i] != 0 && entry[i] != '=') { i = i + 1; }
+    if (entry[i] != '=' || !paths.is_abs(?entry[i + 1])) { ret false; }
+    mem.put(account, entry, i);
+    if (!host.named(mem.z(account))) { ret false; }
+    @path = ?entry[i + 1];
+    ret true;
+}
+
+# write an entry of the list
+# ---
+# path:    the folder, absolute
+# account: whose its extensions are, or nil for its origin's
+# out:     receives the entry
+pub fun entry(path: str, account: str, out: *Bytes) {
+    if (account != nil) {
+        mem.puts(out, account);
+        mem.putc(out, '=');
+    }
+    mem.puts(out, path);
+}
+
+# whether one name comes before another
+fun before(a: str, b: str) bool {
+    var i: usize = 0;
+    for (a[i] != 0 && a[i] == b[i]) { i = i + 1; }
+    ret a[i] < b[i];
+}
+
+# the extension folders a path holds, each owned: itself when it holds a manifest, else
+# each folder in it that does, by name
+pub fun folders(path: str) Vector[str] {
+    var out: Vector[str] = mem.list[str]();
+    if (load.holds(path)) {
+        mem.push[str](?out, mem.dup(path));
+        ret out;
+    }
+    var each: Vector[str] = load.folders(path);
+    var i:    usize       = 0;
+    for (i < each.len) {
+        val dir: str = each.data[i];
+        i = i + 1;
+        if (!load.holds(dir)) {
+            mem.free(dir);
+            cnt;
+        }
+        var at: usize = out.len;
+        for (at > 0 && before(dir, out.data[at - 1])) { at = at - 1; }
+        mem.insert[str](?out, at, dir);
+    }
+    mem.drop[str](?each);
+    ret out;
+}
+
+# a file's text with the blanks and line breaks around it taken away, owned, or nil
+fun text_of(file: str) str {
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, file);
+    if (sel got.err) { ret nil; }
+    var from: usize = 0;
+    var to:   usize = got.ok.len;
+    for (from < to && blank(got.ok.data[from])) { from = from + 1; }
+    for (to > from && blank(got.ok.data[to - 1])) { to = to - 1; }
+    val out: str = mem.dup_n(?got.ok.data[from], to - from);
+    mem.drop[u8](?got.ok);
+    ret out;
+}
+
+fun blank(c: u8) bool {
+    ret c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+# the git folder of the repository a folder is in, owned, or nil when it is in none. a
+# worktree's or a submodule's .git is a file naming its git folder
+fun git_dir(dir: str) str {
+    var at: str = mem.dup(dir);
+    for {
+        val dot:    str                       = paths.absolute(at, ".git");
+        val folder: res[bool, io_error.Error] = fs.is_dir(dot);
+        if (sel folder.ok && folder.ok) {
+            mem.free(at);
+            ret dot;
+        }
+        val named: str = text_of(dot);
+        mem.free(dot);
+        if (named != nil) {
+            var i: usize = 0;
+            val p: str   = "gitdir:";
+            for (p[i] != 0 && named[i] == p[i]) { i = i + 1; }
+            var to: str = nil;
+            if (p[i] == 0) {
+                for (blank(named[i])) { i = i + 1; }
+                to = paths.absolute(at, ?named[i]);
+            }
+            mem.free(named);
+            mem.free(at);
+            ret to;
+        }
+        val up: str = paths.absolute(at, "..");
+        if (str_equals(up, at)) {
+            mem.free(up);
+            brk;
+        }
+        mem.free(at);
+        at = up;
+    }
+    mem.free(at);
+    ret nil;
+}
+
+# a byte in lowercase
+fun lower(c: u8) u8 {
+    if (c >= 'A' && c <= 'Z') { ret c + 32; }
+    ret c;
+}
+
+# whether text of a length is a word, its case aside
+fun word(text: *u8, n: usize, w: str) bool {
+    var i: usize = 0;
+    for (i < n) {
+        if (w[i] == 0 || lower(text[i]) != w[i]) { ret false; }
+        i = i + 1;
+    }
+    ret w[n] == 0;
+}
+
+# the url of a repository's origin, as its git config names it: the first url of
+# [remote "origin"]
+# ---
+# t:   the config's text
+# n:   its length
+# out: receives the url
+# ret: whether it names one
+pub fun origin(t: *u8, n: usize, out: *Bytes) bool {
+    var in: bool  = false;
+    var at: usize = 0;
+    for (at < n) {
+        var end: usize = at;
+        for (end < n && t[end] != '\n') { end = end + 1; }
+        var i: usize = at;
+        at = end + 1;
+        for (i < end && blank(t[i])) { i = i + 1; }
+        if (i < end && t[i] == '[') {
+            # [remote "origin"], its section's name read in any case and its subsection's as written
+            i = i + 1;
+            for (i < end && blank(t[i])) { i = i + 1; }
+            val from: usize = i;
+            for (i < end && !blank(t[i]) && t[i] != '"' && t[i] != ']') { i = i + 1; }
+            in = word(?t[from], i - from, "remote");
+            for (i < end && blank(t[i])) { i = i + 1; }
+            val sub: [9]u8 = "\"origin\"]";
+            var k:   usize = 0;
+            for (k < 9 && i + k < end && t[i + k] == sub[k]) { k = k + 1; }
+            in = in && k == 9;
+            cnt;
+        }
+        if (!in) { cnt; }
+        val key: usize = i;
+        for (i < end && !blank(t[i]) && t[i] != '=') { i = i + 1; }
+        if (!word(?t[key], i - key, "url")) { cnt; }
+        for (i < end && blank(t[i])) { i = i + 1; }
+        if (i >= end || t[i] != '=') { cnt; }
+        i = i + 1;
+        for (i < end && blank(t[i])) { i = i + 1; }
+        out.len = 0;
+        if (i < end && t[i] == '"') {
+            i = i + 1;
+            for (i < end && t[i] != '"') {
+                mem.putc(out, t[i]);
+                i = i + 1;
+            }
+        }
+        or {
+            for (i < end && t[i] != '#' && t[i] != ';') {
+                mem.putc(out, t[i]);
+                i = i + 1;
+            }
+            for (out.len > 0 && blank(out.data[out.len - 1])) { out.len = out.len - 1; }
+        }
+        ret out.len > 0;
+    }
+    ret false;
+}
+
+# whose an extension in a folder is: the account its git repository's origin names, or
+# local when the folder is in no repository or its origin names no account
+# ---
+# dir: the folder
+# out: receives the account
+pub fun account(dir: str, out: *Bytes) {
+    out.len = 0;
+    val git: str = git_dir(dir);
+    if (git == nil) {
+        mem.puts(out, host.LOCAL);
+        ret;
+    }
+    # a worktree's config is its main repository's, which its commondir names
+    var config_dir: str = mem.dup(git);
+    val common:     str = paths.absolute(git, "commondir");
+    val shared:     str = text_of(common);
+    mem.free(common);
+    if (shared != nil) {
+        mem.free(config_dir);
+        config_dir = paths.absolute(git, shared);
+        mem.free(shared);
+    }
+    val file: str = paths.absolute(config_dir, "config");
+    mem.free(config_dir);
+    mem.free(git);
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, file);
+    mem.free(file);
+    var url: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?url); }
+    var found: bool = false;
+    if (sel got.ok) {
+        found = origin(got.ok.data, got.ok.len, ?url) && index.account_of(mem.z(?url), out);
+        mem.drop[u8](?got.ok);
+    }
+    if (!found) {
+        out.len = 0;
+        mem.puts(out, host.LOCAL);
+    }
+}
+
+# the folders a dev list names, each with its account
+# ---
+# list: the entries
+# out:  receives the folders, each owned, for places_dnit
+# why:  receives what in the list names no extension
+pub fun places(list: *Vector[str], out: *Vector[host.Place], why: *Bytes) {
+    var whose: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?whose); }
+    var i: usize = 0;
+    for (i < list.len) {
+        val e:    str = list.data[i];
+        var path: str = nil;
+        i = i + 1;
+        if (!parse(e, ?path, ?whose)) {
+            if (why.len > 0) { mem.puts(why, ", "); }
+            mem.puts(why, "an entry is an absolute path, or account=path: ");
+            mem.puts(why, e);
+            cnt;
+        }
+        val given: bool        = whose.len > 0;
+        val from:  str         = paths.absolute(nil, path);
+        var each:  Vector[str] = folders(from);
+        if (each.len == 0) {
+            if (why.len > 0) { mem.puts(why, ", "); }
+            mem.puts(why, "no extension is in ");
+            mem.puts(why, from);
+        }
+        var k: usize = 0;
+        for (k < each.len) {
+            if (!given) { account(each.data[k], ?whose); }
+            mem.push[host.Place](out, host.Place{dir: each.data[k], account: mem.dup(mem.z(?whose)), from: mem.dup(from)});
+            k = k + 1;
+        }
+        mem.drop[str](?each);
+        mem.free(from);
+    }
+}
+
+# let go of the folders places gave
+pub fun places_dnit(v: *Vector[host.Place]) {
+    var i: usize = 0;
+    for (i < v.len) {
+        mem.free(v.data[i].dir);
+        mem.free(v.data[i].account);
+        mem.free(v.data[i].from);
+        i = i + 1;
+    }
+    mem.drop[host.Place](v);
+}
+
+# the dev list a settings file's text gives
+# ---
+# t:   the text
+# out: receives the entries, each owned
+# ret: whether the text is a settings file
+pub fun read(t: *Bytes, out: *Vector[str]) bool {
+    var c: config.Config;
+    config.defaults(?c, color.Depth.truecolor{});
+    var problems: Bytes = mem.list[u8]();
+    val sound:    bool  = config.apply(?c, t.data, t.len, config.YOURS, ?problems);
+    mem.drop[u8](?problems);
+    var i: usize = 0;
+    for (i < c.dev.len) {
+        mem.push[str](out, mem.dup(c.dev.data[i]));
+        i = i + 1;
+    }
+    config.free(?c);
+    ret sound;
+}
+
+# set the dev list in a settings file's text, every other line left as it was written
+# ---
+# t:    the text
+# list: the entries
+pub fun write(t: *Bytes, list: *Vector[str]) {
+    var v: Bytes = mem.list[u8]();
+    mem.putc(?v, '[');
+    var i: usize = 0;
+    for (i < list.len) {
+        if (i > 0) { mem.puts(?v, ", "); }
+        config.quote(list.data[i], ?v);
+        i = i + 1;
+    }
+    mem.putc(?v, ']');
+    # an empty list is the default, left as a line to take the # from
+    store.put(t, SECTION, KEY, mem.z(?v), list.len > 0);
+    mem.drop[u8](?v);
+}
+
+# the dev list of the user's settings file, which the editor loads its extensions by
+# before it reads the rest of them
+# ---
+# out: receives the entries, each owned
+pub fun listed(out: *Vector[str]) {
+    val file: str = config.user_path();
+    if (file == nil) { ret; }
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, file);
+    mem.free(file);
+    if (sel got.err) { ret; }
+    var t: Bytes = got.ok;
+    read(?t, out);
+    mem.drop[u8](?t);
+}
+
+# the path an entry names, absolute, compared with another
+fun names(e: str, path: str) bool {
+    var p:     str   = nil;
+    var whose: Bytes = mem.list[u8]();
+    val ok:    bool  = parse(e, ?p, ?whose);
+    mem.drop[u8](?whose);
+    ret ok && str_equals(p, path);
+}
+
+# say an entry and the extensions it yields, each by its full id and its folder
+fun tell(e: str) {
+    var whose: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?whose); }
+    var path: str = nil;
+    if (!parse(e, ?path, ?whose)) {
+        print.printlnf("{}\n  not read: an entry is an absolute path, or account=path", e);
+        ret;
+    }
+    print.println(e);
+    var each: Vector[str] = folders(path);
+    if (each.len == 0) { print.println("  no extension is here"); }
+    var i: usize = 0;
+    for (i < each.len) {
+        val dir: str = each.data[i];
+        i = i + 1;
+        var owner: Bytes = mem.list[u8]();
+        if (whose.len > 0) { mem.put(?owner, whose.data, whose.len); }
+        or                 { account(dir, ?owner); }
+        val x: *Ext = host.at(dir, mem.z(?owner));
+        mem.drop[u8](?owner);
+        x.said.len = 0;
+        if (manifest.read(x)) { print.printlnf("  {}  {}", x.id, dir); }
+        or {
+            if (x.said.len > 0) { x.said.len = x.said.len - 1; }
+            print.printlnf("  {}: {}", dir, mem.z(?x.said));
+        }
+        mem.free(dir);
+    }
+    mem.drop[str](?each);
+}
+
+# the user's settings file and its text, a new file's when there is none
+fun settings(t: *Bytes) str {
+    val file: str = config.user_path();
+    if (file == nil) { ret nil; }
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, file);
+    if (sel got.err) { config.template(t); }
+    or {
+        mem.put(t, got.ok.data, got.ok.len);
+        mem.drop[u8](?got.ok);
+    }
+    ret file;
+}
+
+# write the user's settings file, which a running editor reads again as it changes
+fun keep(file: str, t: *Bytes) bool {
+    var none:  Vector[str] = mem.list[str]();
+    val sound: bool        = read(t, ?none);
+    index.strings_dnit(?none);
+    if (!sound) {
+        print.eprintlnf("mide: {} is not a settings file as it stands, so it is not written", file);
+        ret false;
+    }
+    val up:    str             = paths.absolute(file, "..");
+    val made:  err[fs.FsError] = fs.create_dir_all(mem.a, up, 0o755);
+    val wrote: err[fs.FsError] = fs.write_bytes(file, t.data, t.len, 0o644);
+    mem.free(up);
+    if (sel wrote.err) {
+        print.eprintlnf("mide: cannot write {}", file);
+        ret false;
+    }
+    ret true;
+}
+
+# `mide ext dev [--remove] [--as account] [path]`: add a folder to [extensions] dev, take
+# one out, or with no path say each and the extensions it yields
+# ---
+# args: the words after `dev`
+# n:    how many
+# ret:  the exit status
+pub fun run(args: *str, n: usize) i64 {
+    var path:   str   = nil;
+    var whose:  str   = nil;
+    var remove: bool  = false;
+    var i:      usize = 0;
+    for (i < n) {
+        val w: str = args[i];
+        i = i + 1;
+        if (str_equals(w, "--remove")) { remove = true; }
+        or (str_equals(w, "--as") && i < n) {
+            whose = args[i];
+            i     = i + 1;
+        }
+        or (path == nil && w[0] != '-') { path = w; }
+        or                              { ret 2; }
+    }
+    if (whose != nil && (remove || !host.named(whose))) {
+        print.eprintln("mide: --as names an account, lowercase letters, digits and dashes, of a folder being added");
+        ret 2;
+    }
+    if (remove && path == nil) { ret 2; }
+
+    var t:    Bytes = mem.list[u8]();
+    val file: str   = settings(?t);
+    if (file == nil) {
+        print.eprintln("mide: no settings folder is known: neither XDG_CONFIG_HOME nor HOME is set");
+        ret 1;
+    }
+    var list: Vector[str] = mem.list[str]();
+    read(?t, ?list);
+
+    if (path == nil) {
+        if (list.len == 0) { print.println("no folders are set: `mide ext dev <path>` sets one"); }
+        i = 0;
+        for (i < list.len) {
+            tell(list.data[i]);
+            i = i + 1;
+        }
+        ret 0;
+    }
+
+    val full: str = paths.absolute(nil, path);
+    # an entry of the same path is replaced, so a folder is named once
+    var had: bool = false;
+    i = 0;
+    for (i < list.len) {
+        if (names(list.data[i], full)) {
+            mem.free(list.data[i]);
+            mem.cut[str](?list, i, 1);
+            had = true;
+            cnt;
+        }
+        i = i + 1;
+    }
+    if (remove && !had) {
+        print.eprintlnf("mide: {} is not set as a dev folder", full);
+        ret 1;
+    }
+    var e: Bytes = mem.list[u8]();
+    if (!remove) {
+        var each: Vector[str] = folders(full);
+        val none: bool        = each.len == 0;
+        index.strings_dnit(?each);
+        if (none) {
+            print.eprintlnf("mide: no extension is in {}: a folder holding extension.toml is one, and a folder of them holds one in each", full);
+            ret 1;
+        }
+        entry(full, whose, ?e);
+        mem.push[str](?list, mem.dup(mem.z(?e)));
+    }
+    write(?t, ?list);
+    if (!keep(file, ?t)) { ret 1; }
+    if (remove)          { print.printlnf("{} is no longer a dev folder", full); }
+    or                   { tell(mem.z(?e)); }
+    ret 0;
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.string.str_len;
+
+#[testing]
+fun put(dir: str, name: str, text: str) {
+    val file:  str             = paths.absolute(dir, name);
+    val up:    str             = paths.absolute(file, "..");
+    val made:  err[fs.FsError] = fs.create_dir_all(mem.a, up, 0o755);
+    val wrote: err[fs.FsError] = fs.write_bytes(file, text, str_len(text), 0o644);
+    mem.free(up);
+    mem.free(file);
+}
+
+test folders__a_manifest_makes_one_and_a_folder_of_them_several {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    val dir: str = load.scratch();
+    if (dir == nil) { ret 70; }
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+    val one: str = paths.absolute(dir, "one");
+    put(one, "extension.toml", "id = \"one\"\napi = 1\n");
+    # a folder in one that holds a manifest is still part of one
+    put(one, "inner/extension.toml", "id = \"inner\"\napi = 1\n");
+    var got: Vector[str] = folders(one);
+    if (got.len != 1 || !str_equals(got.data[0], one)) { ret 2; }
+    index.strings_dnit(?got);
+
+    val many: str = paths.absolute(dir, "many");
+    put(many, "a/extension.toml", "id = \"a\"\napi = 1\n");
+    put(many, "b/extension.toml", "id = \"b\"\napi = 1\n");
+    put(many, "notes/readme", "x");
+    got = folders(many);
+    if (got.len != 2 || !str_equals(paths.leaf(got.data[0]), "a") || !str_equals(paths.leaf(got.data[1]), "b")) { ret 3; }
+    index.strings_dnit(?got);
+    val none: str = paths.absolute(dir, "none");
+    got = folders(none);
+    if (got.len != 0) { ret 4; }
+}
+
+test account__is_the_origins_or_local_and_an_entry_can_name_it {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    val dir: str = load.scratch();
+    if (dir == nil) { ret 70; }
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+    var out: Bytes = mem.list[u8]();
+
+    # a clone: its origin's account, read from a folder within it too
+    val clone: str = paths.absolute(dir, "clone");
+    put(clone, ".git/config", "[core]\n\tbare = false\n[remote \"upstream\"]\n\turl = https://github.com/bob/x\n[Remote \"origin\"]\n\turl = https://github.com/Briar-Systems/mide-ext-lua ; a note\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n");
+    put(clone, "lua/extension.toml", "id = \"lua\"\napi = 1\n");
+    account(clone, ?out);
+    if (!str_equals(mem.z(?out), "briar-systems")) { ret 2; }
+    val inner: str = paths.absolute(clone, "lua");
+    account(inner, ?out);
+    if (!str_equals(mem.z(?out), "briar-systems")) { ret 3; }
+
+    # a worktree: .git is a file naming its git folder, whose commondir names the clone's
+    val tree: str = paths.absolute(dir, "tree");
+    put(clone, ".git/worktrees/tree/commondir", "../..\n");
+    put(tree, ".git", "gitdir: ../clone/.git/worktrees/tree\n");
+    account(tree, ?out);
+    if (!str_equals(mem.z(?out), "briar-systems")) { ret 4; }
+
+    # the short form of ssh, quoted
+    val ssh: str = paths.absolute(dir, "ssh");
+    put(ssh, ".git/config", "[remote \"origin\"]\n  url = \"git@github.com:ann/x.git\"\n");
+    account(ssh, ?out);
+    if (!str_equals(mem.z(?out), "ann")) { ret 5; }
+
+    # no origin, or one that names no account, is local
+    val bare: str = paths.absolute(dir, "bare");
+    put(bare, ".git/config", "[remote \"upstream\"]\n\turl = https://github.com/bob/x\n");
+    account(bare, ?out);
+    if (!str_equals(mem.z(?out), host.LOCAL)) { ret 6; }
+    val path: str = paths.absolute(dir, "path");
+    put(path, ".git/config", "[remote \"origin\"]\n\turl = /srv/git/x\n");
+    account(path, ?out);
+    if (!str_equals(mem.z(?out), host.LOCAL)) { ret 7; }
+
+    # an entry that names its account is that account's, and its own git is not read
+    put(dir, "many/a/extension.toml", "id = \"a\"\napi = 1\n");
+    put(dir, "many/b/extension.toml", "id = \"b\"\napi = 1\n");
+    val many: str         = paths.absolute(dir, "many");
+    var list: Vector[str] = mem.list[str]();
+    var e:    Bytes       = mem.list[u8]();
+    entry(many, "ann", ?e);
+    mem.push[str](?list, mem.dup(mem.z(?e)));
+    mem.push[str](?list, mem.dup(clone));
+    mem.push[str](?list, mem.dup("relative/path"));
+    var got: Vector[host.Place] = mem.list[host.Place]();
+    var why: Bytes              = mem.list[u8]();
+    places(?list, ?got, ?why);
+    if (got.len != 3 || why.len == 0)                                                             { ret 8; }
+    if (!str_equals(got.data[0].account, "ann") || !str_equals(got.data[1].account, "ann"))       { ret 9; }
+    if (!str_equals(got.data[0].from, many))                                                      { ret 10; }
+    if (!str_equals(got.data[2].account, "briar-systems") || !str_equals(got.data[2].dir, inner)) { ret 11; }
+    places_dnit(?got);
+}
+
+test write__keeps_the_list_in_the_users_text {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var t: Bytes = mem.list[u8]();
+    mem.puts(?t, "# mine\n[editor]\ntab_width = 2 # kept\n\n[extensions]\nregistries = [\"https://example.com/a/b\"]\n");
+    var list: Vector[str] = mem.list[str]();
+    $if ($mach.build.sys == $mach.sys.windows) {
+        mem.push[str](?list, mem.dup("C:\\src\\lua"));
+        mem.push[str](?list, mem.dup("ann=C:\\src\\many"));
+    }
+    $or {
+        mem.push[str](?list, mem.dup("/src/lua"));
+        mem.push[str](?list, mem.dup("ann=/src/many"));
+    }
+    write(?t, ?list);
+    var back: Vector[str] = mem.list[str]();
+    if (!read(?t, ?back) || back.len != 2)                                                  { ret 2; }
+    if (!str_equals(back.data[0], list.data[0]) || !str_equals(back.data[1], list.data[1])) { ret 3; }
+    var p:     str   = nil;
+    var whose: Bytes = mem.list[u8]();
+    if (!parse(back.data[1], ?p, ?whose) || !str_equals(mem.z(?whose), "ann") || !paths.is_abs(p)) { ret 4; }
+    if (!parse(back.data[0], ?p, ?whose) || whose.len != 0)                                        { ret 5; }
+    if (parse("Ann=/x", ?p, ?whose) || parse("x", ?p, ?whose))                                     { ret 6; }
+    # what the user wrote is as they wrote it
+    var kept: Bytes = mem.list[u8]();
+    if (!store.get(?t, "editor", "tab_width", ?kept) || !str_equals(mem.z(?kept), "2 # kept")) { ret 7; }
+    # taken out to none, the line stays as a default to take the # from
+    index.strings_dnit(?back);
+    list.len = 0;
+    write(?t, ?list);
+    back = mem.list[str]();
+    if (!read(?t, ?back) || back.len != 0) { ret 8; }
+    kept.len = 0;
+    if (store.get(?t, SECTION, KEY, ?kept)) { ret 9; }
+}
