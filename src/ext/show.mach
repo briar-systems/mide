@@ -173,8 +173,11 @@ fun follow(p: *panels.Panel) {
 # take in the rows a fill function gave back
 fun filled(c: *calls.Call, at: ptr, gave: ptr) {
     val p: *panels.Panel = panels.by_serial(c.ctx);
-    # a fill that failed is not asked for again until the rows are said to have changed
-    if (p == nil || at == nil) { ret; }
+    if (p == nil) { ret; }
+    if (at == nil) {
+        panels.unfilled(p, c.gen);
+        ret;
+    }
     val m: *vm.Vm    = at;
     val v: *vm.Value = gave;
     val x: *Ext      = host.of(c.owner);

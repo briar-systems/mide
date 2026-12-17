@@ -164,9 +164,11 @@ pub def Source: fun(*Panel, usize, usize);
 # first:    the index of the first row of the window filled
 # gen:      counts the times the filled rows were let go, so rows filled before are not taken
 # asking:   rows are being filled, and none more are asked for until they come
+# failed:   the fill failed, and is not asked again until the rows are said to have changed
 # fill:     the function that fills rows on demand
 # moved:    the function called as the cursor moves
 # told:     where the cursor was when moved was last called, its row and its stop
+# retell:   moved is called again where the cursor is, as rows filled anew come in
 # detail:   the rows of the area beside the rows
 # dcolumns: the columns the detail's rows of cells are set in
 # buttons:  the detail's buttons
@@ -204,9 +206,11 @@ pub rec Panel {
     first:    usize;
     gen:      u64;
     asking:   bool;
+    failed:   bool;
     fill:     u32;
     moved:    u32;
     told:     [2]usize;
+    retell:   bool;
     detail:   Sheet;
     dcolumns: Vector[Column];
     buttons:  Vector[Button];
@@ -791,18 +795,32 @@ pub fun hold_stop(p: *Panel) {
     if (n > 0 && p.stop >= n) { p.stop = n - 1; }
 }
 
-# tell the program where the cursor moved, once for each place it comes to rest on
+# tell the program where the cursor moved, once for each place it comes to rest on, from a
+# panel with the keyboard. what a person did while it was owed goes to the program after it
 pub fun tell(p: *Panel) {
     if (p.owner == 0 || p.moved == calls.NONE) { ret; }
     val r: *Row = row(p, p.at);
-    if (r == nil || p.told[0] == p.at && p.told[1] == p.stop) { ret; }
-    p.told[0] = p.at;
-    p.told[1] = p.stop;
-    var c: calls.Call = calls.to(p.owner, p.moved, false);
-    calls.word(?c, text(p, r.id));
-    if (p.stops) { calls.num(?c, (p.stop + 1)::f64); }
-    or           { calls.num(?c, 0.0); }
-    calls.post(c);
+    if (r == nil) { ret; }
+    if (p.retell || p.told[0] != p.at || p.told[1] != p.stop) {
+        p.told[0] = p.at;
+        p.told[1] = p.stop;
+        p.retell  = false;
+        var c: calls.Call = calls.to(p.owner, p.moved, false);
+        calls.word(?c, text(p, r.id));
+        if (p.stops) { calls.num(?c, (p.stop + 1)::f64); }
+        or           { calls.num(?c, 0.0); }
+        calls.post(c);
+    }
+    calls.unhold();
+}
+
+# whether a panel owes its program where the cursor went: it moved to a row not filled yet,
+# and is told once the fill brings it in. a person's calls to the program wait on it while
+# the panel has the keyboard
+pub fun owes(p: *Panel) bool {
+    if (p.owner == 0 || p.moved == calls.NONE || !on_demand(p) || p.fill == calls.NONE || p.failed) { ret false; }
+    if (p.at >= p.count || row(p, p.at) != nil)                                                     { ret false; }
+    ret p.told[0] != p.at || p.told[1] != p.stop;
 }
 
 # the detail's row the cursor is on, a chosen one's id going to the program
@@ -897,11 +915,12 @@ pub fun recount(p: *Panel, count: usize) {
 # the rows filled are let go, to be filled again as they are shown
 pub fun refill(p: *Panel) {
     wipe(?p.list);
-    p.first   = 0;
-    p.gen     = p.gen + 1;
-    p.asking  = false;
-    p.told[0] = NONE;
-    p.rev     = p.rev + 1;
+    p.first  = 0;
+    p.gen    = p.gen + 1;
+    p.asking = false;
+    p.failed = false;
+    p.retell = true;
+    p.rev    = p.rev + 1;
 }
 
 # ask for the rows of a range that are not filled, when none are being asked for
@@ -910,7 +929,7 @@ pub fun refill(p: *Panel) {
 # from: the first row wanted
 # n:    how many
 pub fun want(p: *Panel, from: usize, n: usize) {
-    if (!on_demand(p) || p.asking || p.owner == 0 || p.fill == calls.NONE) { ret; }
+    if (!on_demand(p) || p.asking || p.failed || p.owner == 0 || p.fill == calls.NONE) { ret; }
     var lo: usize = from;
     var hi: usize = from + n;
     if (hi > p.count) { hi = p.count; }
@@ -965,6 +984,14 @@ pub fun filled_in(p: *Panel, gen: u64, from: usize, got: *Sheet) bool {
     p.rev   = p.rev + 1;
     hold_stop(p);
     ret true;
+}
+
+# the fill asked for at a gen failed, so it is not asked again until the rows are said to
+# have changed
+pub fun unfilled(p: *Panel, gen: u64) {
+    if (gen != p.gen) { ret; }
+    p.asking = false;
+    p.failed = true;
 }
 
 # copy a row and its texts from one sheet to the end of another
@@ -1031,6 +1058,8 @@ pub fun orphan(owner: u16) {
         p.made    = false;
         p.inside  = false;
         p.told[0] = NONE;
+        p.retell  = false;
+        p.failed  = false;
         p.dtold   = NONE;
         wipe(?p.list);
         wipe(?p.detail);

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A command, a key or a detail button an extension receives no longer runs ahead of the `moved` for where the cursor went. While the extension's focused view owes a `moved` for a row not filled yet, as after `Ctrl+Home` on a view filled on demand, the call waits in the editor and is posted right after that `moved`, or as soon as the fill fails or the view no longer owes it. Calls to other extensions are not delayed. `mide ext test` scrolls a view filled on demand to a cursor put out of sight, as the editor does, so its rows are filled and the `moved` told (#59).
+
 ## [0.2.2] - 2026-12-17
 
 ### Security

@@ -82,10 +82,21 @@ pub rec Event {
     owner: u16;
 }
 
+# whether a call a person made to an extension waits, given the extension: true while it
+# is owed something that must reach it first, as where a view's cursor went
+pub def Gate: fun(u16) bool;
+
 # the calls not yet made, in the order they were left
 var queue:  Vector[Call];
 var head:   usize;
 var serial: u64;
+
+# the calls a person made that wait on their gate, in the order they were left
+var held: Vector[Call];
+
+# what decides whether a call a person made waits, set by what runs the extensions, or nil
+# for none ever waiting
+pub var gate: Gate = nil;
 
 # what happened that is not yet told
 pub var events: Vector[Event];
@@ -97,6 +108,7 @@ pub var heard: [EVENTS]usize;
 pub fun begin() {
     if (queue.a != nil) { ret; }
     queue  = mem.list[Call]();
+    held   = mem.list[Call]();
     events = mem.list[Event]();
 }
 
@@ -150,7 +162,8 @@ pub fun free(c: *Call) {
     c.n = 0;
 }
 
-# leave a call to be made. one to no function is let go
+# leave a call to be made. one to no function is let go, and one a person made waits while
+# its extension is owed something first, or has a call that waits before it
 pub fun post(c: Call) {
     var own: Call = c;
     if (c.hook == NONE) {
@@ -159,10 +172,52 @@ pub fun post(c: Call) {
         ret;
     }
     begin();
+    own.posted = clock.now();
+    if (own.user && (holds(own.owner) || gate != nil && gate(own.owner))) {
+        mem.push[Call](?held, own);
+        ret;
+    }
+    enqueue(own);
+}
+
+fun enqueue(c: Call) {
+    var own: Call = c;
     serial     = serial + 1;
     own.serial = serial;
-    own.posted = clock.now();
     mem.push[Call](?queue, own);
+}
+
+# whether an extension has a call that waits
+fun holds(owner: u16) bool {
+    var i: usize = 0;
+    for (i < held.len) {
+        if (held.data[i].owner == owner) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# leave the calls that wait to be made, in order, of each extension whose gate is open now
+pub fun unhold() {
+    begin();
+    var read:  usize = 0;
+    var write: usize = 0;
+    for (read < held.len) {
+        val c: Call = held.data[read];
+        read = read + 1;
+        if (gate == nil || !gate(c.owner)) {
+            enqueue(c);
+            cnt;
+        }
+        held.data[write] = c;
+        write            = write + 1;
+    }
+    held.len = write;
+}
+
+# how many calls wait on their gate
+pub fun holding() usize {
+    ret held.len;
 }
 
 # leave a call to a function that takes nothing
@@ -217,26 +272,33 @@ pub fun take(through: u64, out: *Call) bool {
     ret true;
 }
 
-# discard callbacks of an extension that is shutting down
-# ---
-# owner: extension to remove
-pub fun purge(owner: u16) {
-    var read:  usize = head;
+# let go of the calls of an extension, telling what waited on what they would give back
+# that it never came
+fun drop(list: *Vector[Call], from: usize, owner: u16) {
+    var read:  usize = from;
     var write: usize = 0;
-    for (read < queue.len) {
-        if (queue.data[read].owner == owner) {
-            # what waited on what it would give back is told it never came
-            if (queue.data[read].back != nil) { queue.data[read].back(?queue.data[read], nil, nil); }
-            free(?queue.data[read]);
+    for (read < list.len) {
+        val c: *Call = ?list.data[read];
+        if (c.owner == owner) {
+            if (c.back != nil) { c.back(c, nil, nil); }
+            free(c);
         }
         or {
-            if (write != read) { queue.data[write] = queue.data[read]; }
+            if (write != read) { list.data[write] = @c; }
             write = write + 1;
         }
         read = read + 1;
     }
-    queue.len = write;
-    head      = 0;
+    list.len = write;
+}
+
+# discard callbacks of an extension that is shutting down
+# ---
+# owner: extension to remove
+pub fun purge(owner: u16) {
+    drop(?queue, head, owner);
+    head = 0;
+    drop(?held, 0, owner);
 }
 
 # whether another frame has work ready
@@ -249,4 +311,55 @@ pub fun waiting() bool {
 # the arg of a command that calls a function of an extension
 pub fun arg_of(owner: u16, hook: u32) i64 {
     ret (owner::i64 << 32) | hook::i64;
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+
+#[testing]
+var shut: bool;
+
+#[testing]
+fun shut_on_one(owner: u16) bool {
+    ret shut && owner == 1;
+}
+
+test post__a_persons_call_waits_on_its_gate_in_order {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 99; }
+    mem.a = ?al;
+    begin();
+    gate = shut_on_one;
+    fin { gate = nil; }
+    shut = true;
+    # a person's calls to the extension owed something wait, and nothing else does
+    plain(1, 10, true);
+    plain(1, 11, false);
+    plain(2, 12, true);
+    plain(1, 13, true);
+    if (holding() != 2 || count() != 2) { ret 1; }
+    unhold();
+    if (holding() != 2) { ret 2; }
+    # once it is told, what waited follows what was told, in the order it was left
+    shut = false;
+    plain(1, 14, false);
+    unhold();
+    var c:    Call;
+    var seen: [5]u32;
+    var n:    usize = 0;
+    for (n < 5 && take(boundary(), ?c)) {
+        seen[n] = c.hook;
+        n       = n + 1;
+    }
+    if (n != 5 || seen[0] != 11 || seen[1] != 12 || seen[2] != 14 || seen[3] != 10 || seen[4] != 13) { ret 3; }
+    # an extension that ends lets go of what waits for it
+    shut = true;
+    plain(1, 15, true);
+    purge(1);
+    if (holding() != 0) { ret 4; }
 }

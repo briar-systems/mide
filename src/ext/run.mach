@@ -109,7 +109,9 @@ pub fun drain() bool {
 }
 
 fun dispatch(until: i64) bool {
-    if (dispatching || calls.count() == 0) { ret false; }
+    if (dispatching) { ret false; }
+    calls.unhold();
+    if (calls.count() == 0) { ret false; }
     dispatching = true;
     fin { dispatching = false; }
 
@@ -130,6 +132,7 @@ fun dispatch(until: i64) bool {
 # how long the editor may wait for input before something here is due, in milliseconds,
 # or -1 for as long as it likes
 pub fun due() i64 {
+    calls.unhold();
     if (calls.waiting() || spawn.owed()) { ret 0; }
     ret hear.due();
 }
