@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-17
+
 ### Added
 
 - `mide ext compile <folder>...` compiles an extension's program, `main.mevl` and every file it uses, found as the editor finds them, against the `mide.*` this mide gives it, with `std.file` and `std.console.read` refused as a load refuses them, and runs none of it. Each problem is said as the editor says it, by the file's path in the extension's folder, `lib/diff.mevl:3:7`, and it fails when one does not compile. An index checks the sources it is sent with it and needs no mevl of its own (#76).
@@ -117,7 +119,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/briar-systems/mide/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/briar-systems/mide/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/briar-systems/mide/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/briar-systems/mide/compare/v0.2.3...v0.2.4
