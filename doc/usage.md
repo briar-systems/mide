@@ -109,7 +109,7 @@ mide is the whole toolchain for writing one, with no mevl of its own to install:
 - `mide ext dev <folder>` loads it from that folder and reloads it on save.
 - `mide ext check <folder>` loads it with no editor, its program compiled by the mevl mide embeds, and says what it adds.
 - `mide ext test <folder>` plays its `test/<name>.test` scripts with no editor and compares what it did with `test/<name>.out`.
-- `mide ext run <file>` runs a mevl program with no editor, as an extension's own unit tests, `mide ext run test/unit/all.mevl`. Its uses are found in the extension's folder, and `mide.*` is what that extension is given.
+- `mide ext run <file>` runs one of an extension's files with no editor, as its own unit tests, `mide ext run test/unit/all.mevl`. It is loaded exactly as the editor loads `main.mevl`: its uses are found in the extension's folder, `mide.*` is what that extension is given, and the stage `mide ext test` plays stands behind every `mide.*` it calls.
 - `mide ext lsp` is a language server for mevl over stdin and stdout, for your editor, which knows `mide.*`.
 - `mide ext api <folder>` writes the declarations of `mide.*` to a folder, for any other tool that reads them.
 

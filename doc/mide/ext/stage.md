@@ -19,6 +19,7 @@ Uses types from [`mide.core.config`](../core/config.md), [`mide.core.panels`](..
 | Functions | |
 | :--- | :--- |
 | [`play`](#play) | play a script: load the extension on a stage, read the settings the script starts with, and take each step after, writing down what the extension does |
+| [`run_file`](#run_file) | run a program of an extension on a stage, as its own tests are: made as every extension's is, from another of its files, with the stage's editor behind every mide.* it calls |
 
 ---
 
@@ -98,4 +99,21 @@ with, and take each step after, writing down what the extension does
 | `out` | receives what it did |
 | `why` | receives why the script could not be played: the extension did not load, or a step could not be done |
 | **returns** | whether it was played |
+
+### run_file
+
+```mach
+pub fun run_file(x: *Ext, entry: str, out: mevl.vm.Output, why: *Bytes) bool
+```
+
+run a program of an extension on a stage, as its own tests are: made as every extension's
+is, from another of its files, with the stage's editor behind every mide.* it calls
+
+| Parameter | |
+| :--- | :--- |
+| `x` | the extension, its folder set |
+| `entry` | the program's first file, in the extension's folder |
+| `out` | where what the program writes goes |
+| `why` | receives why it did not load or run |
+| **returns** | whether it ran to its end |
 

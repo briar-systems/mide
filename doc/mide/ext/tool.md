@@ -12,7 +12,7 @@ Source: [`src/ext/tool.mach`](../../../src/ext/tool.mach)
 | Functions | |
 | :--- | :--- |
 | [`api`](#api) | write what a script can use of the editor to a folder, for a tool that reads scripts |
-| [`run`](#run) | run a mevl program with no editor, as an extension's own tests are: its uses are found in the folder of the extension it is in, then beside it, and mide.* is the editor's own declarations at the api the extension's manifest is given |
+| [`run`](#run) | run a program of an extension with no editor, as its own tests are: loaded as the editor loads its main.mevl, its uses found in the folder of the extension it is in and mide.* what that extension is given, with a stage behind every mide.* it calls |
 | [`lsp`](#lsp) | serve an editor the mevl language over stdin and stdout, the editor's own declarations of mide.* written where it finds them, as `mide ext api` writes them |
 | [`check`](#check) | load an extension and say what it added |
 | [`paint`](#paint) | load an extension and show how it colors a file: each line, and under it a letter for the class of each byte |
@@ -41,10 +41,9 @@ write what a script can use of the editor to a folder, for a tool that reads scr
 pub fun run(file: str) i64
 ```
 
-run a mevl program with no editor, as an extension's own tests are: its uses are found in
-the folder of the extension it is in, then beside it, and mide.* is the editor's own
-declarations at the api the extension's manifest is given. a program that calls into the
-editor fails there, as nothing is behind them
+run a program of an extension with no editor, as its own tests are: loaded as the editor
+loads its main.mevl, its uses found in the folder of the extension it is in and mide.*
+what that extension is given, with a stage behind every mide.* it calls
 
 | Parameter | |
 | :--- | :--- |
