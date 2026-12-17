@@ -7,12 +7,15 @@
 #
 #   program <word>...  a fixture: when the extension starts a program with exactly these
 #                      words it is not run, and writes and ends as the lines after say:
-#   out <text>         a line it writes, the rest of the line and a line's end
-#   err <text>         a line it writes to its error stream
+#   out <text>         a line it writes, the rest of the line and a line's end. a quoted
+#                      word in place of the text is written as its bytes are, \0 and \xNN
+#                      among them, and no line's end after
+#   err <text>         a line it writes to its error stream, or a quoted word
 #   code <n>           the status it ends with, 0 when none is given
 #   file <path> [<hex>] a fixture: a file the extension reads with mide.file, or one an
-#                      opener takes, holds the bytes the hex digits give and then the |
-#                      lines after. one that holds a NUL is binary
+#                      opener takes, holds the bytes the hex digits give, or a quoted
+#                      word's bytes as they are, and then the | lines after. one that holds
+#                      a NUL is binary
 #   state <view> <text> a fixture: what a view kept when the project was last left, handed
 #                      to its restore
 #
@@ -187,6 +190,61 @@ fun unhex(s: str, out: *Bytes) bool {
     ret true;
 }
 
+# read a quoted word from its opening quote, its bytes as they are
+# ---
+# s:   the line
+# n:   its length
+# i:   where the quote is, moved past the word
+# w:   receives its bytes
+# ret: whether it is a word: closed, its escapes known, and a blank or the line's end after
+fun quoted(s: *u8, n: usize, i: *usize, w: *Bytes) bool {
+    var at:     usize = @i + 1;
+    var closed: bool  = false;
+    for (at < n && !closed) {
+        val c: u8 = s[at];
+        at = at + 1;
+        if (c == '"') {
+            closed = true;
+            cnt;
+        }
+        if (c != '\\') {
+            mem.putc(w, c);
+            cnt;
+        }
+        if (at == n) { brk; }
+        val e: u8 = s[at];
+        at = at + 1;
+        if (e == 'n')              { mem.putc(w, '\n'); }
+        or (e == 't')              { mem.putc(w, '\t'); }
+        or (e == 'r')              { mem.putc(w, '\r'); }
+        or (e == '0')              { mem.putc(w, 0); }
+        or (e == '"' || e == '\\') { mem.putc(w, e); }
+        or (e == 'x' && at + 2 <= n && hex(s[at]) >= 0 && hex(s[at + 1]) >= 0) {
+            mem.putc(w, (hex(s[at]) * 16 + hex(s[at + 1]))::u8);
+            at = at + 2;
+        }
+        or { ret false; }
+    }
+    @i = at;
+    ret closed && (at == n || s[at] == ' ' || s[at] == '\t');
+}
+
+# read a word, bare or quoted, where it starts, its bytes as they are
+# ---
+# s:   the line
+# n:   its length
+# i:   where it starts, moved past it
+# w:   receives its bytes
+# ret: whether it is a word
+fun word_at(s: *u8, n: usize, i: *usize, w: *Bytes) bool {
+    if (s[@i] == '"') { ret quoted(s, n, i, w); }
+    for (@i < n && s[@i] != ' ' && s[@i] != '\t') {
+        mem.putc(w, s[@i]);
+        @i = @i + 1;
+    }
+    ret true;
+}
+
 # read the words of a line
 # ---
 # s:   the line
@@ -199,46 +257,9 @@ pub fun words(s: *u8, n: usize, out: *Vector[str]) bool {
         for (i < n && (s[i] == ' ' || s[i] == '\t')) { i = i + 1; }
         if (i == n) { ret true; }
         var w: Bytes = mem.list[u8]();
-        if (s[i] != '"') {
-            for (i < n && s[i] != ' ' && s[i] != '\t') {
-                mem.putc(?w, s[i]);
-                i = i + 1;
-            }
-        }
-        or {
-            i = i + 1;
-            var closed: bool = false;
-            for (i < n && !closed) {
-                val c: u8 = s[i];
-                i = i + 1;
-                if (c == '"') {
-                    closed = true;
-                    cnt;
-                }
-                if (c != '\\') {
-                    mem.putc(?w, c);
-                    cnt;
-                }
-                if (i == n) { brk; }
-                val e: u8 = s[i];
-                i = i + 1;
-                if (e == 'n')              { mem.putc(?w, '\n'); }
-                or (e == 't')              { mem.putc(?w, '\t'); }
-                or (e == 'r')              { mem.putc(?w, '\r'); }
-                or (e == '"' || e == '\\') { mem.putc(?w, e); }
-                or (e == 'x' && i + 2 <= n && hex(s[i]) >= 0 && hex(s[i + 1]) >= 0) {
-                    mem.putc(?w, (hex(s[i]) * 16 + hex(s[i + 1]))::u8);
-                    i = i + 2;
-                }
-                or {
-                    mem.drop[u8](?w);
-                    ret false;
-                }
-            }
-            if (!closed || (i < n && s[i] != ' ' && s[i] != '\t')) {
-                mem.drop[u8](?w);
-                ret false;
-            }
+        if (!word_at(s, n, ?i, ?w)) {
+            mem.drop[u8](?w);
+            ret false;
         }
         mem.push[str](out, mem.dup_n(w.data, w.len));
         mem.drop[u8](?w);
@@ -419,16 +440,24 @@ pub fun parse(src: *u8, n: usize, name: str, out: *Trial, why: *Bytes) bool {
 
         if (str_equals(head, "out") || str_equals(head, "err")) {
             if (!program) { ret wrong(why, name, line, "an out or an err line follows a program"); }
-            val p:    *Program = ?out.programs.data[out.programs.len - 1];
-            val text: str      = rest(s, len);
-            if (head[0] == 'o') {
-                mem.puts(?p.out, text);
-                mem.putc(?p.out, '\n');
+            val p:  *Program = ?out.programs.data[out.programs.len - 1];
+            var to: *Bytes   = ?p.errs;
+            if (head[0] == 'o') { to = ?p.out; }
+            # a quoted word is its bytes exactly, and the rest of the line is a line
+            var at: usize = first;
+            for (at < len && (s[at] == ' ' || s[at] == '\t')) { at = at + 1; }
+            if (at < len && s[at] == '"') {
+                var w:  Bytes = mem.list[u8]();
+                val ok: bool  = quoted(s, len, ?at, ?w);
+                for (at < len && (s[at] == ' ' || s[at] == '\t')) { at = at + 1; }
+                if (ok && at == len && w.len > 0) { mem.put(to, w.data, w.len); }
+                mem.drop[u8](?w);
+                if (!ok || at != len) { ret wrong(why, name, line, "an out or an err is the rest of its line, or one quoted word"); }
+                cnt;
             }
-            or {
-                mem.puts(?p.errs, text);
-                mem.putc(?p.errs, '\n');
-            }
+            val text: str = rest(s, len);
+            mem.puts(to, text);
+            mem.putc(to, '\n');
             mem.free(text);
             cnt;
         }
@@ -445,7 +474,15 @@ pub fun parse(src: *u8, n: usize, name: str, out: *Trial, why: *Bytes) bool {
         if (str_equals(head, "file")) {
             if (w.len < 2 || w.len > 3) { ret wrong(why, name, line, "a file is its path, and hex digits of what it holds"); }
             var f: File = File{path: mem.dup(w.data[1]), data: mem.list[u8]()};
-            if (w.len == 3 && !unhex(w.data[2], ?f.data)) {
+            # a quoted word is its bytes, a NUL among them, so it is read again from the line
+            var at:   usize = first;
+            var skip: Bytes = mem.list[u8]();
+            for (at < len && (s[at] == ' ' || s[at] == '\t')) { at = at + 1; }
+            word_at(s, len, ?at, ?skip);
+            mem.drop[u8](?skip);
+            for (at < len && (s[at] == ' ' || s[at] == '\t')) { at = at + 1; }
+            if (w.len == 3 && at < len && s[at] == '"') { quoted(s, len, ?at, ?f.data); }
+            or (w.len == 3 && !unhex(w.data[2], ?f.data)) {
                 mem.free(f.path);
                 mem.drop[u8](?f.data);
                 ret wrong(why, name, line, "a file's bytes are pairs of hex digits");
@@ -714,6 +751,8 @@ use A: std.allocator;
 #[testing]
 use std.allocator.page;
 #[testing]
+use std.memory;
+#[testing]
 use std.types.error.err;
 
 #[testing]
@@ -815,6 +854,16 @@ test parse__a_file_holds_its_hex_and_its_lines_and_a_move_may_leave_its_stop_off
     if (t.steps.len != 3 || t.steps.data[0].act != MOVE || t.steps.data[0].c[0] != 0)                                        { ret 5; }
     if (!str_equals(t.steps.data[1].c, "2"))                                                                                 { ret 6; }
     if (t.steps.data[2].act != WRITE || !str_equals(mem.z(?t.steps.data[2].text), "a\n"))                                    { ret 7; }
+    free(?t);
+
+    # a quoted word is its bytes exactly, NUL and all, and bare text a line
+    if (!read("program git log -z\nout \"a\\0b\\x01\"\nout c d\nerr \"\"\nfile z.bin \"\\0\\n\"\n", ?t, ?why)) { ret 8; }
+    val p: *Program = ?t.programs.data[0];
+    if (p.out.len != 8 || p.out.data[1] != 0 || p.out.data[3] != 1 || !memory.equal[u8](?p.out.data[4], "c d\n", 4)) { ret 9; }
+    if (p.errs.len != 0)                                                                                             { ret 10; }
+    if (t.files.data[0].data.len != 2 || t.files.data[0].data.data[0] != 0 || t.files.data[0].data.data[1] != '\n')  { ret 11; }
+    free(?t);
+    if (read("program a\nout \"x\" y\n", ?t, ?why) || !said(?why, "t.test:2: an out or an err is the rest of its line, or one quoted word")) { ret 12; }
     free(?t);
 }
 
