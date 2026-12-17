@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `mide ext test` writes a hidden side view again only when it changes, where since 0.2.0 the step after a `hide` wrote it as if it were new. A file's view, whose tab closing ends it, is still forgotten (#54).
+
 ## [0.2.0] - 2026-12-17
 
 ### Changed

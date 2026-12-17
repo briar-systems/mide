@@ -36,6 +36,8 @@ use std.types.bool.false;
 use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
+#[testing]
+use std.types.string.str_ends_with;
 use std.types.string.str_equals;
 use std.types.string.str_len;
 use std.types.string.str_starts_with;
@@ -626,8 +628,10 @@ fun gone(s: *Stage, p: *panels.Panel) {
         if (s.views.data[i] == p) { mem.cut[*panels.Panel](?s.views, i, 1); }
         or                        { i = i + 1; }
     }
+    # a side view goes on off screen and is written again only as it changes. a file's view
+    # ends, and what was written of it with it
     i = 0;
-    for (i < s.drawn.len) {
+    for (panels.of_file(p) && i < s.drawn.len) {
         if (s.drawn.data[i].p == p) {
             mem.drop[u8](?s.drawn.data[i].text);
             mem.cut[Drawn](?s.drawn, i, 1);
@@ -1479,6 +1483,10 @@ test play__what_an_extension_does_is_written_down_and_nothing_runs {
     # a setting set again is set in place of where it was
     if (!played(x, "set depth = 4\nset depth = 5\nwait 0\nset depth = 6\n", ?out, ?why))                                              { ret 9; }
     if (!str_equals(mem.z(?out), "> start\nwatch conf/\nread depth 5\nview kit.list Kit\n> wait 0\n> set depth = 6\nread depth 6\n")) { ret 10; }
+
+    # a side view hidden goes on off screen, and is not written again as if it were new
+    if (!played(x, "hide kit.list\nwait 0\n", ?out, ?why))                             { ret 11; }
+    if (!str_ends_with(mem.z(?out), "view kit.list Kit\n> hide kit.list\n> wait 0\n")) { ret 12; }
 
     # a step the extension cannot take is said, with what it did up to there
     if (played(x, "choose kit.list z\n", ?out, ?why) || !str_equals(mem.z(?why), "line 1: the view has no row of the id z"))  { ret 4; }
