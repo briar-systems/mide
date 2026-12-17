@@ -713,33 +713,33 @@ test start__a_function_left_is_called_in_its_turn_cut_off_when_it_runs_on_and_go
     # running the command only leaves a call, which is made when the calls are
     commands.all.data[count].run(nil, commands.all.data[count].arg);
     if (said(x, "ran 1") || calls.count() != 1) { ret 7; }
-    if (!run.drain(nil) || !said(x, "ran 1"))   { ret 8; }
+    if (!run.drain() || !said(x, "ran 1"))      { ret 8; }
     # its rows are the panel's, the cursor on the first that can be picked
     if (p.rows.len != 3 || p.at != 1 || !str_equals(panels.picked(p), "a1")) { ret 9; }
     panels.select(p, "b");
     commands.all.data[count].run(nil, commands.all.data[count].arg);
-    run.drain(nil);
+    run.drain();
     # and it stays on the row it was on when the rows are given again
     if (!str_equals(panels.picked(p), "b")) { ret 10; }
     panels.choose(p, p.at);
-    run.drain(nil);
+    run.drain();
     if (!said(x, "picked b")) { ret 11; }
 
     # what happens to a file is told to what asked, and a timer that is due is called
     if (calls.heard[calls.SAVE] != 1) { ret 12; }
     calls.event(calls.SAVE, "/x/y.txt");
-    hear.poll(nil);
-    run.drain(nil);
+    hear.poll();
+    run.drain();
     if (!said(x, "saved /x/y.txt") || !said(x, "timed")) { ret 13; }
 
     # a function that runs on is cut off, said, and the program is still there to call
     host.CALL_LIMIT = 0.05;
     commands.all.data[spin].run(nil, commands.all.data[spin].arg);
-    run.drain(nil);
+    run.drain();
     host.CALL_LIMIT = 0.25;
     val was: usize = x.said.len;
     commands.all.data[count].run(nil, commands.all.data[count].arg);
-    run.drain(nil);
+    run.drain();
     if (!said(x, "ran 3") || was == 0) { ret 14; }
 
     # many calls leave the process no larger
@@ -747,7 +747,7 @@ test start__a_function_left_is_called_in_its_turn_cut_off_when_it_runs_on_and_go
     var i:      usize = 0;
     for (i < 100000) {
         commands.all.data[count].run(nil, commands.all.data[count].arg);
-        run.drain(nil);
+        run.drain();
         i = i + 1;
     }
     val after: usize = resident();

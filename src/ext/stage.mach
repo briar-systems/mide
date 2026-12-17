@@ -1,0 +1,1026 @@
+# the editor as `mide ext test` plays it: the side of the mide.* modules an extension
+# reaches, set behind the same boundary the editor that runs is, so the modules check and
+# mean what a program hands them as they always do. what it is asked it writes down, the
+# programs it is asked to start it answers from the script's fixtures, and its clock moves
+# only when the script waits. nothing runs, and no file is read or written.
+
+use loom.core.color;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.core.app;
+use mide.core.calls;
+use mide.core.commands;
+use mide.core.config;
+use mide.core.keymap;
+use mide.core.panels;
+use mide.ext.hear;
+use mide.ext.host;
+use mide.ext.host.Ext;
+use mide.ext.load;
+#[testing]
+use mide.ext.manage;
+use mide.ext.run;
+use mide.ext.spawn;
+use mide.ext.trial;
+use mide.ext.trial.Trial;
+use tb: mide.text.buffer;
+use mide.text.buffer.Pos;
+use mide.text.doc;
+use mide.text.doc.Doc;
+use std.collections.vector.Vector;
+use std.memory;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.string.str_len;
+use std.types.string.str_starts_with;
+
+# the folder the editor is open on, which is no folder on disk
+pub val FOLDER: str = "/work";
+
+val ROUNDS: usize = 1000;  # the turns of calls an extension has to come to rest in a step
+
+# a panel as it was last written down
+rec Drawn {
+    p:    *panels.Panel;
+    text: Bytes;
+}
+
+# a program the extension started, as the script answers for it
+rec Proc {
+    p: *trial.Program;
+}
+
+# a path the extension watches
+rec Look {
+    said:    str;
+    changed: bool;
+}
+
+# a document open on the stage
+# ---
+# d:   the document
+# rev: its text's version when it was last written down
+rec Open {
+    d:   *Doc;
+    rev: u64;
+}
+
+# the stage, for one script at a time
+# ---
+# x:      the extension
+# t:      the script
+# out:    what the extension did, written down
+# clock:  milliseconds since the script began
+# docs:   the documents open
+# shown:  the one being worked on, or nil
+# views:  the panels on screen
+# drawn:  each panel of the extension as it was last written down
+# status: the status the extension kept as it was last written down
+# wanted: the commands asked for by name, run once the function that asked gives back
+# asked:  what the extension is asking, while open
+# open:   it is asking
+# looks:  the paths it watches
+# cfg:    the settings
+# file:   the settings file, its table for the extension
+# why:    why a step could not be done
+pub rec Stage {
+    x:      *Ext;
+    t:      *Trial;
+    out:    Bytes;
+    clock:  i64;
+    docs:   Vector[Open];
+    shown:  *Doc;
+    views:  Vector[*panels.Panel];
+    drawn:  Vector[Drawn];
+    status: Bytes;
+    wanted: Vector[usize];
+    asked:  host.Question;
+    open:   bool;
+    looks:  Vector[*Look];
+    cfg:    config.Config;
+    file:   Bytes;
+    why:    Bytes;
+}
+
+var side: host.Editor;
+
+fun at(ctx: ptr) *Stage {
+    ret ctx;
+}
+
+# a name the editor keeps as the program wrote it: its own without the account before them
+fun own(x: *Ext, name: str) str {
+    val n: usize = str_len(x.account);
+    if (str_starts_with(name, x.account) && name[n] == '/' && host.mine(x, ?name[n + 1])) { ret ?name[n + 1]; }
+    ret name;
+}
+
+# write a line down
+fun put(s: *Stage, line: str) {
+    mem.puts(?s.out, line);
+    mem.putc(?s.out, '\n');
+}
+
+# write a word down after a blank
+fun word(s: *Stage, w: str) {
+    mem.putc(?s.out, ' ');
+    trial.quote_z(w, ?s.out);
+}
+
+# write a text down a line at a time, each line after a |
+fun text(s: *Stage, p: *u8, n: usize) {
+    var at: usize = 0;
+    for (at < n) {
+        var end: usize = at;
+        for (end < n && p[end] != '\n') { end = end + 1; }
+        mem.putc(?s.out, '|');
+        if (end > at) {
+            mem.putc(?s.out, ' ');
+            mem.put(?s.out, ?p[at], end - at);
+        }
+        mem.putc(?s.out, '\n');
+        at = end + 1;
+    }
+}
+
+fun now(ctx: ptr) i64 {
+    ret at(ctx).clock;
+}
+
+fun say(ctx: ptr, level: u8, who: str, what: str) {
+    val s: *Stage = at(ctx);
+    if (level == app.ERROR)   { mem.puts(?s.out, "error"); }
+    or (level == app.WARNING) { mem.puts(?s.out, "warn"); }
+    or                        { mem.puts(?s.out, "say"); }
+    # a failure names the program's files by where they are, which is the extension's folder
+    # on this machine, and is written down from the folder
+    var plain: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?plain); }
+    val dir: str   = s.x.dir;
+    val n:   usize = str_len(dir);
+    var i:   usize = 0;
+    for (what[i] != 0) {
+        if (str_starts_with(?what[i], dir) && (what[i + n] == '/' || what[i + n] == '\\')) {
+            i = i + n + 1;
+            cnt;
+        }
+        mem.putc(?plain, what[i]);
+        i = i + 1;
+    }
+    word(s, mem.z(?plain));
+    mem.putc(?s.out, '\n');
+}
+
+fun status(ctx: ptr) {}
+
+fun panel(ctx: ptr, p: *panels.Panel) {}
+
+fun show(ctx: ptr, p: *panels.Panel, grab: bool) {
+    val s: *Stage = at(ctx);
+    mem.puts(?s.out, "show");
+    word(s, own(s.x, p.name));
+    if (grab) { mem.puts(?s.out, " focus"); }
+    mem.putc(?s.out, '\n');
+    if (!on_screen(s, p)) { mem.push[*panels.Panel](?s.views, p); }
+}
+
+fun on_screen(s: *Stage, p: *panels.Panel) bool {
+    var i: usize = 0;
+    for (i < s.views.len) {
+        if (s.views.data[i] == p) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+fun shown(ctx: ptr, p: *panels.Panel) bool {
+    ret on_screen(at(ctx), p);
+}
+
+fun want(ctx: ptr, name: str) bool {
+    val s:  *Stage = at(ctx);
+    val to: usize  = commands.find(name);
+    if (to == keymap.NONE || commands.all.data[to].off) { ret false; }
+    mem.puts(?s.out, "command");
+    word(s, own(s.x, name));
+    mem.putc(?s.out, '\n');
+    mem.push[usize](?s.wanted, to);
+    ret true;
+}
+
+fun folder(ctx: ptr) str {
+    ret FOLDER;
+}
+
+fun doc_of(ctx: ptr) *Doc {
+    ret at(ctx).shown;
+}
+
+fun edited(ctx: ptr, d: *Doc) {}
+
+# the whole path of a path a program or a script said, under the folder when it does
+# not begin at the root
+fun whole(said: str, out: *Bytes) str {
+    out.len = 0;
+    if (said[0] == '/') {
+        mem.puts(out, said);
+        ret mem.z(out);
+    }
+    var i: usize = 0;
+    for (said[i] == '.' && said[i + 1] == '/') { i = i + 2; }
+    mem.puts(out, FOLDER);
+    mem.putc(out, '/');
+    mem.puts(out, ?said[i]);
+    ret mem.z(out);
+}
+
+# a whole path as the script says it, from the folder when it is under it
+fun under(path: str) str {
+    val n: usize = str_len(FOLDER);
+    if (str_starts_with(path, FOLDER) && path[n] == '/') { ret ?path[n + 1]; }
+    ret path;
+}
+
+# the document of a whole path, made when there is none and told of as it opens
+fun hold(s: *Stage, path: str) *Doc {
+    var i: usize = 0;
+    for (i < s.docs.len) {
+        if (str_equals(s.docs.data[i].d.path, path)) { ret s.docs.data[i].d; }
+        i = i + 1;
+    }
+    val d: *Doc = mem.new[Doc]();
+    doc.init(d);
+    d.path = mem.dup(path);
+    mem.push[Open](?s.docs, Open{d: d, rev: d.rev});
+    calls.event(calls.OPEN, d.path);
+    ret d;
+}
+
+fun open(ctx: ptr, said: str, line: usize, column: usize, grab: bool) {
+    val s: *Stage = at(ctx);
+    mem.puts(?s.out, "open");
+    word(s, said);
+    if (line > 0) {
+        mem.puts(?s.out, " line ");
+        mem.puti(?s.out, line::i64);
+    }
+    if (column > 0) {
+        mem.puts(?s.out, " column ");
+        mem.puti(?s.out, column::i64);
+    }
+    if (grab) { mem.puts(?s.out, " focus"); }
+    mem.putc(?s.out, '\n');
+    var path: Bytes = mem.list[u8]();
+    s.shown = hold(s, whole(said, ?path));
+    mem.drop[u8](?path);
+}
+
+fun page(ctx: ptr, p: *host.Page) {
+    val s: *Stage = at(ctx);
+    mem.puts(?s.out, "page");
+    word(s, own(s.x, p.name));
+    word(s, p.title);
+    if (p.like[0] != 0) {
+        mem.puts(?s.out, " like");
+        word(s, p.like);
+    }
+    if (p.focus) { mem.puts(?s.out, " focus"); }
+    mem.putc(?s.out, '\n');
+    text(s, p.text.data, p.text.len);
+}
+
+fun asking(ctx: ptr) bool {
+    ret at(ctx).open;
+}
+
+fun forget(s: *Stage) {
+    if (!s.open) { ret; }
+    mem.free(s.asked.title);
+    var i: usize = 0;
+    for (i < s.asked.items.len) {
+        mem.free(s.asked.items.data[i].id);
+        i = i + 1;
+    }
+    mem.drop[host.Item](?s.asked.items);
+    s.open = false;
+}
+
+fun ask(ctx: ptr, q: *host.Question) {
+    val s: *Stage = at(ctx);
+    forget(s);
+    s.asked = host.Question{kind: q.kind, owner: q.owner, hook: q.hook, title: mem.dup(q.title), start: "", items: mem.list[host.Item]()};
+    s.open  = true;
+    if (q.kind == host.YES) {
+        mem.puts(?s.out, "confirm");
+        word(s, q.title);
+        mem.putc(?s.out, '\n');
+        ret;
+    }
+    if (q.kind == host.LINE) {
+        mem.puts(?s.out, "ask");
+        word(s, q.title);
+        if (q.start[0] != 0) {
+            mem.puts(?s.out, " start");
+            word(s, q.start);
+        }
+        mem.putc(?s.out, '\n');
+        ret;
+    }
+    mem.puts(?s.out, "pick");
+    word(s, q.title);
+    mem.putc(?s.out, '\n');
+    var i: usize = 0;
+    for (i < q.items.len) {
+        val it: *host.Item = ?q.items.data[i];
+        mem.puts(?s.out, " ");
+        word(s, it.id);
+        word(s, it.label);
+        if (it.detail[0] != 0) { word(s, it.detail); }
+        mem.putc(?s.out, '\n');
+        mem.push[host.Item](?s.asked.items, host.Item{id: mem.dup(it.id), label: "", detail: ""});
+        i = i + 1;
+    }
+}
+
+fun unask(ctx: ptr, owner: u16) {
+    val s: *Stage = at(ctx);
+    if (s.open && s.asked.owner == owner) { forget(s); }
+}
+
+fun start(ctx: ptr, r: *host.Run) ptr {
+    val s: *Stage = at(ctx);
+    mem.puts(?s.out, "start");
+    var i: usize = 0;
+    for (i < r.n) {
+        word(s, r.argv[i]);
+        i = i + 1;
+    }
+    if (r.folder[0] != 0) {
+        mem.puts(?s.out, " in");
+        word(s, r.folder);
+    }
+    mem.putc(?s.out, '\n');
+    if (r.input.len > 0) {
+        mem.puts(?s.out, " input\n");
+        text(s, r.input.data, r.input.len);
+    }
+    var k: usize = 0;
+    for (k < s.t.programs.len) {
+        val p: *trial.Program = ?s.t.programs.data[k];
+        k = k + 1;
+        if (p.argv.len != r.n) { cnt; }
+        var same: bool = true;
+        i = 0;
+        for (same && i < r.n) {
+            same = str_equals(p.argv.data[i], r.argv[i]);
+            i    = i + 1;
+        }
+        if (!same) { cnt; }
+        val j: *Proc = mem.new[Proc]();
+        j.p = p;
+        ret j;
+    }
+    put(s, " no program in the script is these words, so it could not be started");
+    ret nil;
+}
+
+fun take(ctx: ptr, h: ptr, out: *Bytes, errs: *Bytes, most: usize) bool {
+    val j: *Proc = h;
+    var n: usize = j.p.out.len;
+    if (n > most) { n = most; }
+    if (n > 0)    { mem.put(out, j.p.out.data, n); }
+    n = j.p.errs.len;
+    if (n > most) { n = most; }
+    if (n > 0)    { mem.put(errs, j.p.errs.data, n); }
+    ret true;
+}
+
+fun code(ctx: ptr, h: ptr) i64 {
+    val j: *Proc = h;
+    ret j.p.code;
+}
+
+fun end(ctx: ptr, h: ptr) {
+    mem.del[Proc](h);
+}
+
+fun look(ctx: ptr, said: str) ptr {
+    val s: *Stage = at(ctx);
+    mem.puts(?s.out, "watch");
+    word(s, said);
+    mem.putc(?s.out, '\n');
+    val l: *Look = mem.new[Look]();
+    l.said    = mem.dup(said);
+    l.changed = false;
+    mem.push[*Look](?s.looks, l);
+    ret l;
+}
+
+fun changed(ctx: ptr, h: ptr) bool {
+    val l:  *Look = h;
+    val is: bool  = l.changed;
+    l.changed = false;
+    ret is;
+}
+
+fun unlook(ctx: ptr, h: ptr) {
+    val s: *Stage = at(ctx);
+    var i: usize  = 0;
+    for (i < s.looks.len) {
+        if (s.looks.data[i] == h) {
+            mem.cut[*Look](?s.looks, i, 1);
+            brk;
+        }
+        i = i + 1;
+    }
+    val l: *Look = h;
+    mem.free(l.said);
+    mem.del[Look](l);
+}
+
+fun setting(ctx: ptr, x: *Ext, key: str, kind: *config.Kind) *config.Slot {
+    val s:    *Stage       = at(ctx);
+    val slot: *config.Slot = config.extra(x.cfg, x.id, key, kind);
+    mem.puts(?s.out, "read");
+    word(s, key);
+    if (slot == nil) {
+        put(s, " nil");
+        ret nil;
+    }
+    mem.putc(?s.out, ' ');
+    val k: config.Kind = @kind;
+    if (k == config.INT) { mem.puti(?s.out, slot.n); }
+    or (k == config.BOOL) {
+        if (slot.b) { mem.puts(?s.out, "true"); }
+        or          { mem.puts(?s.out, "false"); }
+    }
+    or (k == config.TEXT) { trial.quote_z(slot.s, ?s.out); }
+    or {
+        mem.putc(?s.out, '[');
+        var i: usize = 0;
+        for (i < slot.l.len) {
+            if (i > 0) { mem.putc(?s.out, ' '); }
+            trial.quote_z(slot.l.data[i], ?s.out);
+            i = i + 1;
+        }
+        mem.putc(?s.out, ']');
+    }
+    mem.putc(?s.out, '\n');
+    ret slot;
+}
+
+# the editor a stage plays
+fun editor(s: *Stage) *host.Editor {
+    side = host.Editor{
+        ctx:     s,
+        now:     now,
+        say:     say,
+        status:  status,
+        panel:   panel,
+        show:    show,
+        shown:   shown,
+        want:    want,
+        folder:  folder,
+        doc:     doc_of,
+        edited:  edited,
+        open:    open,
+        page:    page,
+        asking:  asking,
+        ask:     ask,
+        unask:   unask,
+        start:   start,
+        take:    take,
+        code:    code,
+        end:     end,
+        look:    look,
+        changed: changed,
+        unlook:  unlook,
+        setting: setting
+    };
+    ret ?side;
+}
+
+# write a panel as it is now
+fun draw(x: *Ext, p: *panels.Panel, out: *Bytes) {
+    mem.puts(out, "view ");
+    trial.quote_z(own(x, p.name), out);
+    mem.putc(out, ' ');
+    trial.quote_z(p.title, out);
+    mem.putc(out, '\n');
+    var i: usize = 0;
+    for (i < p.rows.len) {
+        val r: *panels.Row = ?p.rows.data[i];
+        if (i == p.at && r.id != 0) { mem.puts(out, "> "); }
+        or                          { mem.puts(out, "  "); }
+        var d: u8 = 0;
+        for (d < r.depth) {
+            mem.puts(out, "  ");
+            d = d + 1;
+        }
+        if (r.head) { mem.puts(out, "head "); }
+        or          { mem.puts(out, "row "); }
+        trial.quote_z(panels.text(p, r.text), out);
+        if (r.id != 0) {
+            mem.puts(out, " id ");
+            trial.quote_z(panels.text(p, r.id), out);
+        }
+        if (r.detail != 0) {
+            mem.puts(out, " detail ");
+            trial.quote_z(panels.text(p, r.detail), out);
+        }
+        if (r.mark != 0) {
+            mem.puts(out, " mark ");
+            trial.quote_z(panels.text(p, r.mark), out);
+        }
+        if (r.tone != panels.PLAIN) {
+            mem.puts(out, " tone ");
+            mem.puts(out, panels.TONE_NAMES[r.tone]);
+        }
+        mem.putc(out, '\n');
+        i = i + 1;
+    }
+}
+
+# write down what changed in the step that is over: each panel, the status and each
+# document's text, as they are now and only where they are not as last written
+fun flush(s: *Stage) {
+    var now: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?now); }
+    var i: usize = 0;
+    for (i < panels.all.len) {
+        val p: *panels.Panel = panels.all.data[i];
+        i = i + 1;
+        if (p.owner != s.x.owner) { cnt; }
+        now.len = 0;
+        draw(s.x, p, ?now);
+        var k: usize = 0;
+        for (k < s.drawn.len && s.drawn.data[k].p != p) { k = k + 1; }
+        if (k == s.drawn.len) { mem.push[Drawn](?s.drawn, Drawn{p: p, text: mem.list[u8]()}); }
+        val was: *Bytes = ?s.drawn.data[k].text;
+        if (was.len == now.len && (now.len == 0 || memory.equal[u8](was.data, now.data, now.len))) { cnt; }
+        mem.put(?s.out, now.data, now.len);
+        was.len = 0;
+        mem.put(was, now.data, now.len);
+    }
+    val st: *Bytes = ?s.x.status;
+    if (st.len != s.status.len || (st.len > 0 && !memory.equal[u8](st.data, s.status.data, st.len))) {
+        mem.puts(?s.out, "status ");
+        trial.quote(st.data, st.len, ?s.out);
+        mem.putc(?s.out, '\n');
+        s.status.len = 0;
+        if (st.len > 0) { mem.put(?s.status, st.data, st.len); }
+    }
+    i = 0;
+    for (i < s.docs.len) {
+        val o: *Open = ?s.docs.data[i];
+        i = i + 1;
+        if (o.d.rev == o.rev) { cnt; }
+        o.rev = o.d.rev;
+        mem.puts(?s.out, "text");
+        word(s, under(o.d.path));
+        mem.putc(?s.out, '\n');
+        now.len = 0;
+        tb.copy(?o.d.buf, Pos{line: 0, col: 0}, tb.end(?o.d.buf), ?now);
+        text(s, now.data, now.len);
+    }
+}
+
+# make every call an extension is owed until it comes to rest: the commands asked for by
+# name, what the programs it started wrote, what happened and the timers that are due
+fun settle(s: *Stage) bool {
+    var round: usize = 0;
+    for (round < ROUNDS) {
+        round = round + 1;
+        var ran: bool  = s.wanted.len > 0;
+        var i:   usize = 0;
+        for (i < s.wanted.len) {
+            val c: *commands.Command = ?commands.all.data[s.wanted.data[i]];
+            i = i + 1;
+            # a command of the editor's own is written down and not played
+            if (c.owner != 0 && !c.off) { c.run(nil, c.arg); }
+        }
+        s.wanted.len = 0;
+        spawn.poll();
+        hear.poll();
+        if (run.drain())                                                      { ran = true; }
+        if (!ran && s.wanted.len == 0 && !spawn.owed() && calls.count() == 0) { ret true; }
+    }
+    put(s, "the extension did not come to rest");
+    ret false;
+}
+
+# say why a step cannot be done
+fun cannot(s: *Stage, st: *trial.Step, what: str, name: str) bool {
+    s.why.len = 0;
+    mem.puts(?s.why, "line ");
+    mem.puti(?s.why, st.line::i64);
+    mem.puts(?s.why, ": ");
+    mem.puts(?s.why, what);
+    if (name != nil) { mem.puts(?s.why, name); }
+    ret false;
+}
+
+# read the settings file again, the extension's table as the script has it so far
+fun reread(s: *Stage) bool {
+    config.free(?s.cfg);
+    config.defaults(?s.cfg, color.Depth.truecolor{});
+    var told: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?told); }
+    config.apply(?s.cfg, s.file.data, s.file.len, config.YOURS, ?told);
+    if (told.len == 0) { ret true; }
+    s.why.len = 0;
+    mem.puts(?s.why, "the settings the script gives are wrong: ");
+    mem.put(?s.why, told.data, told.len);
+    ret false;
+}
+
+# the panel of the extension a script names, or nil
+fun view_of(s: *Stage, name: str) *panels.Panel {
+    var named: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?named); }
+    val p: *panels.Panel = panels.find(host.full(s.x, name, ?named));
+    if (p == nil || p.owner != s.x.owner) { ret nil; }
+    ret p;
+}
+
+# do one step of the script
+fun step(s: *Stage, st: *trial.Step) bool {
+    var path: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?path); }
+    if (st.act == trial.SET) {
+        mem.puts(?s.file, st.a);
+        mem.putc(?s.file, '\n');
+        if (!reread(s)) { ret false; }
+        calls.event(calls.SETTINGS, "");
+        ret true;
+    }
+    if (st.act == trial.RUN) {
+        var named: Bytes = mem.list[u8]();
+        fin { mem.drop[u8](?named); }
+        val to: usize = commands.find(host.full(s.x, st.a, ?named));
+        if (to == keymap.NONE || commands.all.data[to].off || commands.all.data[to].owner != s.x.owner) { ret cannot(s, st, "the extension has no command ", st.a); }
+        commands.all.data[to].run(nil, commands.all.data[to].arg);
+        ret true;
+    }
+    if (st.act == trial.OPEN || st.act == trial.SAVE) {
+        val d: *Doc = hold(s, whole(st.a, ?path));
+        if (st.has) { tb.load(?d.buf, st.text.data, st.text.len); }
+        s.shown = d;
+        if (st.act == trial.SAVE) { calls.event(calls.SAVE, d.path); }
+        ret true;
+    }
+    if (st.act == trial.CLOSE) {
+        val p: str   = whole(st.a, ?path);
+        var i: usize = 0;
+        for (i < s.docs.len && !str_equals(s.docs.data[i].d.path, p)) { i = i + 1; }
+        if (i == s.docs.len) { ret cannot(s, st, "no document is open of ", st.a); }
+        val d: *Doc = s.docs.data[i].d;
+        calls.event(calls.CLOSE, d.path);
+        mem.cut[Open](?s.docs, i, 1);
+        if (s.shown == d) {
+            s.shown = nil;
+            if (s.docs.len > 0) { s.shown = s.docs.data[s.docs.len - 1].d; }
+        }
+        doc.free(d);
+        mem.del[Doc](d);
+        ret true;
+    }
+    if (st.act == trial.CHOOSE) {
+        val p: *panels.Panel = view_of(s, st.a);
+        if (p == nil)                { ret cannot(s, st, "the extension has no view ", st.a); }
+        if (!panels.select(p, st.b)) { ret cannot(s, st, "the view has no row of the id ", st.b); }
+        panels.choose(p, p.at);
+        ret true;
+    }
+    if (st.act == trial.HIDE) {
+        val p: *panels.Panel = view_of(s, st.a);
+        if (p == nil) { ret cannot(s, st, "the extension has no view ", st.a); }
+        var i: usize = 0;
+        for (i < s.views.len) {
+            if (s.views.data[i] == p) { mem.cut[*panels.Panel](?s.views, i, 1); }
+            or                        { i = i + 1; }
+        }
+        ret true;
+    }
+    if (st.act == trial.ANSWER) {
+        if (!s.open) { ret cannot(s, st, "the extension asked nothing to answer", nil); }
+        var c: calls.Call = calls.to(s.asked.owner, s.asked.hook, true);
+        if (s.asked.kind == host.LINE) { calls.word(?c, st.a); }
+        or (s.asked.kind == host.PICK) {
+            var i: usize = 0;
+            for (i < s.asked.items.len && !str_equals(s.asked.items.data[i].id, st.a)) { i = i + 1; }
+            if (i == s.asked.items.len) {
+                calls.free(?c);
+                ret cannot(s, st, "there is nothing to pick of the id ", st.a);
+            }
+            calls.word(?c, st.a);
+        }
+        forget(s);
+        calls.post(c);
+        ret true;
+    }
+    if (st.act == trial.DISMISS) {
+        if (!s.open) { ret cannot(s, st, "the extension asked nothing to back out of", nil); }
+        forget(s);
+        ret true;
+    }
+    if (st.act == trial.WAIT) {
+        val until: i64 = s.clock + st.ms;
+        for {
+            val due: i64 = hear.due();
+            if (due < 0 || s.clock + due > until) { brk; }
+            s.clock = s.clock + due;
+            if (!settle(s)) { ret true; }
+        }
+        s.clock = until;
+        ret true;
+    }
+    var i:     usize = 0;
+    var found: bool  = false;
+    for (i < s.looks.len) {
+        if (str_equals(s.looks.data[i].said, st.a)) {
+            s.looks.data[i].changed = true;
+            found                   = true;
+        }
+        i = i + 1;
+    }
+    if (!found) { ret cannot(s, st, "the extension watches no path ", st.a); }
+    ret true;
+}
+
+# let go of what a stage holds, the extension ended first so it holds none of it
+fun clear(s: *Stage) {
+    load.stop(s.x);
+    forget(s);
+    var i: usize = 0;
+    for (i < s.docs.len) {
+        doc.free(s.docs.data[i].d);
+        mem.del[Doc](s.docs.data[i].d);
+        i = i + 1;
+    }
+    mem.drop[Open](?s.docs);
+    mem.drop[*panels.Panel](?s.views);
+    i = 0;
+    for (i < s.drawn.len) {
+        mem.drop[u8](?s.drawn.data[i].text);
+        i = i + 1;
+    }
+    mem.drop[Drawn](?s.drawn);
+    mem.drop[u8](?s.status);
+    mem.drop[usize](?s.wanted);
+    mem.drop[*Look](?s.looks);
+    mem.drop[u8](?s.file);
+    config.free(?s.cfg);
+    host.settings = nil;
+    s.x.cfg       = nil;
+    host.editor   = nil;
+}
+
+# play a script: load the extension on a stage, read the settings the script starts
+# with, and take each step after, writing down what the extension does
+# ---
+# x:   the extension, its folder set
+# t:   the script
+# out: receives what it did
+# why: receives why the script could not be played: the extension did not load, or a
+#      step could not be done
+# ret: whether it was played
+pub fun play(x: *Ext, t: *Trial, out: *Bytes, why: *Bytes) bool {
+    var s: Stage;
+    s.x      = x;
+    s.t      = t;
+    s.out    = mem.list[u8]();
+    s.clock  = 0;
+    s.docs   = mem.list[Open]();
+    s.shown  = nil;
+    s.views  = mem.list[*panels.Panel]();
+    s.drawn  = mem.list[Drawn]();
+    s.status = mem.list[u8]();
+    s.wanted = mem.list[usize]();
+    s.open   = false;
+    s.looks  = mem.list[*Look]();
+    s.file   = mem.list[u8]();
+    s.why    = mem.list[u8]();
+    config.defaults(?s.cfg, color.Depth.truecolor{});
+    host.settings = ?s.cfg;
+    x.cfg         = ?s.cfg;
+    host.editor   = editor(?s);
+    fin {
+        clear(?s);
+        mem.put(out, s.out.data, s.out.len);
+        mem.put(why, s.why.data, s.why.len);
+        mem.drop[u8](?s.out);
+        mem.drop[u8](?s.why);
+    }
+
+    put(?s, "> start");
+    if (!load.start(x)) {
+        mem.puts(?s.why, "the extension did not load:\n");
+        mem.put(?s.why, x.said.data, x.said.len);
+        ret false;
+    }
+    # the settings the script starts with are the file as the editor reads it once every
+    # extension has loaded, and then tells them so
+    mem.putc(?s.file, '[');
+    config.quote(x.id, ?s.file);
+    mem.puts(?s.file, "]\n");
+    var i: usize = 0;
+    for (i < t.steps.len && t.steps.data[i].act == trial.SET) {
+        mem.puts(?s.file, t.steps.data[i].a);
+        mem.putc(?s.file, '\n');
+        i = i + 1;
+    }
+    if (!reread(?s)) { ret false; }
+    calls.event(calls.SETTINGS, "");
+    settle(?s);
+    flush(?s);
+    for (i < t.steps.len) {
+        val st: *trial.Step = ?t.steps.data[i];
+        i = i + 1;
+        mem.puts(?s.out, "> ");
+        mem.puts(?s.out, st.said);
+        mem.putc(?s.out, '\n');
+        if (!step(?s, st)) { ret false; }
+        settle(?s);
+        flush(?s);
+    }
+    ret true;
+}
+
+#[testing]
+use A:     std.allocator;
+#[testing]
+use pages: std.allocator.page;
+#[testing]
+use fs:    std.filesystem;
+#[testing]
+use std.types.error.err;
+
+#[testing]
+fun write_as(dir: str, name: str, text: str) {
+    val file: str   = mem.dup(dir);
+    var path: Bytes = mem.list[u8]();
+    mem.puts(?path, dir);
+    mem.putc(?path, '/');
+    mem.puts(?path, name);
+    fs.write_bytes(mem.z(?path), text, str_len(text), 0o644);
+    mem.drop[u8](?path);
+}
+
+#[testing]
+fun played(x: *Ext, script: str, out: *Bytes, why: *Bytes) bool {
+    var t: Trial;
+    out.len = 0;
+    why.len = 0;
+    if (!trial.parse(script, str_len(script), "t.test", ?t, why)) { ret false; }
+    val ok: bool = play(x, ?t, out, why);
+    trial.free(?t);
+    ret ok;
+}
+
+test play__what_an_extension_does_is_written_down_and_nothing_runs {
+    var al:   A.Allocator;
+    val made: err[A.Error] = pages.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    val dir: str = load.scratch();
+    if (dir == nil) { ret 70; }
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+    write_as(dir, "extension.toml", "id = \"kit\"\napi = \"1.0\"\nruns = [\"wc\"]\n");
+    write_as(
+        dir,
+        "main.mevl",
+        \\use mide.command
+        \\use mide.editor
+        \\use mide.event
+        \\use mide.process
+        \\use mide.setting
+        \\use mide.view
+        \\
+        \\setting.add(setting.spec{key: "depth", kind: "number", number: 2, most: 9})
+        \\view.add(view.spec{name: "kit.list", title: "Kit", side: "bottom"})
+        \\command.add(command.spec{name: "kit.count", title: "Kit: Count", run: fun() do
+        \\    process.run(process.spec{run: ["wc", "-l"], input: editor.text(), line: fun(l: str) do
+        \\        editor.say("line {l}")
+        \\    end, done: fun(code: num, out: str, errs: str) do
+        \\        editor.status("counted {code}")
+        \\        view.rows("kit.list", [view.row{id: "a", text: "A", tone: "added"}, view.row{text: "B", mark: "!", depth: 2}])
+        \\    end})
+        \\end})
+        \\command.add(command.spec{name: "kit.pick", title: "Kit: Pick", run: fun() do
+        \\    editor.pick("which", [editor.item{id: "x", label: "Ex"}, editor.item{id: "y", detail: "why"}], fun(id: str) do
+        \\        editor.show(editor.page{name: "kit.page", title: "Picked", text: "picked {id}\nend"})
+        \\        editor.insert("[{id}]")
+        \\    end)
+        \\end})
+        \\command.add(command.spec{name: "kit.ask", title: "Kit: Ask", run: fun() do
+        \\    editor.ask("name", "", fun(s: str) do editor.open(s, 2, 3) end)
+        \\end})
+        \\event.on("settings", fun(p: str) do
+        \\    var d: num = setting.get("depth")
+        \\    event.after(d, fun() do editor.warn("late {d}") end)
+        \\end)
+        \\event.watch("conf/", fun(p: str) do command.run("kit.count") end)
+        \\event.on("save", fun(p: str) do process.run(process.spec{run: ["wc", "-c", p], done: fun(code: num, out: str, errs: str) do editor.say("{code} {errs}") end}) end)
+        );
+    val x: *Ext = host.at(dir, host.LOCAL);
+    manage.declare();
+    var out: Bytes = mem.list[u8]();
+    var why: Bytes = mem.list[u8]();
+    fin {
+        mem.drop[u8](?out);
+        mem.drop[u8](?why);
+    }
+    val ok: bool = played(
+        x,
+        \\set depth = 3
+        \\program wc -l
+        \\out 2
+        \\program wc -c /work/a.txt
+        \\err no
+        \\code 1
+        \\open a.txt
+        \\| one
+        \\| two
+        \\run kit.count
+        \\run kit.pick
+        \\answer y
+        \\wait 2.5
+        \\wait 0.5
+        \\change conf/
+        \\save a.txt
+        \\save b.txt
+        \\run kit.ask
+        \\answer b.txt
+        ,
+        ?out,
+        ?why);
+    if (!ok) { ret 2; }
+    val want: str =
+        \\> start
+        \\watch conf/
+        \\read depth 3
+        \\view kit.list Kit
+        \\> open a.txt
+        \\> run kit.count
+        \\start wc -l
+        \\ input
+        \\| one
+        \\| two
+        \\say "line 2"
+        \\view kit.list Kit
+        \\> row A id a tone added
+        \\      row B mark !
+        \\status "counted 0"
+        \\> run kit.pick
+        \\pick which
+        \\  x Ex
+        \\  y y why
+        \\> answer y
+        \\page kit.page Picked
+        \\| picked y
+        \\| end
+        \\text a.txt
+        \\| [y]one
+        \\| two
+        \\> wait 2.5
+        \\> wait 0.5
+        \\warn "late 3"
+        \\> change conf/
+        \\command kit.count
+        \\start wc -l
+        \\ input
+        \\| [y]one
+        \\| two
+        \\say "line 2"
+        \\> save a.txt
+        \\start wc -c /work/a.txt
+        \\say "1 no\n"
+        \\> save b.txt
+        \\start wc -c /work/b.txt
+        \\ no program in the script is these words, so it could not be started
+        \\say "-1 the program could not be started"
+        \\> run kit.ask
+        \\ask name
+        \\> answer b.txt
+        \\open b.txt line 2 column 3 focus
+        \\
+    ;
+    if (!str_equals(mem.z(?out), want)) { ret 3; }
+
+    # a step the extension cannot take is said, with what it did up to there
+    if (played(x, "choose kit.list z\n", ?out, ?why) || !str_equals(mem.z(?why), "line 1: the view has no row of the id z"))  { ret 4; }
+    if (played(x, "answer\n", ?out, ?why) || !str_equals(mem.z(?why), "line 1: the extension asked nothing to answer"))       { ret 5; }
+    if (played(x, "run kit.none\n", ?out, ?why) || !str_equals(mem.z(?why), "line 1: the extension has no command kit.none")) { ret 6; }
+    # and a setting the extension never declared is the script's mistake
+    if (played(x, "set nope = 1\n", ?out, ?why) || why.len == 0) { ret 7; }
+    # nothing of the stage is left for the editor once it is played
+    if (host.editor != nil || x.vm != nil) { ret 8; }
+}

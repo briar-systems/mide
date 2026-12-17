@@ -7,13 +7,10 @@
 use mevl.vm;
 use mide.base.mem;
 use mide.base.mem.Bytes;
-use mide.base.paths;
-use mide.core.app;
 use mide.core.calls;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.read;
-use mide.sys.proc;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -41,7 +38,7 @@ val AT_ONCE: usize = 16;       # the programs one extension may have running
 # folder: where it runs, as the program said it, owned
 # input:  what it is fed
 # on:     it was started
-# child:  the process
+# child:  the program as the editor runs it
 # out:    what it wrote
 # errs:   what it wrote to its error stream
 # told:   how far into out the lines were handed on
@@ -55,7 +52,7 @@ rec Job {
     folder: str;
     input:  Bytes;
     on:     bool;
-    child:  proc.Child;
+    child:  ptr;
     out:    Bytes;
     errs:   Bytes;
     told:   usize;
@@ -126,22 +123,17 @@ fun spent(j: *Job) {
 
 # start a program that waits to be, false when it cannot be
 fun begin(j: *Job) bool {
-    val cwd: str = paths.absolute(app.base(host.editor), j.folder);
-    mem.push[str](?j.argv, nil);
-    val ok: bool = proc.start(?j.child, j.argv.data, j.argv.len - 1, nil, cwd, false);
-    j.argv.len = j.argv.len - 1;
-    mem.free(cwd);
-    if (ok) {
-        if (j.input.len > 0) { proc.give(?j.child, j.input.data, j.input.len); }
-        or                   { proc.hush(?j.child); }
-    }
-    j.on = ok;
+    val e: *host.Editor = host.editor;
+    var r: host.Run     = host.Run{argv: j.argv.data, n: j.argv.len, folder: j.folder, input: View{data: j.input.data, len: j.input.len}};
+    j.child = e.start(e.ctx, ?r);
+    j.on    = j.child != nil;
     spent(j);
-    ret ok;
+    ret j.on;
 }
 
 fun end(j: *Job) {
-    if (j.on)            { proc.stop(?j.child); }
+    val e: *host.Editor = host.editor;
+    if (j.on)            { e.end(e.ctx, j.child); }
     or (j.folder != nil) { spent(j); }
     mem.drop[u8](?j.out);
     mem.drop[u8](?j.errs);
@@ -176,17 +168,6 @@ pub fun drop(owner: u16) {
     }
 }
 
-# take in a stream, what is past the most that is kept let go
-fun take(p: *proc.Pipe, to: *Bytes) {
-    if (to.len < MOST) {
-        proc.take(p, to);
-        ret;
-    }
-    var spill: Bytes = mem.list[u8]();
-    proc.take(p, ?spill);
-    mem.drop[u8](?spill);
-}
-
 # hand on the whole lines a program has written since the last were
 fun lines(j: *Job, all: bool) {
     if (j.line == calls.NONE) { ret; }
@@ -204,6 +185,8 @@ fun lines(j: *Job, all: bool) {
 
 # read what every program wrote, and leave a call for each that has ended
 pub fun poll() {
+    val e: *host.Editor = host.editor;
+    if (e == nil) { ret; }
     var i: usize = 0;
     for (jobs.a != nil && i < jobs.len) {
         val j: *Job = jobs.data[i];
@@ -218,18 +201,14 @@ pub fun poll() {
             mem.cut[*Job](?jobs, i, 1);
             cnt;
         }
-        take(j.child.out, ?j.out);
-        take(j.child.errs, ?j.errs);
-        if (!proc.exited(?j.child) || !proc.over(j.child.out) || !proc.over(j.child.errs)) {
+        if (!e.take(e.ctx, j.child, ?j.out, ?j.errs, MOST)) {
             lines(j, false);
             i = i + 1;
             cnt;
         }
-        take(j.child.out, ?j.out);
-        take(j.child.errs, ?j.errs);
         lines(j, true);
         var to: calls.Call = calls.to(j.owner, j.done, j.user);
-        calls.num(?to, j.child.code::f64);
+        calls.num(?to, e.code(e.ctx, j.child)::f64);
         calls.text(?to, j.out.data, j.out.len);
         calls.text(?to, j.errs.data, j.errs.len);
         calls.post(to);

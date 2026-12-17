@@ -61,7 +61,8 @@ fun run(c: *vm.Call) vm.Value {
     if (host.editor == nil) { ret vm.NIL; }
     var named: Bytes = mem.list[u8]();
     fin { mem.drop[u8](?named); }
-    if (!commands.want(host.editor, host.full(vm.host(c), read.arg_text(c, 0), ?named))) { ret vm.fail(c, "there is no command of that name"); }
+    val e: *host.Editor = host.editor;
+    if (!e.want(e.ctx, host.full(vm.host(c), read.arg_text(c, 0), ?named))) { ret vm.fail(c, "there is no command of that name"); }
     ret vm.NIL;
 }
 

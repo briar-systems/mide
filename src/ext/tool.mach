@@ -7,8 +7,11 @@ use mide.base.paths;
 use mide.core.panels;
 use mide.ext.host;
 use mide.ext.host.Ext;
+use mide.ext.index;
 use mide.ext.load;
 use mide.ext.manage;
+use mide.ext.stage;
+use mide.ext.trial;
 use mide.lang.language;
 use mide.text.buffer;
 use mide.text.syntax;
@@ -16,9 +19,15 @@ use std.collections.vector.Vector;
 use fs: std.filesystem;
 use std.print;
 use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
 use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
+use std.types.string.str_compare;
+use std.types.string.str_ends_with;
+use std.types.string.str_len;
 
 # one letter for each class of text, in class order
 val LETTERS: [syntax.CLASSES]u8 = [syntax.CLASSES]u8{' ', 'k', 't', 'f', 'c', 'n', 's', '#', 'a', '$', '.'};
@@ -124,4 +133,125 @@ pub fun paint(dir: str, file: str) i64 {
         i = i + 1;
     }
     ret 0;
+}
+
+# the scripts of an extension's tests, each test/<name>.test, by name
+fun scripts(dir: str) Vector[str] {
+    val tests: str                                = paths.absolute(dir, "test");
+    var out:   Vector[str]                        = mem.list[str]();
+    var got:   res[Vector[fs.Listed], fs.FsError] = fs.read_dir(mem.a, tests);
+    if (sel got.err) {
+        mem.free(tests);
+        ret out;
+    }
+    var i: usize = 0;
+    for (i < got.ok.len) {
+        val item: *fs.Listed = ?got.ok.data[i];
+        i = i + 1;
+        if (!(sel item.name)) { cnt; }
+        val leaf: str = item.name;
+        if (!str_ends_with(leaf, ".test")) { cnt; }
+        # sorted as they are found, so the tests run and are said in one order on every host
+        val path: str   = paths.absolute(tests, leaf);
+        var at:   usize = out.len;
+        for (at > 0 && str_compare(out.data[at - 1], path) > 0) { at = at - 1; }
+        mem.insert[str](?out, at, path);
+    }
+    fs.listed_dnit(?got.ok);
+    mem.free(tests);
+    ret out;
+}
+
+# run an extension's tests: each script under test/ played on a stage, what the extension
+# did set against the golden beside it, <name>.out, and where they part said
+# ---
+# dir:   the extension's folder
+# write: write what it did as each golden in place of setting them against it
+# ret:   0 when every test passed or was written, 1 when one did not or could not be run
+pub fun test(dir: str, write: bool) i64 {
+    var all: Vector[str] = scripts(dir);
+    fin { index.strings_dnit(?all); }
+    if (all.len == 0) {
+        print.printlnf("mide: {} has no tests, test/<name>.test", dir);
+        ret 0;
+    }
+    val full: str  = paths.absolute(nil, dir);
+    val x:    *Ext = host.at(full, host.LOCAL);
+    mem.free(full);
+    manage.declare();
+    var bad: usize = 0;
+    var i:   usize = 0;
+    for (i < all.len) {
+        val path: str = all.data[i];
+        i = i + 1;
+        if (!one(x, path, write)) { bad = bad + 1; }
+    }
+    if (bad > 0) {
+        print.printlnf("mide: {} of {} tests failed", bad, all.len);
+        ret 1;
+    }
+    ret 0;
+}
+
+# run one test, saying how it went
+fun one(x: *Ext, path: str, write: bool) bool {
+    val name: str   = paths.leaf(path);
+    var t:    trial.Trial;
+    var why:  Bytes = mem.list[u8]();
+    var did:  Bytes = mem.list[u8]();
+    fin {
+        trial.free(?t);
+        mem.drop[u8](?why);
+        mem.drop[u8](?did);
+    }
+    var src: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
+    if (sel src.err) {
+        t = trial.empty();
+        print.printlnf("FAIL {}: it cannot be read", name);
+        ret false;
+    }
+    val read: bool = trial.parse(src.ok.data, src.ok.len, name, ?t, ?why);
+    mem.drop[u8](?src.ok);
+    if (!read) {
+        print.printlnf("FAIL {}", mem.z(?why));
+        ret false;
+    }
+    if (!stage.play(x, ?t, ?did, ?why)) {
+        print.printlnf("FAIL {}: {}", name, mem.z(?why));
+        # what it did up to there, to see why
+        out(?did);
+        ret false;
+    }
+    # the golden is the script's path with .out for .test
+    var golden: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?golden); }
+    mem.put(?golden, path, str_len(path) - 5);
+    mem.puts(?golden, ".out");
+    if (write) {
+        val wrote: err[fs.FsError] = fs.write_bytes(mem.z(?golden), did.data, did.len, 0o644);
+        if (sel wrote.err) {
+            print.printlnf("FAIL {}: its golden cannot be written", name);
+            ret false;
+        }
+        print.printlnf("wrote {}", paths.leaf(mem.z(?golden)));
+        ret true;
+    }
+    var want: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, mem.z(?golden));
+    if (sel want.err) {
+        print.printlnf("FAIL {}: there is no {} to compare with, which --write writes", name, paths.leaf(mem.z(?golden)));
+        ret false;
+    }
+    var diff: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?diff); }
+    val same: bool = trial.diff(want.ok.data, want.ok.len, did.data, did.len, ?diff);
+    mem.drop[u8](?want.ok);
+    if (same) {
+        print.printlnf("ok   {}", name);
+        ret true;
+    }
+    print.printlnf("FAIL {}: what it did is not its golden", name);
+    print.printlnf("--- {}", paths.leaf(mem.z(?golden)));
+    print.println("+++ what it did");
+    out(?diff);
+    ret false;
 }

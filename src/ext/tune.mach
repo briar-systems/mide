@@ -55,7 +55,10 @@ fun get(c: *vm.Call) vm.Value {
     val x: *Ext         = vm.host(c);
     val m: *vm.Vm       = c.vm;
     var k: config.Kind;
-    val s: *config.Slot = config.extra(x.cfg, x.id, read.arg_text(c, 0), ?k);
+    var s: *config.Slot = nil;
+    val e: *host.Editor = host.editor;
+    if (e == nil)         { s = config.extra(x.cfg, x.id, read.arg_text(c, 0), ?k); }
+    or                    { s = e.setting(e.ctx, x, read.arg_text(c, 0), ?k); }
     if (s == nil)         { ret vm.NIL; }
     if (k == config.INT)  { ret vm.num(s.n::f64); }
     if (k == config.BOOL) { ret vm.bool(s.b); }
