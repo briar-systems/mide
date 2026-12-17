@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- An extension's program is no longer given mevl's `std.file` or `std.console.read`, so it cannot read or write files behind the editor's back or take its input. One that names them does not load. It reads files through `mide.file`, and what it prints is still kept with it (#70).
+
 ## [0.2.3] - 2026-12-17
 
 ### Changed

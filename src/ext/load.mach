@@ -176,6 +176,20 @@ pub fun stop(x: *Ext) {
     x.ok = false;
 }
 
+# what of mevl's std an extension's program is not given: the disk outside mide.file, and
+# the editor's own input. what it prints is kept with it, so std.console's writing stays
+val HELD: [2]str = [2]str{"std.file", "std.console.read"};
+
+# take away from a vm what an extension's program is not given, so a program that names it
+# does not load
+fun held(v: *vm.Vm) {
+    var i: usize = 0;
+    for (i < $length_of(HELD)) {
+        vm.forbid(v, HELD[i]);
+        i = i + 1;
+    }
+}
+
 # compile and run an extension's program, in place of the one it was running
 # ---
 # x:   the extension
@@ -203,6 +217,7 @@ pub fun start(x: *Ext) bool {
         MODULES[i].bind(x.vm);
         i = i + 1;
     }
+    held(x.vm);
     val main: str  = paths.absolute(x.dir, "main.mevl");
     val ok:   bool = vm.load_source(x.vm, main);
     mem.free(main);
@@ -795,6 +810,42 @@ test start__a_function_left_is_called_in_its_turn_cut_off_when_it_runs_on_and_go
 
     # and it takes its panel and its commands up again when it is started again
     if (!start(x) || p.owner != x.owner || commands.find("local/t.count") != count) { ret 19; }
+    stop(x);
+}
+
+test start__a_program_is_not_given_the_disk_or_the_editors_input {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    val dir: str = scratch();
+    if (dir == nil) { ret 70; }
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+    write_as(dir, "extension.toml", "id = \"probe\"\nname = \"Probe\"\napi = 1\n");
+    val x: *Ext = host.at(dir, host.LOCAL);
+
+    # writing a file is refused before anything of the program runs
+    write(dir, "use std.file\nfile.write(\"written.txt\", \"x\")\n");
+    if (start(x))        { ret 2; }
+    if (x.said.len == 0) { ret 3; }
+    val gone:  str                              = paths.absolute(dir, "written.txt");
+    val there: res[fs.Metadata, io_error.Error] = fs.metadata(gone);
+    mem.free(gone);
+    if (sel there.ok) { ret 4; }
+
+    # and so are reading a file and the editor's input
+    write(dir, "use std.file\nvar t: str = file.read(\"extension.toml\")\n");
+    if (start(x)) { ret 5; }
+    write(dir, "use std.console\nvar t: str = console.read()\n");
+    if (start(x)) { ret 6; }
+
+    # printing is still given, and kept with the extension
+    write(dir, "use std.console\nconsole.print(\"kept\")\n");
+    if (!start(x)) { ret 7; }
     stop(x);
 }
 
