@@ -134,21 +134,50 @@ pub fun is_hash(text: str) bool {
     ret hex(?text[i], 64);
 }
 
-# the account a source belongs to: https://<host>/<account>/<repository>
-# ---
-# source: the url
-# out:    receives the account
-# ret:    whether the url is of that shape
-pub fun account_of(source: str, out: *Bytes) bool {
+# whether a source can be fetched, which is over https alone
+pub fun fetched(source: str) bool {
     val p: str   = "https://";
     var i: usize = 0;
     for (p[i] != 0) {
         if (source[i] != p[i]) { ret false; }
         i = i + 1;
     }
-    for (source[i] != 0 && source[i] != '/') { i = i + 1; }
-    if (source[i] != '/') { ret false; }
-    i = i + 1;
+    ret true;
+}
+
+# whether a url begins with a scheme, and where what follows its :// is
+fun scheme(source: str, name: str, at: *usize) bool {
+    var i: usize = 0;
+    for (name[i] != 0) {
+        if (source[i] != name[i]) { ret false; }
+        i = i + 1;
+    }
+    if (source[i] != ':' || source[i + 1] != '/' || source[i + 2] != '/') { ret false; }
+    @at = i + 3;
+    ret true;
+}
+
+# the account a repository belongs to, from its url as git writes one:
+# https://<host>/<account>/<repository>, ssh://[<user>@]<host>/<account>/<repository>, or
+# [<user>@]<host>:<account>/<repository> as ssh is written for short
+# ---
+# source: the url
+# out:    receives the account
+# ret:    whether the url is of one of those shapes
+pub fun account_of(source: str, out: *Bytes) bool {
+    var i: usize = 0;
+    if (scheme(source, "https", ?i) || scheme(source, "ssh", ?i)) {
+        val host: usize = i;
+        for (source[i] != 0 && source[i] != '/') { i = i + 1; }
+        if (source[i] != '/' || i == host) { ret false; }
+        i = i + 1;
+    }
+    or {
+        # a host of one letter is a drive, as C: is, and no host
+        for (source[i] != 0 && source[i] != ':' && source[i] != '/') { i = i + 1; }
+        if (source[i] != ':' || i < 2) { ret false; }
+        i = i + 1;
+    }
     val from: usize = i;
     for (source[i] != 0 && source[i] != '/') { i = i + 1; }
     if (source[i] != '/' || i == from) { ret false; }
@@ -220,6 +249,11 @@ pub fun parse_entry(text: *u8, n: usize, account: str, name: str, registry: str,
     val api: opt[str] = lookup.get_str(t, "api");
     if (e.source == nil || e.tag == nil || e.commit == nil || e.hash == nil || sel api.none) {
         mem.puts(why, "an entry gives source, tag, commit, hash and api");
+        ok = false;
+    }
+    or (!fetched(e.source)) {
+        mem.puts(why, "its source is not an https url: ");
+        mem.puts(why, e.source);
         ok = false;
     }
     or (!account_of(e.source, ?whose) || !str_equals(mem.z(?whose), account)) {
@@ -368,4 +402,29 @@ test parse_entry__takes_a_pin_and_refuses_one_that_is_not_whole {
     val api: str = "source = \"https://github.com/ann/x\"\ntag = \"v1\"\ncommit = \"baa67d922bf3e8940c96a5d698b6d0eda1067fe0\"\nhash = \"sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04\"\napi = \"one\"\n";
     if (parse_entry(api, str_len(api), "ann", "lua", "r", ?e, ?why))   { ret 7; }
     if (parse_entry(good, str_len(good), "Ann", "lua", "r", ?e, ?why)) { ret 8; }
+    # a source is fetched over https, whatever account its url names
+    val ssh: str = "source = \"git@github.com:ann/x.git\"\ntag = \"v1\"\ncommit = \"baa67d922bf3e8940c96a5d698b6d0eda1067fe0\"\nhash = \"sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04\"\napi = \"1.0\"\n";
+    if (parse_entry(ssh, str_len(ssh), "ann", "x", "r", ?e, ?why)) { ret 9; }
+}
+
+test account_of__reads_https_ssh_and_the_short_ssh_form {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var out: Bytes = mem.list[u8]();
+    if (!account_of("https://github.com/Ann/mide-ext-lua", ?out) || !str_equals(mem.z(?out), "ann"))          { ret 2; }
+    if (!account_of("ssh://git@github.com/ann/x.git", ?out) || !str_equals(mem.z(?out), "ann"))               { ret 3; }
+    if (!account_of("ssh://git@host:2222/bob/x", ?out) || !str_equals(mem.z(?out), "bob"))                    { ret 4; }
+    if (!account_of("git@github.com:briar-systems/x.git", ?out) || !str_equals(mem.z(?out), "briar-systems")) { ret 5; }
+    if (!account_of("github.com:ann/x", ?out) || !str_equals(mem.z(?out), "ann"))                             { ret 6; }
+    # a path, a drive, a url of another scheme or of another depth names no account
+    if (account_of("/srv/git/x", ?out))                                          { ret 7; }
+    if (account_of("C:/ann/x", ?out))                                            { ret 8; }
+    if (account_of("file:///ann/x", ?out))                                       { ret 9; }
+    if (account_of("https://github.com/ann", ?out))                              { ret 10; }
+    if (account_of("https://github.com/a/b/c", ?out))                            { ret 11; }
+    if (account_of("git@github.com:ann/x/y", ?out))                              { ret 12; }
+    if (account_of("https:///ann/x", ?out))                                      { ret 13; }
+    if (!fetched("https://github.com/ann/x") || fetched("git@github.com:ann/x")) { ret 14; }
 }
