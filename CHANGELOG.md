@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `mide ext run` writes what a program writes byte for byte, where it cut each write at its first NUL (#77).
+
 ## [0.3.0] - 2026-12-17
 
 ### Added

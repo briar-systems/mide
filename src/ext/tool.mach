@@ -23,7 +23,8 @@ use mide.lang.language;
 use mide.text.buffer;
 use mide.text.syntax;
 use std.collections.vector.Vector;
-use fs: std.filesystem;
+use fs:       std.filesystem;
+use io_error: std.io.error;
 use std.print;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -95,10 +96,23 @@ fun home(file: str) str {
 
 # what a program run from the command line writes, put on stdout as it is written
 fun shout(ctx: ptr, text: View) {
-    var b: Bytes = mem.list[u8]();
-    mem.put(?b, text.data, text.len);
-    print.print(mem.z(?b));
-    mem.drop[u8](?b);
+    whole(fs.STDOUT, text);
+}
+
+# write every byte of a text to a file, a NUL among them, as a program wrote it
+# ---
+# f:    the file
+# text: the bytes
+# ret:  whether all of them were written
+fun whole(f: fs.File, text: View) bool {
+    var at: usize = 0;
+    for (at < text.len) {
+        val wrote: res[usize, io_error.Error] = fs.write(f, ?text.data[at], text.len - at);
+        if (sel wrote.err) { ret false; }
+        if (wrote.ok == 0) { ret false; }
+        at = at + wrote.ok;
+    }
+    ret true;
 }
 
 # run a program of an extension with no editor, as its own tests are: loaded as the editor
@@ -332,4 +346,36 @@ fun one(x: *Ext, path: str, write: bool) bool {
     print.println("+++ what it did");
     out(?diff);
     ret false;
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+
+test whole__a_program_s_output_is_written_with_its_nul_bytes {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    val dir: str = load.scratch();
+    if (dir == nil) { ret 70; }
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+    val file:   str                          = paths.absolute(dir, "out");
+    var opened: res[fs.File, io_error.Error] = fs.create(file, 0o644);
+    if (sel opened.err) { ret 2; }
+    val wrote: bool = whole(opened.ok, View{data: "a\0b\n", len: 4});
+    fs.close(?opened.ok);
+    if (!wrote) { ret 3; }
+
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, file);
+    mem.free(file);
+    if (sel got.err) { ret 4; }
+    val ok: bool = got.ok.len == 4 && got.ok.data[0] == 'a' && got.ok.data[1] == 0 && got.ok.data[2] == 'b' && got.ok.data[3] == '\n';
+    mem.drop[u8](?got.ok);
+    if (!ok) { ret 5; }
 }
