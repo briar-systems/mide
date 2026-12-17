@@ -42,6 +42,7 @@ pub rec Way {
     entry: str;
     limit: f64;
     out:   mevl.vm.Output;
+    own:   bool;
 }
 ```
 
@@ -55,6 +56,7 @@ the same either way
 | `entry` | `str` | the program's first file, a path in the extension's folder |
 | `limit` | `f64` | the seconds it may run as it loads, 0 for as long as it takes |
 | `out` | `mevl.vm.Output` | where what it writes goes, nil to keep it with the extension for a person to read |
+| `own` | `bool` | the program is its author's own test, run by them on their own machine, which is given what an extension is held from, as a test reads its fixtures from disk |
 
 ## Functions
 

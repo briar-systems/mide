@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - An extension's `extension.toml` names the least mide it runs on, `mide = "0.3.0"`, in place of the api it needs, and is given what that release gives: the `mide.*` modules at the api it gives and the mevl it embeds. An extension that needs a newer mide is refused at install and at load with both versions named, and the Extensions view shows it as needing a newer mide, never as installable. An index's entry and `extensions.lock` record the mide a pin needs the same way (#67).
-- mide is the whole toolchain for an extension, with no mevl binary of its own: `mide ext run <file>` runs one of an extension's files with no editor, as its unit tests in `test/unit/all.mevl`, loaded exactly as the editor loads `main.mevl` with the stage of `mide ext test` behind `mide.*`, and `mide ext lsp` serves an editor the mevl language with `mide.*` known (#67).
+- mide is the whole toolchain for an extension, with no mevl binary of its own: `mide ext run <file>` runs one of an extension's files with no editor, as its unit tests in `test/unit/all.mevl`, loaded exactly as the editor loads `main.mevl` with the stage of `mide ext test` behind `mide.*`, and given `std.file` and `std.console.read` as the author's own tests, and `mide ext lsp` serves an editor the mevl language with `mide.*` known (#67).
 
 ### Changed
 

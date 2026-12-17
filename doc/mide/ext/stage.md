@@ -10,7 +10,7 @@ only when the script waits. nothing runs, and no file is read or written.
 
 Source: [`src/ext/stage.mach`](../../../src/ext/stage.mach)
 
-Uses types from [`mide.core.config`](../core/config.md), [`mide.core.panels`](../core/panels.md), [`mide.ext.host`](host.md).
+Uses types from [`mide.core.config`](../core/config.md), [`mide.core.panels`](../core/panels.md), [`mide.ext.host`](host.md), [`mide.ext.load`](load.md).
 
 | Type | | |
 | :--- | :--- | :--- |
@@ -103,7 +103,7 @@ with, and take each step after, writing down what the extension does
 ### run_file
 
 ```mach
-pub fun run_file(x: *Ext, entry: str, out: mevl.vm.Output, why: *Bytes) bool
+pub fun run_file(x: *Ext, way: mide.ext.load.Way, why: *Bytes) bool
 ```
 
 run a program of an extension on a stage, as its own tests are: made as every extension's
@@ -112,8 +112,7 @@ is, from another of its files, with the stage's editor behind every mide.* it ca
 | Parameter | |
 | :--- | :--- |
 | `x` | the extension, its folder set |
-| `entry` | the program's first file, in the extension's folder |
-| `out` | where what the program writes goes |
+| `way` | the program's first file, in the extension's folder, where what it writes goes, and whether it is its author's own test |
 | `why` | receives why it did not load or run |
 | **returns** | whether it ran to its end |
 
