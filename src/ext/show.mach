@@ -19,10 +19,11 @@ use std.types.view.View;
 #[embed("api/view.mevl")]
 pub val SOURCE: [_]u8;
 
-val DEEPEST: usize = 32;    # how far in a row is set at the most
-val COLUMNS: usize = 64;    # the most columns a view has
-val WIDEST:  usize = 500;   # the most cells a column is wide
-val MOST:    usize = 4096;  # the most rows one fill gives that are taken
+val DEEPEST: usize = 32;        # how far in a row is set at the most
+val COLUMNS: usize = 64;        # the most columns a view has
+val WIDEST:  usize = 500;       # the most cells a column is wide
+val MOST:    usize = 4096;      # the most rows one fill gives that are taken
+val STATE:   usize = 64 << 10;  # the most a view keeps
 
 # the panel of this extension an argument names, or nil with why said
 fun panel(c: *vm.Call, x: *Ext) *panels.Panel {
@@ -109,7 +110,7 @@ fun take_row(c: *vm.Call, x: *Ext, m: *vm.Vm, of: vm.Value, s: *panels.Sheet, ce
     val parts: usize = read.len(m, of, "parts");
     val given: usize = read.len(m, of, "cells");
     if ((parts > 0 || given > 0 || r.folded) && c != nil && !host.needs(c, x, host.V1_1, "a row of parts, of cells or folded")) { ret false; }
-    if (parts > 0 && !add_parts(c, x, m, vm.at(m, of, "parts"), s, ?r, 0))                                           { ret false; }
+    if (parts > 0 && !add_parts(c, x, m, vm.at(m, of, "parts"), s, ?r, 0))                                                      { ret false; }
     if (given > 0 && parts == 0) {
         r.cells = true;
         var k: usize = 0;
@@ -249,7 +250,7 @@ fun add(c: *vm.Call) vm.Value {
     val cursor: str      = read.text(m, of, "cursor");
     val newer:  bool     = read.len(m, of, "columns") > 0 || vm.is_fun(fill) || vm.is_fun(moved) || vm.is_fun(vm.at(m, of, "detail_pick")) || vm.is_fun(vm.at(m, of, "detail_moved")) || cursor[0] != 0 && !str_equals(cursor, "row");
     if (newer && !host.needs(c, x, host.V1_1, "columns, rows on demand, moved, a cursor of parts or a detail")) { ret vm.NIL; }
-    if (cursor[0] != 0 && !str_equals(cursor, "row") && !str_equals(cursor, "part"))                 { ret vm.fail(c, "a view's cursor is \"row\" or \"part\""); }
+    if (cursor[0] != 0 && !str_equals(cursor, "row") && !str_equals(cursor, "part"))                            { ret vm.fail(c, "a view's cursor is \"row\" or \"part\""); }
     val p: *panels.Panel = panels.named(name);
     if (p.run != nil || p.owner != 0 && p.owner != x.owner) { ret vm.fail(c, "there is a view of this name already"); }
     if (!columns(c, m, of, p))                              { ret vm.NIL; }
@@ -264,13 +265,21 @@ fun add(c: *vm.Call) vm.Value {
     p.moved  = host.hold(x, moved);
     p.dpick  = host.hold(x, vm.at(m, of, "detail_pick"));
     p.dmoved = host.hold(x, vm.at(m, of, "detail_moved"));
-    p.stops  = str_equals(cursor, "part");
-    p.fill   = host.hold(x, fill);
+    if (vm.is_fun(vm.at(m, of, "restore")) && !host.needs(c, x, host.V1_1, "a view's restore")) { ret vm.NIL; }
+    p.restore = host.hold(x, vm.at(m, of, "restore"));
+    p.stops   = str_equals(cursor, "part");
+    p.fill    = host.hold(x, fill);
     if (p.fill != calls.NONE) { panels.demand(p, ask, read.count(m, of, "count", 1 << 40)); }
     or (panels.on_demand(p)) {
         p.source = nil;
         panels.refill(p);
     }
+    # a view added once a project's state was read is handed what it kept at once, and one
+    # added before is handed it as the state is read
+    val e:    *host.Editor = host.editor;
+    var kept: Bytes        = mem.list[u8]();
+    if (p.restore != calls.NONE && e != nil && e.state(e.ctx, name, ?kept)) { panels.restored(p, mem.z(?kept)); }
+    mem.drop[u8](?kept);
     var title: str = read.text(m, of, "title");
     if (title[0] == 0) { title = name; }
     panels.retitle(p, title);
@@ -420,6 +429,24 @@ fun count(c: *vm.Call) vm.Value {
     ret vm.NIL;
 }
 
+fun state(c: *vm.Call) vm.Value {
+    val x: *Ext = vm.host(c);
+    if (!host.needs(c, x, host.V1_1, "a view's state")) { ret vm.NIL; }
+    val p: *panels.Panel = panel(c, x);
+    if (p == nil) { ret vm.NIL; }
+    val keep: View = vm.as_str(vm.arg(c, 1));
+    if (keep.data == nil) { ret vm.fail(c, "a view keeps a text"); }
+    var i: usize = 0;
+    for (i < keep.len) {
+        if (keep.data[i] == 0) { ret vm.fail(c, "a view's state holds no NUL"); }
+        i = i + 1;
+    }
+    if (keep.len > STATE) { ret vm.fail(c, "a view's state is 64 KiB at the most"); }
+    val e: *host.Editor = host.editor;
+    if (e != nil) { e.keep(e.ctx, p.name, keep); }
+    ret vm.NIL;
+}
+
 # supply what mide.view declares
 pub fun bind(m: *vm.Vm) {
     vm.native(m, "mide.view.add", add);
@@ -433,4 +460,5 @@ pub fun bind(m: *vm.Vm) {
     vm.native(m, "mide.view.changed", changed);
     vm.native(m, "mide.view.count", count);
     vm.native(m, "mide.view.detail", detail);
+    vm.native(m, "mide.view.state", state);
 }

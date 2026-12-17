@@ -13,6 +13,8 @@
 #   file <path> [<hex>] a fixture: a file the extension reads with mide.file, or one an
 #                      opener takes, holds the bytes the hex digits give and then the |
 #                      lines after. one that holds a NUL is binary
+#   state <view> <text> a fixture: what a view kept when the project was last left, handed
+#                      to its restore
 #
 #   set <key> = <value>  a setting of the extension, as a line of its table in the settings
 #                        file. those before any other step are the file as the editor
@@ -118,11 +120,13 @@ pub rec File {
     data: Bytes;
 }
 
-# a script
+# a script: its program and file fixtures, what views kept, each a view's name and its text,
+# and its steps
 pub rec Trial {
     programs: Vector[Program];
     steps:    Vector[Step];
     files:    Vector[File];
+    states:   Vector[File];
 }
 
 # write a word so that words reads it back as it is: plain when it can be, else quoted
@@ -254,7 +258,7 @@ pub fun words_free(v: *Vector[str]) {
 
 # a script with nothing in it
 pub fun empty() Trial {
-    ret Trial{programs: mem.list[Program](), steps: mem.list[Step](), files: mem.list[File]()};
+    ret Trial{programs: mem.list[Program](), steps: mem.list[Step](), files: mem.list[File](), states: mem.list[File]()};
 }
 
 # let go of a script
@@ -274,6 +278,13 @@ pub fun free(t: *Trial) {
         i = i + 1;
     }
     mem.drop[File](?t.files);
+    i = 0;
+    for (i < t.states.len) {
+        mem.free(t.states.data[i].path);
+        mem.drop[u8](?t.states.data[i].data);
+        i = i + 1;
+    }
+    mem.drop[File](?t.states);
     i = 0;
     for (i < t.steps.len) {
         val s: *Step = ?t.steps.data[i];
@@ -442,6 +453,14 @@ pub fun parse(src: *u8, n: usize, name: str, out: *Trial, why: *Bytes) bool {
             mem.push[File](?out.files, f);
             program = false;
             filed   = true;
+            cnt;
+        }
+        if (str_equals(head, "state")) {
+            if (w.len != 3) { ret wrong(why, name, line, "a state is a view's name and the text it kept"); }
+            var f: File = File{path: mem.dup(w.data[1]), data: mem.list[u8]()};
+            mem.puts(?f.data, w.data[2]);
+            mem.push[File](?out.states, f);
+            program = false;
             cnt;
         }
         if (str_equals(head, "program")) {

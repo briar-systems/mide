@@ -24,6 +24,7 @@ use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.ui.panes;
 use mide.ui.prompt;
+use mide.ui.resume;
 use mide.ui.views;
 use fw: std.filesystem.watch;
 use std.types.bool.bool;
@@ -78,7 +79,9 @@ pub fun editor(a: *App) *host.Editor {
         copy:    copy,
         read:    read,
         size:    size,
-        unopen:  unopen
+        unopen:  unopen,
+        state:   state,
+        keep:    keep
     };
     ret ?side;
 }
@@ -353,6 +356,14 @@ fun unopen(ctx: ptr, p: *panels.Panel, why: str) {
     or                      { openers.closed(p); }
     docs.open(a, path);
     mem.free(path);
+}
+
+fun state(ctx: ptr, name: str, out: *Bytes) bool {
+    ret resume.panel_state(name, out);
+}
+
+fun keep(ctx: ptr, name: str, text: View) {
+    resume.keep_panel(name, text);
 }
 
 fun setting(ctx: ptr, x: *Ext, key: str, kind: *config.Kind) *config.Slot {

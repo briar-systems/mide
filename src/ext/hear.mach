@@ -74,7 +74,7 @@ fun on(c: *vm.Call) vm.Value {
     val what: str   = read.arg_text(c, 0);
     var i:    usize = 0;
     for (i < calls.EVENTS && !str_equals(calls.EVENT_NAMES[i], what)) { i = i + 1; }
-    if (i == calls.EVENTS)                                                 { ret vm.fail(c, "what is told of is \"open\", \"save\", \"close\", \"show\", \"settings\" or \"closed\""); }
+    if (i == calls.EVENTS)                                                            { ret vm.fail(c, "what is told of is \"open\", \"save\", \"close\", \"show\", \"settings\" or \"closed\""); }
     if (i >= calls.FIRST && !host.needs(c, x, host.V1_1, "being told a view closed")) { ret vm.NIL; }
     val hook: u32 = host.hold(x, vm.arg(c, 1));
     if (hook == calls.NONE) { ret vm.fail(c, "there is no function to tell"); }

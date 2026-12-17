@@ -54,7 +54,7 @@ pub fun satisfies(have: Api, need: Api) bool {
 # came in a later version than it asks for is refused it, so an extension that says 1.0
 # behaves as it did on an editor that supplied 1.0, and one that uses more says so
 # ---
-# c:    the call that uses it, which fails, saying why, when it may not
+# c:     the call that uses it, which fails, saying why, when it may not
 # x:     the extension
 # since: the version what it uses came in, as V1_1
 # what:  what it uses, said in the failure, as "a view at main"
@@ -227,6 +227,9 @@ pub rec Run {
 # size:    the size of a file a program said, false when it cannot be read
 # unopen:  an opener did not set up the view it was handed for a file: the view goes, the
 #          file opening as text in its place, and why is said
+# state:   what a view kept, by its full name, appended: false while there is none, as
+#          before a project's state is read
+# keep:    keep a text for a view, by its full name, with the project's state
 pub rec Editor {
     ctx:     ptr;
     now:     fun(ptr) i64;
@@ -256,6 +259,8 @@ pub rec Editor {
     read:    fun(ptr, str, u64, usize, *Bytes) bool;
     size:    fun(ptr, str, *u64) bool;
     unopen:  fun(ptr, *panels.Panel, str);
+    state:   fun(ptr, str, *Bytes) bool;
+    keep:    fun(ptr, str, View);
 }
 
 # the editor programs reach, set as it starts. nil in a tool that has none

@@ -580,6 +580,30 @@ fun gone(s: *Stage, p: *panels.Panel) {
     openers.closed(p);
 }
 
+# what a view kept, from the script's fixtures, as the project's state says once it is read
+fun state(ctx: ptr, name: str, out: *Bytes) bool {
+    val s: *Stage = at(ctx);
+    var i: usize  = 0;
+    for (i < s.t.states.len) {
+        val f: *trial.File = ?s.t.states.data[i];
+        if (str_equals(own(s.x, name), f.path)) {
+            mem.put(out, f.data.data, f.data.len);
+            ret true;
+        }
+        i = i + 1;
+    }
+    ret false;
+}
+
+fun keep(ctx: ptr, name: str, text: View) {
+    val s: *Stage = at(ctx);
+    mem.puts(?s.out, "keep");
+    word(s, own(s.x, name));
+    mem.putc(?s.out, ' ');
+    trial.quote(text.data, text.len, ?s.out);
+    mem.putc(?s.out, '\n');
+}
+
 # the editor a stage plays
 fun editor(s: *Stage) *host.Editor {
     side = host.Editor{
@@ -610,7 +634,9 @@ fun editor(s: *Stage) *host.Editor {
         copy:    copy,
         read:    read_file,
         size:    size,
-        unopen:  unopen
+        unopen:  unopen,
+        state:   state,
+        keep:    keep
     };
     ret ?side;
 }
@@ -1425,7 +1451,8 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\        view.detail("hx.log", [view.row{id: "f1", text: "a.txt", tone: "added"}, view.row{text: "of {id}"}],
         \\            [view.button{label: "Copy", key: "y"}, view.button{label: "Push", command: "hx.push", off: "nothing to push"}])
         \\    end,
-        \\    detail_pick: fun(id: str) do editor.copy("picked {id}") end})
+        \\    detail_pick: fun(id: str) do editor.copy("picked {id}") end,
+        \\    restore: fun(s: str) do editor.say("restored {s}") end})
         \\view.rows("hx.log", [
         \\    view.row{id: "today", head: true, text: "Today"},
         \\    view.row{id: "c1", depth: 1, cells: [[view.part{text: "*", tone: "lane1"}], [view.part{text: "main", tone: "head"}, view.part{text: " fix it"}], "ann"]},
@@ -1441,7 +1468,10 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\        process.run(process.spec{run: ["git", "commit", "-F", "-"], input: s, env: {GIT_EDITOR: "true"}, done: fun(code: num, out: str, errs: str) do editor.say("committed {code}") end})
         \\    end, true)
         \\end})
-        \\command.add(command.spec{name: "hx.jump", title: "Hx: Jump", run: fun() do view.select_at("hx.log", 5) end})
+        \\command.add(command.spec{name: "hx.jump", title: "Hx: Jump", run: fun() do
+        \\    view.select_at("hx.log", 5)
+        \\    view.state("hx.log", "c3")
+        \\end})
         \\event.on("closed", fun(name: str) do editor.say("closed {name}") end)
         \\editor.opener(editor.file_opener{name: "hx.bad", patterns: ["*.bad"], open: fun(path: str, name: str, asked: bool) do fail "no" end})
         \\editor.opener(editor.file_opener{name: "hx.lazy", patterns: ["*.lazy"], open: fun(path: str, name: str, asked: bool) do end})
@@ -1460,7 +1490,7 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\> open x.bad
         \\show hx.bad.1 focus
         \\unopen hx.bad.1 "its open function failed"
-        \\error "main.mevl:63: no"
+        \\error "main.mevl:67: no"
         \\say "closed hx.bad.1"
         \\> open y.lazy
         \\show hx.lazy.1 focus
@@ -1472,6 +1502,7 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
     val ok: bool = played(
         x,
         \\program git commit -F -
+        \\state hx.log c1
         \\file big.bin 00010203040506070809
         \\file note.txt
         \\| plain
@@ -1496,6 +1527,7 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
     if (!ok) { ret 2; }
     val want: str =
         \\> start
+        \\say "restored c1"
         \\view hx.log Log main
         \\  columns GRAPH/3 SUBJECT/fill WHO/6/right
         \\> head Today id today
@@ -1539,6 +1571,7 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\    row |/lane2 | older | bo id c2
         \\> head Older id old folded
         \\> run hx.jump
+        \\keep hx.log c3
         \\view hx.log Log main
         \\  columns GRAPH/3 SUBJECT/fill WHO/6/right
         \\  head Today id today

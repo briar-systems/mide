@@ -173,7 +173,7 @@ fun show(c: *vm.Call) vm.Value {
         focus: host.user && read.flag(m, of, "focus")
     };
     if (p.lang[0] != 0 && !host.needs(c, vm.host(c), host.V1_1, "a page's language")) { ret vm.NIL; }
-    if (p.text.data == nil)                                                { p.text = View{data: "", len: 0}; }
+    if (p.text.data == nil)                                                           { p.text = View{data: "", len: 0}; }
     e.page(e.ctx, ?p);
     ret vm.NIL;
 }
@@ -205,7 +205,7 @@ fun asked(c: *vm.Call, q: *host.Question, then: vm.Value) {
 fun ask(c: *vm.Call) vm.Value {
     val lines: bool = vm.as_bool(vm.arg(c, 3));
     if (lines && !host.needs(c, vm.host(c), host.V1_1, "asking for lines")) { ret vm.NIL; }
-    if (!may_ask(c))                                             { ret vm.NIL; }
+    if (!may_ask(c))                                                        { ret vm.NIL; }
     var q: host.Question = host.Question{kind: host.LINE, title: read.arg_text(c, 0), start: read.arg_text(c, 1), like: ""};
     if (lines) { q.kind = host.TEXT; }
     asked(c, ?q, vm.arg(c, 2));

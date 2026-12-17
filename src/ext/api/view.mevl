@@ -88,6 +88,10 @@ def spec as {
     detail_pick:  fun(str) = nil  # called with a detail row's id when it is chosen (api 1.1)
     detail_moved: fun(str) = nil  # called as the detail's cursor comes to rest on a row, with
                                # its id (api 1.1)
+    restore: fun(str) = nil    # handed what the view kept with view.state when its project
+                               # was last left, once the project opens where it was left off:
+                               # at once when it is open already, and not at all in a folder
+                               # that is no project or for a view that kept nothing (api 1.1)
 }
 
 # add a panel, or take up again one this extension had before. for a view an opener's open
@@ -132,3 +136,8 @@ fun count(name: str, n: num)
 # buttons over them. called again, as from moved, it puts these in place of the ones it had,
 # the cursor kept on the row of the id it was on (api 1.1)
 fun detail(name: str, list: []row, buttons: []button)
+
+# keep a text for a view, as where its cursor was or what it was showing, which its restore
+# is handed when the project opens again. 64 KiB at the most, and kept only in a project
+# (api 1.1)
+fun state(name: str, keep: str)
