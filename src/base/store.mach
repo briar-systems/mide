@@ -59,11 +59,11 @@ fun same(t: *Bytes, at: usize, n: usize, s: str) bool {
     ret true;
 }
 
-# where the line ends on which a list closes, a list written over several lines ending on
-# a later one than it opens on
+# where the line ends on which a list or a table closes, one written over several lines
+# ending on a later one than it opens on
 # ---
 # t:    the text
-# from: where the list opens
+# from: where it opens
 # to:   the end of the line it opens on, kept for a list that never closes
 fun closes(t: *Bytes, from: usize, to: usize) usize {
     var depth: i32   = 0;
@@ -81,8 +81,8 @@ fun closes(t: *Bytes, from: usize, to: usize) usize {
             i = line_end(t, i);
             cnt;
         }
-        or (c == '[') { depth = depth + 1; }
-        or (c == ']') {
+        or (c == '[' || c == '{') { depth = depth + 1; }
+        or (c == ']' || c == '}') {
             depth = depth - 1;
             if (depth == 0) { ret line_end(t, i); }
         }
@@ -131,7 +131,7 @@ fun read(t: *Bytes, at: usize, out: *Line) bool {
     i = i + 1;
     for (i < l.to && blank(t.data[i])) { i = i + 1; }
     l.val = i;
-    if (l.live && i < l.to && t.data[i] == '[') { l.to = closes(t, i, l.to); }
+    if (l.live && i < l.to && (t.data[i] == '[' || t.data[i] == '{')) { l.to = closes(t, i, l.to); }
     l.val_n = value_end(t, i, l.to) - i;
     @out    = l;
     ret true;
@@ -402,6 +402,12 @@ test put__rewrites_a_line_in_place_and_adds_what_is_missing {
     put(?t, "tools", "debugger", "[\"lldb\"]", true);
     put(?t, "tools", "lsp", "false", true);
     if (!is(?t, "[tools]\ndebugger = [\"lldb\"]\nlsp = false\n")) { ret 9; }
+
+    # and so is a table, with a } in a string no end of it
+    t.len = 0;
+    mem.puts(?t, "[files]\nopen_with = {\n  \"*.}\" = \"text\",\n}\nx = 1\n");
+    put(?t, "files", "open_with", "{\"*.bin\" = \"text\"}", true);
+    if (!is(?t, "[files]\nopen_with = {\"*.bin\" = \"text\"}\nx = 1\n")) { ret 11; }
 
     # an empty file takes a table
     t.len = 0;

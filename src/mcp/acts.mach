@@ -13,6 +13,8 @@ use mide.core.app.App;
 use mide.core.commands;
 use mide.core.docs;
 use mide.core.keymap;
+use mide.core.openers;
+use mide.core.panels;
 use mide.lang.lsp;
 use mide.lang.servers;
 use mide.mcp.ask;
@@ -23,12 +25,14 @@ use mide.text.buffer.Pos;
 use mide.text.diff;
 use mide.text.doc;
 use mide.text.doc.Doc;
+use mide.ui.views;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
+use std.types.string.str_equals;
 use std.types.string.str_len;
 
 # say what a command left: what the status bar says, and what now waits to be answered
@@ -73,10 +77,32 @@ pub fun open(a: *App, args: *js.Value, k: *Ask) {
         ask.refuse(k, "path is the file to show", nil);
         ret;
     }
+    val with: str = ask.text_of(args, "with");
+    fin {
+        mem.free(path);
+        mem.free(with);
+    }
+    if (with != nil && !str_equals(with, openers.TEXT) && openers.named(with) == openers.NONE) {
+        ask.refuse(k, "no opener has that name: one is an extension's id and the opener's name, as briar-systems/hex.hex, or text. ", with);
+        ret;
+    }
+    # a file an opener takes opens in its view, as it does for the user
+    val v: *panels.Panel = docs.viewer(a, path, with, true);
+    if (v != nil) {
+        views.show_panel(a, v, true);
+        mem.puts(?k.out, "view ");
+        mem.puts(?k.out, v.name);
+        mem.puts(?k.out, "  ");
+        mem.puts(?k.out, app.name(a, path));
+        mem.puts(?k.out, "  opened by ");
+        mem.puts(?k.out, v.family);
+        mem.putc(?k.out, '\n');
+        ask.did(k);
+        ret;
+    }
     val d: *Doc = docs.open(a, path);
     if (d == nil) {
         ask.refuse(k, "cannot read ", app.name(a, path));
-        mem.free(path);
         ret;
     }
     val line: *js.Value = js.get(args, "line");
@@ -88,7 +114,6 @@ pub fun open(a: *App, args: *js.Value, k: *Ask) {
     sight.header(a, d, ?k.out);
     mem.putc(?k.out, '\n');
     ask.did(k);
-    mem.free(path);
 }
 
 # whether a document is still at the version an ask read it at, the ask refused when not

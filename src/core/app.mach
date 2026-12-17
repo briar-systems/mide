@@ -41,7 +41,8 @@ use chords: mide.ui.body.chord;
 use colors: mide.ui.body.color;
 use mide.ui.body.entries;
 use mide.ui.body.number;
-use typed: mide.ui.body.text;
+use tables: mide.ui.body.table;
+use typed:  mide.ui.body.text;
 use mide.ui.panes;
 use mide.ui.popup;
 use mide.ui.prompt;
@@ -352,6 +353,7 @@ pub val SET_CHOICE: u8 = 3;  # one of a setting's choices being picked
 pub val SET_LIST:   u8 = 4;  # a list being edited
 pub val SET_COLOR:  u8 = 5;  # a color or a style being picked
 pub val SET_CHORD:  u8 = 6;  # a chord being pressed for a command
+pub val SET_MAP:    u8 = 7;  # a table of text to text being edited
 
 # the settings view
 # ---
@@ -371,6 +373,7 @@ pub val SET_CHORD:  u8 = 6;  # a chord being pressed for a command
 # number:  the number popup's body
 # choice:  the choice popup's body
 # entries: the list popup's body
+# table:   the table popup's body
 # pick:    the color popup's body
 # chord:   the key popup's body
 # base:    the settings every run starts from
@@ -394,6 +397,7 @@ pub rec Settings {
     number:  number.Number;
     choice:  choose.Pick;
     entries: entries.Entries;
+    table:   tables.Table;
     pick:    colors.Pick;
     chord:   chords.Chord;
     base:    config.Config;

@@ -3,6 +3,8 @@
 
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.base.pairs;
+use mide.base.pairs.Pair;
 use mide.base.paths;
 use mide.base.store;
 use mide.core.app;
@@ -22,7 +24,9 @@ use std.types.bool.false;
 use std.types.bool.true;
 use std.types.error.err;
 use std.types.result.res;
+use std.types.size.usize;
 use std.types.string.str;
+use std.types.string.str_equals;
 
 # the text of the file changes go to: the open document's when it is open, the file's,
 # or a new file's when there is none yet
@@ -105,5 +109,61 @@ pub fun put(a: *App, path: str, section: str, key: str, value: str) bool {
     store.put(?t, section, key, value, true);
     val ok: bool = write(a, path, d, ?t);
     mem.drop[u8](?t);
+    ret ok;
+}
+
+# what a map setting holds in one settings file alone, over what it starts as
+# ---
+# a:       the app
+# path:    the file
+# from:    whose file it is
+# section: the table the setting is in
+# key:     its name there
+# out:     receives a copy of the map, empty when the file cannot be read as settings
+pub fun own_map(a: *App, path: str, from: config.Source, section: str, key: str, out: *Vector[Pair]) {
+    @out = pairs.make();
+    var t: Bytes = mem.list[u8]();
+    read(a, path, ?t);
+    var c:        config.Config;
+    var problems: Bytes = mem.list[u8]();
+    config.defaults(?c, a.depth);
+    if (config.apply(?c, t.data, t.len, from, ?problems)) {
+        var table: config.Rows;
+        val count: usize = config.rows(?c, ?table);
+        var i:     usize = 0;
+        for (i < count) {
+            val r: *config.Row = ?table.data[i];
+            if (r.kind == config.MAP && str_equals(r.section, section) && str_equals(r.key, key)) {
+                pairs.free(out);
+                @out = pairs.copy(r.at::*Vector[Pair]);
+            }
+            i = i + 1;
+        }
+        mem.drop[config.Row](?table);
+    }
+    config.free(?c);
+    mem.drop[u8](?problems);
+    mem.drop[u8](?t);
+}
+
+# map one key of a map setting in a settings file, the map's other keys as the file has them
+# ---
+# a:       the app
+# path:    the file
+# from:    whose file it is
+# section: the table the setting is in
+# key:     its name there
+# k:       the key of the map
+# v:       what it maps to
+# ret:     whether it was written
+pub fun put_pair(a: *App, path: str, from: config.Source, section: str, key: str, k: str, v: str) bool {
+    var m: Vector[Pair] = pairs.make();
+    own_map(a, path, from, section, key, ?m);
+    pairs.put(?m, k, v);
+    var text: Bytes = mem.list[u8]();
+    config.show_map(?m, ?text);
+    val ok: bool = put(a, path, section, key, mem.z(?text));
+    mem.drop[u8](?text);
+    pairs.free(?m);
     ret ok;
 }

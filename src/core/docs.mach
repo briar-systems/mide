@@ -257,19 +257,73 @@ pub fun show(a: *App, d: *Doc) usize {
     ret leaf;
 }
 
-# open a file a person asked for: in a view of the extension's opener that takes it, else
-# as a document
+# the view a file opens in when it is not a text document: the one it is open in already,
+# else one made of the opener named, else of the one chosen for it
 #
-# of the openers that take a file, one whose pattern fits its name comes before one that
-# takes binary files, a longer pattern before a shorter, and of two alike the one added
-# first. a file a view is open on already goes to that view. a view whose open function
-# fails, or gives back without setting the view up, is closed and the file opens as a
-# document, which is said.
+# a person's [files] open_with is asked first, its longest pattern that fits the file's name
+# naming an opener or text. then of the openers that take a file, one whose pattern fits its
+# name comes before one that takes binary files, a longer pattern before a shorter, and of
+# two alike the one added first. an opener open_with names that is not here is passed over,
+# which is said the first time. a view whose open function fails, or gives back without
+# setting the view up, is closed and the file opens as a document, which is said.
+# ---
+# a:    the app
+# path: the file's whole path
+# with: an opener's full name or openers.TEXT, or nil or empty for the one chosen
+# grab: a person asked for it, so the view may take the keyboard
+# ret:  the view, or nil when the file opens as a text document
+pub fun viewer(a: *App, path: str, with: str, grab: bool) *panels.Panel {
+    if (with != nil && str_equals(with, openers.TEXT))                      { ret nil; }
+    if (with != nil && with[0] != 0 && openers.named(with) != openers.NONE) { ret openers.take_with(openers.named(with), path, grab); }
+    var missing: str           = nil;
+    val p:       *panels.Panel = openers.take(path, peek.binary, ?a.cfg.open_with, ?missing, grab);
+    if (missing != nil) { passed_over(a, missing); }
+    ret p;
+}
+
+# the view a file a project kept opens in again
+#
+# a file kept as an opener's view opens in that opener, and in what is chosen for it when it
+# is not here. one kept as a document stays one unless open_with names an opener for it.
+# ---
+# a:      the app
+# path:   the file's whole path
+# opener: the opener's full name it was kept with, or nil for a document
+# ret:    the view, or nil when the file opens as a text document
+pub fun reviewer(a: *App, path: str, opener: str) *panels.Panel {
+    if (opener != nil) { ret viewer(a, path, opener, false); }
+    var missing: str   = nil;
+    val at:      usize = openers.ruled_at(path, ?a.cfg.open_with, ?missing);
+    if (missing != nil)     { passed_over(a, missing); }
+    if (at == openers.NONE) { ret nil; }
+    ret openers.take_with(at, path, false);
+}
+
+# say that open_with names an opener that is not here, and is passed over
+fun passed_over(a: *App, name: str) {
+    var said: Bytes = mem.list[u8]();
+    mem.puts(?said, "open_with names ");
+    mem.puts(?said, name);
+    mem.puts(?said, ", which is not installed, so its files open as they would without it");
+    app.say(a, app.WARNING, mem.z(?said), nil);
+    mem.drop[u8](?said);
+}
+
+# open a file a person asked for, as viewer chooses
 # ---
 # a:    the app
 # path: the file
 pub fun open_file(a: *App, path: str) {
-    val p: *panels.Panel = openers.take(path, peek.binary, true);
+    open_with(a, path, nil);
+}
+
+# open a file a person asked for in the view of an opener, or as viewer chooses
+# ---
+# a:    the app
+# path: the file
+# with: an opener's full name or openers.TEXT, or nil for the one chosen
+pub fun open_with(a: *App, path: str, with: str) {
+    val p: *panels.Panel = viewer(a, path, with, true);
     if (p == nil) {
         open(a, path);
         ret;

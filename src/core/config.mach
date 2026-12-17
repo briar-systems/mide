@@ -14,7 +14,10 @@ use th: loom.core.theme;
 use mide.base.ids;
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.base.pairs;
+use mide.base.pairs.Pair;
 use mide.base.paths;
+use mide.core.openers;
 use mide.text.syntax;
 use A: std.allocator;
 #[testing]
@@ -77,6 +80,7 @@ pub val REGISTRY: str = "https://github.com/briar-systems/mide-ext";
 # views_open:      a view opens by itself when something happens in it
 # layout:          the panes a folder opens with, as the layout module writes them, owned
 # skip:            folder names the file finder never enters, separated by spaces
+# open_with:       what a file opens in by its name: a pattern to an opener's full name or text
 # lsp:             run the language servers the languages name
 # semantic:        color names by what a language server says they are
 # shell:           the terminal's shell, empty for $SHELL
@@ -117,6 +121,7 @@ pub rec Config {
     views_open:      bool;
     layout:          str;
     skip:            str;
+    open_with:       Vector[Pair];
     lsp:             bool;
     semantic:        bool;
     shell:           str;
@@ -189,7 +194,8 @@ fun slot_free(s: *Slot) {
     }
 }
 
-fun choices_free(v: *Vector[Choice]) {
+# release a list of choices and what each holds
+pub fun choices_free(v: *Vector[Choice]) {
     var i: usize = 0;
     for (v.a != nil && i < v.len) {
         mem.free(v.data[i].name);
@@ -323,6 +329,12 @@ pub val LIST:   Kind = 3;  # a Vector[str] of owned strs
 pub val COLOR:  Kind = 4;
 pub val STYLE:  Kind = 5;
 pub val CHOICE: Kind = 6;  # an owned str, one of the row's choices
+pub val MAP:    Kind = 7;  # a Vector[Pair] of owned strs, each key once, a file's keys over another's
+
+# the values an entry of a map setting may be picked from, when they are not typed
+# ---
+# out: receives each, owned
+pub def Offer: fun(*Vector[Choice]);
 
 # one of the values a choice setting takes
 # ---
@@ -383,6 +395,7 @@ pub val CATEGORY_NAMES: [CATEGORIES]str = [CATEGORIES]str{
 # choices: for a CHOICE, the values it takes
 # count:   how many there are
 # check:   for a LIST, what an entry must be, or nil for any text
+# offer:   for a MAP, what a value is picked from, or nil for a value typed
 pub rec Row {
     section: str;
     key:     str;
@@ -398,6 +411,7 @@ pub rec Row {
     choices: *Choice;
     count:   usize;
     check:   Check;
+    offer:   Offer;
 }
 
 # whose file settings are read from
@@ -638,6 +652,7 @@ pub fun rows(c: *Config, out: *Rows) usize {
     row(out, ?n, Row{section: "ui", key: "views_open_themselves", kind: BOOL, at: (?c.views_open)::ptr, about: "Output opens for a run or the tests, the Debugger where a program stops and Problems for a failed build. off, one already on screen comes forward and the panes stay as they are", cat: C_INTERFACE});
     row(out, ?n, Row{section: "ui", key: "layout", kind: TEXT, at: (?c.layout)::ptr, about: "the panes a folder opens with, written by Layout: Keep This Arrangement. empty for files beside an empty pane", cat: C_INTERFACE});
     row(out, ?n, Row{section: "ui", key: "finder_skip", kind: TEXT, at: (?c.skip)::ptr, about: "folder names the file finder never enters, separated by spaces", cat: C_FILES});
+    row(out, ?n, Row{section: "files", key: "open_with", kind: MAP, at: (?c.open_with)::ptr, about: "what a file opens in, by a pattern of its name: an opener's id, as briar-systems/hex.hex, or text. the longest pattern that fits comes first", cat: C_FILES, offer: offer_openers});
     row(out, ?n, Row{section: "tools", key: "lsp", kind: BOOL, at: (?c.lsp)::ptr, about: "run the language servers the languages name", late: true, cat: C_TOOLS});
     row(out, ?n, Row{section: "tools", key: "semantic", kind: BOOL, at: (?c.semantic)::ptr, about: "color names by what a language server says they are, over the colors by their spelling", cat: C_TOOLS});
     row(out, ?n, Row{section: "tools", key: "shell", kind: TEXT, at: (?c.shell)::ptr, about: "the terminal's shell, empty for $SHELL", mine: true, cat: C_TOOLS});
@@ -731,6 +746,7 @@ pub fun defaults(c: *Config, depth: color.Depth) {
     c.mcp            = false;
     c.layout         = mem.dup("");
     c.skip           = mem.dup("out dep target build node_modules");
+    c.open_with      = pairs.make();
     c.lsp            = true;
     c.semantic       = true;
     c.shell          = mem.dup("");
@@ -794,6 +810,7 @@ pub fun defaults(c: *Config, depth: color.Depth) {
 pub fun free(c: *Config) {
     mem.free(c.program);
     mem.free(c.skip);
+    pairs.free(?c.open_with);
     mem.free(c.layout);
     mem.free(c.shell);
     list_clear(?c.registries);
@@ -984,6 +1001,23 @@ pub fun show_list(list: *Vector[str], out: *Bytes) {
     mem.putc(out, ']');
 }
 
+# append a map as a file holds it, on one line, each key quoted
+# ---
+# m:   the pairs
+# out: receives the value
+pub fun show_map(m: *Vector[Pair], out: *Bytes) {
+    mem.putc(out, '{');
+    var i: usize = 0;
+    for (i < m.len) {
+        if (i > 0) { mem.puts(out, ", "); }
+        quote(m.data[i].key, out);
+        mem.puts(out, " = ");
+        quote(m.data[i].value, out);
+        i = i + 1;
+    }
+    mem.putc(out, '}');
+}
+
 # append a setting's value as a file holds it
 # ---
 # r:   the setting
@@ -995,6 +1029,7 @@ pub fun show(r: *Row, out: *Bytes) {
         or                  { mem.puts(out, "false"); }
     }
     or (r.kind == LIST)                     { show_list(r.at::*Vector[str], out); }
+    or (r.kind == MAP)                      { show_map(r.at::*Vector[Pair], out); }
     or (r.kind == TEXT || r.kind == CHOICE) { quote(@(r.at::*str), out); }
     or {
         mem.putc(out, '"');
@@ -1078,6 +1113,7 @@ fun complain(problems: *Bytes, r: *Row) {
         }
     }
     or (r.kind == LIST)  { mem.puts(problems, "a list of strings"); }
+    or (r.kind == MAP)   { mem.puts(problems, "a table of strings"); }
     or (r.kind == COLOR) { mem.puts(problems, "a color"); }
     or                   { mem.puts(problems, "a style"); }
 }
@@ -1142,6 +1178,28 @@ fun read_row(t: *value.Table, r: *Row, from: Source, problems: *Bytes) {
                 if (item.tag == value.TYPE_STRING) { mem.push[str](list, mem.dup(item.data.string)); }
             }
             i = i + 1;
+        }
+    }
+    or (r.kind == MAP) {
+        # each key is set over what an earlier file mapped it to, the rest kept
+        if (v.tag != value.TYPE_TABLE) {
+            complain(problems, r);
+            ret;
+        }
+        val m: *Vector[Pair] = r.at::*Vector[Pair];
+        var i: usize         = 0;
+        for (i < lookup.table_len(?v.data.table)) {
+            val key:  opt[str]          = lookup.table_key(?v.data.table, i);
+            val held: opt[*value.Value] = lookup.table_value(?v.data.table, i);
+            i = i + 1;
+            if (sel key.none)  { cnt; }
+            if (sel held.none) { cnt; }
+            val item: *value.Value = held.some;
+            if (item.tag != value.TYPE_STRING || key.some[0] == 0) {
+                complain(problems, r);
+                cnt;
+            }
+            pairs.put(m, key.some, item.data.string);
         }
     }
     or (r.kind == COLOR) {
@@ -1267,6 +1325,50 @@ pub fun choice_at(r: *Row, name: str) usize {
     var i: usize = 0;
     for (i < r.count && !str_equals(r.choices[i].name, name)) { i = i + 1; }
     ret i;
+}
+
+# the openers a file may be set to open in: text, then every opener there is, each with its
+# extension's name
+fun offer_openers(out: *Vector[Choice]) {
+    mem.push[Choice](out, Choice{name: mem.dup(openers.TEXT), about: mem.dup("a text document")});
+    var i: usize = 0;
+    for (openers.all.a != nil && i < openers.all.len) {
+        mem.push[Choice](out, Choice{name: mem.dup(openers.all.data[i].name), about: mem.dup(openers.all.data[i].ext)});
+        i = i + 1;
+    }
+}
+
+# what a map setting's values may be picked from, each owned and released by choices_free,
+# left empty for a value typed
+pub fun offered(r: *Row, out: *Vector[Choice]) {
+    @out = mem.list[Choice]();
+    if (r.offer != nil) { r.offer(out); }
+}
+
+# whether a pair may stand at a place in a map setting
+# ---
+# r:     the setting, a MAP
+# m:     the map as it is being made
+# at:    the pair's place, or the map's length for one being added
+# key:   its key
+# value: its value
+# why:   receives why not
+# ret:   whether it may
+pub fun pair_ok(r: *Row, m: *Vector[Pair], at: usize, key: str, value: str, why: *Bytes) bool {
+    if (key[0] == 0) {
+        mem.puts(why, "a key is not empty");
+        ret false;
+    }
+    if (value[0] == 0) {
+        mem.puts(why, "a value is not empty");
+        ret false;
+    }
+    val had: usize = pairs.find(m, key);
+    if (had != pairs.NONE && had != at) {
+        mem.puts(why, "it is in the table already");
+        ret false;
+    }
+    ret true;
 }
 
 # whether an entry may stand at a place in a list setting
@@ -1701,5 +1803,56 @@ test rows__every_setting_has_a_category_of_its_own_kind {
         i = i + 1;
     }
     mem.drop[Row](?table);
+    free(?c);
+}
+
+test map__a_folders_keys_over_yours_the_rest_kept_and_written_back_as_read {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var c:        Config;
+    var problems: Bytes = mem.list[u8]();
+    defaults(?c, color.Depth.truecolor{});
+    val yours:  str = "[files]\nopen_with = {\"*.bin\" = \"ann/hex.bytes\", \"*.txt\" = \"text\"}\n";
+    val folder: str = "[files.open_with]\n\"*.bin\" = \"text\"\n\"*.dat\" = \"ann/hex.bytes\"\n";
+    if (!apply(?c, yours, str_len(yours), YOURS, ?problems) || problems.len > 0)    { ret 2; }
+    if (!apply(?c, folder, str_len(folder), FOLDER, ?problems) || problems.len > 0) { ret 3; }
+    if (c.open_with.len != 3)                                                       { ret 4; }
+    if (!str_equals(pairs.get(?c.open_with, "*.bin"), "text"))                      { ret 5; }
+    if (!str_equals(pairs.get(?c.open_with, "*.txt"), "text"))                      { ret 6; }
+    if (!str_equals(pairs.get(?c.open_with, "*.dat"), "ann/hex.bytes"))             { ret 7; }
+
+    var shown: Bytes = mem.list[u8]();
+    show_map(?c.open_with, ?shown);
+    if (!str_equals(mem.z(?shown), "{\"*.bin\" = \"text\", \"*.txt\" = \"text\", \"*.dat\" = \"ann/hex.bytes\"}")) { ret 8; }
+
+    # a table of anything but strings is said, and a value that is not a table is refused
+    var table: Rows;
+    val count: usize = rows(?c, ?table);
+    var at:    usize = 0;
+    for (at < count && !(str_equals(table.data[at].section, "files") && str_equals(table.data[at].key, "open_with"))) { at = at + 1; }
+    if (at == count || table.data[at].kind != MAP)                            { ret 9; }
+    if (!fits(?table.data[at], mem.z(?shown), ?problems) || problems.len > 0) { ret 10; }
+    if (fits(?table.data[at], "\"*.bin\"", ?problems))                        { ret 11; }
+    problems.len = 0;
+    if (fits(?table.data[at], "{\"*.bin\" = 3}", ?problems)) { ret 12; }
+
+    # the values offered are text and every opener there is
+    var offers: Vector[Choice];
+    offered(?table.data[at], ?offers);
+    if (offers.len < 1 || !str_equals(offers.data[0].name, openers.TEXT)) { ret 13; }
+    choices_free(?offers);
+
+    # a pair is checked for its key, its value and being there once
+    problems.len = 0;
+    if (pair_ok(?table.data[at], ?c.open_with, 3, "", "text", ?problems))        { ret 14; }
+    if (pair_ok(?table.data[at], ?c.open_with, 3, "*.bin", "text", ?problems))   { ret 15; }
+    if (!pair_ok(?table.data[at], ?c.open_with, 0, "*.bin", "text", ?problems))  { ret 16; }
+    if (!pair_ok(?table.data[at], ?c.open_with, 3, "*.img", "a/b.c", ?problems)) { ret 17; }
+    mem.drop[Row](?table);
+    mem.drop[u8](?shown);
+    mem.drop[u8](?problems);
     free(?c);
 }

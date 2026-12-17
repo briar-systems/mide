@@ -154,9 +154,7 @@ fun open(ctx: ptr, said: str, line: usize, column: usize, grab: bool, with: str)
     val path: str  = paths.absolute(app.base(a), said);
     var d:    *Doc = nil;
     # a file an opener takes opens in its view
-    var v: *panels.Panel = nil;
-    if (with[0] != 0) { v = openers.take_with(openers.named(with), path, grab); }
-    or                { v = openers.take(path, peek.binary, grab); }
+    val v: *panels.Panel = docs.viewer(a, path, with, grab);
     if (v != nil) {
         views.show_panel(a, v, grab);
         mem.free(path);

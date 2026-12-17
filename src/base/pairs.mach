@@ -1,0 +1,121 @@
+# a map of text to text, as a settings table of strings holds it: each key once, in the
+# order the keys were first set
+
+use mide.base.mem;
+use std.collections.vector.Vector;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+
+# one key and what it maps to
+# ---
+# key:   the key, owned
+# value: its value, owned
+pub rec Pair {
+    key:   str;
+    value: str;
+}
+
+# no place
+pub val NONE: usize = 0 - 1;
+
+# an empty map
+pub fun make() Vector[Pair] {
+    ret mem.list[Pair]();
+}
+
+# the place of a key, or NONE
+pub fun find(m: *Vector[Pair], key: str) usize {
+    var i: usize = 0;
+    for (m.a != nil && i < m.len) {
+        if (str_equals(m.data[i].key, key)) { ret i; }
+        i = i + 1;
+    }
+    ret NONE;
+}
+
+# what a key maps to, or nil
+pub fun get(m: *Vector[Pair], key: str) str {
+    val at: usize = find(m, key);
+    if (at == NONE) { ret nil; }
+    ret m.data[at].value;
+}
+
+# map a key to a value, in its place when it is there already, else at the end
+# ---
+# m:     the map
+# key:   the key, copied
+# value: the value, copied
+pub fun put(m: *Vector[Pair], key: str, value: str) {
+    val at: usize = find(m, key);
+    if (at == NONE) {
+        mem.push[Pair](m, Pair{key: mem.dup(key), value: mem.dup(value)});
+        ret;
+    }
+    mem.free(m.data[at].value);
+    m.data[at].value = mem.dup(value);
+}
+
+# take the pair at a place out
+pub fun remove(m: *Vector[Pair], at: usize) {
+    if (at >= m.len) { ret; }
+    mem.free(m.data[at].key);
+    mem.free(m.data[at].value);
+    mem.cut[Pair](m, at, 1);
+}
+
+# take every pair out, the map kept
+pub fun clear(m: *Vector[Pair]) {
+    var i: usize = 0;
+    for (m.a != nil && i < m.len) {
+        mem.free(m.data[i].key);
+        mem.free(m.data[i].value);
+        i = i + 1;
+    }
+    m.len = 0;
+}
+
+# release the map
+pub fun free(m: *Vector[Pair]) {
+    if (m.a == nil) { ret; }
+    clear(m);
+    mem.drop[Pair](m);
+    @m = Vector[Pair]{};
+}
+
+# an owned copy of a map
+pub fun copy(m: *Vector[Pair]) Vector[Pair] {
+    var out: Vector[Pair] = make();
+    var i:   usize        = 0;
+    for (m.a != nil && i < m.len) {
+        put(?out, m.data[i].key, m.data[i].value);
+        i = i + 1;
+    }
+    ret out;
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+
+test put__sets_a_key_once_in_its_first_place {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 9; }
+    mem.a = ?al;
+    var m: Vector[Pair] = make();
+    put(?m, "*.bin", "ann/hex.hex");
+    put(?m, "*.txt", "text");
+    put(?m, "*.bin", "text");
+    if (m.len != 2 || !str_equals(get(?m, "*.bin"), "text") || find(?m, "*.bin") != 0) { ret 1; }
+    if (get(?m, "*.c") != nil)                                                         { ret 2; }
+    var c: Vector[Pair] = copy(?m);
+    remove(?m, 0);
+    if (m.len != 1 || !str_equals(m.data[0].key, "*.txt") || c.len != 2) { ret 3; }
+    free(?m);
+    free(?c);
+    if (m.a != nil) { ret 4; }
+}
