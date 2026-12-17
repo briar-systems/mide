@@ -100,6 +100,7 @@ rec Open {
 # cfg:    the settings
 # file:   the settings file, its table for the extension
 # why:    why a step could not be done
+# focus:  the view with the keyboard: the last a step acted in, or shown taking it
 pub rec Stage {
     x:      *Ext;
     t:      *Trial;
@@ -117,6 +118,7 @@ pub rec Stage {
     cfg:    config.Config;
     file:   Bytes;
     why:    Bytes;
+    focus:  *panels.Panel;
 }
 
 var side: host.Editor;
@@ -196,7 +198,10 @@ fun show(ctx: ptr, p: *panels.Panel, grab: bool) {
     val s: *Stage = at(ctx);
     mem.puts(?s.out, "show");
     word(s, own(s.x, p.name));
-    if (grab) { mem.puts(?s.out, " focus"); }
+    if (grab) {
+        mem.puts(?s.out, " focus");
+        s.focus = p;
+    }
     mem.putc(?s.out, '\n');
     if (!on_screen(s, p)) { mem.push[*panels.Panel](?s.views, p); }
 }
@@ -273,10 +278,14 @@ fun hold(s: *Stage, path: str) *Doc {
     ret d;
 }
 
-fun open(ctx: ptr, said: str, line: usize, column: usize, grab: bool) {
+fun open(ctx: ptr, said: str, line: usize, column: usize, grab: bool, with: str) {
     val s: *Stage = at(ctx);
     mem.puts(?s.out, "open");
     word(s, said);
+    if (with[0] != 0) {
+        mem.puts(?s.out, " with");
+        word(s, own(s.x, with));
+    }
     if (line > 0) {
         mem.puts(?s.out, " line ");
         mem.puti(?s.out, line::i64);
@@ -288,8 +297,16 @@ fun open(ctx: ptr, said: str, line: usize, column: usize, grab: bool) {
     if (grab) { mem.puts(?s.out, " focus"); }
     mem.putc(?s.out, '\n');
     var path: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?path); }
+    # a file an opener takes opens in its view, as in the editor that runs
+    var v: *panels.Panel = nil;
+    if (with[0] != 0) { v = openers.take_with(openers.named(with), whole(said, ?path), grab); }
+    or                { v = openers.take(whole(said, ?path), sniff, grab); }
+    if (v != nil) {
+        show(s, v, grab);
+        ret;
+    }
     s.shown = hold(s, whole(said, ?path));
-    mem.drop[u8](?path);
 }
 
 fun page(ctx: ptr, p: *host.Page) {
@@ -564,6 +581,7 @@ fun unopen(ctx: ptr, p: *panels.Panel, why: str) {
 
 # a view's tab is closed: off screen, and gone when it was a file's
 fun gone(s: *Stage, p: *panels.Panel) {
+    if (s.focus == p) { s.focus = nil; }
     var i: usize = 0;
     for (i < s.views.len) {
         if (s.views.data[i] == p) { mem.cut[*panels.Panel](?s.views, i, 1); }
@@ -593,6 +611,10 @@ fun state(ctx: ptr, name: str, out: *Bytes) bool {
         i = i + 1;
     }
     ret false;
+}
+
+fun focused(ctx: ptr) *panels.Panel {
+    ret at(ctx).focus;
 }
 
 fun keep(ctx: ptr, name: str, text: View) {
@@ -636,7 +658,8 @@ fun editor(s: *Stage) *host.Editor {
         size:    size,
         unopen:  unopen,
         state:   state,
-        keep:    keep
+        keep:    keep,
+        focused: focused
     };
     ret ?side;
 }
@@ -690,6 +713,24 @@ fun put_row(s: *panels.Sheet, r: *panels.Row, stop: usize, out: *Bytes) {
     mem.putc(out, '\n');
 }
 
+# write columns, each its name, its width and how it is set, when there are any
+fun put_columns(cols: *Vector[panels.Column], out: *Bytes) {
+    if (cols.len == 0) { ret; }
+    mem.puts(out, "  columns");
+    var i: usize = 0;
+    for (i < cols.len) {
+        val c: *panels.Column = ?cols.data[i];
+        mem.putc(out, ' ');
+        trial.quote_z(c.name, out);
+        mem.putc(out, '/');
+        if (c.width == 0) { mem.puts(out, "fill"); }
+        or                { mem.puti(out, c.width::i64); }
+        if (c.right)      { mem.puts(out, "/right"); }
+        i = i + 1;
+    }
+    mem.putc(out, '\n');
+}
+
 # write a panel as it is now: its rows shown, its columns, and its detail and buttons. a
 # panel filled on demand writes how many rows it has and those of them filled, each after
 # its index, counted from 1
@@ -708,22 +749,8 @@ fun draw(x: *Ext, p: *panels.Panel, out: *Bytes) {
         mem.puti(out, p.count::i64);
     }
     mem.putc(out, '\n');
+    put_columns(?p.columns, out);
     var i: usize = 0;
-    if (p.columns.len > 0) {
-        mem.puts(out, "  columns");
-        for (i < p.columns.len) {
-            val c: *panels.Column = ?p.columns.data[i];
-            mem.putc(out, ' ');
-            trial.quote_z(c.name, out);
-            mem.putc(out, '/');
-            if (c.width == 0) { mem.puts(out, "fill"); }
-            or                { mem.puti(out, c.width::i64); }
-            if (c.right)      { mem.puts(out, "/right"); }
-            i = i + 1;
-        }
-        mem.putc(out, '\n');
-    }
-    i = 0;
     for (i < panels.shown(p)) {
         val at: usize       = panels.nth_shown(p, i);
         val r:  *panels.Row = panels.row(p, at);
@@ -741,6 +768,7 @@ fun draw(x: *Ext, p: *panels.Panel, out: *Bytes) {
     }
     if (p.detail.rows.len == 0 && p.buttons.len == 0) { ret; }
     mem.puts(out, "  detail\n");
+    put_columns(?p.dcolumns, out);
     i = 0;
     for (i < p.buttons.len) {
         val b: *panels.Button = ?p.buttons.data[i];
@@ -908,12 +936,14 @@ fun reread(s: *Stage) bool {
     ret false;
 }
 
-# the panel of the extension a script names, or nil
+# the panel of the extension a script names, or nil. a step that names one acts in it, so
+# it has the keyboard from there
 fun view_of(s: *Stage, name: str) *panels.Panel {
     var named: Bytes = mem.list[u8]();
     fin { mem.drop[u8](?named); }
     val p: *panels.Panel = panels.find(host.full(s.x, name, ?named));
     if (p == nil || p.owner != s.x.owner) { ret nil; }
+    s.focus = p;
     ret p;
 }
 
@@ -1156,6 +1186,7 @@ pub fun play(x: *Ext, t: *Trial, out: *Bytes, why: *Bytes) bool {
     s.status = mem.list[u8]();
     s.wanted = mem.list[usize]();
     s.open   = false;
+    s.focus  = nil;
     s.looks  = mem.list[*Look]();
     s.file   = mem.list[u8]();
     s.why    = mem.list[u8]();
@@ -1448,8 +1479,9 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\view.add(view.spec{name: "hx.log", title: "Log", side: "main",
         \\    columns: [view.column{name: "GRAPH", width: 3}, view.column{name: "SUBJECT"}, view.column{name: "WHO", width: 6, align: "right"}],
         \\    moved: fun(id: str, stop: num) do
-        \\        view.detail("hx.log", [view.row{id: "f1", text: "a.txt", tone: "added"}, view.row{text: "of {id}"}],
-        \\            [view.button{label: "Copy", key: "y"}, view.button{label: "Push", command: "hx.push", off: "nothing to push"}])
+        \\        view.detail("hx.log", [view.row{id: "f1", text: "a.txt", tone: "added"}, view.row{text: "of {id}"}, view.row{id: "k", cells: ["u8", "7"]}],
+        \\            [view.button{label: "Copy", key: "y"}, view.button{label: "Push", command: "hx.push", off: "nothing to push"}],
+        \\            [view.column{name: "KIND", width: 5}, view.column{name: "VALUE", align: "right"}])
         \\    end,
         \\    detail_pick: fun(id: str) do editor.copy("picked {id}") end,
         \\    restore: fun(s: str) do editor.say("restored {s}") end})
@@ -1473,6 +1505,11 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\    view.state("hx.log", "c3")
         \\end})
         \\event.on("closed", fun(name: str) do editor.say("closed {name}") end)
+        \\command.add(command.spec{name: "hx.where", title: "Hx: Where", at: "hx.bytes", run: fun() do
+        \\    editor.say("in {view.focused()}")
+        \\    view.select_at(view.focused(), 1, 3)
+        \\end})
+        \\command.add(command.spec{name: "hx.as_bytes", title: "Hx: As Bytes", run: fun() do editor.open("note.txt", 0, 0, "hx.bytes") end})
         \\editor.opener(editor.file_opener{name: "hx.bad", patterns: ["*.bad"], open: fun(path: str, name: str, asked: bool) do fail "no" end})
         \\editor.opener(editor.file_opener{name: "hx.lazy", patterns: ["*.lazy"], open: fun(path: str, name: str, asked: bool) do end})
         );
@@ -1490,7 +1527,7 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\> open x.bad
         \\show hx.bad.1 focus
         \\unopen hx.bad.1 "its open function failed"
-        \\error "main.mevl:67: no"
+        \\error "main.mevl:73: no"
         \\say "closed hx.bad.1"
         \\> open y.lazy
         \\show hx.lazy.1 focus
@@ -1509,6 +1546,7 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\open big.bin
         \\move hx.bytes.1 2 2
         \\move hx.bytes.1 3
+        \\run hx.where
         \\fold hx.log old
         \\fold hx.log old
         \\run hx.jump
@@ -1521,6 +1559,7 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\| hello
         \\hide hx.bytes.1
         \\open note.txt
+        \\run hx.as_bytes
         ,
         ?out,
         ?why);
@@ -1555,6 +1594,13 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\  1 row 0 | 00* 01* 02* 03* id 1
         \\  2 row 4 | 04* 05* 06* 07* id 2
         \\> 3 row 8 | 08*^ 09* id 3
+        \\> run hx.where
+        \\say "in hx.bytes.1"
+        \\view hx.bytes.1 hex main file big.bin count 3
+        \\  columns OFF/4/right BYTES/fill
+        \\> 1 row 0 | 00* 01* 02*^ 03* id 1
+        \\  2 row 4 | 04* 05* 06* 07* id 2
+        \\  3 row 8 | 08* 09* id 3
         \\> fold hx.log old
         \\view hx.log Log main
         \\  columns GRAPH/3 SUBJECT/fill WHO/6/right
@@ -1588,10 +1634,12 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\  head Older id old
         \\    row * | first | cy id c3
         \\  detail
+        \\  columns KIND/5 VALUE/fill/right
         \\  button Copy key y
         \\  button Push command hx.push off "nothing to push"
         \\  > row a.txt id f1 tone added
         \\    row "of c1"
+        \\    row u8 | 7 id k
         \\> pick hx.log f1
         \\copy "picked f1"
         \\> press hx.log Copy
@@ -1610,6 +1658,13 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\> hide hx.bytes.1
         \\say "closed hx.bytes.1"
         \\> open note.txt
+        \\> run hx.as_bytes
+        \\open note.txt with hx.bytes focus
+        \\show hx.bytes.2 focus
+        \\view hx.bytes.2 hex main file note.txt count 2
+        \\  columns OFF/4/right BYTES/fill
+        \\> 1 row 0 | 70*^ 6c* 61* 69* id 1
+        \\  2 row 4 | 6e* 0a* id 2
         \\
     ;
     if (!str_equals(mem.z(?out), want)) { ret 3; }
@@ -1627,4 +1682,18 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
     if (played(x, "", ?out, ?why) || !has(mem.z(?why), "came in api 1.1")) { ret 9; }
     write_as(dir, "main.mevl", "use mide.editor\neditor.copy(\"a\")\n");
     if (played(x, "", ?out, ?why) || !has(mem.z(?why), "came in api 1.1")) { ret 10; }
+    write_as(dir, "main.mevl", "use mide.editor\neditor.open(\"a\", 0, 0, \"hx.bytes\")\n");
+    if (played(x, "", ?out, ?why) || !has(mem.z(?why), "opening with an opener came in api 1.1")) { ret 11; }
+    write_as(dir, "main.mevl", "use mide.view\nview.focused()\n");
+    if (played(x, "", ?out, ?why) || !has(mem.z(?why), "view.focused came in api 1.1")) { ret 12; }
+    # a 1.0 extension still opens a file as it did
+    write_as(dir, "main.mevl", "use mide.editor\neditor.open(\"a\", 2)\n");
+    if (!played(x, "", ?out, ?why) || !has(mem.z(?out), "open a line 2")) { ret 13; }
+
+    # an opener is named, and a stop is for a view of parts
+    write_as(dir, "extension.toml", "id = \"hx\"\napi = \"1.1\"\n");
+    write_as(dir, "main.mevl", "use mide.editor\neditor.open(\"a\", 0, 0, \"hx.none\")\n");
+    if (played(x, "", ?out, ?why) || !has(mem.z(?why), "there is no opener of that name")) { ret 14; }
+    write_as(dir, "main.mevl", "use mide.view\nview.add(view.spec{name: \"hx.v\", title: \"V\"})\nview.rows(\"hx.v\", [view.row{text: \"a\"}])\nview.select_at(\"hx.v\", 1, 2)\n");
+    if (played(x, "", ?out, ?why) || !has(mem.z(?why), "a stop is for a view whose cursor is \"part\"")) { ret 15; }
 }

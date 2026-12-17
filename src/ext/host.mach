@@ -207,7 +207,8 @@ pub rec Run {
 # doc:     the document being worked on, or nil
 # edited:  a program changed the text of a document
 # open:    open a file by the path a program said, at a line and a column counted from 1,
-#          0 for none, taking the keyboard when grab is set
+#          0 for none, taking the keyboard when grab is set: in the view of the opener of a
+#          full name it is given, or "" for the opener that takes it, else as text
 # page:    show a page
 # asking:  whether a box is open already, so nothing more may be asked
 # ask:     ask a person something, the answer posted as a call to the question's hook
@@ -230,6 +231,7 @@ pub rec Run {
 # state:   what a view kept, by its full name, appended: false while there is none, as
 #          before a project's state is read
 # keep:    keep a text for a view, by its full name, with the project's state
+# focused: the panel whose tab has the keyboard, or nil
 pub rec Editor {
     ctx:     ptr;
     now:     fun(ptr) i64;
@@ -242,7 +244,7 @@ pub rec Editor {
     folder:  fun(ptr) str;
     doc:     fun(ptr) *Doc;
     edited:  fun(ptr, *Doc);
-    open:    fun(ptr, str, usize, usize, bool);
+    open:    fun(ptr, str, usize, usize, bool, str);
     page:    fun(ptr, *Page);
     asking:  fun(ptr) bool;
     ask:     fun(ptr, *Question);
@@ -261,6 +263,7 @@ pub rec Editor {
     unopen:  fun(ptr, *panels.Panel, str);
     state:   fun(ptr, str, *Bytes) bool;
     keep:    fun(ptr, str, View);
+    focused: fun(ptr) *panels.Panel;
 }
 
 # the editor programs reach, set as it starts. nil in a tool that has none

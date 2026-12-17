@@ -25,6 +25,7 @@ use mide.ui.aside;
 use mide.ui.buttons;
 use mide.ui.columns;
 use mide.ui.panes;
+use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
@@ -192,6 +193,42 @@ fun line(l: *Line, fold: bool) usize {
     ret took;
 }
 
+# where a view's columns are, as they were laid this frame
+# ---
+# at:    where each begins
+# wide:  how wide each is
+# right: each set against its right edge
+# n:     how many there are
+rec Laid {
+    at:    [columns.MOST]i32;
+    wide:  [columns.MOST]i32;
+    right: [columns.MOST]bool;
+    n:     usize;
+}
+
+# lay columns out in a rect and draw their header on its first row, which is cut off it
+# ---
+# a:    the app
+# cols: the columns, none for rows with no cells
+# r:    where the rows go, less the header after
+# out:  receives where each column is
+fun lay(a: *App, cols: *Vector[panels.Column], r: *geom.Rect, out: *Laid) {
+    out.n = cols.len;
+    if (out.n == 0) { ret; }
+    var want:  [columns.MOST]i32;
+    var names: [columns.MOST]str;
+    var i:     usize = 0;
+    for (i < out.n) {
+        want[i]      = cols.data[i].width;
+        out.right[i] = cols.data[i].right;
+        names[i]     = cols.data[i].name;
+        i            = i + 1;
+    }
+    columns.lay(?want[0], out.n, r.x + 1, geom.max(r.w - 2, 0), ?out.at[0], ?out.wide[0]);
+    columns.header(a.u, r.y, ?names[0], ?out.at[0], ?out.wide[0], ?out.right[0], out.n, th.title(?a.u.theme, false));
+    geom.cut_top(r, 1);
+}
+
 # the id the detail's rows take the keyboard by
 fun detail_id(a: *App, p: *panels.Panel) u64 {
     ret ui.id_int(a.u, p::u64 + 1);
@@ -237,8 +274,10 @@ fun detail(a: *App, leaf: usize, p: *panels.Panel, r: geom.Rect) {
             or                           { press(a, p, bs[hit].key); }
         }
     }
-    val rest: geom.Rect = geom.rect(r.x, y, r.w, geom.max(r.y + r.h - y, 0));
+    var rest: geom.Rect = geom.rect(r.x, y, r.w, geom.max(r.y + r.h - y, 0));
     if (p.detail.rows.len == 0 || rest.h <= 0) { ret; }
+    var cols: Laid;
+    lay(a, ?p.dcolumns, ?rest, ?cols);
     var go: usize = panels.NONE;
     layout.push(u, rest, ui.Axis.column{}, 0);
     var list: rows.Rows = rows.begin_id(u, detail_id(a, p), p.detail.rows.len, layout.fill());
@@ -256,7 +295,7 @@ fun detail(a: *App, leaf: usize, p: *panels.Panel, r: geom.Rect) {
         }
         var st: cell.Style = rows.style(u, ?list, p.dat);
         if (row.head) { st.attrs = st.attrs | cell.BOLD; }
-        var l: Line = Line{a: a, s: ?p.detail, r: row, box: list.rect, st: st, here: list.index == p.dat && list.focused, stop: panels.NONE, hit: -1};
+        var l: Line = Line{a: a, s: ?p.detail, r: row, box: list.rect, st: st, here: list.index == p.dat && list.focused, stop: panels.NONE, hit: -1, at: ?cols.at[0], wide: ?cols.wide[0], right: ?cols.right[0], n: cols.n};
         line(?l, false);
     }
     rows.end(u, ?list);
@@ -301,25 +340,8 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     var dr: geom.Rect;
     if (beside) { aside.split(r, ?lr, ?dr); }
 
-    # the columns, under a header of their names
-    var at:    [columns.MOST]i32;
-    var wide:  [columns.MOST]i32;
-    var right: [columns.MOST]bool;
-    var names: [columns.MOST]str;
-    val n:     usize = p.columns.len;
-    if (n > 0) {
-        var want: [columns.MOST]i32;
-        var i:    usize = 0;
-        for (i < n) {
-            want[i]  = p.columns.data[i].width;
-            right[i] = p.columns.data[i].right;
-            names[i] = p.columns.data[i].name;
-            i        = i + 1;
-        }
-        columns.lay(?want[0], n, lr.x + 1, geom.max(lr.w - 2, 0), ?at[0], ?wide[0]);
-        columns.header(u, lr.y, ?names[0], ?at[0], ?wide[0], ?right[0], n, th.title(?u.theme, false));
-        geom.cut_top(?lr, 1);
-    }
+    var cols: Laid;
+    lay(a, ?p.columns, ?lr, ?cols);
 
     # a cursor of parts moves along its row on the arrows, and home and end go to its ends,
     # with ctrl to the first row and the last
@@ -367,7 +389,7 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
             hit = pressed_x(u, list.rect);
             ui.focus(u, id);
         }
-        var l:    Line = Line{a: a, s: ?p.list, r: row, box: list.rect, st: st, here: on && list.focused && !p.stops, stop: stop, hit: hit, at: ?at[0], wide: ?wide[0], right: ?right[0], n: n};
+        var l:    Line = Line{a: a, s: ?p.list, r: row, box: list.rect, st: st, here: on && list.focused && !p.stops, stop: stop, hit: hit, at: ?cols.at[0], wide: ?cols.wide[0], right: ?cols.right[0], n: cols.n};
         val fold: bool = panels.foldable(p, row);
         # a press on a heading's arrow folds it
         if (fold && rs.clicked && hit >= 0 && hit < list.rect.x + 3 + row.depth::i32 * 2) { go = i; }
@@ -379,9 +401,9 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     }
     rows.end(u, ?list);
     layout.pop(u);
-    val was: usize = p.at;
     if (panels.shown(p) > 0) { p.at = panels.nth_shown(p, cur); }
-    if (p.at != was)         { panels.hold_stop(p); }
+    # a stop asked for before its row was filled is held within it once it is
+    panels.hold_stop(p);
     panels.nudge(p, list.step < 0);
     if (list.focused)      { panels.tell(p); }
     if (beside)            { detail(a, leaf, p, geom.pad(dr, geom.Edges{top: 0, right: 0, bottom: 0, left: 1})); }

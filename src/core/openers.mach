@@ -145,14 +145,29 @@ pub fun choose(path: str, sniff: fun(str) bool) usize {
 }
 
 # the view a file is open in already, or nil
-pub fun view_of(path: str) *panels.Panel {
+# ---
+# path: the file's whole path
+# by:   the opener whose view it is, or nil for any
+pub fun view_of(path: str, by: str) *panels.Panel {
     var i: usize = 0;
     for (panels.all.a != nil && i < panels.all.len) {
         val p: *panels.Panel = panels.all.data[i];
-        if (p.path != nil && p.owner != 0 && str_equals(p.path, path)) { ret p; }
         i = i + 1;
+        if (p.path == nil || p.owner == 0 || !str_equals(p.path, path)) { cnt; }
+        if (by == nil || str_equals(p.family, by))                      { ret p; }
     }
     ret nil;
+}
+
+# the place of the opener of a full name, or NONE
+pub fun named(name: str) usize {
+    begin();
+    var i: usize = 0;
+    for (i < all.len) {
+        if (str_equals(all.data[i].name, name)) { ret i; }
+        i = i + 1;
+    }
+    ret NONE;
 }
 
 # the name a view is known by to its program: its full name without the account before it
@@ -171,10 +186,28 @@ pub fun own(name: str) str {
 # asked: a person asked for it, so the view may take the keyboard
 # ret:   the view, to be shown where documents open, or nil when the file is a text document's
 pub fun take(path: str, sniff: fun(str) bool, asked: bool) *panels.Panel {
-    val has: *panels.Panel = view_of(path);
+    val has: *panels.Panel = view_of(path, nil);
     if (has != nil) { ret has; }
     val at: usize = choose(path, sniff);
     if (at == NONE) { ret nil; }
+    ret make(at, path, asked);
+}
+
+# the view of one opener a file is shown in, whatever it would be chosen for: the one of that
+# opener it is open in already, or one made for it
+# ---
+# at:    the opener's place
+# path:  the file's whole path
+# asked: a person asked for it
+# ret:   the view
+pub fun take_with(at: usize, path: str, asked: bool) *panels.Panel {
+    val has: *panels.Panel = view_of(path, all.data[at].name);
+    if (has != nil) { ret has; }
+    ret make(at, path, asked);
+}
+
+# make a view of an opener for a file and call the opener to set it up
+fun make(at: usize, path: str, asked: bool) *panels.Panel {
     val o: *Opener = ?all.data[at];
     o.made = o.made + 1;
     var name: Bytes = mem.list[u8]();

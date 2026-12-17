@@ -81,7 +81,8 @@ pub fun editor(a: *App) *host.Editor {
         size:    size,
         unopen:  unopen,
         state:   state,
-        keep:    keep
+        keep:    keep,
+        focused: focused
     };
     ret ?side;
 }
@@ -148,12 +149,14 @@ fun edited(ctx: ptr, d: *Doc) {
     ui.redraw(a.u);
 }
 
-fun open(ctx: ptr, said: str, line: usize, column: usize, grab: bool) {
+fun open(ctx: ptr, said: str, line: usize, column: usize, grab: bool, with: str) {
     val a:    *App = ctx;
     val path: str  = paths.absolute(app.base(a), said);
     var d:    *Doc = nil;
     # a file an opener takes opens in its view
-    val v: *panels.Panel = openers.take(path, peek.binary, grab);
+    var v: *panels.Panel = nil;
+    if (with[0] != 0) { v = openers.take_with(openers.named(with), path, grab); }
+    or                { v = openers.take(path, peek.binary, grab); }
     if (v != nil) {
         views.show_panel(a, v, grab);
         mem.free(path);
@@ -360,6 +363,14 @@ fun unopen(ctx: ptr, p: *panels.Panel, why: str) {
 
 fun state(ctx: ptr, name: str, out: *Bytes) bool {
     ret resume.panel_state(name, out);
+}
+
+fun focused(ctx: ptr) *panels.Panel {
+    val a: *App = ctx;
+    if (a.lay.focus == panes.NONE || !panes.leaf(?a.lay, a.lay.focus)) { ret nil; }
+    val t: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
+    if (t == nil || t.kind != app.PANEL) { ret nil; }
+    ret t.item;
 }
 
 fun keep(ctx: ptr, name: str, text: View) {

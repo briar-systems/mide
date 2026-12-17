@@ -143,80 +143,82 @@ pub def Source: fun(*Panel, usize, usize);
 
 # a panel
 # ---
-# name:    what settings and programs call it, which begins with its extension's id
-# title:   what its tab says
-# empty:   what it says with no rows
-# owner:   the extension that fills it, or 0 while none does
-# side:    where it opens
-# family:  the name commands for it are at: its own, or the opener's that made it, owned
-# serial:  a number no other panel is given, by which what comes back late finds it
-# path:    the file an opener opened in it, owned, or nil
-# made:    an opener's program set it up, as its open function must
-# list:    its rows: all of them, or the window filled of a panel filled on demand
-# at:      the row the cursor is on, by its index among all the rows
-# stops:   the cursor moves by the parts that are stops, not by rows alone
-# stop:    the stop of its row the cursor is on, counted from 0
-# columns: the columns its rows of cells are set in
-# folds:   the ids of the headings folded, owned
-# seen:    the rows shown, folded ones left out, by their index
-# source:  what fills rows on demand, or nil for a panel given them as a list
-# count:   how many rows a panel filled on demand has
-# first:   the index of the first row of the window filled
-# gen:     counts the times the filled rows were let go, so rows filled before are not taken
-# asking:  rows are being filled, and none more are asked for until they come
-# fill:    the function that fills rows on demand
-# moved:   the function called as the cursor moves
-# told:    where the cursor was when moved was last called, its row and its stop
-# detail:  the rows of the area beside the rows
-# buttons: the detail's buttons
-# inside:  the keyboard is in the detail, not the rows
-# dat:     the detail's row the cursor is on
-# dpick:   the function called with a detail row's id when it is chosen
-# dmoved:  the function called as the detail's cursor moves
-# restore: the function handed what the view kept, as a project opens where it was left off
-# dtold:   where the detail's cursor was when dmoved was last called
-# pick:    the function called with a row's id when it is chosen
-# run:     for a panel the editor fills itself, the command a chosen row runs. nil for an
-#          extension's
-# rev:     counts every change to what it shows
-# reveal:  the cursor's row is to be scrolled into view
+# name:     what settings and programs call it, which begins with its extension's id
+# title:    what its tab says
+# empty:    what it says with no rows
+# owner:    the extension that fills it, or 0 while none does
+# side:     where it opens
+# family:   the name commands for it are at: its own, or the opener's that made it, owned
+# serial:   a number no other panel is given, by which what comes back late finds it
+# path:     the file an opener opened in it, owned, or nil
+# made:     an opener's program set it up, as its open function must
+# list:     its rows: all of them, or the window filled of a panel filled on demand
+# at:       the row the cursor is on, by its index among all the rows
+# stops:    the cursor moves by the parts that are stops, not by rows alone
+# stop:     the stop of its row the cursor is on, counted from 0
+# columns:  the columns its rows of cells are set in
+# folds:    the ids of the headings folded, owned
+# seen:     the rows shown, folded ones left out, by their index
+# source:   what fills rows on demand, or nil for a panel given them as a list
+# count:    how many rows a panel filled on demand has
+# first:    the index of the first row of the window filled
+# gen:      counts the times the filled rows were let go, so rows filled before are not taken
+# asking:   rows are being filled, and none more are asked for until they come
+# fill:     the function that fills rows on demand
+# moved:    the function called as the cursor moves
+# told:     where the cursor was when moved was last called, its row and its stop
+# detail:   the rows of the area beside the rows
+# dcolumns: the columns the detail's rows of cells are set in
+# buttons:  the detail's buttons
+# inside:   the keyboard is in the detail, not the rows
+# dat:      the detail's row the cursor is on
+# dpick:    the function called with a detail row's id when it is chosen
+# dmoved:   the function called as the detail's cursor moves
+# restore:  the function handed what the view kept, as a project opens where it was left off
+# dtold:    where the detail's cursor was when dmoved was last called
+# pick:     the function called with a row's id when it is chosen
+# run:      for a panel the editor fills itself, the command a chosen row runs. nil for an
+#           extension's
+# rev:      counts every change to what it shows
+# reveal:   the cursor's row is to be scrolled into view
 pub rec Panel {
-    name:    str;
-    title:   str;
-    empty:   str;
-    owner:   u16;
-    side:    Side;
-    family:  str;
-    serial:  u64;
-    path:    str;
-    made:    bool;
-    list:    Sheet;
-    at:      usize;
-    stops:   bool;
-    stop:    usize;
-    columns: Vector[Column];
-    folds:   Vector[str];
-    seen:    Vector[usize];
-    source:  Source;
-    count:   usize;
-    first:   usize;
-    gen:     u64;
-    asking:  bool;
-    fill:    u32;
-    moved:   u32;
-    told:    [2]usize;
-    detail:  Sheet;
-    buttons: Vector[Button];
-    inside:  bool;
-    dat:     usize;
-    dpick:   u32;
-    dmoved:  u32;
-    restore: u32;
-    dtold:   usize;
-    pick:    u32;
-    run:     str;
-    rev:     u64;
-    reveal:  bool;
+    name:     str;
+    title:    str;
+    empty:    str;
+    owner:    u16;
+    side:     Side;
+    family:   str;
+    serial:   u64;
+    path:     str;
+    made:     bool;
+    list:     Sheet;
+    at:       usize;
+    stops:    bool;
+    stop:     usize;
+    columns:  Vector[Column];
+    folds:    Vector[str];
+    seen:     Vector[usize];
+    source:   Source;
+    count:    usize;
+    first:    usize;
+    gen:      u64;
+    asking:   bool;
+    fill:     u32;
+    moved:    u32;
+    told:     [2]usize;
+    detail:   Sheet;
+    dcolumns: Vector[Column];
+    buttons:  Vector[Button];
+    inside:   bool;
+    dat:      usize;
+    dpick:    u32;
+    dmoved:   u32;
+    restore:  u32;
+    dtold:    usize;
+    pick:     u32;
+    run:      str;
+    rev:      u64;
+    reveal:   bool;
 }
 
 # the most rows a panel filled on demand keeps filled
@@ -306,38 +308,39 @@ pub fun named(name: str) *Panel {
     if (has != nil)   { ret has; }
     if (all.a == nil) { all = mem.list[*Panel](); }
     val p: *Panel = mem.new[Panel]();
-    serials   = serials + 1;
-    p.name    = mem.dup(name);
-    p.title   = mem.dup(name);
-    p.empty   = mem.dup("");
-    p.family  = mem.dup(name);
-    p.serial  = serials;
-    p.owner   = 0;
-    p.list    = sheet();
-    p.detail  = sheet();
-    p.columns = mem.list[Column]();
-    p.folds   = mem.list[str]();
-    p.seen    = mem.list[usize]();
-    p.buttons = mem.list[Button]();
-    p.pick    = calls.NONE;
-    p.fill    = calls.NONE;
-    p.moved   = calls.NONE;
-    p.dpick   = calls.NONE;
-    p.dmoved  = calls.NONE;
-    p.restore = calls.NONE;
-    p.told[0] = NONE;
-    p.dtold   = NONE;
+    serials    = serials + 1;
+    p.name     = mem.dup(name);
+    p.title    = mem.dup(name);
+    p.empty    = mem.dup("");
+    p.family   = mem.dup(name);
+    p.serial   = serials;
+    p.owner    = 0;
+    p.list     = sheet();
+    p.detail   = sheet();
+    p.dcolumns = mem.list[Column]();
+    p.columns  = mem.list[Column]();
+    p.folds    = mem.list[str]();
+    p.seen     = mem.list[usize]();
+    p.buttons  = mem.list[Button]();
+    p.pick     = calls.NONE;
+    p.fill     = calls.NONE;
+    p.moved    = calls.NONE;
+    p.dpick    = calls.NONE;
+    p.dmoved   = calls.NONE;
+    p.restore  = calls.NONE;
+    p.told[0]  = NONE;
+    p.dtold    = NONE;
     mem.push[*Panel](?all, p);
     ret p;
 }
 
-fun columns_clear(p: *Panel) {
+fun columns_clear(v: *Vector[Column]) {
     var i: usize = 0;
-    for (i < p.columns.len) {
-        mem.free(p.columns.data[i].name);
+    for (i < v.len) {
+        mem.free(v.data[i].name);
         i = i + 1;
     }
-    p.columns.len = 0;
+    v.len = 0;
 }
 
 fun folds_clear(p: *Panel) {
@@ -359,9 +362,11 @@ pub fun remove(p: *Panel) {
     mem.free(p.empty);
     mem.free(p.family);
     mem.free(p.path);
-    columns_clear(p);
+    columns_clear(?p.columns);
+    columns_clear(?p.dcolumns);
     folds_clear(p);
     mem.drop[Column](?p.columns);
+    mem.drop[Column](?p.dcolumns);
     mem.drop[str](?p.folds);
     mem.drop[usize](?p.seen);
     mem.drop[Button](?p.buttons);
@@ -433,18 +438,19 @@ pub fun hint(p: *Panel, empty: str) {
     p.rev   = p.rev + 1;
 }
 
-# set the columns a panel's rows of cells are set in
+# set the columns a panel's rows of cells are set in, or its detail's
 # ---
 # p:      the panel
+# to:     its columns or its detail's
 # names:  what each column's header says
 # widths: each one's cells, 0 to fill
 # right:  each one set against its right edge
 # n:      how many there are
-pub fun set_columns(p: *Panel, names: *str, widths: *i32, right: *bool, n: usize) {
-    columns_clear(p);
+pub fun set_columns(p: *Panel, to: *Vector[Column], names: *str, widths: *i32, right: *bool, n: usize) {
+    columns_clear(to);
     var i: usize = 0;
     for (i < n) {
-        mem.push[Column](?p.columns, Column{name: mem.dup(names[i]), width: widths[i], right: right[i]});
+        mem.push[Column](to, Column{name: mem.dup(names[i]), width: widths[i], right: right[i]});
         i = i + 1;
     }
     p.rev = p.rev + 1;
@@ -1001,7 +1007,8 @@ pub fun orphan(owner: u16) {
         wipe(?p.detail);
         p.buttons.len = 0;
         p.seen.len    = 0;
-        columns_clear(p);
+        columns_clear(?p.columns);
+        columns_clear(?p.dcolumns);
         p.rev = p.rev + 1;
     }
 }

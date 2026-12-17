@@ -3,16 +3,19 @@ use mevl.vm;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.core.calls;
+use mide.core.openers;
 use mide.core.panels;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.read;
+use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
+use std.types.string.str_len;
 use std.types.view.View;
 
 # the declarations a script sees as mide.view
@@ -181,8 +184,9 @@ fun filled(c: *calls.Call, at: ptr, gave: ptr) {
 }
 
 # read a view's columns into a panel, false with why said
-fun columns(c: *vm.Call, m: *vm.Vm, of: vm.Value, p: *panels.Panel) bool {
-    val n: usize = read.len(m, of, "columns");
+fun columns(c: *vm.Call, m: *vm.Vm, list: vm.Value, p: *panels.Panel, to: *Vector[panels.Column]) bool {
+    var n: usize = 0;
+    if (vm.is_array(list)) { n = vm.len(list)::usize; }
     if (n > COLUMNS) {
         vm.fail(c, "a view has 64 columns at the most");
         ret false;
@@ -192,7 +196,11 @@ fun columns(c: *vm.Call, m: *vm.Vm, of: vm.Value, p: *panels.Panel) bool {
     var right:  [COLUMNS]bool;
     var i:      usize = 0;
     for (i < n) {
-        val col: vm.Value = read.item(m, of, "columns", i);
+        val col: vm.Value = vm.item(list, i::u64);
+        if (!vm.is_record(col)) {
+            vm.fail(c, "a column is a view.column");
+            ret false;
+        }
         names[i]  = read.text(m, col, "name");
         widths[i] = 0;
         val w: vm.Value = vm.at(m, col, "width");
@@ -216,7 +224,7 @@ fun columns(c: *vm.Call, m: *vm.Vm, of: vm.Value, p: *panels.Panel) bool {
         }
         i = i + 1;
     }
-    panels.set_columns(p, ?names[0], ?widths[0], ?right[0], n);
+    panels.set_columns(p, to, ?names[0], ?widths[0], ?right[0], n);
     ret true;
 }
 
@@ -252,8 +260,8 @@ fun add(c: *vm.Call) vm.Value {
     if (newer && !host.needs(c, x, host.V1_1, "columns, rows on demand, moved, a cursor of parts or a detail")) { ret vm.NIL; }
     if (cursor[0] != 0 && !str_equals(cursor, "row") && !str_equals(cursor, "part"))                            { ret vm.fail(c, "a view's cursor is \"row\" or \"part\""); }
     val p: *panels.Panel = panels.named(name);
-    if (p.run != nil || p.owner != 0 && p.owner != x.owner) { ret vm.fail(c, "there is a view of this name already"); }
-    if (!columns(c, m, of, p))                              { ret vm.NIL; }
+    if (p.run != nil || p.owner != 0 && p.owner != x.owner)     { ret vm.fail(c, "there is a view of this name already"); }
+    if (!columns(c, m, vm.at(m, of, "columns"), p, ?p.columns)) { ret vm.NIL; }
     p.owner = x.owner;
     p.side  = at;
     # a view of a file an opener made stays where documents are, and is now set up
@@ -322,7 +330,8 @@ fun detail(c: *vm.Call) vm.Value {
     if (p.dat < p.detail.rows.len) { mem.puts(?kept, panels.said(?p.detail, p.detail.rows.data[p.dat].id)); }
     panels.wipe(?p.detail);
     p.buttons.len = 0;
-    take_rows(c, x, m, vm.arg(c, 1), ?p.detail, 0);
+    if (!columns(c, m, vm.arg(c, 3), p, ?p.dcolumns)) { ret vm.NIL; }
+    take_rows(c, x, m, vm.arg(c, 1), ?p.detail, p.dcolumns.len);
     val list: vm.Value = vm.arg(c, 2);
     var n:    usize    = 0;
     if (vm.is_array(list)) { n = vm.len(list)::usize; }
@@ -393,7 +402,12 @@ fun select_at(c: *vm.Call) vm.Value {
     if (p == nil) { ret vm.NIL; }
     val at: f64 = vm.as_num(vm.arg(c, 1));
     if (!(at >= 1.0)) { ret vm.fail(c, "a row's index is counted from 1"); }
+    val stop: f64 = vm.as_num(vm.arg(c, 2));
+    if (!(stop >= 0.0))          { ret vm.fail(c, "a stop is counted from 1, and 0 is none"); }
+    if (stop >= 1.0 && !p.stops) { ret vm.fail(c, "a stop is for a view whose cursor is \"part\""); }
     panels.select_at(p, at::usize - 1);
+    if (stop >= 1.0) { p.stop = stop::usize - 1; }
+    panels.hold_stop(p);
     redraw(p);
     ret vm.NIL;
 }
@@ -447,6 +461,17 @@ fun state(c: *vm.Call) vm.Value {
     ret vm.NIL;
 }
 
+fun focused(c: *vm.Call) vm.Value {
+    val x: *Ext = vm.host(c);
+    if (!host.needs(c, x, host.V1_1, "view.focused")) { ret vm.NIL; }
+    val e: *host.Editor  = host.editor;
+    var p: *panels.Panel = nil;
+    if (e != nil)                       { p = e.focused(e.ctx); }
+    if (p == nil || p.owner != x.owner) { ret vm.str(c.vm, View{data: "", len: 0}); }
+    val name: str = openers.own(p.name);
+    ret vm.str(c.vm, View{data: name, len: str_len(name)});
+}
+
 # supply what mide.view declares
 pub fun bind(m: *vm.Vm) {
     vm.native(m, "mide.view.add", add);
@@ -461,4 +486,5 @@ pub fun bind(m: *vm.Vm) {
     vm.native(m, "mide.view.count", count);
     vm.native(m, "mide.view.detail", detail);
     vm.native(m, "mide.view.state", state);
+    vm.native(m, "mide.view.focused", focused);
 }

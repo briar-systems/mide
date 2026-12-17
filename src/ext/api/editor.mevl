@@ -80,8 +80,12 @@ fun column() num
 fun insert(what: str)
 
 # open a file, and go to a line of it when one is given. a path that does not begin at the
-# root of the file system is under the folder
-fun open(path: str, at_line: num = 0, at_column: num = 0)
+# root of the file system is under the folder. a file an opener takes opens in its view, as
+# it does when a person opens it. with names the opener whose view it opens in, whatever
+# would be chosen: this extension's as it named it, or another's by its full name, as
+# "briar-systems/hex.bytes". a file open in that opener's view already goes to it (with:
+# api 1.1)
+fun open(path: str, at_line: num = 0, at_column: num = 0, with: str = "")
 
 # show a text in a tab of its own
 fun show(p: page)

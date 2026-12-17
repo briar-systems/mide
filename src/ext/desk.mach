@@ -148,8 +148,16 @@ fun open(c: *vm.Call) vm.Value {
     val left:   f64   = vm.as_num(vm.arg(c, 2));
     if (to >= 1.0)               { line = to::usize; }
     if (line > 0 && left >= 1.0) { column = left::usize; }
+    val wrote: str   = read.arg_text(c, 3);
+    var named: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?named); }
+    val with: str = host.full(vm.host(c), wrote, ?named);
+    if (wrote[0] != 0) {
+        if (!host.needs(c, vm.host(c), host.V1_1, "opening with an opener")) { ret vm.NIL; }
+        if (openers.named(with) == openers.NONE)                             { ret vm.fail(c, "there is no opener of that name"); }
+    }
     # only what a person asked for takes the keyboard to the file
-    e.open(e.ctx, said, line, column, host.user);
+    e.open(e.ctx, said, line, column, host.user, with);
     ret vm.NIL;
 }
 

@@ -120,8 +120,9 @@ fun select(name: str, id: str)
 
 # put the cursor on the row of an index, counted from 1, and scroll it into view. a row
 # under a folded heading opens it. in a view filled on demand the row need not be filled
-# yet (api 1.1)
-fun select_at(name: str, index: num)
+# yet. in a view whose cursor is "part", stop puts it on a stop of the row, counted from 1
+# as moved counts them, and 0 on the first (api 1.1)
+fun select_at(name: str, index: num, stop: num = 0)
 
 # the rows a view filled on demand has are not what they were: those on screen are filled
 # again (api 1.1)
@@ -133,11 +134,17 @@ fun count(name: str, n: num)
 
 # fill the area beside a view's rows, or under them where the view is narrower than 100
 # columns: its rows, which the cursor moves in once tab or a press takes it there, and the
-# buttons over them. called again, as from moved, it puts these in place of the ones it had,
-# the cursor kept on the row of the id it was on (api 1.1)
-fun detail(name: str, list: []row, buttons: []button)
+# buttons over them. its rows of cells are set in its own columns, under a header of their
+# names, as a view's are. called again, as from moved, it puts these in place of the ones it
+# had, the cursor kept on the row of the id it was on (api 1.1)
+fun detail(name: str, list: []row, buttons: []button, columns: []column = [])
 
 # keep a text for a view, as where its cursor was or what it was showing, which its restore
 # is handed when the project opens again. 64 KiB at the most, and kept only in a project
 # (api 1.1)
 fun state(name: str, keep: str)
+
+# the name of this extension's view that has the keyboard, "" when none does. a command
+# whose `at` is a view or an opener, or that a detail's button ran, runs in that view, so
+# with two views of one opener it names the one the command is for (api 1.1)
+fun focused() str
