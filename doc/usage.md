@@ -83,10 +83,11 @@ args    = ["--windowed"]
 dir     = "assets"                           # the folder it starts in, the project's by default
 env     = { LOG = "debug" }
 build   = true                               # the language's build first, false for none, or a command line
+with    = ["server"]                         # runs started before it, each in a terminal of its own
 default = true                               # chosen until you choose another
 ```
 
-A run starts its `program`, or `command`, a command line, and with neither the language's own run or what the build wrote. Words can hold `{root}`, `{file}` and `{out}`, as a language's tools do. A run with a `command` isn't debugged, since the debugger needs a program. `[[test]]` has the same shape and is what `F6` runs, the language's test tool where it names neither, and it builds nothing first unless its `build` says to.
+A run starts its `program`, or `command`, a command line, and with neither the language's own run or what the build wrote. Words can hold `{root}`, `{file}` and `{out}`, as a language's tools do. A run with a `command` isn't debugged, since the debugger needs a program. The runs a run names in `with` start before it, theirs before them, each once, with nothing built for them. Each has a tab of its own in the Output view, and `Shift+F5` stops them all. A name that's no run, or names that lead back around, start nothing. `[[test]]` has the same shape and is what `F6` runs, the language's test tool where it names neither, and it builds nothing first unless its `build` says to.
 
 "Run: Choose What Runs" (`Alt+F5`) lists every run with where it's from, and the choice is kept with the project. It also begins a new run in this project's settings or this folder's `.mide.toml`, and copies a run from this project's settings into `.mide.toml` to share it. A run in a later file replaces one of the same name whole. "Test: Choose the Tests" does the same for tests.
 

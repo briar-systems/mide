@@ -258,6 +258,15 @@ pub rec Debug {
     env:    Vector[Pair];
 }
 
+# a run started alongside the one in the run terminal
+# ---
+# name: the run's name, owned
+# term: its terminal, owned
+pub rec Along {
+    name: str;
+    term: *terminal.Terminal;
+}
+
 # what a yes to the open question does
 # one symbol of the outline
 # ---
@@ -541,6 +550,9 @@ pub rec Where {
 # tooled:     the place of the language whose tools the build under way and what follows it are
 # speaks:     the place of the language the folder's project is in
 # runner:     the terminal the project's program and its tests run in
+# ran:        what runner runs is called, owned, or nil
+# along:      the runs started alongside it, each in a terminal of its own
+# along_at:   which the Output view shows: 0 for runner, else one more than its place in along
 # chose:      the name of the run the user chose, owned, or nil for the one marked default
 # chose_test: the name of the test the user chose, the same
 # servers:    every language server started, each at an address and a place it keeps
@@ -617,6 +629,9 @@ pub rec App {
     tooled:     usize;
     speaks:     usize;
     runner:     terminal.Terminal;
+    ran:        str;
+    along:      Vector[Along];
+    along_at:   usize;
     chose:      str;
     chose_test: str;
     servers:    Vector[*lsp.Server];
@@ -688,6 +703,9 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     build.init(?a.build);
     shape.init(?a.shaper);
     terminal.init(?a.runner);
+    a.ran          = nil;
+    a.along        = mem.list[Along]();
+    a.along_at     = 0;
     a.chose        = nil;
     a.chose_test   = nil;
     a.servers      = mem.list[*lsp.Server]();
@@ -803,6 +821,17 @@ pub fun based(a: *App) bool {
 # so something can be kept for it, and say whether it is one now. the module that keeps
 # projects sets it, as it reaches the views and the core cannot name it
 pub var adopt: fun(*App) bool = nil;
+
+# whether a program the editor ran is going: the run terminal's, or one started alongside
+pub fun running(a: *App) bool {
+    if (a.runner.live) { ret true; }
+    var i: usize = 0;
+    for (i < a.along.len) {
+        if (a.along.data[i].term.live) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
 
 # the run that starts: the one chosen, else the last marked default, else nil for what the
 # build wrote. it is the settings', and a reading of them again leaves it behind
