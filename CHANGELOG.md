@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A tab moves within its pane. `Pane: Move Tab One Place Left` and `Right` (`Alt+Shift+PageUp` and `Alt+Shift+PageDown`, also `Ctrl+Shift+PageUp` and `Ctrl+Shift+PageDown`) are on the tab's menu too. A tab dragged along a row of tabs, its own pane's or another's, goes to the place between two tabs it is let go at, which the `drop_target` style shows as it is dragged. A kept arrangement keeps where `file` stands among a pane's views (#19).
 - `extensions.lock` beside the settings records each installed extension's pin. A settings folder with a lock installs the same pins where they are missing, from a cache of verified sources when it has them (#10).
 - `Extensions: Install From a Repository` installs an extension from a repository no index names, at its default branch, pinned to the commit it was fetched at (#10).
 - `mide ext dev <path>` loads the extension in a folder an author works in, or each in a folder of them, from where it is, in place of an installed one of its id. It is kept in `[extensions] dev`, which a running editor takes up as it changes, and is watched and loaded again on save. Its account is its clone's git origin's, `local` with none, or `--as <account>`. The installed copy is set aside, never updated over, and comes back with `mide ext dev --remove <path>`. `mide ext dev` lists the folders and what each holds, and the Extensions view says which are dev (#11).

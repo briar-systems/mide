@@ -130,6 +130,45 @@ fun fold(a: *App, leaf: usize, rest: geom.Rect) {
     if (a.unfolded != leaf) { arrange.fold_at(a, leaf); }
 }
 
+# every tab's width in a pane's row, and the first one drawn: far enough along that the shown tab fits
+# ---
+# a:    the app
+# leaf: the pane
+# room: the cells across the row
+# out:  receives the widths, one for every tab
+# ret:  the first tab drawn
+fun spans(a: *App, leaf: usize, room: i32, out: *Vector[i32]) usize {
+    val p:    *panes.Node = panes.at(?a.lay, leaf);
+    var name: Bytes       = mem.list[u8]();
+    var i:    usize       = 0;
+    for (i < p.tabs.len) {
+        label(a, ?p.tabs.data[i], ?name);
+        mem.push[i32](out, ui.text_width(mem.z(?name)) + 2);
+        i = i + 1;
+    }
+    mem.drop[u8](?name);
+    var first: usize = 0;
+    var need:  i32   = 0;
+    i = geom.min((p.tab + 1)::i32, p.tabs.len::i32)::usize;
+    for (i > 0) {
+        i    = i - 1;
+        need = need + out.data[i];
+        if (need > room && i < p.tab) {
+            first = i + 1;
+            brk;
+        }
+    }
+    ret first;
+}
+
+# whether a pane's top row is its row of tabs: a folded pane lying flat is nothing else, and
+# the one pane of a screen with one thing in it needs no row to say so
+fun headed(a: *App, leaf: usize) bool {
+    val p: *panes.Node = panes.at(?a.lay, leaf);
+    if (p.folded) { ret p.r.h == 1 && p.r.w > 1; }
+    ret leaf != a.lay.root || p.tabs.len > 1;
+}
+
 # a pane's row of tabs, a press choosing one and a middle press closing it
 fun header(a: *App, leaf: usize, r: geom.Rect) {
     val u:    *ui.Ui      = a.u;
@@ -139,27 +178,15 @@ fun header(a: *App, leaf: usize, r: geom.Rect) {
     ui.fill(u, r, bar);
     if (p.tabs.len == 0) { ui.print_in(u, geom.rect(r.x + 1, r.y, r.w - 1, 1), "empty", bar); }
 
-    # start far enough along that the shown tab fits
-    var name:  Bytes = mem.list[u8]();
-    var first: usize = 0;
-    var need:  i32   = 0;
-    var i:     usize = geom.min((p.tab + 1)::i32, p.tabs.len::i32)::usize;
-    for (i > 0) {
-        i = i - 1;
-        label(a, ?p.tabs.data[i], ?name);
-        need = need + ui.text_width(mem.z(?name)) + 2;
-        if (need > r.w && i < p.tab) {
-            first = i + 1;
-            brk;
-        }
-    }
-
-    var shut: usize = panes.NONE;
-    var x:    i32   = r.x;
-    i = first;
+    var wide:  Vector[i32] = mem.list[i32]();
+    val first: usize       = spans(a, leaf, r.w, ?wide);
+    var name:  Bytes       = mem.list[u8]();
+    var shut:  usize       = panes.NONE;
+    var x:     i32         = r.x;
+    var i:     usize       = first;
     for (i < p.tabs.len && x < r.x + r.w) {
         label(a, ?p.tabs.data[i], ?name);
-        val w:   i32        = ui.text_width(mem.z(?name)) + 2;
+        val w:   i32        = wide.data[i];
         val box: geom.Rect  = geom.intersect(r, geom.rect(x, r.y, w, 1));
         var st:  cell.Style = a.cfg.part[config.P_TAB];
         if (i == p.tab && here)      { st = a.cfg.part[config.P_TAB_ACTIVE]; }
@@ -189,6 +216,7 @@ fun header(a: *App, leaf: usize, r: geom.Rect) {
         i = i + 1;
     }
     mem.drop[u8](?name);
+    mem.drop[i32](?wide);
     fold(a, leaf, geom.intersect(r, geom.rect(x, r.y, r.x + r.w - x, 1)));
     # a pane over the whole screen says so, since nothing else on screen does
     if (leaf == a.lay.zoom && r.w > 12) { ui.print_in(u, geom.rect(r.x + r.w - 6, r.y, 6, 1), " full ", cell.style(bar.fg, bar.bg, cell.BOLD)); }
@@ -745,7 +773,7 @@ fun pane(a: *App, n: usize) {
     if (geom.empty(p.r)) { ret; }
     if (p.folded) {
         if (ui.interact(u, app.widget(a, n), p.r).focused) { app.holding(a, n, app.IDLE); }
-        if (p.r.h == 1 && p.r.w > 1)                       { header(a, n, p.r); }
+        if (headed(a, n))                                  { header(a, n, p.r); }
         or                                                 { strip(a, n, p.r); }
         ret;
     }
@@ -759,9 +787,8 @@ fun pane(a: *App, n: usize) {
         i = i + 1;
     }
 
-    # the one pane of a screen with one thing in it needs no row to say so
     var body: geom.Rect = p.r;
-    if (n != a.lay.root || p.tabs.len > 1)          { header(a, n, geom.cut_top(?body, 1)); }
+    if (headed(a, n))                               { header(a, n, geom.cut_top(?body, 1)); }
     if (!panes.leaf(?a.lay, n) || geom.empty(body)) { ret; }
 
     val t: *panes.Tab = panes.shown(?a.lay, n);
@@ -834,8 +861,10 @@ fun rules(a: *App) {
 
 # a tab held by the pointer: where it would land is shown, and a release drops it there
 #
-# over a pane's header or its middle it joins the pane's tabs, and over a quarter of the pane
-# along an edge it takes that half as a pane of its own.
+# over a pane's row of tabs it goes to the place between two tabs the pointer is nearest,
+# which along its own pane's row moves it among them. over a pane's middle it joins the
+# pane's tabs, and over a quarter of the pane along an edge it takes that half as a pane of
+# its own.
 fun pull(a: *App) {
     val u:  *ui.Ui = a.u;
     val id: u64    = ui.id(u, "pull");
@@ -850,10 +879,28 @@ fun pull(a: *App) {
     val to: usize = panes.hit(?a.lay, u.px, u.py);
     if (!a.pulling || to == panes.NONE) { ret; }
 
+    var name: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?name); }
+    label(a, ?a.pulled, ?name);
+    val w: i32 = ui.text_width(mem.z(?name));
+
     val r:    geom.Rect = panes.at(?a.lay, to).r;
     var side: u8        = arrange.INTO;
+    var slot: usize     = panes.NONE;
     var box:  geom.Rect = r;
-    if (panes.at(?a.lay, to).folded || u.py == r.y) { side = arrange.INTO; }
+    if (u.py == r.y && headed(a, to)) {
+        var wide:  Vector[i32] = mem.list[i32]();
+        val first: usize       = spans(a, to, r.w, ?wide);
+        slot = panes.slot(?wide, first, r.x, u.px);
+        # the place just after itself is where it already is, and shows there
+        var tab:   usize = 0;
+        var shown: usize = slot;
+        if (panes.find(?a.lay, a.pulled.kind, a.pulled.item, ?tab) == to && slot == tab + 1) { shown = tab; }
+        val x: i32 = geom.max(geom.min(panes.slot_x(?wide, first, r.x, shown), r.x + r.w - w - 2), r.x);
+        box = geom.intersect(r, geom.rect(x, r.y, w + 2, 1));
+        mem.drop[i32](?wide);
+    }
+    or (panes.at(?a.lay, to).folded || u.py == r.y) { side = arrange.INTO; }
     or (u.px < r.x + r.w / 4) {
         side = panes.LEFT;
         box  = geom.rect(r.x, r.y, r.w / 2, r.h);
@@ -871,17 +918,13 @@ fun pull(a: *App) {
         box  = geom.rect(r.x, r.y + r.h - r.h / 2, r.w, r.h / 2);
     }
     if (let) {
-        arrange.carry(a, a.pulled, to, side);
+        arrange.carry(a, a.pulled, to, side, slot);
         ui.redraw(u);
         ret;
     }
 
-    var name: Bytes = mem.list[u8]();
-    label(a, ?a.pulled, ?name);
-    val w: i32 = ui.text_width(mem.z(?name));
     ui.fill(u, box, a.cfg.part[config.P_DROP]);
     ui.print_in(u, geom.rect(box.x + geom.max((box.w - w) / 2, 0), box.y + box.h / 2, box.w, 1), mem.z(?name), a.cfg.part[config.P_DROP]);
-    mem.drop[u8](?name);
 }
 
 # the hints of one place on the key bar, from a column on

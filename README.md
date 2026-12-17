@@ -64,6 +64,7 @@ The keys follow one rule. **Alt arranges the screen**, Ctrl acts on text and fil
 | Go to the pane on a side | `Alt+Arrow` |
 | Move the pane's right or lower edge, so one arrow grows it and the other shrinks it | `Alt+Shift+Arrow` |
 | Move the tab into the pane on a side. No pane is made, closed or resized for it: split first, then move | `Ctrl+Alt+Arrow` |
+| Move the tab one place left or right among its pane's tabs | `Alt+Shift+PageUp`, `Alt+Shift+PageDown` (or with `Ctrl+Shift`) |
 | Split right, split down | `Alt+\`, `Alt+-` |
 | Fold the pane away, or open it again. The keyboard stays on it, and going to a folded pane leaves it folded | `Alt+Enter` |
 | Lay the pane over the whole screen, or put it back. Going to another pane puts it back too | `Alt+F`, `Alt+Shift+Enter` |
@@ -107,7 +108,7 @@ A terminal takes every key but the ones that arrange panes: Alt with an arrow, E
 
 Every command's first key is one that every terminal sends, and a test holds the command table to it. A terminal of the old kind sends `Ctrl+Shift+P` as `Ctrl+P`, and has nothing for `Ctrl+.` or `Ctrl+Backspace`, so none of those is the only way to anything. Four commands that other editors put on `Ctrl+Shift+letter` have `Alt+Shift+letter` as that first key for now: Replace All, Format, Delete Line and Duplicate (`R`, `F`, `K`, `D`). Any of them is changed in the Settings view. The `Ctrl+Shift` chords are bound as well (`Ctrl+Shift+P`, `R`, `F`, `O`, `K`, `D`, `Z`, and `Ctrl+.`, `Ctrl+Backspace`), and work in a terminal that reports keys in full: kitty, foot, ghostty, wezterm, alacritty, or tmux with `extended-keys on`.
 
-The mouse does what it does elsewhere: click to place the cursor, drag to select, double click a word, triple click a line, `Alt+click` for another cursor, click the gutter for a breakpoint, click a tab, a tree entry, a problem, a symbol or a stack frame, and the wheel scrolls whatever it is over. A tab is dragged to another pane: dropped on its header or its middle it joins that pane's tabs, and dropped near an edge it takes that half as a pane of its own. The rule between two panes, and the header of a lower one, drag to resize.
+The mouse does what it does elsewhere: click to place the cursor, drag to select, double click a word, triple click a line, `Alt+click` for another cursor, click the gutter for a breakpoint, click a tab, a tree entry, a problem, a symbol or a stack frame, and the wheel scrolls whatever it is over. A tab is dragged along a row of tabs to the place between two tabs it is let go at, in its own pane or another, and the place is shown as it is dragged. Dropped on another pane's middle it joins that pane's tabs at the end, and dropped near an edge it takes that half as a pane of its own. The rule between two panes, and the header of a lower one, drag to resize.
 
 The file being worked on is drawn in the accent in the file tree (`ui.mark_open_file`), and the tree's row goes to it when it changes, the folders above it opened (`ui.tree_follows_file`, on unless turned off). The row moves at no other time, so the tree is still yours to go about in.
 

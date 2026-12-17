@@ -66,16 +66,26 @@ pub fun push(a: *App, arg: i64) {
 pub val INTO: u8 = 4;  # not a side: among a pane's own tabs
 
 # carry a tab to a pane, among its tabs or into a new pane cut from a side of it
+#
+# among a pane's tabs it goes to a place when one is given, which is how a tab moves within its
+# own pane, and after the last when none is.
 # ---
 # a:    the app
 # t:    the tab, by what it shows
 # to:   the pane
 # side: a panes side to cut the new pane from, or INTO
-pub fun carry(a: *App, t: panes.Tab, to: usize, side: u8) {
+# slot: with INTO, the index of the tab it goes before as they are now, or panes.NONE for the end
+pub fun carry(a: *App, t: panes.Tab, to: usize, side: u8, slot: usize) {
     var tab:  usize = 0;
     val from: usize = panes.find(?a.lay, t.kind, t.item, ?tab);
-    if (from == panes.NONE || !panes.leaf(?a.lay, to))                        { ret; }
-    if (from == to && (side == INTO || panes.at(?a.lay, from).tabs.len == 1)) { ret; }
+    if (from == panes.NONE || !panes.leaf(?a.lay, to)) { ret; }
+    if (from == to && side == INTO) {
+        if (slot == panes.NONE) { ret; }
+        panes.reorder(?a.lay, from, tab, slot);
+        app.focus(a, from);
+        ret;
+    }
+    if (from == to && panes.at(?a.lay, from).tabs.len == 1) { ret; }
     var dest: usize = to;
     if (side != INTO) {
         var axis: u8 = panes.COL;
@@ -83,6 +93,7 @@ pub fun carry(a: *App, t: panes.Tab, to: usize, side: u8) {
         dest = panes.split(?a.lay, to, axis, side == panes.LEFT || side == panes.UP, panes.SHARE, 500);
     }
     views.add(a, dest, t.kind, t.item);
+    if (side == INTO && slot != panes.NONE) { panes.reorder(?a.lay, dest, panes.at(?a.lay, dest).tabs.len - 1, slot); }
     views.lift(a, from, tab);
     app.focus(a, dest);
 }
@@ -101,7 +112,14 @@ pub fun move(a: *App, arg: i64) {
         app.say(a, app.INFO, "no pane on that side to move the tab to", nil);
         ret;
     }
-    carry(a, @t, to, INTO);
+    carry(a, @t, to, INTO, panes.NONE);
+}
+
+# move the shown tab one place left, with -1, or right among its pane's tabs. at either end it stays
+pub fun shift(a: *App, arg: i64) {
+    val leaf: usize = a.lay.focus;
+    if (!panes.step(?a.lay, leaf, arg)) { ret; }
+    app.focus(a, leaf);
 }
 
 # cut the focused pane in two along an axis, the new half empty and holding the keyboard
