@@ -44,6 +44,8 @@ use std.types.bool.true;
 use std.types.error.err;
 use std.types.size.usize;
 use std.types.string.str;
+#[testing]
+use std.types.string.str_equals;
 use std.types.string.str_len;
 
 val KEEP:     usize = 1048576;  # the bytes kept of what a run wrote, the oldest going first
@@ -384,6 +386,50 @@ fun drop_all(v: *Vector[str]) {
     mem.drop[str](v);
 }
 
+# a message that asks for the program of a canvas as a project keeps it: sh or run with dir,
+# and not env, the environment it was asked from, which holds whatever the shell held
+# ---
+# how: the message
+# n:   its length
+# out: receives the message kept, or nothing when it asks for no program
+pub fun lasting(how: *u8, n: usize, out: *Bytes) {
+    var v: js.Value;
+    if (n == 0 || !js.read(how, n, ?v)) { ret; }
+    val sh:  *js.Value = js.get(?v, "sh");
+    val run: *js.Value = js.get(?v, "run");
+    val dir: *js.Value = js.get(?v, "dir");
+    var t:   Bytes     = mem.list[u8]();
+    if (js.is_text(sh) || js.is_list(run)) {
+        js.open(out, '{');
+        if (js.is_text(sh)) {
+            js.key(out, "sh");
+            js.text(sh, ?t);
+            js.str_n(out, t.data, t.len);
+        }
+        or {
+            js.key(out, "run");
+            js.open(out, '[');
+            var i: usize = 0;
+            for (i < js.count(run)) {
+                t.len = 0;
+                js.text(js.at(run, i), ?t);
+                js.str_n(out, t.data, t.len);
+                i = i + 1;
+            }
+            js.close(out, ']');
+        }
+        if (js.is_text(dir)) {
+            t.len = 0;
+            js.key(out, "dir");
+            js.text(dir, ?t);
+            js.str_n(out, t.data, t.len);
+        }
+        js.close(out, '}');
+    }
+    mem.drop[u8](?t);
+    js.free(?v);
+}
+
 # run the program of a canvas, as a message says what it is
 # ---
 # a:      the app
@@ -667,5 +713,25 @@ test clean__keeps_text_and_marks_what_is_not {
     var out: Bytes = mem.list[u8]();
     clean(?out, "a\xc3\xa9\xffb\xe2\x82", 7);
     if (out.len != 7 || out.data[0] != 'a' || out.data[1] != 0xC3 || out.data[3] != '?' || out.data[4] != 'b' || out.data[5] != '?' || out.data[6] != '?') { ret 2; }
+    mem.drop[u8](?out);
+}
+
+test lasting__keeps_the_command_and_its_folder_and_not_the_environment {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var out: Bytes = mem.list[u8]();
+    val run: str   = "{\"canvas\":\"new\",\"run\":[\"sh\",\"-c\",\"echo \\\"hi\\\"\"],\"dir\":\"/w\",\"env\":[\"TOKEN=x\",\"HOME=/h\"]}";
+    lasting(run, str_len(run), ?out);
+    if (!str_equals(mem.z(?out), "{\"run\":[\"sh\",\"-c\",\"echo \\\"hi\\\"\"],\"dir\":\"/w\"}")) { ret 2; }
+    out.len = 0;
+    val sh: str = "{\"sh\":\"make\",\"env\":[\"TOKEN=x\"]}";
+    lasting(sh, str_len(sh), ?out);
+    if (!str_equals(mem.z(?out), "{\"sh\":\"make\"}")) { ret 3; }
+    out.len = 0;
+    lasting("{\"env\":[\"TOKEN=x\"]}", 19, ?out);
+    if (out.len != 0) { ret 4; }
     mem.drop[u8](?out);
 }

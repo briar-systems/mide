@@ -29,6 +29,7 @@ use mide.core.kept;
 use mide.core.panels;
 use mide.core.projects;
 use mide.mcp.paint;
+use mide.mcp.runs;
 use mide.term.terminal;
 use tb: mide.text.buffer;
 use mide.text.doc;
@@ -233,7 +234,11 @@ fun capture(a: *App, out: *kept.State) {
             val c: *canvas.Canvas = t.item;
             var k: kept.Tab       = kept.tab(kept.CANVAS);
             if (c.title.len > 0) { k.title = mem.dup_n(c.title.data, c.title.len); }
-            if (c.how.len > 0)   { k.run = mem.dup_n(c.how.data, c.how.len); }
+            # what was typed is kept, and not the environment it was typed in
+            var how: Bytes = mem.list[u8]();
+            runs.lasting(c.how.data, c.how.len, ?how);
+            if (how.len > 0) { k.run = mem.dup_n(how.data, how.len); }
+            mem.drop[u8](?how);
             var b: Bytes = mem.list[u8]();
             canvas.keep(c, ?b);
             if (b.len > 0) { k.cells = mem.dup(mem.z(?b)); }
@@ -427,9 +432,10 @@ fun remake(a: *App, t: *kept.Tab, made: *Vector[panes.Tab], gone: *Bytes) panes.
             }
             mem.drop[u8](?said);
         }
+        # a state written before environments were left out has one, which is not used
         if (t.run != nil) {
-            mem.puts(?c.how, t.run);
-            c.again = true;
+            runs.lasting(t.run, str_len(t.run), ?c.how);
+            c.again = c.how.len > 0;
         }
         ret panes.Tab{kind: app.CANVAS, item: c};
     }
