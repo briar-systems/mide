@@ -1200,6 +1200,16 @@ pub fun api_path() str {
     ret dir;
 }
 
+# the folder kept for this machine alone, owned, or nil when no home is known: what can be
+# fetched again, and what a person agreed to here, which must not travel with the settings
+pub fun cache_path() str {
+    val file: str = user_path();
+    if (file == nil) { ret nil; }
+    val dir: str = paths.absolute(file, "../cache");
+    mem.free(file);
+    ret dir;
+}
+
 # the user's settings file, owned by the caller, or nil when no home is known
 pub fun user_path() str {
     var out: Bytes = mem.list[u8]();
