@@ -339,8 +339,9 @@ fun put_item(l: *panes.Layout, n: usize, editor: usize, out: *Bytes) {
         mem.putc(out, ')');
         ret;
     }
-    # every document of a pane is the one name, which marks where documents open
-    var docs:  bool  = n == editor;
+    # every document of a pane is the one name, which marks where documents open, at the place
+    # of the first of them. the pane documents open in that holds none has it first
+    var docs:  bool  = false;
     var shown: bool  = false;
     var i:     usize = 0;
     for (i < p.tabs.len) {
@@ -350,17 +351,25 @@ fun put_item(l: *panes.Layout, n: usize, editor: usize, out: *Bytes) {
         }
         i = i + 1;
     }
-    var any: bool = false;
-    if (docs) {
-        if (shown && p.tabs.data[0].kind != app.DOC) { mem.putc(out, '*'); }
+    var any:  bool = false;
+    var said: bool = false;
+    if (n == editor && !docs) {
         mem.puts(out, app.VIEWS[app.DOC].name);
-        any = true;
+        any  = true;
+        said = true;
     }
     i = 0;
     for (i < p.tabs.len) {
         val kind: u8 = p.tabs.data[i].kind;
+        if (kind == app.DOC && !said) {
+            if (any)          { mem.putc(out, ','); }
+            if (shown && any) { mem.putc(out, '*'); }
+            mem.puts(out, app.VIEWS[app.DOC].name);
+            any  = true;
+            said = true;
+        }
         # what an agent opened is not part of an arrangement
-        if (kind != app.DOC && kind::usize < app.OPENED) {
+        or (kind != app.DOC && kind::usize < app.OPENED) {
             if (any)               { mem.putc(out, ','); }
             if (i == p.tab && any) { mem.putc(out, '*'); }
             mem.puts(out, app.info(?p.tabs.data[i]).name);
@@ -608,7 +617,7 @@ fun again(text: str, out: *Bytes) bool {
         var k:  usize = 0;
         for (sp.axis == panes.LEAF && k < sp.n) {
             if (sp.kinds[k] == app.DOC && editor == NONE) { editor = into.data[i]; }
-            or                                            { mem.push[panes.Tab](?panes.at(?l, into.data[i]).tabs, panes.Tab{kind: sp.kinds[k]}); }
+            mem.push[panes.Tab](?panes.at(?l, into.data[i]).tabs, panes.Tab{kind: sp.kinds[k]});
             k = k + 1;
         }
         if (sp.axis == panes.LEAF) { panes.at(?l, into.data[i]).tab = sp.shown; }
@@ -637,6 +646,11 @@ test layout__reads_what_it_writes_and_refuses_what_it_cannot_read {
     if (!again("file", ?out) || !str_equals(mem.z(?out), "file"))                     { ret 8; }
     if (!again("(files | outline):30 / file", ?out))                                  { ret 9; }
     if (!str_equals(mem.z(?out), "(files | outline):30 / file"))                      { ret 10; }
+
+    # the documents keep their place among a pane's views
+    if (!again("terminal,*file,output", ?out) || !str_equals(mem.z(?out), "terminal,*file,output")) { ret 13; }
+    if (!again("problems,file / output,*terminal", ?out))                                           { ret 14; }
+    if (!str_equals(mem.z(?out), "problems,file / output,*terminal"))                               { ret 15; }
 
     # spacing and needless brackets are a hand's, and are read
     if (!again("  ( files )|file:25%|terminal ", ?out))              { ret 11; }

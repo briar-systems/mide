@@ -336,7 +336,7 @@ pub fun drop(owner: u16) {
     }
 }
 
-val OWN_N: usize          = 137;
+val OWN_N: usize          = 139;
 val OWN:   [OWN_N]Command = [OWN_N]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.save", title: "File: Save", keys: "ctrl+s", scope: APP, run: file_save},
@@ -396,6 +396,8 @@ val OWN:   [OWN_N]Command = [OWN_N]Command{
     Command{name: "pane.move_right", title: "Pane: Move Tab Right", keys: "ctrl+alt+right", scope: ALWAYS, run: arrange.move, arg: 1},
     Command{name: "pane.move_up", title: "Pane: Move Tab Up", keys: "ctrl+alt+up", scope: ALWAYS, run: arrange.move, arg: 2},
     Command{name: "pane.move_down", title: "Pane: Move Tab Down", keys: "ctrl+alt+down", scope: ALWAYS, run: arrange.move, arg: 3},
+    Command{name: "pane.tab_left", title: "Pane: Move Tab One Place Left", keys: "alt+shift+pageup ctrl+shift+pageup", scope: ALWAYS, run: arrange.shift, arg: -1},
+    Command{name: "pane.tab_right", title: "Pane: Move Tab One Place Right", keys: "alt+shift+pagedown ctrl+shift+pagedown", scope: ALWAYS, run: arrange.shift, arg: 1},
     Command{name: "pane.split_right", title: "Pane: Split Right", keys: "alt+\\", scope: ALWAYS, run: arrange.split, arg: 1},
     Command{name: "pane.split_down", title: "Pane: Split Down", keys: "alt+-", scope: ALWAYS, run: arrange.split, arg: 2},
     Command{name: "pane.fold", title: "Pane: Fold Away, or Open Again", keys: "alt+enter", scope: ALWAYS, run: arrange.fold},

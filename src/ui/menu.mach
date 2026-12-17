@@ -81,7 +81,7 @@ pub fun drop(owner: u16) {
     }
 }
 
-val OWN_N: usize      = 44;
+val OWN_N: usize      = 46;
 val OWN:   [OWN_N]Row = [OWN_N]Row{
     Row{at: TAB, command: "file.close", label: "Close Tab"},
     Row{at: TAB, command: "file.save", label: "Save"},
@@ -91,6 +91,8 @@ val OWN:   [OWN_N]Row = [OWN_N]Row{
     Row{at: TAB, command: "pane.move_right", label: "Move Right"},
     Row{at: TAB, command: "pane.move_up", label: "Move Up"},
     Row{at: TAB, command: "pane.move_down", label: "Move Down"},
+    Row{at: TAB, command: "pane.tab_left", label: "Move One Place Left"},
+    Row{at: TAB, command: "pane.tab_right", label: "Move One Place Right"},
     Row{at: TAB, command: "pane.add", label: "Add a View"},
     Row{at: TAB, command: "pane.split_right", label: "Split Right"},
     Row{at: TAB, command: "pane.split_down", label: "Split Down"},
