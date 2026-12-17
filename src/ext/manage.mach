@@ -1517,7 +1517,8 @@ fun remove(a: *App, arg: i64) {
 # one kept as <home>/<name> came from the registry before ids had accounts, and every
 # extension the registry had then is briar-systems', so it goes to <home>/briar-systems/<name>
 # and its index's pin brings it up to date. one a person put there by hand is left, and
-# said as it is not loaded. the registry's old clone beside the settings goes.
+# said as it is not loaded. the registry's old clone beside the settings goes, and so does
+# the cache once kept there, which the host's cache folder holds now.
 # ---
 # home: the extensions folder
 pub fun settle(home: str) {
@@ -1527,6 +1528,11 @@ pub fun settle(home: str) {
         val swept: err[fs.FsError] = fs.remove_all(mem.a, clone);
         mem.free(clone);
     }
+    val old:  str = kept("cache");
+    val live: str = config.cache_path();
+    if (old != nil && (live == nil || !str_equals(old, live))) { val gone: err[fs.FsError] = fs.remove_all(mem.a, old); }
+    mem.free(old);
+    mem.free(live);
     var got: res[Vector[fs.Listed], fs.FsError] = fs.read_dir(mem.a, home);
     if (sel got.err) { ret; }
     fin { fs.listed_dnit(?got.ok); }
