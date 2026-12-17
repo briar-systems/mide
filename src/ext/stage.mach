@@ -624,6 +624,32 @@ fun cannot(s: *Stage, st: *trial.Step, what: str, name: str) bool {
     ret false;
 }
 
+# how long the key a line of the settings file sets is, its blanks left off
+fun key(p: *u8, n: usize) usize {
+    var k: usize = 0;
+    for (k < n && p[k] != '=') { k = k + 1; }
+    for (k > 0 && (p[k - 1] == ' ' || p[k - 1] == '\t')) { k = k - 1; }
+    ret k;
+}
+
+# set a line of the settings file in place of the one that sets the same key
+fun set(s: *Stage, line: str) {
+    val n:  usize = key(line, str_len(line));
+    var at: usize = 0;
+    for (at < s.file.len) {
+        var end: usize = at;
+        for (end < s.file.len && s.file.data[end] != '\n') { end = end + 1; }
+        val k: usize = key(?s.file.data[at], end - at);
+        if (n > 0 && k == n && memory.equal[u8](?s.file.data[at], line, n)) {
+            mem.cut[u8](?s.file, at, end + 1 - at);
+            brk;
+        }
+        at = end + 1;
+    }
+    mem.puts(?s.file, line);
+    mem.putc(?s.file, '\n');
+}
+
 # read the settings file again, the extension's table as the script has it so far
 fun reread(s: *Stage) bool {
     config.free(?s.cfg);
@@ -652,8 +678,7 @@ fun step(s: *Stage, st: *trial.Step) bool {
     var path: Bytes = mem.list[u8]();
     fin { mem.drop[u8](?path); }
     if (st.act == trial.SET) {
-        mem.puts(?s.file, st.a);
-        mem.putc(?s.file, '\n');
+        set(s, st.a);
         if (!reread(s)) { ret false; }
         calls.event(calls.SETTINGS, "");
         ret true;
@@ -830,8 +855,7 @@ pub fun play(x: *Ext, t: *Trial, out: *Bytes, why: *Bytes) bool {
     mem.puts(?s.file, "]\n");
     var i: usize = 0;
     for (i < t.steps.len && t.steps.data[i].act == trial.SET) {
-        mem.puts(?s.file, t.steps.data[i].a);
-        mem.putc(?s.file, '\n');
+        set(?s, t.steps.data[i].a);
         i = i + 1;
     }
     if (!reread(?s)) { ret false; }
@@ -1014,6 +1038,10 @@ test play__what_an_extension_does_is_written_down_and_nothing_runs {
         \\
     ;
     if (!str_equals(mem.z(?out), want)) { ret 3; }
+
+    # a setting set again is set in place of where it was
+    if (!played(x, "set depth = 4\nset depth = 5\nwait 0\nset depth = 6\n", ?out, ?why))                                              { ret 9; }
+    if (!str_equals(mem.z(?out), "> start\nwatch conf/\nread depth 5\nview kit.list Kit\n> wait 0\n> set depth = 6\nread depth 6\n")) { ret 10; }
 
     # a step the extension cannot take is said, with what it did up to there
     if (played(x, "choose kit.list z\n", ?out, ?why) || !str_equals(mem.z(?why), "line 1: the view has no row of the id z"))  { ret 4; }
