@@ -533,11 +533,11 @@ pub fun write(l: *panes.Layout, editor: usize, out: *Bytes) {
 # whether a tab is kept in a numbered line, and whether it is with its number
 # ---
 # t:   the tab
-# ret: 0 for not kept, which is what an agent's runs are and a view of a file an extension
-#      opened, which has no file to open again with, 1 for by its view's name, 2 numbered
+# ret: 0 for not kept, which is what an agent's runs are, 1 for by its view's name, 2
+#      numbered. a view of a file an extension opened is numbered as a file is
 fun kept_as(t: *panes.Tab) u8 {
     if (t.kind == app.RUNS)                                     { ret 0; }
-    if (t.kind == app.PANEL && panels.of_file(t.item))          { ret 0; }
+    if (t.kind == app.PANEL && panels.of_file(t.item))          { ret 2; }
     if (t.kind == app.PANEL || app.VIEWS[t.kind].widget != nil) { ret 1; }
     ret 2;
 }
@@ -587,7 +587,9 @@ fun put_exact(w: *Numbering, n: usize, out: *Bytes) {
             if (as == 0)               { cnt; }
             if (any)                   { mem.putc(out, ','); }
             if (i - 1 == p.tab && any) { mem.putc(out, '*'); }
-            put_name(out, app.info(t).name);
+            # a view of a file is the file's, whatever shows it
+            if (t.kind == app.PANEL && as == 2) { put_name(out, app.VIEWS[app.DOC].name); }
+            or                                  { put_name(out, app.info(t).name); }
             if (as == 2) {
                 mem.putc(out, '#');
                 mem.puti(out, number(t, w.tabs)::i64);
@@ -702,9 +704,11 @@ pub fun raise(a: *App, text: str, tabs: *Vector[panes.Tab], focus: usize, docs: 
             if (ref >= 0) {
                 if (ref::usize >= tabs.len) { cnt; }
                 val got: *panes.Tab = ?tabs.data[ref::usize];
-                if (got.item == nil || got.kind != kind) { cnt; }
-                if (kind == app.DOC && a.editor == NONE) { a.editor = leaf; }
-                views.add(a, leaf, kind, got.item);
+                # a file's number may be given an extension's view of it
+                val file: bool = kind == app.DOC && got.kind == app.PANEL;
+                if (got.item == nil || got.kind != kind && !file) { cnt; }
+                if (kind == app.DOC && a.editor == NONE)          { a.editor = leaf; }
+                views.add(a, leaf, got.kind, got.item);
                 got.kind = USED;
             }
             or (kind == app.DOC && a.editor == NONE)                                        { a.editor = leaf; }
@@ -1006,7 +1010,7 @@ test layout__a_numbered_line_keeps_the_tree_exactly {
     if (read("canvas#0 | file#1:0.5%", true, ?specs, ?top) != nil) { ret 7; }
     if (read("canvas#0", false, ?specs, ?top) == nil)              { ret 8; }
 
-    # an extension's view named with its account is quoted, and one of a file is not kept
+    # an extension's view named with its account is quoted, and one of a file is kept as the file
     var v: panes.Layout;
     panes.init(?v);
     val named: *panels.Panel = panels.named("demo/kit.log");
@@ -1017,7 +1021,7 @@ test layout__a_numbered_line_keeps_the_tree_exactly {
     out.len  = 0;
     tabs.len = 0;
     write_numbered(?v, NONE, ?out, ?tabs, ?focus, ?docs);
-    if (!str_equals(mem.z(?out), "'demo/kit.log'")) { ret 9; }
+    if (!str_equals(mem.z(?out), "'demo/kit.log',file#0") || tabs.len != 1 || tabs.data[0].item != file) { ret 9; }
     specs.len = 0;
     if (read(mem.z(?out), true, ?specs, ?top) != nil) { ret 10; }
 }
