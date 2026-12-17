@@ -1059,8 +1059,10 @@ pub fun template(out: *Bytes) {
     var i: usize = 0;
     for (i < count) {
         if (i == 0 || !str_equals(table.data[i - 1].section, table.data[i].section)) {
+            # an extension's table is named by its id, which has a slash, so it is quoted
             mem.puts(out, "\n[");
-            mem.puts(out, table.data[i].section);
+            if (ids.word(table.data[i].section)) { mem.puts(out, table.data[i].section); }
+            or                                   { quote(table.data[i].section, out); }
             mem.puts(out, "]\n");
         }
         mem.puts(out, "# ");
@@ -1855,4 +1857,25 @@ test map__a_folders_keys_over_yours_the_rest_kept_and_written_back_as_read {
     mem.drop[u8](?shown);
     mem.drop[u8](?problems);
     free(?c);
+}
+
+test template__is_a_settings_file_with_an_extensions_table_in_it {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var e: Extra = Extra{section: "ann/x", key: "mode", kind: TEXT, about: "how it runs", owner: 9};
+    e.start.s = "fast";
+    declare(e);
+    var t: Bytes = mem.list[u8]();
+    template(?t);
+    var c:        Config;
+    var problems: Bytes = mem.list[u8]();
+    defaults(?c, color.Depth.truecolor{});
+    if (!apply(?c, t.data, t.len, YOURS, ?problems)) { ret 2; }
+    if (problems.len > 0)                            { ret 3; }
+    free(?c);
+    mem.drop[u8](?t);
+    mem.drop[u8](?problems);
 }
