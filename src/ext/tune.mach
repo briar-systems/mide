@@ -96,6 +96,17 @@ fun choices(c: *vm.Call, x: *Ext, of: vm.Value, e: *config.Extra) bool {
     ret true;
 }
 
+# an empty list of text for a list setting: a []str when the program names that type, so
+# it can be held as one, and a []any to a program that never names it
+fun strs(x: *Ext) vm.Value {
+    if (!x.strs_seen) {
+        x.strs      = vm.type(x.vm, "", "[]str");
+        x.strs_seen = true;
+    }
+    if (x.strs == vm.NO_TYPE) { ret vm.array(x.vm); }
+    ret vm.array_of(x.vm, vm.type(x.vm, "", "str"));
+}
+
 fun get(c: *vm.Call) vm.Value {
     val x: *Ext         = vm.host(c);
     val m: *vm.Vm       = c.vm;
@@ -108,7 +119,7 @@ fun get(c: *vm.Call) vm.Value {
     if (k == config.INT)                        { ret vm.num(s.n::f64); }
     if (k == config.BOOL)                       { ret vm.bool(s.b); }
     if (k == config.TEXT || k == config.CHOICE) { ret vm.str(m, View{data: s.s, len: read.size(s.s)}); }
-    val list: vm.Value = vm.array(m);
+    var list: vm.Value = strs(x);
     var i:    usize    = 0;
     for (i < s.l.len) {
         vm.push(m, list, vm.str(m, View{data: s.l.data[i], len: read.size(s.l.data[i])}));

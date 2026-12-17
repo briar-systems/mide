@@ -185,7 +185,8 @@ pub fun start(x: *Ext) bool {
     }
 
     # a program that runs on is cut off, so no extension holds the editor up
-    x.vm = mem.new[vm.Vm]();
+    x.vm        = mem.new[vm.Vm]();
+    x.strs_seen = false;
     vm.init(x.vm, mem.a, vm.Options{threads: 1, out: say, err: say, ctx: x, limit: host.LIMIT, find: find, floor: FLOOR});
     var i: usize = 0;
     for (i < MODULES_N) {
