@@ -21,7 +21,7 @@ pub val AT_EDITOR:  u8 = 0;   # a document
 pub val AT_LIST:    u8 = 1;   # a list: the files, the outline, problems, the debugger
 pub val AT_FIND:    u8 = 2;   # the find bar
 pub val AT_TERM:    u8 = 3;   # a terminal or a running program, which take every key but these
-pub val AT_EMPTY:   u8 = 4;   # a pane with nothing in it
+pub val AT_EMPTY:   u8 = 4;   # a pane with nothing in it, whose chooser takes typing
 pub val AT_PAUSED:  u8 = 5;   # a debugged program is stopped
 pub val AT_RUNNING: u8 = 6;   # something is running
 pub val AT_PROMPT:  u8 = 7;   # a prompt is open
@@ -49,7 +49,7 @@ pub rec Hint {
     label:   str;
 }
 
-pub val COUNT: usize       = 91;
+pub val COUNT: usize       = 93;
 pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_ASK, key: "Y", label: "Yes"},
     Hint{at: AT_ASK, key: "N", label: "No"},
@@ -97,6 +97,8 @@ pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_TERM, command: "pane.close_tab", label: "Close"},
     Hint{at: AT_TERM, command: "app.palette_anywhere", label: "Palette"},
     Hint{at: AT_EMPTY, key: "Enter", label: "Show"},
+    Hint{at: AT_EMPTY, key: "Esc", label: "Clear"},
+    Hint{at: AT_EMPTY, key: "Up/Down", label: "Choose"},
     Hint{at: AT_EMPTY, command: "pane.left", label: "Panes"},
     Hint{at: AT_EMPTY, command: "pane.close", label: "Close Pane"},
     Hint{at: AT_EMPTY, command: "file.open", label: "Open"},

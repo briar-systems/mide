@@ -26,6 +26,7 @@ use mide.base.mem.Bytes;
 use mide.base.paths;
 use mide.core.app;
 use mide.core.app.App;
+use mide.core.choices;
 use mide.core.commands;
 use mide.core.config;
 use mide.core.docs;
@@ -728,31 +729,118 @@ fun outline_view(a: *App, leaf: usize, r: geom.Rect) {
     }
 }
 
-# an empty pane: the list of what it can show
+# an empty pane: a search over what it can show, and the choices under it
+#
+# the pane's own widget hands the keyboard to the search, which takes typing at once. while
+# nothing is searched for the choices stand under their groups' headings, and while
+# something is, the matches stand best first. enter takes the row picked, the first match
+# until the arrows move it, and esc clears the search.
 fun chooser(a: *App, leaf: usize, r: geom.Rect) {
-    val u:    *ui.Ui    = a.u;
-    var area: geom.Rect = geom.pad(r, geom.Edges{top: 1, right: 1, bottom: 0, left: 1});
-    ui.print_in(u, geom.cut_top(?area, 2), "Show here", title(a, leaf));
-
-    # the first choice is the document being worked on, when there is one
-    var from: usize = commands.PICK_AGAIN;
-    if (app.shown(a) == nil) { from = commands.PICK_OPEN; }
-    val n:    usize = commands.picks() - from;
-    var go:   usize = n;
-    var name: Bytes = mem.list[u8]();
-    layout.push(u, area, ui.Axis.column{}, 0);
-    var list: rows.Rows = rows.begin_id(u, app.widget(a, leaf), n, layout.cells(geom.min(n::i32, area.h)));
-    if (list.focused) { app.holding(a, leaf, app.LIST); }
-    for (rows.next(u, ?list)) {
-        val rs: ui.Response = rows.select(u, ?list, ?a.choice);
-        if (rs.activated || rs.clicked) { go = list.index; }
-        commands.pick_name(a, from + list.index, ?name);
-        ui.print_in(u, geom.rect(list.rect.x + 1, list.rect.y, list.rect.w - 1, 1), mem.z(?name), rows.style(u, ?list, a.choice));
+    val u:    *ui.Ui       = a.u;
+    val ch:   *app.Chooser = ?a.choice;
+    val pane: u64          = app.widget(a, leaf);
+    var area: geom.Rect    = geom.pad(r, geom.Edges{top: 1, right: 1, bottom: 0, left: 1});
+    ui.print_in(u, geom.cut_top(?area, 1), "Show here", title(a, leaf));
+    ui.push_scope(u, pane);
+    val find: u64 = ui.id(u, "search");
+    if (ui.focused(u, pane)) { ui.focus(u, find); }
+    val mine: bool = ui.focused(u, find);
+    if (mine && ch.leaf != leaf) {
+        ch.leaf     = leaf;
+        ch.text.len = 0;
+        ch.data[0]  = 0;
+        ch.row      = 0;
     }
-    rows.end(u, ?list);
+
+    # a pane without the keyboard shows its choices as they stand
+    var idle: [1]u8;
+    var none: field.Text  = field.text(?idle[0], 1, nil);
+    var text: *field.Text = ?none;
+    var row:  usize       = choices.NONE;
+    if (ch.leaf == leaf) {
+        text = ?ch.text;
+        row  = ch.row;
+    }
+    var list:  Vector[choices.Choice] = mem.list[choices.Choice]();
+    var lines: Vector[choices.Line]   = mem.list[choices.Line]();
+    choices.gather(a, ?list);
+    choices.listing(?list, text.data, text.len, ?lines);
+    if (row >= lines.len || lines.data[row].choice == choices.NONE) { row = choices.first(?lines, 0); }
+
+    # the list's keys before the field's, so the field never sees them
+    var go:      usize = lines.len;
+    var cleared: bool  = false;
+    if (mine && ui.active(u)) {
+        app.holding(a, leaf, app.TYPE);
+        if (ui.take(u, io.KEY_ESCAPE) && text.len > 0) {
+            text.len     = 0;
+            text.data[0] = 0;
+            cleared      = true;
+        }
+        for (ui.take(u, io.KEY_UP)) { row = choices.step(?lines, row, false); }
+        for (ui.take(u, io.KEY_DOWN)) { row = choices.step(?lines, row, true); }
+    }
+
+    var line: geom.Rect = geom.cut_top(?area, 1);
+    geom.cut_top(?area, 1);
+    layout.push(u, line, ui.Axis.column{}, 0);
+    val rs: ui.Response = field.field(u, "search", text, "type to search", nil);
     layout.pop(u);
-    mem.drop[u8](?name);
-    if (go < n) { commands.give(a, leaf, from + go); }
+    if (rs.changed || cleared) {
+        choices.listing(?list, text.data, text.len, ?lines);
+        row = choices.first(?lines, 0);
+    }
+    if (rs.activated && row < lines.len) { go = row; }
+
+    var keys: Bytes = mem.list[u8]();
+    layout.push(u, area, ui.Axis.column{}, 0);
+    var rw: rows.Rows = rows.begin(u, "list", lines.len, layout.cells(geom.min(lines.len::i32, area.h)));
+    if (row < lines.len) { rows.reveal(u, ?rw, row); }
+    for (rows.next(u, ?rw)) {
+        val ln: choices.Line = lines.data[rw.index];
+        val at: geom.Rect    = geom.rect(rw.rect.x + 1, rw.rect.y, rw.rect.w - 2, 1);
+        if (ln.choice == choices.NONE) {
+            ui.print_in(u, at, choices.HEADINGS[ln.group], th.muted(?u.theme));
+            cnt;
+        }
+        val c:    *choices.Choice = ?list.data[ln.choice];
+        var pick: usize           = row;
+        val got:  ui.Response     = rows.select(u, ?rw, ?pick);
+        if (got.clicked || got.activated) { go = rw.index; }
+        var st:    cell.Style = th.text(?u.theme);
+        var faint: cell.Style = th.muted(?u.theme);
+        if (rw.index == row) {
+            st    = th.selected(?u.theme, mine);
+            faint = st;
+            ui.fill(u, rw.rect, st);
+        }
+        val end: i32 = ui.print_in(u, geom.rect(at.x + 1, at.y, at.w - 1, 1), c.label, st);
+        commands.key_named(a, c.shows, ?keys);
+        var right: i32 = at.x + at.w;
+        if (keys.len > 0) {
+            val kw: i32 = ui.text_width(mem.z(?keys));
+            if (right - kw > end + 1) {
+                right = right - kw;
+                ui.print(u, right, at.y, mem.z(?keys), faint);
+            }
+        }
+        if (c.note != nil && right - 2 > end + 2) { ui.print_in(u, geom.rect(end + 2, at.y, right - 2 - end - 2, 1), c.note, faint); }
+    }
+    rows.end(u, ?rw);
+    layout.pop(u);
+    ui.pop_id(u);
+    if (ch.leaf == leaf) { ch.row = row; }
+
+    var taken: choices.Choice;
+    val chose: bool = go < lines.len && lines.data[go].choice != choices.NONE;
+    if (chose) { taken = list.data[lines.data[go].choice]; }
+    mem.drop[u8](?keys);
+    mem.drop[choices.Choice](?list);
+    mem.drop[choices.Line](?lines);
+    if (chose) {
+        ch.leaf = panes.NONE;
+        commands.give(a, leaf, ?taken);
+    }
 }
 
 # what draws each kind of view, in the order of the app's kinds
@@ -790,6 +878,15 @@ fun pane(a: *App, n: usize) {
     var body: geom.Rect = p.r;
     if (headed(a, n))                               { header(a, n, geom.cut_top(?body, 1)); }
     if (!panes.leaf(?a.lay, n) || geom.empty(body)) { ret; }
+
+    # a press anywhere in the view gives the pane the keyboard, and a widget of the view the
+    # press lands on takes it from there as it is drawn
+    var j: usize = 0;
+    for (j < u.in.nmouse) {
+        val m: *io.Mouse = ui.mouse_at(u, j);
+        if (m != nil && m.act == io.PRESS && m.button == io.BUTTON_LEFT && geom.contains(body, m.x, m.y)) { ui.focus(u, app.widget(a, n)); }
+        j = j + 1;
+    }
 
     val t: *panes.Tab = panes.shown(?a.lay, n);
     ui.push_clip(u, body);
@@ -969,10 +1066,10 @@ fun keybar(a: *App, r: geom.Rect) {
     or (debug.on(a) || a.runner.live || a.build.running) { x = named(a, hints.AT_RUNNING, r, x); }
     var at: u8 = hints.AT_EDITOR;
     if (a.zone == app.IDLE)                        { at = hints.AT_FOLDED; }
-    or (a.zone == app.TYPE)                        { at = hints.AT_SEARCH; }
     or (a.zone == app.FIND)                        { at = hints.AT_FIND; }
-    or (a.zone == app.TERM || a.zone == app.DRAWN) { at = hints.AT_TERM; }
     or (panes.shown(?a.lay, a.lay.focus) == nil)   { at = hints.AT_EMPTY; }
+    or (a.zone == app.TYPE)                        { at = hints.AT_SEARCH; }
+    or (a.zone == app.TERM || a.zone == app.DRAWN) { at = hints.AT_TERM; }
     or (app.holds_shown(a, app.SETTINGS))          { at = hints.AT_SET; }
     or (app.holds_shown(a, app.EXTENSIONS))        { at = hints.AT_EXT; }
     or (app.holds_shown(a, app.FILES))             { at = hints.AT_FILES; }

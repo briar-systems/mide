@@ -74,6 +74,21 @@ pub val RUNS:       Kind  = 11;
 pub val KINDS:      usize = 12;
 pub val OPENED:     usize = 10;  # the kinds a user opens and an arrangement names: the rest are an agent's
 
+pub val CHOOSE_CAP: usize = 128;  # bytes of an empty pane's search
+
+# an empty pane's chooser. one pane types into it at a time, the one with the keyboard
+# ---
+# leaf: the pane its search is for, or panes.NONE
+# data: the search's bytes
+# text: the search
+# row:  the row picked
+pub rec Chooser {
+    leaf: usize;
+    data: [CHOOSE_CAP]u8;
+    text: field.Text;
+    row:  usize;
+}
+
 # the side of the screen a kind opens at
 pub val DOCK_NONE:   u8 = 0;  # where a document was last
 pub val DOCK_LEFT:   u8 = 1;
@@ -87,6 +102,8 @@ pub val DOCK_BOTTOM: u8 = 2;
 # zone:   what holding the keyboard means for it
 # dock:   where one opens
 # group:  views of one group open as tabs of one pane
+# about:  what it is, in a few words, where an empty pane offers it. nil for a kind it does not
+# shows:  the command that shows it, or nil
 pub rec Info {
     name:   str;
     title:  str;
@@ -94,21 +111,23 @@ pub rec Info {
     zone:   Zone;
     dock:   u8;
     group:  u8;
+    about:  str;
+    shows:  str;
 }
 
 pub val VIEWS: [KINDS]Info = [KINDS]Info{
     Info{name: "file", title: "File", zone: EDITOR, dock: DOCK_NONE, group: 0},
-    Info{name: "files", title: "Files", widget: "tree", zone: LIST, dock: DOCK_LEFT, group: 1},
-    Info{name: "outline", title: "Outline", widget: "outline", zone: LIST, dock: DOCK_LEFT, group: 2},
-    Info{name: "problems", title: "Problems", widget: "problems", zone: LIST, dock: DOCK_BOTTOM, group: 3},
-    Info{name: "terminal", title: "Terminal", zone: TERM, dock: DOCK_BOTTOM, group: 3},
-    Info{name: "output", title: "Output", widget: "runner", zone: TERM, dock: DOCK_BOTTOM, group: 3},
-    Info{name: "debug", title: "Debugger", widget: "debug", zone: LIST, dock: DOCK_BOTTOM, group: 4},
-    Info{name: "settings", title: "Settings", widget: "settings", zone: LIST, dock: DOCK_NONE, group: 0},
-    Info{name: "extensions", title: "Extensions", widget: "extensions", zone: LIST, dock: DOCK_NONE, group: 0},
+    Info{name: "files", title: "Files", widget: "tree", zone: LIST, dock: DOCK_LEFT, group: 1, about: "the folder's files", shows: "view.files"},
+    Info{name: "outline", title: "Outline", widget: "outline", zone: LIST, dock: DOCK_LEFT, group: 2, about: "the symbols of the file", shows: "view.outline"},
+    Info{name: "problems", title: "Problems", widget: "problems", zone: LIST, dock: DOCK_BOTTOM, group: 3, about: "what the build and the language server found", shows: "view.problems"},
+    Info{name: "terminal", title: "Terminal", zone: TERM, dock: DOCK_BOTTOM, group: 3, about: "a new shell", shows: "view.terminal"},
+    Info{name: "output", title: "Output", widget: "runner", zone: TERM, dock: DOCK_BOTTOM, group: 3, about: "what the program printed", shows: "view.output"},
+    Info{name: "debug", title: "Debugger", widget: "debug", zone: LIST, dock: DOCK_BOTTOM, group: 4, about: "the stack and its variables", shows: "view.debug"},
+    Info{name: "settings", title: "Settings", widget: "settings", zone: LIST, dock: DOCK_NONE, group: 0, about: "every setting, to read and change", shows: "view.settings"},
+    Info{name: "extensions", title: "Extensions", widget: "extensions", zone: LIST, dock: DOCK_NONE, group: 0, about: "what is installed and what can be", shows: "extensions.show"},
     Info{name: "panel", title: "Panel", zone: LIST, dock: DOCK_LEFT, group: 1},
     Info{name: "canvas", title: "Canvas", zone: DRAWN, dock: DOCK_BOTTOM, group: 3},
-    Info{name: "runs", title: "Runs", zone: DRAWN, dock: DOCK_BOTTOM, group: 3}
+    Info{name: "runs", title: "Runs", zone: DRAWN, dock: DOCK_BOTTOM, group: 3, about: "the commands agents ran"}
 };
 
 # what follows a build that succeeds
@@ -445,7 +464,7 @@ pub rec Where {
 # tree:      the folder's files
 # picked:    the tree's selected entry
 # followed:  the key of the file the tree's row last followed, or 0
-# choice:    the row picked in an empty pane's list
+# choice:    an empty pane's chooser
 # zone:      what holds the keyboard this frame
 # refocus:   give the keyboard to the focused pane on the next frame
 # to_find:   or to the find bar
@@ -517,7 +536,7 @@ pub rec App {
     tree:      files.Tree;
     picked:    u64;
     followed:  u64;
-    choice:    usize;
+    choice:    Chooser;
     zone:      Zone;
     refocus:   bool;
     to_find:   bool;
@@ -591,19 +610,20 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.docs     = mem.list[*Doc]();
     a.spoken   = language.epoch;
     panes.init(?a.lay);
-    a.editor   = a.lay.root;
-    a.into     = a.lay.root;
-    a.picked   = 0;
-    a.choice   = 0;
-    a.zone     = EDITOR;
-    a.refocus  = true;
-    a.to_find  = false;
-    a.clip     = mem.list[u8]();
-    a.note     = mem.list[u8]();
-    a.level    = INFO;
-    a.ask      = false;
-    a.question = mem.list[u8]();
-    a.quit     = false;
+    a.editor      = a.lay.root;
+    a.into        = a.lay.root;
+    a.picked      = 0;
+    a.choice      = Chooser{leaf: panes.NONE};
+    a.choice.text = field.text(?a.choice.data[0], CHOOSE_CAP, nil);
+    a.zone        = EDITOR;
+    a.refocus     = true;
+    a.to_find     = false;
+    a.clip        = mem.list[u8]();
+    a.note        = mem.list[u8]();
+    a.level       = INFO;
+    a.ask         = false;
+    a.question    = mem.list[u8]();
+    a.quit        = false;
     prompt.init(?a.prompt);
     a.problems = mem.list[problems.Problem]();
     a.problem  = 0;
@@ -754,7 +774,8 @@ pub fun widget(a: *App, leaf: usize) u64 {
 pub fun zone_of(a: *App, leaf: usize) Zone {
     val t: *panes.Tab = panes.shown(?a.lay, leaf);
     if (panes.at(?a.lay, leaf).folded) { ret IDLE; }
-    if (t == nil)                      { ret LIST; }
+    # an empty pane's chooser types into its search
+    if (t == nil) { ret TYPE; }
     ret VIEWS[t.kind].zone;
 }
 

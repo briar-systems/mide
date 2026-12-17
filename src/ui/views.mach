@@ -305,18 +305,29 @@ pub val OWN: [app.KINDS]Own = [app.KINDS]Own{
 # kind: what to show, not a document
 pub fun put(a: *App, leaf: usize, kind: app.Kind) {
     # a kind whose tabs each have an item is made, when it is one a user makes
-    if (app.VIEWS[kind].widget == nil) {
-        if (OWN[kind].make != nil) { OWN[kind].make(a, leaf); }
+    if (app.VIEWS[kind].widget == nil && OWN[kind].make != nil) {
+        OWN[kind].make(a, leaf);
         ret;
     }
+    # the one there is of any other is moved here
     var tab:  usize = 0;
     val from: usize = panes.find(?a.lay, kind, nil, ?tab);
     if (from == leaf) {
         panes.at(?a.lay, leaf).tab = tab;
         ret;
     }
-    add(a, leaf, kind, nil);
+    if (app.VIEWS[kind].widget == nil && from == panes.NONE) { ret; }
+    var item: ptr = nil;
+    if (from != panes.NONE) { item = panes.at(?a.lay, from).tabs.data[tab].item; }
+    add(a, leaf, kind, item);
     if (from != panes.NONE) { lift(a, from, tab); }
+}
+
+# whether put has a view of a kind to give a pane: one it makes, or one there is
+pub fun can_put(a: *App, kind: app.Kind) bool {
+    if (app.VIEWS[kind].widget != nil || OWN[kind].make != nil) { ret true; }
+    var tab: usize = 0;
+    ret panes.find(?a.lay, kind, nil, ?tab) != panes.NONE;
 }
 
 # show a panel, opening it where it docks when it is not on screen
