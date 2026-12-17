@@ -781,8 +781,9 @@ pub fun step(p: *Panel, step: i64) {
     or {
         val to: usize = stopping(p, p.at, step < 0);
         if (to == NONE) { ret; }
-        p.at   = to;
-        p.stop = 0;
+        p.at     = to;
+        p.stop   = 0;
+        p.reveal = true;
         if (step < 0) { p.stop = stops(p, row(p, to)) - 1; }
     }
     p.rev = p.rev + 1;
@@ -906,10 +907,22 @@ pub fun demand(p: *Panel, source: Source, count: usize) {
 pub fun recount(p: *Panel, count: usize) {
     p.count = count;
     if (p.at >= count) {
-        p.at = 0;
+        p.at     = 0;
+        p.reveal = true;
         if (count > 0) { p.at = count - 1; }
     }
     refill(p);
+}
+
+# the first of the rows on screen, which start at first and are n, moved the least that
+# brings the cursor's row into sight when the cursor was put where it is to be seen. the
+# editor and mide ext test both scroll by it, so a cursor the editor moves is always on
+# screen and its row filled
+pub fun sight(p: *Panel, first: usize, n: usize) usize {
+    if (!p.reveal || n == 0) { ret first; }
+    if (p.at < first)        { ret p.at; }
+    if (p.at >= first + n)   { ret p.at + 1 - n; }
+    ret first;
 }
 
 # the rows filled are let go, to be filled again as they are shown

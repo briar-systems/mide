@@ -94,6 +94,10 @@ var serial: u64;
 # the calls a person made that wait on their gate, in the order they were left
 var held: Vector[Call];
 
+# the longest in milliseconds a call a person made waits on its gate. one that waits longer
+# waited on something that never came, a bug, and is let go
+pub val HOLD_MS: i64 = 500;
+
 # what decides whether a call a person made waits, set by what runs the extensions, or nil
 # for none ever waiting
 pub var gate: Gate = nil;
@@ -199,13 +203,46 @@ fun holds(owner: u16) bool {
 
 # leave the calls that wait to be made, in order, of each extension whose gate is open now
 pub fun unhold() {
+    sweep(0, nil);
+}
+
+# let go of the calls of each extension whose first waited past HOLD_MS, as well as those
+# whose gate is open
+# ---
+# now:  the time by clock, or a time past every call's for all of them
+# late: receives each extension whose calls waited too long, once
+pub fun expire(now: i64, late: *Vector[u16]) {
+    sweep(now, late);
+}
+
+# the time by clock the first call that waits waits until, or -1 for none
+pub fun deadline() i64 {
+    var due: i64   = -1;
+    var i:   usize = 0;
+    for (i < held.len) {
+        val by: i64 = held.data[i].posted + HOLD_MS;
+        if (due < 0 || by < due) { due = by; }
+        i = i + 1;
+    }
+    ret due;
+}
+
+fun sweep(now: i64, late: *Vector[u16]) {
     begin();
+    var over: Vector[u16] = mem.list[u16]();
+    fin { mem.drop[u16](?over); }
+    var i: usize = 0;
+    for (late != nil && i < held.len) {
+        val c: *Call = ?held.data[i];
+        i = i + 1;
+        if (c.posted + HOLD_MS <= now && !among(?over, c.owner)) { mem.push[u16](?over, c.owner); }
+    }
     var read:  usize = 0;
     var write: usize = 0;
     for (read < held.len) {
         val c: Call = held.data[read];
         read = read + 1;
-        if (gate == nil || !gate(c.owner)) {
+        if (gate == nil || among(?over, c.owner) || !gate(c.owner)) {
             enqueue(c);
             cnt;
         }
@@ -213,6 +250,20 @@ pub fun unhold() {
         write            = write + 1;
     }
     held.len = write;
+    i        = 0;
+    for (late != nil && i < over.len) {
+        mem.push[u16](late, over.data[i]);
+        i = i + 1;
+    }
+}
+
+fun among(v: *Vector[u16], owner: u16) bool {
+    var i: usize = 0;
+    for (i < v.len) {
+        if (v.data[i] == owner) { ret true; }
+        i = i + 1;
+    }
+    ret false;
 }
 
 # how many calls wait on their gate
@@ -362,4 +413,13 @@ test post__a_persons_call_waits_on_its_gate_in_order {
     plain(1, 15, true);
     purge(1);
     if (holding() != 0) { ret 4; }
+    # what waits too long is let go and said, every call of its extension with it
+    plain(1, 16, true);
+    plain(1, 17, true);
+    var late: Vector[u16] = mem.list[u16]();
+    expire(clock.now(), ?late);
+    if (holding() != 2 || late.len != 0 || deadline() < 0) { ret 5; }
+    expire(deadline(), ?late);
+    if (holding() != 0 || late.len != 1 || late.data[0] != 1) { ret 6; }
+    mem.drop[u16](?late);
 }

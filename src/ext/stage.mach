@@ -49,7 +49,8 @@ pub val FOLDER: str = "/work";
 val ROUNDS: usize = 1000;  # the turns of calls an extension has to come to rest in a step
 
 # the rows of a panel filled on demand that are on screen, as a script scrolls it
-val SCREEN: usize = 20;
+val SCREEN:  usize = 20;
+val FOREVER: i64   = 0x7fff_ffff_ffff_ffff;  # a time past every other
 
 # a panel as it was last written down
 # ---
@@ -895,11 +896,8 @@ fun demand(s: *Stage) {
         i = i + 1;
         if (p.owner != s.x.owner || !panels.on_demand(p)) { cnt; }
         val d: *Drawn = drawn_of(s, p);
-        if (p.reveal) {
-            if (p.at < d.from)        { d.from = p.at; }
-            or (p.at >= d.from + d.n) { d.from = p.at + 1 - d.n; }
-            p.reveal = false;
-        }
+        d.from   = panels.sight(p, d.from, d.n);
+        p.reveal = false;
         panels.want(p, d.from, d.n);
     }
 }
@@ -930,8 +928,11 @@ fun settle(s: *Stage) bool {
         spawn.poll();
         hear.poll();
         demand(s);
-        if (run.drain())                                                                              { ran = true; }
-        if (!ran && s.wanted.len == 0 && !spawn.owed() && calls.count() == 0 && calls.holding() == 0) { ret true; }
+        if (run.drain())                                                  { ran = true; }
+        if (ran || s.wanted.len > 0 || spawn.owed() || calls.count() > 0) { cnt; }
+        if (calls.holding() == 0)                                         { ret true; }
+        # with nothing left to happen, the time a call waits runs out, as in the editor
+        run.overdue(FOREVER);
     }
     put(s, "the extension did not come to rest");
     ret false;
@@ -1856,6 +1857,10 @@ test play__a_call_a_person_makes_waits_for_where_the_cursor_went {
         \\    view.select_at("go.v", 60)
         \\    command.run("go.g")
         \\end})
+        \\command.add(command.spec{name: "go.shrink", title: "Go: Shrink", run: fun() do
+        \\    view.count("go.v", 50)
+        \\    command.run("go.g")
+        \\end})
         \\command.add(command.spec{name: "go.end", title: "Go: End", run: fun() do
         \\    view.select_at("go.v", 100)
         \\    command.run("go.g")
@@ -1889,4 +1894,14 @@ test play__a_call_a_person_makes_waits_for_where_the_cursor_went {
         \\
     ;
     if (!has(mem.z(?out), end) || has(mem.z(?out), "moved 100")) { ret 5; }
+    # a count that pulls the cursor back onto the last row scrolls to it, so it is told
+    if (!played(x, "move go.v 90\nrun go.shrink\n", ?out, ?why)) { ret 6; }
+    val shrink: str =
+        \\> run go.shrink
+        \\command go.g
+        \\say "moved 50"
+        \\say "g at 50"
+        \\
+    ;
+    if (!has(mem.z(?out), shrink)) { ret 7; }
 }
