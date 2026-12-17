@@ -5,8 +5,8 @@
 # only what it names and the project's file wins over the user's. the [keys] table maps a
 # key chord to a command by name, and is kept as written for the command table to resolve.
 #
-# the user's file is $XDG_CONFIG_HOME/mide/config.toml, or ~/.config/mide/config.toml, and
-# a project's is .mide.toml at its root.
+# the user's file is mide/config.toml in the host's config folder, as std.process.env.config_dir
+# finds it, and a project's is .mide.toml at its root.
 
 use loom.core.cell;
 use loom.core.color;
@@ -25,11 +25,12 @@ use std.process.env;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
-#[testing]
 use std.types.error.err;
 use std.types.option.opt;
 use std.types.result.res;
 use std.types.size.usize;
+use std.types.string.OwnedString;
+use std.types.string.owned_dnit;
 use std.types.string.str;
 use std.types.string.str_equals;
 use std.types.string.str_len;
@@ -1428,14 +1429,36 @@ pub fun api_path() str {
     ret dir;
 }
 
-# the folder kept for this machine alone, owned, or nil when no home is known: what can be
-# fetched again, and what a person agreed to here, which must not travel with the settings
+# the folder kept for this machine alone, mide in the host's cache folder, owned, or nil when
+# std finds none: what can be fetched again, and what a person agreed to here, which must not
+# travel with the settings
 pub fun cache_path() str {
-    val file: str = user_path();
-    if (file == nil) { ret nil; }
-    val dir: str = paths.absolute(file, "../cache");
-    mem.free(file);
-    ret dir;
+    ret under(env.cache_dir(mem.a), nil);
+}
+
+# a folder std finds, with mide's own under it and a file in that, owned, or nil when std finds none
+# ---
+# found: what std found
+# file:  a name under mide, or nil for the folder
+fun under(found: res[OwnedString, env.DirError], file: str) str {
+    if (sel found.err) { ret nil; }
+    var out: Bytes = mem.list[u8]();
+    mem.puts(?out, found.ok.data);
+    val gone: err[A.Error] = owned_dnit(?found.ok);
+    paths.append(?out, "mide");
+    if (file != nil) { paths.append(?out, file); }
+    val path: str = mem.dup(mem.z(?out));
+    mem.drop[u8](?out);
+    ret path;
+}
+
+# the user's home folder, appended, or false when std finds none
+pub fun home_text(out: *Bytes) bool {
+    var found: res[OwnedString, env.DirError] = env.home_dir(mem.a);
+    if (sel found.err) { ret false; }
+    mem.puts(out, found.ok.data);
+    val gone: err[A.Error] = owned_dnit(?found.ok);
+    ret true;
 }
 
 # mide in the host's state folder, owned, or nil when none is known: what this machine keeps
@@ -1467,19 +1490,7 @@ pub fun state_path() str {
 
 # the user's settings file, owned by the caller, or nil when no home is known
 pub fun user_path() str {
-    var out: Bytes = mem.list[u8]();
-    if (!env_text("XDG_CONFIG_HOME", ?out)) {
-        if (!env_text("HOME", ?out)) {
-            mem.drop[u8](?out);
-            ret nil;
-        }
-        paths.append(?out, ".config");
-    }
-    paths.append(?out, "mide");
-    paths.append(?out, "config.toml");
-    val path: str = mem.dup(mem.z(?out));
-    mem.drop[u8](?out);
-    ret path;
+    ret under(env.config_dir(mem.a), "config.toml");
 }
 
 test defaults__give_every_part_text_that_shows_on_what_is_behind_it {

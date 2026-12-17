@@ -446,7 +446,7 @@ pub fun set(full: str, whose: str, remove: bool, added: *Bytes, why: *Bytes) boo
     fin { mem.drop[u8](?t); }
     val file: str = settings(?t);
     if (file == nil) {
-        mem.puts(why, "no settings folder is known: neither XDG_CONFIG_HOME nor HOME is set");
+        mem.puts(why, "no settings folder is known: the host names no config folder");
         ret false;
     }
     fin { mem.free(file); }
@@ -519,7 +519,7 @@ pub fun run(args: *str, n: usize) i64 {
         var t:    Bytes = mem.list[u8]();
         val file: str   = settings(?t);
         if (file == nil) {
-            print.eprintln("mide: no settings folder is known: neither XDG_CONFIG_HOME nor HOME is set");
+            print.eprintln("mide: no settings folder is known: the host names no config folder");
             ret 1;
         }
         mem.free(file);
