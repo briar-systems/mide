@@ -72,8 +72,8 @@ fun run(c: *vm.Call) vm.Value {
     val of: vm.Value = vm.arg(c, 0);
     val n:  usize    = read.len(m, of, "run");
     if (n == 0 || n > WORDS) { ret vm.fail(c, "a program is run as a list of words, the program first, 63 at the most"); }
-    if (!host.may_run(x, read.item_text(m, of, "run", 0))) {
-        ret vm.fail(c, "an extension starts only the programs its manifest lists in `runs`");
+    if (!host.may_start(x, read.item_text(m, of, "run", 0))) {
+        ret vm.fail(c, "an extension starts only the programs its manifest lists in `runs`, or one a setting it declared with mine names in their place");
     }
     if (host.editor == nil) { ret vm.num(0.0); }
     if (jobs.a == nil)      { jobs = mem.list[*Job](); }

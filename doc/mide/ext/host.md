@@ -51,6 +51,7 @@ Uses types from [`mide.core.config`](../core/config.md), [`mide.core.panels`](..
 | [`full`](#full) | the name the editor keeps for a name an extension's program wrote |
 | [`find`](#find) | the extension with an id, or nil |
 | [`may_run`](#may_run) | whether an extension may start a program, which it may when it lists it |
+| [`may_start`](#may_start) | whether an extension may start a program with process.run: one its manifest lists, or what a setting it declared with mine holds now, the first of a list, when what that setting starts as is a program the manifest lists |
 
 ---
 
@@ -636,4 +637,15 @@ whether an extension may start a program, which it may when it lists it
 | :--- | :--- |
 | `x` | the extension |
 | `program` | the first word of the command line |
+
+### may_start
+
+```mach
+pub fun may_start(x: *Ext, program: str) bool
+```
+
+whether an extension may start a program with process.run: one its manifest lists, or what
+a setting it declared with mine holds now, the first of a list, when what that setting
+starts as is a program the manifest lists. so a program a person names in their own file
+in place of the listed one is started, as a tool's command line starts it
 

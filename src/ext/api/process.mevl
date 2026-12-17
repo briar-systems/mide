@@ -6,7 +6,9 @@
 
 # a program to run
 def spec as {
-    run:    []str   # the program and its arguments. the program is one the manifest's `runs` lists
+    run:    []str   # the program and its arguments. the program is one the manifest's `runs` lists,
+                    # or what a text or list setting the extension declared with mine holds now,
+                    # the first of a list, when it starts as a program `runs` lists
     folder: str     # where it runs: the folder the editor is open on when empty, and a path
                     # that does not begin at the root is under that
     input:  str     # what it reads as its input, which is closed after it
