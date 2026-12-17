@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
 ### Added
 
 - An extension's `extension.toml` names the least mide it runs on, `mide = "0.3.0"`, in place of the api it needs, and is given what that release gives: the `mide.*` modules at the api it gives and the mevl it embeds. An extension that needs a newer mide is refused at install and at load with both versions named, and the Extensions view shows it as needing a newer mide, never as installable. An index's entry and `extensions.lock` record the mide a pin needs the same way (#67).
@@ -17,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A manifest, an index entry or a lock pin with only `api` still loads: `api = 1` or `"1.0"` reads as mide 0.1.0 and `"1.1"` as 0.2.0. A call that uses what came in a later api than the extension is given now names the mide that gives it, `mide = "0.2.0"` (#67).
 - An extension's program finds every file it uses in the extension's folder, whichever of its files it starts at, and what it is told when one does not compile names the file as it is in that folder, `lib/diff.mevl:3:7`, in place of its whole path (#67).
+
+### Fixed
+
+- A settings file mide starts, as a folder's first `.mide.toml`, quotes an extension's table, so it can be written once any extension declares a setting (#68).
 
 ## [0.2.4] - 2026-12-17
 
@@ -97,7 +103,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/briar-systems/mide/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/briar-systems/mide/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/briar-systems/mide/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/briar-systems/mide/compare/v0.2.1...v0.2.2
