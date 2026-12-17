@@ -2,8 +2,10 @@
 #
 # a pane is the names of its views with commas between, as app.VIEWS names them: `file` is
 # where documents open, `empty` a pane with nothing in it, and a * goes before the one that
-# is shown when that is not the first. panes side by side have | between them and panes
-# stacked have /, and brackets go around a group that is cut the other way:
+# is shown when that is not the first. a name with more in it than letters, digits, _, - and .,
+# as an extension's panel `briar-systems/git.changes` has, is in single quotes, so its / is
+# not read as a cut. panes side by side have | between them and panes stacked have /, and
+# brackets go around a group that is cut the other way:
 #
 #     files:28 | (file / problems,terminal:12)
 #
@@ -144,6 +146,24 @@ fun attrs(p: *Parse, n: usize) {
     }
 }
 
+# whether a character is written bare in a view's name
+fun bare(c: u8) bool {
+    ret c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.';
+}
+
+# append a view's name, in single quotes when it holds what is not bare
+fun put_name(out: *Bytes, name: str) {
+    var plain: bool  = name[0] != 0;
+    var i:     usize = 0;
+    for (name[i] != 0) {
+        if (!bare(name[i])) { plain = false; }
+        i = i + 1;
+    }
+    if (!plain) { mem.putc(out, '\''); }
+    mem.puts(out, name);
+    if (!plain) { mem.putc(out, '\''); }
+}
+
 # read one pane: the names of its views
 fun leaf(p: *Parse) usize {
     var sp: Spec;
@@ -157,15 +177,22 @@ fun leaf(p: *Parse) usize {
             star = true;
             p.i  = p.i + 1;
         }
+        val quoted: bool = p.s[p.i] == '\'';
+        if (quoted) { p.i = p.i + 1; }
         val from:   usize = p.i;
         var dotted: bool  = false;
         for {
             val c: u8 = p.s[p.i];
-            if (c == '.')                                                                            { dotted = true; }
-            if (!(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.')) { brk; }
+            if (c == '.') { dotted = true; }
+            if (quoted) {
+                if (c == 0)    { ret fail(p, "a ' is missing"); }
+                if (c == '\'') { brk; }
+            }
+            or (!bare(c)) { brk; }
             p.i = p.i + 1;
         }
         val len: usize = p.i - from;
+        if (quoted)   { p.i = p.i + 1; }
         if (len == 0) { ret fail(p, "a view's name is missing"); }
         var kind: usize = 0;
         var item: ptr   = nil;
@@ -372,7 +399,7 @@ fun put_item(l: *panes.Layout, n: usize, editor: usize, out: *Bytes) {
         or (kind != app.DOC && kind::usize < app.OPENED) {
             if (any)               { mem.putc(out, ','); }
             if (i == p.tab && any) { mem.putc(out, '*'); }
-            mem.puts(out, app.info(?p.tabs.data[i]).name);
+            put_name(out, app.info(?p.tabs.data[i]).name);
             any = true;
         }
         i = i + 1;
@@ -617,7 +644,7 @@ fun again(text: str, out: *Bytes) bool {
         var k:  usize = 0;
         for (sp.axis == panes.LEAF && k < sp.n) {
             if (sp.kinds[k] == app.DOC && editor == NONE) { editor = into.data[i]; }
-            mem.push[panes.Tab](?panes.at(?l, into.data[i]).tabs, panes.Tab{kind: sp.kinds[k]});
+            mem.push[panes.Tab](?panes.at(?l, into.data[i]).tabs, panes.Tab{kind: sp.kinds[k], item: sp.items[k]});
             k = k + 1;
         }
         if (sp.axis == panes.LEAF) { panes.at(?l, into.data[i]).tab = sp.shown; }
@@ -652,6 +679,12 @@ test layout__reads_what_it_writes_and_refuses_what_it_cannot_read {
     if (!again("problems,file / output,*terminal", ?out))                                           { ret 14; }
     if (!str_equals(mem.z(?out), "problems,file / output,*terminal"))                               { ret 15; }
 
+    # an extension's panel, named with its account, is quoted so its / is not a cut
+    val held: str = "((files:13% | file):67% / terminal,problems,debug,output:folded):86% | outline,'briar-systems/git.changes'";
+    if (!again(held, ?out) || !str_equals(mem.z(?out), held)) { ret 16; }
+    if (!again("outline,'git.changes'", ?out))                { ret 17; }
+    if (!str_equals(mem.z(?out), "outline,git.changes"))      { ret 18; }
+
     # spacing and needless brackets are a hand's, and are read
     if (!again("  ( files )|file:25%|terminal ", ?out))              { ret 11; }
     if (!str_equals(mem.z(?out), "files:38% | file:25% | terminal")) { ret 12; }
@@ -665,6 +698,7 @@ test layout__reads_what_it_writes_and_refuses_what_it_cannot_read {
     if (again("files:60% | file:60%", ?out))                                             { ret 25; }
     if (again("files | file)", ?out))                                                    { ret 26; }
     if (again("files:wide | file", ?out))                                                { ret 27; }
+    if (again("outline,'briar-systems/git.changes", ?out))                               { ret 30; }
     if (again("((((((((((((((file))))))))))))))", ?out))                                 { ret 28; }
     if (again("file,file,file,file,file,file,file,file,file,file,file,file,file", ?out)) { ret 29; }
 }
