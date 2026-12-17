@@ -1,0 +1,58 @@
+# a popup's body that takes a line of text, with why it is not taken under it
+
+use loom.core.geom;
+use loom.core.layout;
+use th: loom.core.theme;
+use loom.core.ui;
+use loom.widgets.field;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.ui.popup;
+use std.types.bool.bool;
+use std.types.size.usize;
+use std.types.string.str;
+
+pub val CAP: usize = 512;  # bytes a text holds
+
+# a text being typed
+# ---
+# data: the typed bytes
+# text: the field
+# why:  why what is typed is not taken, empty when it is, kept by the caller
+pub rec Text {
+    data: [CAP]u8;
+    text: field.Text;
+    why:  Bytes;
+}
+
+# start on a text
+pub fun begin(b: *Text, s: *u8, n: usize) {
+    if (b.why.a == nil) { b.why = mem.list[u8](); }
+    b.why.len = 0;
+    b.text    = field.text(?b.data[0], CAP, nil);
+    field.set(?b.text, s, n);
+    field.select_all(?b.text);
+}
+
+# the rows the body takes
+pub val HEIGHT: i32 = 3;
+
+# draw the field and why what is typed is not taken
+# ---
+# u:    the ui
+# p:    the popup it is the body of, confirmed by enter in the field
+# b:    the text
+# hint: shown under the field while nothing is wrong, or nil
+# ret:  whether the text changed this frame, for the caller to check it again
+pub fun body(u: *ui.Ui, p: *popup.Popup, b: *Text, hint: str) bool {
+    val r: geom.Rect = p.body;
+    layout.push(u, geom.rect(r.x, r.y, r.w, 1), ui.Axis.column{}, 0);
+    val rs: ui.Response = field.field(u, "text", ?b.text, nil, nil);
+    layout.pop(u);
+    if (!rs.focused) { ui.focus(u, rs.id); }
+    val under: geom.Rect = geom.rect(r.x, r.y + 2, r.w, 1);
+    if (b.why.len > 0) { ui.print_in(u, under, mem.z(?b.why), th.tint(?u.theme, u.theme.danger)); }
+    or                 { ui.print_in(u, under, hint, th.muted(?u.theme)); }
+    if (rs.activated)  { popup.confirm(p); }
+    ret rs.changed;
+}

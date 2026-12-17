@@ -11,6 +11,7 @@
 use loom.core.cell;
 use loom.core.color;
 use th: loom.core.theme;
+use mide.base.ids;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.paths;
@@ -32,6 +33,8 @@ use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
 use std.types.string.str_len;
+#[testing]
+use std.types.string.str_starts_with;
 use toml.error.TomlError;
 use toml.lookup;
 use toml.parse;
@@ -147,9 +150,10 @@ pub rec Slot {
 # ---
 # section: the extension's id, owned
 # key:     its name in that table, owned
-# kind:    what it holds: INT, BOOL, TEXT or LIST
+# kind:    what it holds: INT, BOOL, TEXT, CHOICE or LIST
 # about:   what it does, in a line, owned
 # start:   what it holds until a file sets it
+# choices: for a CHOICE, the values it takes, each owned
 # lo:      the least a number may be
 # hi:      the most it may be
 # mine:    only the user's own file sets it
@@ -161,6 +165,7 @@ pub rec Extra {
     kind:    Kind;
     about:   str;
     start:   Slot;
+    choices: Vector[Choice];
     lo:      i64;
     hi:      i64;
     mine:    bool;
@@ -181,6 +186,26 @@ fun slot_free(s: *Slot) {
         list_clear(?s.l);
         mem.drop[str](?s.l);
     }
+}
+
+fun choices_free(v: *Vector[Choice]) {
+    var i: usize = 0;
+    for (v.a != nil && i < v.len) {
+        mem.free(v.data[i].name);
+        mem.free(v.data[i].about);
+        i = i + 1;
+    }
+    if (v.a != nil) { mem.drop[Choice](v); }
+}
+
+fun choices_copy(of: *Vector[Choice]) Vector[Choice] {
+    var v: Vector[Choice] = mem.list[Choice]();
+    var i: usize          = 0;
+    for (of.a != nil && i < of.len) {
+        mem.push[Choice](?v, Choice{name: mem.dup(of.data[i].name), about: mem.dup(of.data[i].about)});
+        i = i + 1;
+    }
+    ret v;
 }
 
 fun slot_copy(of: *Slot) Slot {
@@ -214,12 +239,14 @@ pub fun declare(e: Extra) usize {
         mem.free(was.key);
         mem.free(was.about);
         slot_free(?was.start);
+        choices_free(?was.choices);
     }
     var own: Extra = e;
     own.section = mem.dup(e.section);
     own.key     = mem.dup(e.key);
     own.about   = mem.dup(e.about);
     own.start   = slot_copy(?e.start);
+    own.choices = choices_copy(?e.choices);
     own.off     = false;
     if (at < extras.len) { extras.data[at] = own; }
     or                   { mem.push[Extra](?extras, own); }
@@ -288,12 +315,53 @@ pub fun own_section(name: str) bool {
 
 # what a setting holds
 pub def Kind: u8;
-pub val INT:   Kind = 0;
-pub val BOOL:  Kind = 1;
-pub val TEXT:  Kind = 2;  # an owned str
-pub val LIST:  Kind = 3;  # a Vector[str] of owned strs
-pub val COLOR: Kind = 4;
-pub val STYLE: Kind = 5;
+pub val INT:    Kind = 0;
+pub val BOOL:   Kind = 1;
+pub val TEXT:   Kind = 2;  # an owned str
+pub val LIST:   Kind = 3;  # a Vector[str] of owned strs
+pub val COLOR:  Kind = 4;
+pub val STYLE:  Kind = 5;
+pub val CHOICE: Kind = 6;  # an owned str, one of the row's choices
+
+# one of the values a choice setting takes
+# ---
+# name:  the value, as the file holds it
+# about: what it does, in a line
+pub rec Choice {
+    name:  str;
+    about: str;
+}
+
+# whether an entry of a list setting may stand where it is, saying why when it may not
+# ---
+# list:  the list it is in
+# at:    its place there, or the length for one being added
+# entry: the entry
+# why:   receives why it is refused
+# ret:   whether it is taken
+pub def Check: fun(*Vector[str], usize, str, *Bytes) bool;
+
+# a category of the settings, as a person looks for one
+#
+# a category is the row's own and not its table's, so one table can be parted between
+# categories and several joined in one. an extension's settings are a category of their own,
+# named by its id.
+pub def Category: u8;
+pub val C_EDITOR:     Category = 0;
+pub val C_INTERFACE:  Category = 1;
+pub val C_THEME:      Category = 2;
+pub val C_SYNTAX:     Category = 3;
+pub val C_FILES:      Category = 4;
+pub val C_TOOLS:      Category = 5;
+pub val C_EXTENSIONS: Category = 6;
+pub val C_MCP:        Category = 7;
+pub val C_KEYS:       Category = 8;
+pub val C_OWN:        Category = 9;  # an extension's own, named by its id
+pub val CATEGORIES:   usize    = 9;  # those named here, before the extensions'
+
+pub val CATEGORY_NAMES: [CATEGORIES]str = [CATEGORIES]str{
+    "Editor", "Interface", "Theme", "Syntax", "Files", "Run and Tools", "Extensions", "MCP", "Keys"
+};
 
 # one setting: where a file names it, what it holds and where it lives
 #
@@ -310,6 +378,10 @@ pub val STYLE: Kind = 5;
 # late:    it is read as mide starts, so a change shows at the next start
 # own:     for a setting that follows another until it is set, whether it was set, else nil
 # mine:    only the user's own file sets it, since a folder is not to decide it for them
+# cat:     the category it is listed in
+# choices: for a CHOICE, the values it takes
+# count:   how many there are
+# check:   for a LIST, what an entry must be, or nil for any text
 pub rec Row {
     section: str;
     key:     str;
@@ -321,6 +393,10 @@ pub rec Row {
     late:    bool;
     own:     *bool;
     mine:    bool;
+    cat:     Category;
+    choices: *Choice;
+    count:   usize;
+    check:   Check;
 }
 
 # whose file settings are read from
@@ -516,64 +592,64 @@ fun row(out: *Rows, n: *usize, r: Row) {
 pub fun rows(c: *Config, out: *Rows) usize {
     @out = mem.list[Row]();
     var n: usize = 0;
-    row(out, ?n, Row{section: "editor", key: "tab_width", kind: INT, at: (?c.tab)::ptr, about: "cells a tab shows as, and the width of one indent", lo: 1, hi: 16});
-    row(out, ?n, Row{section: "editor", key: "spaces", kind: BOOL, at: (?c.spaces)::ptr, about: "indent with spaces, not tabs"});
-    row(out, ?n, Row{section: "editor", key: "line_numbers", kind: BOOL, at: (?c.numbers)::ptr, about: "show line numbers"});
-    row(out, ?n, Row{section: "editor", key: "word_wrap", kind: BOOL, at: (?c.wrap)::ptr, about: "wrap a line too long for its view onto more rows"});
-    row(out, ?n, Row{section: "editor", key: "format_on_save", kind: BOOL, at: (?c.format_on_save)::ptr, about: "format a file as it is saved, where its language has a formatter"});
-    row(out, ?n, Row{section: "editor", key: "trim_on_save", kind: BOOL, at: (?c.trim_on_save)::ptr, about: "drop trailing blanks from every line as a file is saved"});
-    row(out, ?n, Row{section: "editor", key: "final_newline", kind: BOOL, at: (?c.final_newline)::ptr, about: "end a file with a newline as it is saved"});
-    row(out, ?n, Row{section: "editor", key: "auto_complete", kind: BOOL, at: (?c.auto_complete)::ptr, about: "offer completions as a word is typed, not only when asked"});
-    row(out, ?n, Row{section: "editor", key: "scroll_margin", kind: INT, at: (?c.scroll_margin)::ptr, about: "lines kept between the cursor and the view's edge", lo: 0, hi: 20});
-    row(out, ?n, Row{section: "ui", key: "mouse", kind: BOOL, at: (?c.mouse)::ptr, about: "take the mouse", late: true});
-    row(out, ?n, Row{section: "ui", key: "mark_open_file", kind: BOOL, at: (?c.mark_open)::ptr, about: "draw the file being worked on in the accent in the file tree"});
-    row(out, ?n, Row{section: "ui", key: "scrollbar", kind: BOOL, at: (?c.scrollbar)::ptr, about: "a scroll bar at the right edge of a document taller than its view, marking problems, matches and the cursor's line"});
-    row(out, ?n, Row{section: "ui", key: "key_bar", kind: BOOL, at: (?c.key_bar)::ptr, about: "a row under the status bar naming the keys for where the keyboard is"});
-    row(out, ?n, Row{section: "ui", key: "tree_follows_file", kind: BOOL, at: (?c.tree_follow)::ptr, about: "the file tree's row follows the file being worked on, the folders above it opened"});
-    row(out, ?n, Row{section: "ui", key: "outline_follows_cursor", kind: BOOL, at: (?c.outline_follow)::ptr, about: "the outline follows the cursor: the symbol it is in is drawn in the accent and kept in view"});
-    row(out, ?n, Row{section: "ui", key: "tree_width", kind: INT, at: (?c.tree_width)::ptr, about: "columns the views docked at the left open with", lo: 10, hi: 80});
-    row(out, ?n, Row{section: "ui", key: "panel_height", kind: INT, at: (?c.panel_height)::ptr, about: "rows the views docked along the bottom open with", lo: 3, hi: 40});
-    row(out, ?n, Row{section: "ui", key: "views_open_themselves", kind: BOOL, at: (?c.views_open)::ptr, about: "Output opens for a run or the tests, the Debugger where a program stops and Problems for a failed build. off, one already on screen comes forward and the panes stay as they are"});
-    row(out, ?n, Row{section: "ui", key: "layout", kind: TEXT, at: (?c.layout)::ptr, about: "the panes a folder opens with, written by Layout: Keep This Arrangement. empty for files beside an empty pane"});
-    row(out, ?n, Row{section: "ui", key: "finder_skip", kind: TEXT, at: (?c.skip)::ptr, about: "folder names the file finder never enters, separated by spaces"});
-    row(out, ?n, Row{section: "tools", key: "lsp", kind: BOOL, at: (?c.lsp)::ptr, about: "run the language servers the languages name", late: true});
-    row(out, ?n, Row{section: "tools", key: "semantic", kind: BOOL, at: (?c.semantic)::ptr, about: "color names by what a language server says they are, over the colors by their spelling"});
-    row(out, ?n, Row{section: "tools", key: "shell", kind: TEXT, at: (?c.shell)::ptr, about: "the terminal's shell, empty for $SHELL", mine: true});
-    row(out, ?n, Row{section: "tools", key: "debugger", kind: LIST, at: (?c.debugger)::ptr, about: "the debug adapter's command line, {tty} standing for the program's terminal", mine: true});
-    row(out, ?n, Row{section: "extensions", key: "registries", kind: LIST, at: (?c.registries)::ptr, about: "the indexes extensions are installed from and brought up to date with, each a git repository", mine: true});
-    row(out, ?n, Row{section: "extensions", key: "dev", kind: LIST, at: (?c.dev)::ptr, about: "folders of extensions being written, each loaded from where it is in place of an installed one of its id: a path, or account=path to name whose it is. `mide ext dev` keeps it", mine: true});
-    row(out, ?n, Row{section: "run", key: "args", kind: LIST, at: (?c.args)::ptr, about: "arguments the program is run with"});
-    row(out, ?n, Row{section: "run", key: "program", kind: TEXT, at: (?c.program)::ptr, about: "the program run and debugged, for a build that does not say what it wrote. empty for what the build wrote"});
-    row(out, ?n, Row{section: "mcp", key: "enabled", kind: BOOL, at: (?c.mcp)::ptr, about: "let an agent drive this editor over MCP, through `mide mcp`: its keys, its pointer and its screen", mine: true});
-    row(out, ?n, Row{section: "theme", key: "background", kind: COLOR, at: (?c.theme.background)::ptr, about: "behind everything"});
-    row(out, ?n, Row{section: "theme", key: "overlay", kind: COLOR, at: (?c.theme.overlay)::ptr, about: "behind popups and dialogs"});
-    row(out, ?n, Row{section: "theme", key: "raised", kind: COLOR, at: (?c.theme.raised)::ptr, about: "behind a field, and a selected row without the keyboard"});
-    row(out, ?n, Row{section: "theme", key: "primary", kind: COLOR, at: (?c.theme.primary)::ptr, about: "the accent: the selection and the lines of what holds the keyboard"});
-    row(out, ?n, Row{section: "theme", key: "on_primary", kind: COLOR, at: (?c.theme.on_primary)::ptr, about: "text drawn over the accent"});
-    row(out, ?n, Row{section: "theme", key: "text", kind: COLOR, at: (?c.theme.text)::ptr, about: "body text"});
-    row(out, ?n, Row{section: "theme", key: "muted", kind: COLOR, at: (?c.theme.muted)::ptr, about: "hints, descriptions and other quiet text"});
-    row(out, ?n, Row{section: "theme", key: "border", kind: COLOR, at: (?c.theme.border)::ptr, about: "the rules between panes, and box lines of what does not hold the keyboard"});
-    row(out, ?n, Row{section: "theme", key: "bar", kind: COLOR, at: (?c.theme.bar)::ptr, about: "behind pane headers and the status bar"});
-    row(out, ?n, Row{section: "theme", key: "on_bar", kind: COLOR, at: (?c.theme.on_bar)::ptr, about: "text drawn over the bar, and the names of keys"});
-    row(out, ?n, Row{section: "theme", key: "success", kind: COLOR, at: (?c.theme.success)::ptr, about: "good news"});
-    row(out, ?n, Row{section: "theme", key: "warning", kind: COLOR, at: (?c.theme.warning)::ptr, about: "caution, and a program stopped in the debugger"});
-    row(out, ?n, Row{section: "theme", key: "danger", kind: COLOR, at: (?c.theme.danger)::ptr, about: "errors"});
-    row(out, ?n, Row{section: "theme", key: "info", kind: COLOR, at: (?c.info)::ptr, about: "a note, the least of what is said of code"});
-    row(out, ?n, Row{section: "theme", key: "selection", kind: COLOR, at: (?c.selection)::ptr, about: "behind selected text"});
-    row(out, ?n, Row{section: "theme", key: "agent_selection", kind: COLOR, at: (?c.agent_selection)::ptr, about: "behind text an agent has selected"});
-    row(out, ?n, Row{section: "theme", key: "line_number", kind: STYLE, at: (?c.gutter)::ptr, about: "line numbers"});
-    row(out, ?n, Row{section: "theme", key: "line_number_current", kind: STYLE, at: (?c.gutter_now)::ptr, about: "the cursor's line number"});
+    row(out, ?n, Row{section: "editor", key: "tab_width", kind: INT, at: (?c.tab)::ptr, about: "cells a tab shows as, and the width of one indent", lo: 1, hi: 16, cat: C_EDITOR});
+    row(out, ?n, Row{section: "editor", key: "spaces", kind: BOOL, at: (?c.spaces)::ptr, about: "indent with spaces, not tabs", cat: C_EDITOR});
+    row(out, ?n, Row{section: "editor", key: "line_numbers", kind: BOOL, at: (?c.numbers)::ptr, about: "show line numbers", cat: C_EDITOR});
+    row(out, ?n, Row{section: "editor", key: "word_wrap", kind: BOOL, at: (?c.wrap)::ptr, about: "wrap a line too long for its view onto more rows", cat: C_EDITOR});
+    row(out, ?n, Row{section: "editor", key: "format_on_save", kind: BOOL, at: (?c.format_on_save)::ptr, about: "format a file as it is saved, where its language has a formatter", cat: C_FILES});
+    row(out, ?n, Row{section: "editor", key: "trim_on_save", kind: BOOL, at: (?c.trim_on_save)::ptr, about: "drop trailing blanks from every line as a file is saved", cat: C_FILES});
+    row(out, ?n, Row{section: "editor", key: "final_newline", kind: BOOL, at: (?c.final_newline)::ptr, about: "end a file with a newline as it is saved", cat: C_FILES});
+    row(out, ?n, Row{section: "editor", key: "auto_complete", kind: BOOL, at: (?c.auto_complete)::ptr, about: "offer completions as a word is typed, not only when asked", cat: C_EDITOR});
+    row(out, ?n, Row{section: "editor", key: "scroll_margin", kind: INT, at: (?c.scroll_margin)::ptr, about: "lines kept between the cursor and the view's edge", lo: 0, hi: 20, cat: C_EDITOR});
+    row(out, ?n, Row{section: "ui", key: "mouse", kind: BOOL, at: (?c.mouse)::ptr, about: "take the mouse", late: true, cat: C_INTERFACE});
+    row(out, ?n, Row{section: "ui", key: "mark_open_file", kind: BOOL, at: (?c.mark_open)::ptr, about: "draw the file being worked on in the accent in the file tree", cat: C_FILES});
+    row(out, ?n, Row{section: "ui", key: "scrollbar", kind: BOOL, at: (?c.scrollbar)::ptr, about: "a scroll bar at the right edge of a document taller than its view, marking problems, matches and the cursor's line", cat: C_INTERFACE});
+    row(out, ?n, Row{section: "ui", key: "key_bar", kind: BOOL, at: (?c.key_bar)::ptr, about: "a row under the status bar naming the keys for where the keyboard is", cat: C_INTERFACE});
+    row(out, ?n, Row{section: "ui", key: "tree_follows_file", kind: BOOL, at: (?c.tree_follow)::ptr, about: "the file tree's row follows the file being worked on, the folders above it opened", cat: C_FILES});
+    row(out, ?n, Row{section: "ui", key: "outline_follows_cursor", kind: BOOL, at: (?c.outline_follow)::ptr, about: "the outline follows the cursor: the symbol it is in is drawn in the accent and kept in view", cat: C_INTERFACE});
+    row(out, ?n, Row{section: "ui", key: "tree_width", kind: INT, at: (?c.tree_width)::ptr, about: "columns the views docked at the left open with", lo: 10, hi: 80, cat: C_INTERFACE});
+    row(out, ?n, Row{section: "ui", key: "panel_height", kind: INT, at: (?c.panel_height)::ptr, about: "rows the views docked along the bottom open with", lo: 3, hi: 40, cat: C_INTERFACE});
+    row(out, ?n, Row{section: "ui", key: "views_open_themselves", kind: BOOL, at: (?c.views_open)::ptr, about: "Output opens for a run or the tests, the Debugger where a program stops and Problems for a failed build. off, one already on screen comes forward and the panes stay as they are", cat: C_INTERFACE});
+    row(out, ?n, Row{section: "ui", key: "layout", kind: TEXT, at: (?c.layout)::ptr, about: "the panes a folder opens with, written by Layout: Keep This Arrangement. empty for files beside an empty pane", cat: C_INTERFACE});
+    row(out, ?n, Row{section: "ui", key: "finder_skip", kind: TEXT, at: (?c.skip)::ptr, about: "folder names the file finder never enters, separated by spaces", cat: C_FILES});
+    row(out, ?n, Row{section: "tools", key: "lsp", kind: BOOL, at: (?c.lsp)::ptr, about: "run the language servers the languages name", late: true, cat: C_TOOLS});
+    row(out, ?n, Row{section: "tools", key: "semantic", kind: BOOL, at: (?c.semantic)::ptr, about: "color names by what a language server says they are, over the colors by their spelling", cat: C_TOOLS});
+    row(out, ?n, Row{section: "tools", key: "shell", kind: TEXT, at: (?c.shell)::ptr, about: "the terminal's shell, empty for $SHELL", mine: true, cat: C_TOOLS});
+    row(out, ?n, Row{section: "tools", key: "debugger", kind: LIST, at: (?c.debugger)::ptr, about: "the debug adapter's command line, {tty} standing for the program's terminal", mine: true, cat: C_TOOLS, check: check_word});
+    row(out, ?n, Row{section: "extensions", key: "registries", kind: LIST, at: (?c.registries)::ptr, about: "the indexes extensions are installed from and brought up to date with, each a git repository", mine: true, cat: C_EXTENSIONS, check: check_index});
+    row(out, ?n, Row{section: "extensions", key: "dev", kind: LIST, at: (?c.dev)::ptr, about: "folders of extensions being written, each loaded from where it is in place of an installed one of its id: a path, or account=path to name whose it is. `mide ext dev` keeps it", mine: true, cat: C_EXTENSIONS, check: check_dev});
+    row(out, ?n, Row{section: "run", key: "args", kind: LIST, at: (?c.args)::ptr, about: "arguments the program is run with", cat: C_TOOLS});
+    row(out, ?n, Row{section: "run", key: "program", kind: TEXT, at: (?c.program)::ptr, about: "the program run and debugged, for a build that does not say what it wrote. empty for what the build wrote", cat: C_TOOLS});
+    row(out, ?n, Row{section: "mcp", key: "enabled", kind: BOOL, at: (?c.mcp)::ptr, about: "let an agent drive this editor over MCP, through `mide mcp`: its keys, its pointer and its screen", mine: true, cat: C_MCP});
+    row(out, ?n, Row{section: "theme", key: "background", kind: COLOR, at: (?c.theme.background)::ptr, about: "behind everything", cat: C_THEME});
+    row(out, ?n, Row{section: "theme", key: "overlay", kind: COLOR, at: (?c.theme.overlay)::ptr, about: "behind popups and dialogs", cat: C_THEME});
+    row(out, ?n, Row{section: "theme", key: "raised", kind: COLOR, at: (?c.theme.raised)::ptr, about: "behind a field, and a selected row without the keyboard", cat: C_THEME});
+    row(out, ?n, Row{section: "theme", key: "primary", kind: COLOR, at: (?c.theme.primary)::ptr, about: "the accent: the selection and the lines of what holds the keyboard", cat: C_THEME});
+    row(out, ?n, Row{section: "theme", key: "on_primary", kind: COLOR, at: (?c.theme.on_primary)::ptr, about: "text drawn over the accent", cat: C_THEME});
+    row(out, ?n, Row{section: "theme", key: "text", kind: COLOR, at: (?c.theme.text)::ptr, about: "body text", cat: C_THEME});
+    row(out, ?n, Row{section: "theme", key: "muted", kind: COLOR, at: (?c.theme.muted)::ptr, about: "hints, descriptions and other quiet text", cat: C_THEME});
+    row(out, ?n, Row{section: "theme", key: "border", kind: COLOR, at: (?c.theme.border)::ptr, about: "the rules between panes, and box lines of what does not hold the keyboard", cat: C_THEME});
+    row(out, ?n, Row{section: "theme", key: "bar", kind: COLOR, at: (?c.theme.bar)::ptr, about: "behind pane headers and the status bar", cat: C_THEME});
+    row(out, ?n, Row{section: "theme", key: "on_bar", kind: COLOR, at: (?c.theme.on_bar)::ptr, about: "text drawn over the bar, and the names of keys", cat: C_THEME});
+    row(out, ?n, Row{section: "theme", key: "success", kind: COLOR, at: (?c.theme.success)::ptr, about: "good news", cat: C_THEME});
+    row(out, ?n, Row{section: "theme", key: "warning", kind: COLOR, at: (?c.theme.warning)::ptr, about: "caution, and a program stopped in the debugger", cat: C_THEME});
+    row(out, ?n, Row{section: "theme", key: "danger", kind: COLOR, at: (?c.theme.danger)::ptr, about: "errors", cat: C_THEME});
+    row(out, ?n, Row{section: "theme", key: "info", kind: COLOR, at: (?c.info)::ptr, about: "a note, the least of what is said of code", cat: C_THEME});
+    row(out, ?n, Row{section: "theme", key: "selection", kind: COLOR, at: (?c.selection)::ptr, about: "behind selected text", cat: C_THEME});
+    row(out, ?n, Row{section: "theme", key: "agent_selection", kind: COLOR, at: (?c.agent_selection)::ptr, about: "behind text an agent has selected", cat: C_THEME});
+    row(out, ?n, Row{section: "theme", key: "line_number", kind: STYLE, at: (?c.gutter)::ptr, about: "line numbers", cat: C_THEME});
+    row(out, ?n, Row{section: "theme", key: "line_number_current", kind: STYLE, at: (?c.gutter_now)::ptr, about: "the cursor's line number", cat: C_THEME});
     var k: usize = 0;
     for (k < PARTS) {
         # a part that is one color keeps it as its text
         var at: ptr = (?c.part[k])::ptr;
         if (PART[k].kind == COLOR) { at = (?c.part[k].fg)::ptr; }
-        row(out, ?n, Row{section: "interface", key: PART[k].key, kind: PART[k].kind, at: at, about: PART[k].about, own: ?c.own[k]});
+        row(out, ?n, Row{section: "interface", key: PART[k].key, kind: PART[k].kind, at: at, about: PART[k].about, own: ?c.own[k], cat: C_THEME});
         k = k + 1;
     }
     k = 0;
     for (k < syntax.CLASSES) {
-        row(out, ?n, Row{section: "syntax", key: syntax.CLASS_NAMES[k], kind: STYLE, at: (?c.syntax[k])::ptr});
+        row(out, ?n, Row{section: "syntax", key: syntax.CLASS_NAMES[k], kind: STYLE, at: (?c.syntax[k])::ptr, cat: C_SYNTAX});
         k = k + 1;
     }
     # what extensions declared, each in the table named by its extension
@@ -584,10 +660,10 @@ pub fun rows(c: *Config, out: *Rows) usize {
         k = k + 1;
         if (e.off) { cnt; }
         var at: ptr = (?s.n)::ptr;
-        if (e.kind == BOOL) { at = (?s.b)::ptr; }
-        if (e.kind == TEXT) { at = (?s.s)::ptr; }
-        if (e.kind == LIST) { at = (?s.l)::ptr; }
-        row(out, ?n, Row{section: e.section, key: e.key, kind: e.kind, at: at, about: e.about, lo: e.lo, hi: e.hi, mine: e.mine});
+        if (e.kind == BOOL)                     { at = (?s.b)::ptr; }
+        if (e.kind == TEXT || e.kind == CHOICE) { at = (?s.s)::ptr; }
+        if (e.kind == LIST)                     { at = (?s.l)::ptr; }
+        row(out, ?n, Row{section: e.section, key: e.key, kind: e.kind, at: at, about: e.about, lo: e.lo, hi: e.hi, mine: e.mine, cat: C_OWN, choices: e.choices.data, count: e.choices.len});
     }
     ret n;
 }
@@ -867,6 +943,21 @@ pub fun quote(s: str, out: *Bytes) {
     mem.free(body.ok);
 }
 
+# append a list as a file holds it
+# ---
+# list: the entries
+# out:  receives the value
+pub fun show_list(list: *Vector[str], out: *Bytes) {
+    mem.putc(out, '[');
+    var i: usize = 0;
+    for (i < list.len) {
+        if (i > 0) { mem.puts(out, ", "); }
+        quote(list.data[i], out);
+        i = i + 1;
+    }
+    mem.putc(out, ']');
+}
+
 # append a setting's value as a file holds it
 # ---
 # r:   the setting
@@ -877,18 +968,8 @@ pub fun show(r: *Row, out: *Bytes) {
         if (@(r.at::*bool)) { mem.puts(out, "true"); }
         or                  { mem.puts(out, "false"); }
     }
-    or (r.kind == LIST) {
-        val list: *Vector[str] = r.at::*Vector[str];
-        mem.putc(out, '[');
-        var i: usize = 0;
-        for (i < list.len) {
-            if (i > 0) { mem.puts(out, ", "); }
-            quote(list.data[i], out);
-            i = i + 1;
-        }
-        mem.putc(out, ']');
-    }
-    or (r.kind == TEXT) { quote(@(r.at::*str), out); }
+    or (r.kind == LIST)                     { show_list(r.at::*Vector[str], out); }
+    or (r.kind == TEXT || r.kind == CHOICE) { quote(@(r.at::*str), out); }
     or {
         mem.putc(out, '"');
         if (r.kind == COLOR) { color_name(@(r.at::*color.Color), out); }
@@ -959,8 +1040,17 @@ fun complain(problems: *Bytes, r: *Row) {
         mem.puts(problems, " to ");
         mem.puti(problems, r.hi);
     }
-    or (r.kind == BOOL)  { mem.puts(problems, "true or false"); }
-    or (r.kind == TEXT)  { mem.puts(problems, "a string"); }
+    or (r.kind == BOOL) { mem.puts(problems, "true or false"); }
+    or (r.kind == TEXT) { mem.puts(problems, "a string"); }
+    or (r.kind == CHOICE) {
+        mem.puts(problems, "one of ");
+        var i: usize = 0;
+        for (i < r.count) {
+            if (i > 0) { mem.puts(problems, ", "); }
+            quote(r.choices[i].name, problems);
+            i = i + 1;
+        }
+    }
     or (r.kind == LIST)  { mem.puts(problems, "a list of strings"); }
     or (r.kind == COLOR) { mem.puts(problems, "a color"); }
     or                   { mem.puts(problems, "a style"); }
@@ -998,6 +1088,14 @@ fun read_row(t: *value.Table, r: *Row, from: Source, problems: *Bytes) {
     }
     or (r.kind == TEXT) {
         if (v.tag != value.TYPE_STRING) {
+            complain(problems, r);
+            ret;
+        }
+        set_text(r.at::*str, v.data.string);
+    }
+    or (r.kind == CHOICE) {
+        # a value that is none of them is said and passed over, and the file keeps it as written
+        if (v.tag != value.TYPE_STRING || choice_at(r, v.data.string) == r.count) {
             complain(problems, r);
             ret;
         }
@@ -1134,6 +1232,93 @@ pub fun apply(c: *Config, src: *u8, n: usize, from: Source, problems: *Bytes) bo
     ret true;
 }
 
+# where a value is among a choice setting's choices
+# ---
+# r:    the setting
+# name: the value
+# ret:  its place, or the count of them when it is none of them
+pub fun choice_at(r: *Row, name: str) usize {
+    var i: usize = 0;
+    for (i < r.count && !str_equals(r.choices[i].name, name)) { i = i + 1; }
+    ret i;
+}
+
+# whether an entry may stand at a place in a list setting
+# ---
+# r:     the setting, a LIST
+# list:  the list as it is being made
+# at:    the entry's place, or the list's length for one being added
+# entry: the entry
+# why:   receives why not
+# ret:   whether it may
+pub fun entry_ok(r: *Row, list: *Vector[str], at: usize, entry: str, why: *Bytes) bool {
+    if (r.check == nil) { ret true; }
+    ret r.check(list, at, entry, why);
+}
+
+# whether an entry is in a list at another place than its own
+fun twice(list: *Vector[str], at: usize, entry: str, why: *Bytes) bool {
+    var i: usize = 0;
+    for (i < list.len) {
+        if (i != at && str_equals(list.data[i], entry)) {
+            mem.puts(why, "it is in the list already");
+            ret true;
+        }
+        i = i + 1;
+    }
+    ret false;
+}
+
+fun starts(s: str, p: str) bool {
+    var i: usize = 0;
+    for (p[i] != 0) {
+        if (s[i] != p[i]) { ret false; }
+        i = i + 1;
+    }
+    ret true;
+}
+
+# a word of a command line: anything but nothing
+fun check_word(list: *Vector[str], at: usize, entry: str, why: *Bytes) bool {
+    if (entry[0] == 0) {
+        mem.puts(why, "an empty word: a command line has none");
+        ret false;
+    }
+    ret true;
+}
+
+# an index: a git repository fetched over https, named once
+fun check_index(list: *Vector[str], at: usize, entry: str, why: *Bytes) bool {
+    if (starts(entry, "http://")) {
+        mem.puts(why, "http without tls is not offered: an index is https://<host>/<path>");
+        ret false;
+    }
+    var ok: bool = starts(entry, "https://");
+    if (ok) {
+        var i: usize = 8;
+        for (entry[i] != 0 && entry[i] != '/') { i = i + 1; }
+        ok = i > 8 && entry[i] == '/' && entry[i + 1] != 0;
+    }
+    if (!ok) {
+        mem.puts(why, "an index is a git repository at https://<host>/<path>");
+        ret false;
+    }
+    ret !twice(list, at, entry, why);
+}
+
+# a folder of extensions being written: a path, or account=path, named once
+fun check_dev(list: *Vector[str], at: usize, entry: str, why: *Bytes) bool {
+    var path:  str   = nil;
+    var whose: Bytes = mem.list[u8]();
+    val ok:    bool  = ids.dev(entry, ?path, ?whose);
+    mem.drop[u8](?whose);
+    if (!ok) {
+        mem.puts(why, "an entry is an absolute path, or account=path with the account in lowercase letters, digits and dashes");
+        ret false;
+    }
+    ret !twice(list, at, entry, why);
+}
+
 # whether a setting takes a value
 # ---
 # r:        the setting
@@ -1143,7 +1328,9 @@ pub fun apply(c: *Config, src: *u8, n: usize, from: Source, problems: *Bytes) bo
 pub fun fits(r: *Row, value: str, problems: *Bytes) bool {
     var text: Bytes = mem.list[u8]();
     mem.putc(?text, '[');
-    mem.puts(?text, r.section);
+    # an extension's table is named by its id, which has a slash, so it is quoted
+    if (ids.word(r.section)) { mem.puts(?text, r.section); }
+    or                       { quote(r.section, ?text); }
     mem.puts(?text, "]\n");
     mem.puts(?text, r.key);
     mem.puts(?text, " = ");
@@ -1371,4 +1558,112 @@ test apply__layers_settings_styles_and_keys {
     apply(?d, bare.data, bare.len, YOURS, ?problems);
     if (problems.len != 0 || d.tab != 4 || d.debugger.len != 6) { ret 6; }
     free(?d);
+}
+
+test choice__reads_one_of_its_values_and_says_any_other {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var start: Slot;
+    start.s = "fast";
+    start.l = mem.list[str]();
+    var e: Extra = Extra{section: "ann/x", key: "mode", kind: CHOICE, about: "how it runs", start: start, owner: 9};
+    e.choices = mem.list[Choice]();
+    mem.push[Choice](?e.choices, Choice{name: "fast", about: "skips the checks"});
+    mem.push[Choice](?e.choices, Choice{name: "safe", about: "checks everything"});
+    declare(e);
+
+    var c: Config;
+    defaults(?c, color.Depth.truecolor{});
+    var kind: Kind;
+    val slot: *Slot = extra(?c, "ann/x", "mode", ?kind);
+    if (kind != CHOICE || !str_equals(slot.s, "fast")) { ret 2; }
+
+    var problems: Bytes = mem.list[u8]();
+    val good:     str   = "[\"ann/x\"]\nmode = \"safe\"\n";
+    apply(?c, good, str_len(good), YOURS, ?problems);
+    if (problems.len != 0 || !str_equals(extra(?c, "ann/x", "mode", ?kind).s, "safe")) { ret 3; }
+
+    # a value it does not take is said with what it takes, and the one before it stands
+    val bad: str = "[\"ann/x\"]\nmode = \"quick\"\n";
+    apply(?c, bad, str_len(bad), YOURS, ?problems);
+    if (!str_equals(extra(?c, "ann/x", "mode", ?kind).s, "safe"))                    { ret 4; }
+    if (!str_equals(mem.z(?problems), "ann/x.mode wants one of \"fast\", \"safe\"")) { ret 5; }
+
+    var table: Rows;
+    val count: usize = rows(?c, ?table);
+    var i:     usize = 0;
+    for (i < count && !str_equals(table.data[i].key, "mode")) { i = i + 1; }
+    if (i == count || table.data[i].cat != C_OWN || table.data[i].count != 2)          { ret 6; }
+    if (choice_at(?table.data[i], "safe") != 1 || choice_at(?table.data[i], "x") != 2) { ret 7; }
+    problems.len = 0;
+    if (!fits(?table.data[i], "\"fast\"", ?problems) || fits(?table.data[i], "\"slow\"", ?problems)) { ret 8; }
+    mem.drop[Row](?table);
+    undeclare(9);
+    free(?c);
+}
+
+test entry_ok__checks_each_entry_of_a_list_with_why {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var c: Config;
+    defaults(?c, color.Depth.truecolor{});
+    var table: Rows;
+    val count: usize = rows(?c, ?table);
+    var reg:   usize = count;
+    var dbg:   usize = count;
+    var args:  usize = count;
+    var i:     usize = 0;
+    for (i < count) {
+        if (str_equals(table.data[i].key, "registries")) { reg = i; }
+        if (str_equals(table.data[i].key, "debugger"))   { dbg = i; }
+        if (str_equals(table.data[i].key, "args"))       { args = i; }
+        i = i + 1;
+    }
+    if (reg == count || dbg == count || args == count) { ret 2; }
+    var why: Bytes = mem.list[u8]();
+    val r:   *Row  = ?table.data[reg];
+    # the list starts with the index mide starts with, so a second of it is refused
+    if (entry_ok(r, ?c.registries, c.registries.len, REGISTRY, ?why) || why.len == 0) { ret 3; }
+    why.len = 0;
+    if (!entry_ok(r, ?c.registries, 0, REGISTRY, ?why) || why.len != 0)                                               { ret 4; }
+    if (entry_ok(r, ?c.registries, 1, "http://example.com/a", ?why) || !str_starts_with(mem.z(?why), "http without")) { ret 5; }
+    why.len = 0;
+    if (entry_ok(r, ?c.registries, 1, "https://", ?why) || entry_ok(r, ?c.registries, 1, "git@x:a/b", ?why)) { ret 6; }
+    if (!entry_ok(r, ?c.registries, 1, "https://example.com/ann/index", ?why))                               { ret 7; }
+    why.len = 0;
+    if (entry_ok(?table.data[dbg], ?c.debugger, 0, "", ?why) || why.len == 0) { ret 8; }
+    if (!entry_ok(?table.data[args], ?c.args, 0, "", ?why))                   { ret 9; }
+    mem.drop[u8](?why);
+    mem.drop[Row](?table);
+    free(?c);
+}
+
+test rows__every_setting_has_a_category_of_its_own_kind {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var c:     Config;
+    var table: Rows;
+    defaults(?c, color.Depth.truecolor{});
+    val count: usize = rows(?c, ?table);
+    var i:     usize = 0;
+    for (i < count) {
+        val r: *Row = ?table.data[i];
+        # the editor's own are never listed as an extension's or as keys
+        if (r.cat >= C_KEYS)                                                               { ret 2; }
+        if (str_equals(r.section, "theme") && r.cat != C_THEME)                            { ret 3; }
+        if (str_equals(r.section, "syntax") && r.cat != C_SYNTAX)                          { ret 4; }
+        if ((r.kind == COLOR || r.kind == STYLE) && r.cat != C_THEME && r.cat != C_SYNTAX) { ret 5; }
+        i = i + 1;
+    }
+    mem.drop[Row](?table);
+    free(?c);
 }

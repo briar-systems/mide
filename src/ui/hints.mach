@@ -27,14 +27,10 @@ pub val AT_RUNNING: u8 = 6;   # something is running
 pub val AT_PROMPT:  u8 = 7;   # a prompt is open
 pub val AT_ASK:     u8 = 8;   # a yes or no question is open
 pub val AT_SET:     u8 = 9;   # the settings view
-pub val AT_TYPE:    u8 = 10;  # a setting's value is being typed
-pub val AT_PICK:    u8 = 11;  # a color is being picked
-pub val AT_STYLE:   u8 = 12;  # a style is being picked
-pub val AT_PRESS:   u8 = 13;  # a key is being pressed for a command
-pub val AT_FOLDED:  u8 = 14;  # a folded pane
-pub val AT_FILES:   u8 = 15;  # the file tree
-pub val AT_EXT:     u8 = 16;  # the extensions view
-pub val AT_SEARCH:  u8 = 17;  # the extensions view's search
+pub val AT_FOLDED:  u8 = 10;  # a folded pane
+pub val AT_FILES:   u8 = 11;  # the file tree
+pub val AT_EXT:     u8 = 12;  # the extensions view
+pub val AT_SEARCH:  u8 = 13;  # the extensions view's search
 
 # one hint on the key bar
 # ---
@@ -49,7 +45,7 @@ pub rec Hint {
     label:   str;
 }
 
-pub val COUNT: usize       = 93;
+pub val COUNT: usize       = 80;
 pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_ASK, key: "Y", label: "Yes"},
     Hint{at: AT_ASK, key: "N", label: "No"},
@@ -104,26 +100,13 @@ pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_EMPTY, command: "file.open", label: "Open"},
     Hint{at: AT_EMPTY, command: "app.palette", label: "Palette"},
     Hint{at: AT_SET, key: "Enter", label: "Change"},
+    Hint{at: AT_SET, key: "Tab", label: "Category"},
     Hint{at: AT_SET, key: "Delete", label: "Back to Default"},
     Hint{at: AT_SET, key: "Letters", label: "Narrow"},
     Hint{at: AT_SET, key: "Esc", label: "All"},
     Hint{at: AT_SET, command: "pane.left", label: "Panes"},
     Hint{at: AT_SET, command: "pane.close_tab", label: "Close"},
     Hint{at: AT_SET, command: "app.settings", label: "File"},
-    Hint{at: AT_TYPE, key: "Enter", label: "Save"},
-    Hint{at: AT_TYPE, key: "Esc", label: "Cancel"},
-    Hint{at: AT_PICK, key: "Arrows", label: "Choose"},
-    Hint{at: AT_PICK, key: "#", label: "Type a Color"},
-    Hint{at: AT_PICK, key: "Enter", label: "Save"},
-    Hint{at: AT_PICK, key: "Esc", label: "Cancel"},
-    Hint{at: AT_STYLE, key: "Arrows", label: "Choose"},
-    Hint{at: AT_STYLE, key: "#", label: "Type a Color"},
-    Hint{at: AT_STYLE, key: "Tab", label: "Text or Background"},
-    Hint{at: AT_STYLE, key: "B D I U R", label: "Attributes"},
-    Hint{at: AT_STYLE, key: "Enter", label: "Save"},
-    Hint{at: AT_STYLE, key: "Esc", label: "Cancel"},
-    Hint{at: AT_PRESS, key: "Esc", label: "Cancel"},
-    Hint{at: AT_PRESS, key: "Backspace", label: "No Key"},
     Hint{at: AT_FILES, key: "Enter", label: "Open"},
     Hint{at: AT_FILES, command: "files.new", label: "New File"},
     Hint{at: AT_FILES, command: "files.rename", label: "Rename or Move"},

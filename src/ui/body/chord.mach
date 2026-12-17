@@ -1,0 +1,198 @@
+# a popup's body that takes a key chord for a command, pressed rather than typed
+#
+# every key but escape is the chord. one that types is refused, as a command on it would
+# take the letter from every document. a chord another command has is not taken at once:
+# the commands it runs are named, and enter takes it from them.
+
+use loom.core.geom;
+use loom.core.io;
+use th: loom.core.theme;
+use loom.core.ui;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.core.keymap;
+use mide.ui.popup;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+val K_REPLACE: u8 = 1;
+val K_AGAIN:   u8 = 2;
+val K_NONE:    u8 = 3;
+
+# a chord being pressed
+# ---
+# key:  the chord pressed that another command has
+# held: such a chord waits for enter to take it
+# said: what that chord runs now, or why the last key was refused
+pub rec Chord {
+    key:  io.Key;
+    held: bool;
+    said: Bytes;
+}
+
+# what a frame of the body came to
+# ---
+# none:    nothing yet
+# cleared: backspace alone, for the command to have no key
+# chord:   a chord to bind: one no other command has, or one enter took from them
+pub tag Got: u8 {
+    none;
+    cleared;
+    chord: io.Key;
+}
+
+# start on a command
+pub fun begin(c: *Chord) {
+    if (c.said.a == nil) { c.said = mem.list[u8](); }
+    c.said.len = 0;
+    c.held     = false;
+}
+
+# the rows the body takes
+pub val HEIGHT: i32 = 3;
+
+# name the keys the body takes
+pub fun keys(c: *Chord, out: *popup.Keys) {
+    if (c.held) {
+        popup.add(out, "Enter", "Replace", K_REPLACE);
+        popup.add(out, "Backspace", "Another", K_AGAIN);
+        ret;
+    }
+    popup.add(out, "Any Chord", "Take It", popup.NONE);
+    popup.add(out, "Backspace", "No Key", K_NONE);
+}
+
+# append a chord as it is shown, as "Ctrl+Shift+P"
+pub fun shown(k: io.Key, out: *Bytes) {
+    val from: usize = out.len;
+    keymap.show(k, out);
+    keymap.pretty(out, from);
+}
+
+# append what a chord runs now, naming every command it would be taken from
+# ---
+# k:      the chord
+# titles: the commands' titles
+# n:      how many
+# out:    receives the text
+pub fun clash(k: io.Key, titles: *str, n: usize, out: *Bytes) {
+    shown(k, out);
+    mem.puts(out, " runs ");
+    var i: usize = 0;
+    for (i < n) {
+        if (i > 0 && i + 1 == n) { mem.puts(out, " and "); }
+        or (i > 0)               { mem.puts(out, ", "); }
+        mem.puts(out, titles[i]);
+        i = i + 1;
+    }
+    mem.puts(out, ".");
+}
+
+# whether a pressed key can be a chord for a command, saying why when it cannot
+# ---
+# k:   the key, as keymap.normal spells it
+# why: receives why not
+# ret: whether it can
+pub fun takes(k: io.Key, why: *Bytes) bool {
+    if (io.is_text(k)) {
+        mem.puts(why, "That key types. Hold Ctrl or Alt with it, or use an F key.");
+        ret false;
+    }
+    ret true;
+}
+
+# hold a chord another command has, for enter to take it
+# ---
+# c:    the body
+# k:    the chord
+# said: what it runs now, as clash says it
+pub fun hold(c: *Chord, k: io.Key, said: *Bytes) {
+    c.key      = k;
+    c.held     = true;
+    c.said.len = 0;
+    mem.put(?c.said, said.data, said.len);
+}
+
+# take the key pressed, or the enter that takes a held chord
+# ---
+# u:   the ui
+# p:   the popup it is the body of
+# c:   the body
+# ret: what came of it
+pub fun body(u: *ui.Ui, p: *popup.Popup, c: *Chord) Got {
+    val r:   geom.Rect = p.body;
+    var got: Got       = Got.none{};
+    if (c.held) {
+        var again: bool = popup.clicked(p, K_AGAIN);
+        if (popup.clicked(p, K_REPLACE)) { got = Got.chord{c.key}; }
+        if (ui.active(u)) {
+            if (ui.take(u, io.KEY_ENTER))     { got = Got.chord{c.key}; }
+            if (ui.take(u, io.KEY_BACKSPACE)) { again = true; }
+        }
+        if (again) {
+            c.held     = false;
+            c.said.len = 0;
+        }
+    }
+    or {
+        if (popup.clicked(p, K_NONE)) { got = Got.cleared{}; }
+        var i: usize = 0;
+        for (ui.active(u) && sel got.none && i < u.in.nkeys) {
+            val k: *io.Key = ui.key_at(u, i);
+            i = i + 1;
+            if (k == nil) { cnt; }
+            val key: io.Key = keymap.normal(@k);
+            # escape is the popup's
+            if (key.mods == 0 && key.code == io.KEY_ESCAPE) { brk; }
+            ui.take_at(u, i - 1);
+            c.said.len = 0;
+            if (key.mods == 0 && key.code == io.KEY_BACKSPACE) { got = Got.cleared{}; }
+            or (takes(key, ?c.said))                           { got = Got.chord{key}; }
+        }
+    }
+
+    val line:  geom.Rect = geom.rect(r.x, r.y, r.w, 1);
+    val under: geom.Rect = geom.rect(r.x, r.y + 2, r.w, 1);
+    if (c.held) {
+        ui.print_in(u, line, mem.z(?c.said), th.text(?u.theme));
+        ui.print_in(u, under, "Enter takes it from them for this command.", th.muted(?u.theme));
+    }
+    or {
+        ui.print_in(u, line, "Press the chord for this command.", th.text(?u.theme));
+        if (c.said.len > 0) { ui.print_in(u, under, mem.z(?c.said), th.tint(?u.theme, u.theme.danger)); }
+    }
+    ret got;
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+#[testing]
+use std.types.string.str_equals;
+
+test clash__names_the_chord_and_every_command_it_runs {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var out: Bytes  = mem.list[u8]();
+    val k:   io.Key = io.Key{code: 'k', mods: io.MOD_CTRL | io.MOD_SHIFT};
+    val one: [1]str = [1]str{"Open File"};
+    clash(k, ?one[0], 1, ?out);
+    if (!str_equals(mem.z(?out), "Ctrl+Shift+K runs Open File.")) { ret 2; }
+    out.len = 0;
+    val three: [3]str = [3]str{"A", "B", "C"};
+    clash(io.Key{code: io.f(5), mods: 0}, ?three[0], 3, ?out);
+    if (!str_equals(mem.z(?out), "F5 runs A, B and C.")) { ret 3; }
+    out.len = 0;
+    if (takes(io.Key{code: 'x', mods: 0}, ?out) || out.len == 0) { ret 4; }
+    if (!takes(io.Key{code: 'x', mods: io.MOD_CTRL}, ?out))      { ret 5; }
+    mem.drop[u8](?out);
+}

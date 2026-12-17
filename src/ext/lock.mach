@@ -14,6 +14,7 @@
 # are missing, so the same extensions follow the settings to another machine. one
 # installed from a repository with no index has no registry and no tag.
 
+use mide.base.ids;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.paths;
@@ -84,7 +85,7 @@ pub fun parse_text(text: *u8, n: usize, out: *Vector[Entry], why: *Bytes) bool {
             val account: str = mem.dup_n(id, slash);
             var name:    str = "";
             if (id[slash] == '/') { name = ?id[slash + 1]; }
-            if (v.tag != value.TYPE_TABLE || !host.named(account) || !host.named(name)) {
+            if (v.tag != value.TYPE_TABLE || !ids.word(account) || !ids.word(name)) {
                 mem.puts(why, id);
                 mem.puts(why, ": not an extension's pin\n");
                 mem.free(account);

@@ -36,8 +36,14 @@ use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.text.edit;
 use mide.text.syntax;
-use mide.ui.colors;
+use choose: mide.ui.body.choice;
+use chords: mide.ui.body.chord;
+use colors: mide.ui.body.color;
+use mide.ui.body.entries;
+use mide.ui.body.number;
+use typed: mide.ui.body.text;
 use mide.ui.panes;
+use mide.ui.popup;
 use mide.ui.prompt;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
@@ -309,7 +315,7 @@ pub rec Find {
 
 # what a row of the settings view is
 pub val ROW_FILE: u8 = 0;  # which file changes go to
-pub val ROW_HEAD: u8 = 1;  # a table's name over its settings
+pub val ROW_HEAD: u8 = 1;  # a category's name over its settings
 pub val ROW_SET:  u8 = 2;  # a setting
 pub val ROW_KEY:  u8 = 3;  # a command and its keys
 
@@ -317,58 +323,83 @@ pub val ROW_KEY:  u8 = 3;  # a command and its keys
 # ---
 # what: a ROW_ value
 # i:    the setting's row of the table, or the command's index
-# name: a table's name
+# name: a category's name
 pub rec Entry {
     what: u8;
     i:    usize;
     name: str;
 }
 
-# what is open over the settings view
-pub val SET_NONE:    u8 = 0;
-pub val SET_EDIT:    u8 = 1;  # a number, a text or a list being typed
-pub val SET_PICK:    u8 = 2;  # a color or a style being picked
-pub val SET_CAPTURE: u8 = 3;  # a key being pressed for a command
-pub val SET_TAKE:    u8 = 4;  # a pressed key another command has, waiting for a yes
+# a category of the settings view, and how many of its rows the search leaves
+# ---
+# cat:   the category, or ALL for every one
+# name:  its name, an extension's id for one of an extension's, borrowed from the table
+# count: how many of its rows the search leaves
+pub rec Group {
+    cat:   config.Category;
+    name:  str;
+    count: usize;
+}
 
-pub val SET_CAP: usize = 512;
+# the group of every row
+pub val ALL: config.Category = 255;
+
+# which popup is open over the settings view
+pub val SET_NONE:   u8 = 0;
+pub val SET_TEXT:   u8 = 1;  # a text being typed
+pub val SET_NUMBER: u8 = 2;  # a number being typed or stepped
+pub val SET_CHOICE: u8 = 3;  # one of a setting's choices being picked
+pub val SET_LIST:   u8 = 4;  # a list being edited
+pub val SET_COLOR:  u8 = 5;  # a color or a style being picked
+pub val SET_CHORD:  u8 = 6;  # a chord being pressed for a command
 
 # the settings view
 # ---
-# row:    the row picked
-# local:  changes go to the project's file, not the user's
-# filter: what the rows are narrowed to
-# rows:   the rows shown, made again each frame
-# mode:   what is open over the view, a SET_ value
-# at:     the row being changed
-# data:   the bytes of text
-# text:   the value being typed
-# wrong:  why what was typed is not taken
-# was:    the style a pick started from, put back when it is given up
-# pick:   the color being picked
-# key:    the key pressed for a command
-# base:   the settings every run starts from
-# user:   those under the user's file
-# stamp:  the reading of the settings base and user are of, 0 for none
-# drawn:  the view was drawn this frame
+# row:     the row picked
+# local:   changes go to the project's file, not the user's
+# filter:  what the rows are narrowed to
+# rows:    the rows shown, made again each frame
+# groups:  the categories, made again each frame
+# group:   the category shown, of groups
+# area:    where the view was drawn, which a popup is put over
+# mode:    which popup is open, a SET_ value
+# at:      the row being changed
+# keys:    every key the open popup takes, for the key bar
+# was:     the style a pick started from, put back when it is given up
+# owned:   whether the setting picked in was set before the pick made it its own
+# text:    the text popup's body
+# number:  the number popup's body
+# choice:  the choice popup's body
+# entries: the list popup's body
+# pick:    the color popup's body
+# chord:   the key popup's body
+# base:    the settings every run starts from
+# user:    those under the user's file
+# stamp:   the reading of the settings base and user are of, 0 for none
+# drawn:   the view was drawn this frame
 pub rec Settings {
-    row:    usize;
-    local:  bool;
-    filter: Bytes;
-    rows:   Vector[Entry];
-    mode:   u8;
-    at:     Entry;
-    data:   [SET_CAP]u8;
-    text:   field.Text;
-    wrong:  Bytes;
-    was:    cell.Style;
-    owned:  bool;
-    pick:   colors.Pick;
-    key:    io.Key;
-    base:   config.Config;
-    user:   config.Config;
-    stamp:  u64;
-    drawn:  bool;
+    row:     usize;
+    local:   bool;
+    filter:  Bytes;
+    rows:    Vector[Entry];
+    groups:  Vector[Group];
+    group:   usize;
+    area:    geom.Rect;
+    mode:    u8;
+    at:      Entry;
+    keys:    popup.Keys;
+    was:     cell.Style;
+    owned:   bool;
+    text:    typed.Text;
+    number:  number.Number;
+    choice:  choose.Pick;
+    entries: entries.Entries;
+    pick:    colors.Pick;
+    chord:   chords.Chord;
+    base:    config.Config;
+    user:    config.Config;
+    stamp:   u64;
+    drawn:   bool;
 }
 
 # what a press of the right button landed on, which says whose menu opens
@@ -664,8 +695,7 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.filing.at    = nil;
     a.filing.title = mem.list[u8]();
     a.set.rows     = mem.list[Entry]();
-    a.set.wrong    = mem.list[u8]();
-    a.set.text     = field.text(?a.set.data[0], SET_CAP, nil);
+    a.set.groups   = mem.list[Group]();
     a.set.mode     = SET_NONE;
     a.set.stamp    = 0;
     a.loaded       = 0;

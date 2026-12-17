@@ -1,0 +1,192 @@
+# a popup's body that takes a whole number between two bounds
+#
+# the bounds are shown over the field, the arrows step the number and keep it within them,
+# and what is typed is read as it is typed, with why it is not taken shown under it.
+
+use loom.core.geom;
+use loom.core.io;
+use loom.core.layout;
+use th: loom.core.theme;
+use loom.core.ui;
+use loom.widgets.field;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.ui.popup;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+
+val CAP:  usize = 24;  # bytes a number is typed in
+val PAGE: i64   = 10;  # what page up and page down step by
+
+val BEYOND: i64 = 1000000000000;  # past the most any setting holds
+
+# a number being typed
+# ---
+# data: the typed bytes
+# text: the field
+# why:  why what is typed is not taken, empty when it is
+pub rec Number {
+    data: [CAP]u8;
+    text: field.Text;
+    why:  Bytes;
+}
+
+# read a whole number from typed text and hold it to its bounds
+# ---
+# s:   the text
+# n:   its length
+# lo:  the least it may be
+# hi:  the most it may be
+# out: receives the number
+# why: receives why it is not taken
+# ret: whether it is taken
+pub fun read(s: *u8, n: usize, lo: i64, hi: i64, out: *i64, why: *Bytes) bool {
+    var i:   usize = 0;
+    var neg: bool  = false;
+    if (n > 0 && s[0] == '-') {
+        neg = true;
+        i   = 1;
+    }
+    if (i == n) {
+        mem.puts(why, "a whole number");
+        ret false;
+    }
+    var v: i64 = 0;
+    for (i < n) {
+        if (s[i] < '0' || s[i] > '9') {
+            mem.puts(why, "a whole number, in digits");
+            ret false;
+        }
+        if (v > BEYOND) {
+            mem.puts(why, "at most ");
+            mem.puti(why, hi);
+            ret false;
+        }
+        v = v * 10 + (s[i] - '0')::i64;
+        i = i + 1;
+    }
+    if (neg) { v = 0 - v; }
+    if (v < lo) {
+        mem.puts(why, "at least ");
+        mem.puti(why, lo);
+        ret false;
+    }
+    if (v > hi) {
+        mem.puts(why, "at most ");
+        mem.puti(why, hi);
+        ret false;
+    }
+    @out = v;
+    ret true;
+}
+
+# start on a number
+pub fun begin(b: *Number, v: i64) {
+    if (b.why.a == nil) { b.why = mem.list[u8](); }
+    b.why.len = 0;
+    var t: Bytes = mem.list[u8]();
+    mem.puti(?t, v);
+    b.text = field.text(?b.data[0], CAP, nil);
+    field.set(?b.text, t.data, t.len);
+    field.select_all(?b.text);
+    mem.drop[u8](?t);
+}
+
+# the rows the body takes
+pub val HEIGHT: i32 = 4;
+
+# name the keys the body takes
+pub fun keys(out: *popup.Keys) {
+    popup.add(out, "Up/Down", "Step", popup.NONE);
+    popup.add(out, "PgUp/PgDn", "Step 10", popup.NONE);
+}
+
+# set the field to a number
+fun put(b: *Number, v: i64) {
+    var t: Bytes = mem.list[u8]();
+    mem.puti(?t, v);
+    field.set(?b.text, t.data, t.len);
+    mem.drop[u8](?t);
+}
+
+# draw the bounds, the field and why what is typed is not taken
+# ---
+# u:   the ui
+# p:   the popup it is the body of, confirmed by enter in the field
+# b:   the number
+# lo:  the least it may be
+# hi:  the most it may be
+# out: receives the number when it is taken
+# ret: whether what is typed is taken
+pub fun body(u: *ui.Ui, p: *popup.Popup, b: *Number, lo: i64, hi: i64, out: *i64) bool {
+    val r:  geom.Rect = p.body;
+    var v:  i64       = 0;
+    var by: i64       = 0;
+    if (ui.active(u)) {
+        for (ui.take(u, io.KEY_UP)) { by = by + 1; }
+        for (ui.take(u, io.KEY_DOWN)) { by = by - 1; }
+        for (ui.take(u, io.KEY_PAGE_UP)) { by = by + PAGE; }
+        for (ui.take(u, io.KEY_PAGE_DOWN)) { by = by - PAGE; }
+    }
+    if (by != 0) {
+        # a step from past a bound starts from that bound, and from what does not read the least
+        b.why.len = 0;
+        if (!read(b.text.data, b.text.len, 0 - BEYOND, BEYOND, ?v, ?b.why)) { v = lo; }
+        if (v < lo)                                                         { v = lo; }
+        if (v > hi)                                                         { v = hi; }
+        v = v + by;
+        if (v < lo) { v = lo; }
+        if (v > hi) { v = hi; }
+        put(b, v);
+    }
+
+    var line: Bytes = mem.list[u8]();
+    mem.puts(?line, "from ");
+    mem.puti(?line, lo);
+    mem.puts(?line, " to ");
+    mem.puti(?line, hi);
+    ui.print_in(u, geom.rect(r.x, r.y, r.w, 1), mem.z(?line), th.muted(?u.theme));
+    mem.drop[u8](?line);
+
+    layout.push(u, geom.rect(r.x, r.y + 1, geom.min(r.w, 24), 1), ui.Axis.column{}, 0);
+    val rs: ui.Response = field.field(u, "number", ?b.text, nil, nil);
+    layout.pop(u);
+    if (!rs.focused) { ui.focus(u, rs.id); }
+
+    b.why.len = 0;
+    val ok: bool = read(b.text.data, b.text.len, lo, hi, out, ?b.why);
+    if (!ok)          { ui.print_in(u, geom.rect(r.x, r.y + 3, r.w, 1), mem.z(?b.why), th.tint(?u.theme, u.theme.danger)); }
+    if (rs.activated) { popup.confirm(p); }
+    ret ok;
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+#[testing]
+use std.types.string.str_equals;
+
+test read__holds_a_number_to_its_bounds_with_why {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var why: Bytes = mem.list[u8]();
+    var v:   i64   = 0;
+    if (!read("12", 2, 1, 16, ?v, ?why) || v != 12)                              { ret 2; }
+    if (read("0", 1, 1, 16, ?v, ?why) || !str_equals(mem.z(?why), "at least 1")) { ret 3; }
+    why.len = 0;
+    if (read("17", 2, 1, 16, ?v, ?why) || !str_equals(mem.z(?why), "at most 16")) { ret 4; }
+    why.len = 0;
+    if (read("4x", 2, 1, 16, ?v, ?why) || read("", 0, 1, 16, ?v, ?why)) { ret 5; }
+    why.len = 0;
+    if (!read("-3", 2, -5, 5, ?v, ?why) || v != -3)       { ret 6; }
+    if (read("99999999999999999999", 20, 0, 9, ?v, ?why)) { ret 7; }
+    mem.drop[u8](?why);
+}

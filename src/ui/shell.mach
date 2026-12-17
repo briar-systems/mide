@@ -1077,7 +1077,7 @@ fun keybar(a: *App, r: geom.Rect) {
         ret;
     }
     if (a.set.mode != app.SET_NONE) {
-        named(a, settings.bar(a), r, x);
+        settings.bar(a, geom.rect(x, r.y, geom.max(r.x + r.w - x, 0), 1));
         ret;
     }
     if (a.dbg.state == app.DEBUG_STOPPED)                { x = named(a, hints.AT_PAUSED, r, x); }

@@ -1,0 +1,369 @@
+# a popup: a box over a view that changes one thing, around a body of the caller's own
+#
+# every popup has the same frame: a title, a line about what it changes, where the value
+# now is from and a reset to its default, the body, and a key bar under it that names every
+# key the popup takes. the body is drawn between begin and end and takes its own keys first,
+# so a key the body uses never reaches the frame. what the body leaves of enter and escape
+# confirm and cancel, and a press outside the box cancels too.
+#
+# each entry of the key bar is a button: a press on it is the key. the frame's own come
+# back from end, and a body's are asked for with clicked while the body is drawn.
+
+use loom.core.cell;
+use loom.core.geom;
+use loom.core.io;
+use th: loom.core.theme;
+use loom.core.ui;
+use loom.widgets.modal;
+use std.types.bool.bool;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+pub val KEYS: usize = 12;  # the most keys a key bar names
+
+pub val NONE: u8 = 255;  # no key of the bar
+
+val ENTER: u8 = 252;  # the frame's own keys on the bar
+val ESC:   u8 = 253;
+val RESET: u8 = 254;
+
+val ABOUT_ROWS: i32 = 3;  # rows the line about it wraps onto at most
+
+# a key the popup takes, shown on its key bar
+# ---
+# key:   its name, as "Up/Down"
+# label: what it does, in a word or two
+# id:    the body's own number for it, given back when its entry is pressed
+pub rec Key {
+    key:   str;
+    label: str;
+    id:    u8;
+}
+
+# the keys of a key bar, in the order they are shown
+pub rec Keys {
+    n:  usize;
+    at: [KEYS]Key;
+}
+
+# where a popup is put
+# ---
+# over:  centered over an area, as the view it changes
+# under: just under a row, or over it where there is no room under it
+pub tag Place: u8 {
+    over:  geom.Rect;
+    under: geom.Rect;
+}
+
+# what a popup is and holds, given to begin
+# ---
+# key:   its id
+# title: what it changes, in its top edge
+# about: a line about it, wrapped, or nil
+# from:  where the value now is from, as "default" or "yours", or nil for no such line
+# reset: there is a default to put it back to, by the button on its line
+# chord: ctrl+r puts it back too, where the body does not take every key itself
+# enter: what enter does, or nil where enter is the body's own
+# esc:   what escape does, or nil where escape is the body's own
+# keys:  the body's keys, named before the frame's
+# look:  how a key's name is drawn on the bar
+# w:     the body's columns
+# h:     the body's rows
+# place: where the popup goes
+pub rec Head {
+    key:   str;
+    title: str;
+    about: str;
+    from:  str;
+    reset: bool;
+    chord: bool;
+    enter: str;
+    esc:   str;
+    keys:  Keys;
+    look:  cell.Style;
+    w:     i32;
+    h:     i32;
+    place: Place;
+}
+
+# what a frame of a popup came to
+pub tag Outcome: u8 {
+    open;
+    cancel;
+    confirm;
+    reset;
+}
+
+# an open popup, from begin to end
+# ---
+# m:     the box
+# head:  what it was opened with
+# body:  where the caller draws
+# press: the entry of the key bar pressed this frame, a key's id or NONE
+pub rec Popup {
+    m:     modal.Modal;
+    head:  Head;
+    body:  geom.Rect;
+    press: u8;
+}
+
+# name one more key on a key bar
+# ---
+# k:     the keys
+# key:   its name
+# label: what it does
+# id:    the number clicked gives back for it
+pub fun add(k: *Keys, key: str, label: str, id: u8) {
+    if (k.n >= KEYS) { ret; }
+    k.at[k.n] = Key{key: key, label: label, id: id};
+    k.n       = k.n + 1;
+}
+
+# every key a popup takes: its body's, then enter, escape and the reset
+# ---
+# h:   the popup
+# out: receives them
+pub fun all(h: *Head, out: *Keys) {
+    @out = h.keys;
+    if (h.enter != nil)     { add(out, "Enter", h.enter, ENTER); }
+    if (h.esc != nil)       { add(out, "Esc", h.esc, ESC); }
+    if (h.reset && h.chord) { add(out, "Ctrl+R", "Reset", RESET); }
+}
+
+# the width of one entry of a key bar
+fun entry_w(k: *Key) i32 {
+    ret ui.text_width(k.key) + 1 + ui.text_width(k.label);
+}
+
+# the rows a key bar takes in a width
+# ---
+# k:   the keys
+# w:   the columns
+# ret: the rows
+pub fun bar_rows(k: *Keys, w: i32) i32 {
+    var rows: i32   = 1;
+    var x:    i32   = 0;
+    var i:    usize = 0;
+    for (i < k.n) {
+        val ew: i32 = entry_w(?k.at[i]);
+        if (x > 0 && x + ew > w) {
+            rows = rows + 1;
+            x    = 0;
+        }
+        x = x + ew + 3;
+        i = i + 1;
+    }
+    ret rows;
+}
+
+# draw a key bar, wrapping its entries onto as many rows as the rect has
+# ---
+# u:     the ui
+# k:     the keys
+# r:     where it goes
+# look:  how a key's name is drawn
+# label: how what it does is drawn
+# ret:   the id of the entry a press landed on, or NONE
+pub fun bar(u: *ui.Ui, k: *Keys, r: geom.Rect, look: cell.Style, label: cell.Style) u8 {
+    var hit: u8    = NONE;
+    var x:   i32   = r.x;
+    var y:   i32   = r.y;
+    var i:   usize = 0;
+    for (i < k.n) {
+        val e:  *Key = ?k.at[i];
+        val ew: i32  = entry_w(e);
+        i = i + 1;
+        if (x > r.x && x + ew > r.x + r.w) {
+            x = r.x;
+            y = y + 1;
+        }
+        if (y >= r.y + r.h) { brk; }
+        val box: geom.Rect = geom.rect(x, y, geom.min(ew, geom.max(r.x + r.w - x, 0)), 1);
+        val kx:  i32       = ui.print_in(u, box, e.key, look);
+        ui.print_in(u, geom.rect(kx + 1, y, geom.max(box.x + box.w - kx - 1, 0), 1), e.label, label);
+        if (ui.pressed(u, box, io.BUTTON_LEFT) != nil) { hit = e.id; }
+        x = x + ew + 3;
+    }
+    ret hit;
+}
+
+# the end of the next row of text that fits in a width, broken at a blank where one is
+fun line_end(s: str, from: usize, w: usize) usize {
+    var i:    usize = from;
+    var last: usize = 0;
+    for (s[i] != 0 && i - from < w) {
+        if (s[i] == ' ') { last = i; }
+        i = i + 1;
+    }
+    if (s[i] == 0 || s[i] == ' ' || last <= from) { ret i; }
+    ret last;
+}
+
+# the rows text takes wrapped to a width, at most a number of them
+# ---
+# s:    the text
+# w:    the columns
+# most: the most rows counted
+# ret:  the rows
+pub fun wrapped(s: str, w: i32, most: i32) i32 {
+    if (s == nil || s[0] == 0 || w <= 0) { ret 0; }
+    var rows: i32   = 0;
+    var i:    usize = 0;
+    for (s[i] != 0 && rows < most) {
+        i    = line_end(s, i, w::usize);
+        rows = rows + 1;
+        for (s[i] == ' ') { i = i + 1; }
+    }
+    ret rows;
+}
+
+# draw text wrapped to a rect, the last row cut with an ellipsis when it runs on
+fun print_wrapped(u: *ui.Ui, r: geom.Rect, s: str, st: cell.Style) {
+    var i: usize = 0;
+    var y: i32   = r.y;
+    for (s[i] != 0 && y < r.y + r.h) {
+        var e: usize = line_end(s, i, r.w::usize);
+        # the last row takes the rest, cut where it does not fit
+        if (y == r.y + r.h - 1) {
+            for (s[e] != 0) { e = e + 1; }
+        }
+        ui.print_fit(u, geom.rect(r.x, y, r.w, 1), ?s[i], e - i, st);
+        i = e;
+        for (s[i] == ' ') { i = i + 1; }
+        y = y + 1;
+    }
+}
+
+# the box a popup of a size is put in
+fun boxed(u: *ui.Ui, place: Place, w: i32, h: i32) geom.Rect {
+    val bw: i32 = geom.min(w, u.screen.w);
+    val bh: i32 = geom.min(h, u.screen.h);
+    var x:  i32 = 0;
+    var y:  i32 = 0;
+    if (sel place.over) {
+        val c: geom.Rect = geom.centered(place.over, bw, bh);
+        x = c.x;
+        y = c.y;
+    }
+    or {
+        val row: geom.Rect = place.under;
+        x = row.x;
+        y = row.y + 1;
+        if (y + bh > u.screen.h) { y = row.y - bh; }
+    }
+    x = geom.clamp(x, 0, u.screen.w - bw);
+    y = geom.clamp(y, 0, u.screen.h - bh);
+    ret geom.rect(x, y, bw, bh);
+}
+
+# open a popup and draw its frame, its body left to the caller
+# ---
+# u:   the ui to draw into
+# h:   the popup
+# ret: the open popup, its body's rect in body
+pub fun begin(u: *ui.Ui, h: *Head) Popup {
+    var keys: Keys;
+    all(h, ?keys);
+    # the width the body asks for, or the title's or the key bar's when it is wider
+    var w: i32 = geom.max(h.w, ui.text_width(h.title) + 4);
+    w = geom.min(w + 4, u.screen.w);
+    val inner_w: i32 = geom.max(w - 4, 1);
+    val about:   i32 = wrapped(h.about, inner_w, ABOUT_ROWS);
+    val keys_h:  i32 = bar_rows(?keys, inner_w);
+    var from_h:  i32 = 0;
+    if (h.from != nil || h.reset) { from_h = 1; }
+    var lead: i32 = about + from_h;
+    if (lead > 0) { lead = lead + 1; }
+    val total: i32 = 2 + lead + h.h + 1 + keys_h;
+
+    var p: Popup;
+    p.head  = @h;
+    p.press = NONE;
+    p.m     = modal.begin_at(u, h.key, h.title, boxed(u, h.place, w, total));
+    val in: geom.Rect = p.m.inner;
+    var y:  i32       = in.y;
+    if (about > 0) {
+        print_wrapped(u, geom.rect(in.x, y, in.w, about), h.about, th.muted(?u.theme));
+        y = y + about;
+    }
+    if (from_h > 0) {
+        var x: i32 = in.x;
+        if (h.from != nil) {
+            x = ui.print_in(u, geom.rect(x, y, in.w, 1), "Value from ", th.muted(?u.theme));
+            x = ui.print_in(u, geom.rect(x, y, geom.max(in.x + in.w - x, 0), 1), h.from, th.text(?u.theme));
+        }
+        if (h.reset) {
+            # the reset as a button at the right of the line
+            val face: str       = " Reset ";
+            val bw:   i32       = ui.text_width(face);
+            val btn:  geom.Rect = geom.rect(geom.max(in.x + in.w - bw, x + 1), y, bw, 1);
+            ui.print_in(u, btn, face, th.bar(?u.theme));
+            if (ui.pressed(u, btn, io.BUTTON_LEFT) != nil) { p.press = RESET; }
+        }
+        y = y + 1;
+    }
+    if (lead > 0) { y = y + 1; }
+    p.body = geom.rect(in.x, y, in.w, geom.max(geom.min(h.h, in.y + in.h - y - keys_h - 1), 0));
+
+    val at:  geom.Rect = geom.rect(in.x, in.y + in.h - keys_h, in.w, keys_h);
+    val hit: u8        = bar(u, ?keys, at, h.look, th.muted(?u.theme));
+    if (hit != NONE) { p.press = hit; }
+    ret p;
+}
+
+# whether the entry of a body's key on the bar was pressed this frame
+# ---
+# p:   the open popup
+# id:  the key's id
+# ret: it was
+pub fun clicked(p: *Popup, id: u8) bool {
+    ret p.press == id;
+}
+
+# have the popup confirm, as enter in a body's field does
+pub fun confirm(p: *Popup) {
+    p.press = ENTER;
+}
+
+# close a popup begin opened, taking what keys its body left
+# ---
+# u:   the ui the popup is in
+# p:   the popup
+# ret: what the frame came to: open, or cancelled, confirmed or reset
+pub fun end(u: *ui.Ui, p: *Popup) Outcome {
+    var out: Outcome = Outcome.open{};
+    if (p.press == ENTER)      { out = Outcome.confirm{}; }
+    or (p.press == ESC)        { out = Outcome.cancel{}; }
+    or (p.press == RESET)      { out = Outcome.reset{}; }
+    or (modal.outside(u, p.m)) { out = Outcome.cancel{}; }
+    if (ui.active(u) && sel out.open) {
+        if (p.head.esc != nil && ui.take(u, io.KEY_ESCAPE))                     { out = Outcome.cancel{}; }
+        or (p.head.enter != nil && ui.take(u, io.KEY_ENTER))                    { out = Outcome.confirm{}; }
+        or (p.head.reset && p.head.chord && ui.take_chord(u, 'r', io.MOD_CTRL)) { out = Outcome.reset{}; }
+    }
+    modal.end(u, p.m);
+    if (!sel out.open) { ui.redraw(u); }
+    ret out;
+}
+
+test wrapped__counts_rows_broken_at_blanks {
+    if (wrapped("one two three", 7, 3) != 2)   { ret 1; }
+    if (wrapped("one two three", 20, 3) != 1)  { ret 2; }
+    if (wrapped("a b c d e f g h", 1, 3) != 3) { ret 3; }
+    if (wrapped(nil, 10, 3) != 0)              { ret 4; }
+    # a word longer than the width is cut where the width ends
+    if (wrapped("abcdefghij", 4, 5) != 3) { ret 5; }
+}
+
+test bar_rows__wraps_entries_that_do_not_fit {
+    var k: Keys;
+    add(?k, "Enter", "Save", 1);
+    add(?k, "Esc", "Cancel", 2);
+    if (bar_rows(?k, 80) != 1) { ret 1; }
+    if (bar_rows(?k, 12) != 2) { ret 2; }
+    var h:    Head = Head{enter: "Save", esc: "Cancel", reset: true, chord: true};
+    var full: Keys;
+    all(?h, ?full);
+    if (full.n != 3 || full.at[2].id != RESET) { ret 3; }
+}

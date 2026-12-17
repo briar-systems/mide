@@ -1,0 +1,287 @@
+# a popup's body that edits a list of texts: add, edit, remove and reorder its entries
+#
+# the list is a copy, changed as the person works and taken whole when the popup is
+# confirmed. an entry is checked by the setting's own rule as it is typed, and one the rule
+# refuses is not kept, with the reason under it.
+
+use loom.core.cell;
+use loom.core.geom;
+use loom.core.io;
+use loom.core.layout;
+use th: loom.core.theme;
+use loom.core.ui;
+use loom.widgets.field;
+use loom.widgets.rows;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.core.config;
+use mide.ui.popup;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+
+val CAP:  usize = 512;  # bytes an entry is typed in
+val TALL: i32   = 8;    # rows of the list shown at most
+
+# what the body is doing
+val IDLE: u8 = 0;  # on the list
+val EDIT: u8 = 1;  # an entry is being changed
+val ADD:  u8 = 2;  # an entry is being added after the one the list is on
+
+# the keys of the key bar the body knows by number
+val K_ADD:    u8 = 1;
+val K_EDIT:   u8 = 2;
+val K_REMOVE: u8 = 3;
+val K_UP:     u8 = 4;
+val K_DOWN:   u8 = 5;
+val K_KEEP:   u8 = 6;
+val K_BACK:   u8 = 7;
+
+# a list being edited
+# ---
+# list: the entries, each owned
+# row:  the entry the list is on
+# mode: IDLE, EDIT or ADD
+# data: the typed bytes
+# text: the entry being typed
+# why:  why it is refused, empty while it is taken
+pub rec Entries {
+    list: Vector[str];
+    row:  usize;
+    mode: u8;
+    data: [CAP]u8;
+    text: field.Text;
+    why:  Bytes;
+}
+
+# put an entry in a list at a place at most its length, copied
+pub fun insert(list: *Vector[str], at: usize, s: str) {
+    mem.insert[str](list, at, mem.dup(s));
+}
+
+# change the entry at a place, copied
+pub fun replace(list: *Vector[str], at: usize, s: str) {
+    mem.free(list.data[at]);
+    list.data[at] = mem.dup(s);
+}
+
+# take the entry at a place out
+pub fun remove(list: *Vector[str], at: usize) {
+    if (at >= list.len) { ret; }
+    mem.free(list.data[at]);
+    mem.cut[str](list, at, 1);
+}
+
+# move the entry at a place one up or one down, as far as the list goes
+# ---
+# list: the list
+# at:   the entry's place
+# down: one down, else one up
+# ret:  its place after
+pub fun shift(list: *Vector[str], at: usize, down: bool) usize {
+    var to: usize = at;
+    if (down && at + 1 < list.len) { to = at + 1; }
+    if (!down && at > 0)           { to = at - 1; }
+    if (to == at)                  { ret at; }
+    val s: str = list.data[at];
+    list.data[at] = list.data[to];
+    list.data[to] = s;
+    ret to;
+}
+
+# release the list
+pub fun free(b: *Entries) {
+    var i: usize = 0;
+    for (b.list.a != nil && i < b.list.len) {
+        mem.free(b.list.data[i]);
+        i = i + 1;
+    }
+    if (b.list.a != nil) { mem.drop[str](?b.list); }
+    b.list = Vector[str]{};
+}
+
+# start on a copy of a list
+pub fun begin(b: *Entries, list: *Vector[str]) {
+    free(b);
+    if (b.why.a == nil) { b.why = mem.list[u8](); }
+    b.list = mem.list[str]();
+    var i: usize = 0;
+    for (i < list.len) {
+        mem.push[str](?b.list, mem.dup(list.data[i]));
+        i = i + 1;
+    }
+    b.row     = 0;
+    b.mode    = IDLE;
+    b.why.len = 0;
+}
+
+# the rows the body takes
+pub fun height(b: *Entries) i32 {
+    ret geom.clamp(b.list.len::i32 + 1, 3, TALL) + 3;
+}
+
+# whether enter and escape are the body's own now, as they are while an entry is typed
+pub fun typing(b: *Entries) bool {
+    ret b.mode != IDLE;
+}
+
+# name the keys the body takes
+pub fun keys(b: *Entries, out: *popup.Keys) {
+    if (b.mode != IDLE) {
+        popup.add(out, "Enter", "Keep", K_KEEP);
+        popup.add(out, "Esc", "Back", K_BACK);
+        ret;
+    }
+    popup.add(out, "Up/Down", "Choose", popup.NONE);
+    popup.add(out, "A", "Add", K_ADD);
+    popup.add(out, "E", "Edit", K_EDIT);
+    popup.add(out, "Delete", "Remove", K_REMOVE);
+    popup.add(out, "Alt+Up", "Move Up", K_UP);
+    popup.add(out, "Alt+Down", "Move Down", K_DOWN);
+}
+
+# start typing an entry, a new one or the one the list is on
+fun start(b: *Entries, mode: u8) {
+    b.mode    = mode;
+    b.why.len = 0;
+    b.text    = field.text(?b.data[0], CAP, nil);
+    if (mode == EDIT) { field.set(?b.text, b.list.data[b.row], str_len(b.list.data[b.row])); }
+}
+
+# check the entry typed against the setting's rule, at the place it would take
+fun check(b: *Entries, r: *config.Row) bool {
+    b.why.len = 0;
+    var at: usize = b.list.len;
+    if (b.mode == EDIT) { at = b.row; }
+    ret config.entry_ok(r, ?b.list, at, b.text.data, ?b.why);
+}
+
+# keep the entry typed, when the rule takes it
+fun keep(b: *Entries, r: *config.Row) {
+    if (!check(b, r))   { ret; }
+    if (b.mode == EDIT) { replace(?b.list, b.row, b.text.data); }
+    or {
+        var at: usize = 0;
+        if (b.list.len > 0) { at = b.row + 1; }
+        insert(?b.list, at, b.text.data);
+        b.row = at;
+    }
+    b.mode = IDLE;
+}
+
+# draw the list and the entry being typed, and take the body's keys
+# ---
+# u: the ui
+# p: the popup it is the body of
+# b: the list
+# r: the setting, whose rule checks each entry
+pub fun body(u: *ui.Ui, p: *popup.Popup, b: *Entries, r: *config.Row) {
+    val area: geom.Rect = p.body;
+    var act:  u8        = popup.NONE;
+    if (ui.active(u) && b.mode == IDLE) {
+        # enter is the popup's, before the list can take it
+        if (ui.take(u, io.KEY_ENTER))                     { popup.confirm(p); }
+        if (ui.take_chord(u, io.KEY_UP, io.MOD_ALT))      { act = K_UP; }
+        or (ui.take_chord(u, io.KEY_DOWN, io.MOD_ALT))    { act = K_DOWN; }
+        or (ui.take(u, io.KEY_DELETE))                    { act = K_REMOVE; }
+        or (ui.take(u, 'a') || ui.take(u, io.KEY_INSERT)) { act = K_ADD; }
+        or (ui.take(u, 'e') || ui.take(u, io.f(2)))       { act = K_EDIT; }
+    }
+    or (ui.active(u)) {
+        if (ui.take(u, io.KEY_ESCAPE)) { act = K_BACK; }
+    }
+    if (p.press != popup.NONE && act == popup.NONE)        { act = p.press; }
+    if (act == K_ADD && b.mode == IDLE)                    { start(b, ADD); }
+    or (act == K_EDIT && b.mode == IDLE && b.list.len > 0) { start(b, EDIT); }
+    or (act == K_REMOVE && b.mode == IDLE) {
+        remove(?b.list, b.row);
+        if (b.row >= b.list.len && b.row > 0) { b.row = b.row - 1; }
+    }
+    or (act == K_UP && b.mode == IDLE)   { b.row = shift(?b.list, b.row, false); }
+    or (act == K_DOWN && b.mode == IDLE) { b.row = shift(?b.list, b.row, true); }
+    or (act == K_BACK)                   { b.mode = IDLE; }
+    or (act == K_KEEP && b.mode != IDLE) { keep(b, r); }
+
+    val list: geom.Rect = geom.rect(area.x, area.y, area.w, geom.max(area.h - 3, 1));
+    if (b.list.len == 0) { ui.print_in(u, list, "no entries: A adds one", th.muted(?u.theme)); }
+    or {
+        layout.push(u, list, ui.Axis.column{}, 0);
+        var rw: rows.Rows = rows.begin(u, "entries", b.list.len, layout.cells(list.h));
+        if (b.mode == IDLE) { ui.focus(u, rw.id); }
+        for (rows.next(u, ?rw)) {
+            val rs:   ui.Response = rows.select(u, ?rw, ?b.row);
+            val line: geom.Rect   = rw.rect;
+            var st:   cell.Style  = rows.style(u, ?rw, b.row);
+            if (rs.activated && b.mode == IDLE) { start(b, EDIT); }
+            var n: Bytes = mem.list[u8]();
+            mem.puti(?n, rw.index::i64 + 1);
+            ui.print_in(u, geom.rect(line.x, line.y, 4, 1), mem.z(?n), th.muted(?u.theme));
+            mem.drop[u8](?n);
+            if (b.list.data[rw.index][0] == 0) { ui.print_in(u, geom.rect(line.x + 4, line.y, line.w - 4, 1), "(empty)", th.muted(?u.theme)); }
+            or                                 { ui.print_in(u, geom.rect(line.x + 4, line.y, line.w - 4, 1), b.list.data[rw.index], st); }
+        }
+        rows.end(u, ?rw);
+        layout.pop(u);
+    }
+
+    val at:    geom.Rect = geom.rect(area.x, area.y + area.h - 2, area.w, 1);
+    val under: geom.Rect = geom.rect(area.x, area.y + area.h - 1, area.w, 1);
+    if (b.mode == IDLE) {
+        var said: Bytes = mem.list[u8]();
+        mem.puti(?said, b.list.len::i64);
+        if (b.list.len == 1) { mem.puts(?said, " entry"); }
+        or                   { mem.puts(?said, " entries"); }
+        ui.print_in(u, at, mem.z(?said), th.muted(?u.theme));
+        mem.drop[u8](?said);
+        ret;
+    }
+    var label: str = "new ";
+    if (b.mode == EDIT) { label = "edit "; }
+    val x: i32 = ui.print_in(u, at, label, th.muted(?u.theme));
+    layout.push(u, geom.rect(x, at.y, geom.max(at.x + at.w - x, 1), 1), ui.Axis.column{}, 0);
+    val rs: ui.Response = field.field(u, "entry", ?b.text, nil, nil);
+    layout.pop(u);
+    if (!rs.focused)  { ui.focus(u, rs.id); }
+    if (rs.changed)   { check(b, r); }
+    if (rs.activated) { keep(b, r); }
+    if (b.why.len > 0) {
+        val wx: i32 = ui.print_in(u, under, "refused: ", th.tint(?u.theme, u.theme.danger));
+        ui.print_in(u, geom.rect(wx, under.y, geom.max(under.x + under.w - wx, 0), 1), mem.z(?b.why), th.tint(?u.theme, u.theme.danger));
+    }
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+#[testing]
+use std.types.string.str_equals;
+
+test shift__adds_edits_removes_and_reorders {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var v: Vector[str] = mem.list[str]();
+    insert(?v, 0, "b");
+    insert(?v, 0, "a");
+    insert(?v, 2, "c");
+    if (v.len != 3 || !str_equals(v.data[0], "a") || !str_equals(v.data[2], "c")) { ret 2; }
+    replace(?v, 1, "B");
+    if (!str_equals(v.data[1], "B"))                                                           { ret 3; }
+    if (shift(?v, 0, false) != 0 || shift(?v, 2, true) != 2)                                   { ret 4; }
+    if (shift(?v, 0, true) != 1 || !str_equals(v.data[0], "B") || !str_equals(v.data[1], "a")) { ret 5; }
+    remove(?v, 0);
+    remove(?v, 9);
+    if (v.len != 2 || !str_equals(v.data[0], "a") || !str_equals(v.data[1], "c")) { ret 6; }
+    remove(?v, 0);
+    remove(?v, 0);
+    mem.drop[str](?v);
+}

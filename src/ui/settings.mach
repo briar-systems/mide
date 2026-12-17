@@ -1,12 +1,16 @@
-# the settings view: every setting and every command's keys, changed where they are listed
+# the settings view: every setting and every command's keys, in categories, each changed
+# in a popup made for its kind
 #
 # the rows are the settings' own table and the command table, so a new setting or a new
 # command shows here with nothing added to this file. a change is one line set in the
 # user's file or the project's, and the settings are then read again, so the view only
 # ever shows what the files say and a hand edit and a change made here are the same thing.
 #
-# a truth flips, a number, a text and a list are typed, a color and a style are picked
-# with the interface taking them on as they are tried, and a key is pressed.
+# the categories are the rows' own, at the left with how many of each the search leaves.
+# a truth flips where it is. every other kind opens a popup over the view: a number is
+# typed or stepped within its bounds, a text is typed, a choice is picked from its list, a
+# list is edited entry by entry, a color and a style are picked with the interface taking
+# them on as they are tried, and a key is pressed.
 
 use loom.core.cell;
 use loom.core.color;
@@ -15,8 +19,6 @@ use loom.core.io;
 use loom.core.layout;
 use th: loom.core.theme;
 use loom.core.ui;
-use loom.widgets.field;
-use loom.widgets.modal;
 use loom.widgets.rows;
 use mide.base.mem;
 use mide.base.mem.Bytes;
@@ -24,26 +26,27 @@ use mide.base.paths;
 use mide.base.store;
 use mide.core.app;
 use mide.core.app.App;
+use mide.core.app.Group;
 use mide.core.commands;
 use mide.core.config;
-use mide.core.docs;
-use mide.core.files;
 use mide.core.keymap;
 use mide.core.setfile;
-use tb: mide.text.buffer;
-use mide.text.diff;
-use mide.text.doc;
 use mide.text.doc.Doc;
-use mide.ui.colors;
-use mide.ui.hints;
+use choose: mide.ui.body.choice;
+use chords: mide.ui.body.chord;
+use colors: mide.ui.body.color;
+use mide.ui.body.entries;
+use mide.ui.body.number;
+use typed: mide.ui.body.text;
+use mide.ui.popup;
 use std.collections.vector.Vector;
-use fs: std.filesystem;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
+use std.types.string.str_len;
 
 val KEYS: str = "keys";  # the table of the file the chords are in
 
@@ -139,16 +142,61 @@ fun keys_of(a: *App, command: usize, out: *Bytes) bool {
     ret same;
 }
 
-# list the rows the filter leaves, each table's name over those of it that are left
+# whether a setting is in a category of the list
+# ---
+# g:   the category
+# r:   the setting
+# ret: whether it is listed there
+pub fun within(g: *Group, r: *config.Row) bool {
+    if (g.cat == app.ALL)      { ret true; }
+    if (g.cat != r.cat)        { ret false; }
+    if (r.cat != config.C_OWN) { ret true; }
+    ret str_equals(g.name, r.section);
+}
+
+# the categories of the list in the order they are shown, with how many rows of each the
+# search leaves: all of them, the editor's own and then one for each extension's settings
+# ---
+# table: the settings
+# count: how many
+# hit:   for each setting, whether the search leaves it
+# keys:  how many commands the search leaves
+# out:   receives the categories, emptied first
+pub fun tally(table: *config.Row, count: usize, hit: *bool, keys: usize, out: *Vector[Group]) {
+    out.len = 0;
+    mem.push[Group](out, Group{cat: app.ALL, name: "All", count: keys});
+    var c: usize = 0;
+    for (c < config.CATEGORIES) {
+        var n: usize = 0;
+        if (c::config.Category == config.C_KEYS) { n = keys; }
+        mem.push[Group](out, Group{cat: c::config.Category, name: config.CATEGORY_NAMES[c], count: n});
+        c = c + 1;
+    }
+    var i: usize = 0;
+    for (i < count) {
+        val r: *config.Row = ?table[i];
+        i = i + 1;
+        var g: usize = 1;
+        for (g < out.len && !within(?out.data[g], r)) { g = g + 1; }
+        if (g == out.len) { mem.push[Group](out, Group{cat: r.cat, name: r.section, count: 0}); }
+        if (hit[i - 1]) {
+            out.data[g].count = out.data[g].count + 1;
+            out.data[0].count = out.data[0].count + 1;
+        }
+    }
+}
+
+# list the rows the filter and the category leave, each category's name over its rows
 fun list(a: *App, table: *config.Rows, count: usize) {
     val s: *app.Settings = ?a.set;
     s.rows.len = 0;
     mem.push[app.Entry](?s.rows, app.Entry{what: app.ROW_FILE});
     # with no filter every row is listed, and none is read to see whether it matches
-    val all:  bool  = s.filter.len == 0;
-    var text: Bytes = mem.list[u8]();
-    var head: str   = nil;
-    var i:    usize = 0;
+    val all:  bool         = s.filter.len == 0;
+    var text: Bytes        = mem.list[u8]();
+    var hit:  Vector[bool] = mem.list[bool]();
+    var key:  Vector[bool] = mem.list[bool]();
+    var i:    usize        = 0;
     for (i < count) {
         val r: *config.Row = ?table.data[i];
         text.len = 0;
@@ -161,17 +209,11 @@ fun list(a: *App, table: *config.Rows, count: usize) {
             mem.putc(?text, ' ');
             config.show(r, ?text);
         }
-        if (all || holds(?text, ?s.filter)) {
-            if (head == nil || !str_equals(head, r.section)) {
-                head = r.section;
-                mem.push[app.Entry](?s.rows, app.Entry{what: app.ROW_HEAD, name: head});
-            }
-            mem.push[app.Entry](?s.rows, app.Entry{what: app.ROW_SET, i: i});
-        }
+        mem.push[bool](?hit, all || holds(?text, ?s.filter));
         i = i + 1;
     }
-    head = nil;
-    i    = 0;
+    var keys: usize = 0;
+    i = 0;
     for (i < commands.all.len) {
         text.len = 0;
         if (!all) {
@@ -181,16 +223,39 @@ fun list(a: *App, table: *config.Rows, count: usize) {
             mem.putc(?text, ' ');
             keys_of(a, i, ?text);
         }
-        if (!commands.all.data[i].off && (all || holds(?text, ?s.filter))) {
-            if (head == nil) {
-                head = KEYS;
-                mem.push[app.Entry](?s.rows, app.Entry{what: app.ROW_HEAD, name: head});
-            }
-            mem.push[app.Entry](?s.rows, app.Entry{what: app.ROW_KEY, i: i});
-        }
+        val in: bool = !commands.all.data[i].off && (all || holds(?text, ?s.filter));
+        mem.push[bool](?key, in);
+        if (in) { keys = keys + 1; }
         i = i + 1;
     }
+    tally(table.data, count, hit.data, keys, ?s.groups);
+    if (s.group >= s.groups.len) { s.group = 0; }
+
+    # every category in its order under its name, or the one picked alone
+    var g: usize = 1;
+    for (g < s.groups.len) {
+        val grp: *Group = ?s.groups.data[g];
+        g = g + 1;
+        if (s.group != 0 && s.group != g - 1) { cnt; }
+        if (grp.count == 0)                   { cnt; }
+        mem.push[app.Entry](?s.rows, app.Entry{what: app.ROW_HEAD, name: grp.name});
+        if (grp.cat == config.C_KEYS) {
+            i = 0;
+            for (i < commands.all.len) {
+                if (key.data[i]) { mem.push[app.Entry](?s.rows, app.Entry{what: app.ROW_KEY, i: i}); }
+                i = i + 1;
+            }
+            cnt;
+        }
+        i = 0;
+        for (i < count) {
+            if (hit.data[i] && within(grp, ?table.data[i])) { mem.push[app.Entry](?s.rows, app.Entry{what: app.ROW_SET, i: i}); }
+            i = i + 1;
+        }
+    }
     mem.drop[u8](?text);
+    mem.drop[bool](?hit);
+    mem.drop[bool](?key);
 }
 
 # set a setting in the file changes go to
@@ -347,254 +412,6 @@ fun path_of(r: *config.Row, out: *Bytes) {
     mem.puts(out, r.key);
 }
 
-# open what changes a row: a truth flips at once, the rest ask
-fun change(a: *App, e: app.Entry, table: *config.Rows) {
-    val s: *app.Settings = ?a.set;
-    s.wrong.len = 0;
-    if (e.what == app.ROW_FILE) {
-        if (app.based(a)) { s.local = !s.local; }
-        or                { app.say(a, app.INFO, "no folder is open to keep settings of its own", nil); }
-        ret;
-    }
-    if (e.what == app.ROW_KEY) {
-        s.at   = e;
-        s.mode = app.SET_CAPTURE;
-        ret;
-    }
-    if (e.what != app.ROW_SET) { ret; }
-
-    val r: *config.Row = ?table.data[e.i];
-    s.at = e;
-    if (r.kind == config.BOOL) {
-        if (@(r.at::*bool)) { set(a, r, "false"); }
-        or                  { set(a, r, "true"); }
-        ret;
-    }
-    if (r.kind == config.COLOR || r.kind == config.STYLE) {
-        s.was = cell.Style{};
-        if (r.kind == config.COLOR) { s.was.fg = @(r.at::*color.Color); }
-        or                          { s.was = @(r.at::*cell.Style); }
-        # a setting that follows another is its own while colors are tried in it
-        s.owned = r.own != nil && @r.own;
-        if (r.own != nil) { @r.own = true; }
-        s.mode = app.SET_PICK;
-        colors.begin(?s.pick, s.was.fg);
-        ret;
-    }
-
-    # a text is typed bare, a number and a list as the file holds them
-    var now: Bytes = mem.list[u8]();
-    if (r.kind == config.TEXT) { mem.puts(?now, @(r.at::*str)); }
-    or                         { config.show(r, ?now); }
-    field.set(?s.text, now.data, now.len);
-    field.select_all(?s.text);
-    mem.drop[u8](?now);
-    s.mode = app.SET_EDIT;
-}
-
-# a color or a style being picked
-#
-# the setting itself is changed as a color is tried, so the interface behind the picker
-# shows it. taking it writes it to the file, and leaving puts back what it was.
-fun pick(a: *App, r: *config.Row) {
-    val s:     *app.Settings = ?a.set;
-    var title: Bytes         = mem.list[u8]();
-    path_of(r, ?title);
-    var about: str = r.about;
-    if (about == nil) { about = "text of this kind in a document"; }
-    var st: cell.Style = cell.Style{};
-    if (r.kind == config.COLOR) { st.fg = @(r.at::*color.Color); }
-    or                          { st = @(r.at::*cell.Style); }
-    val done: u8 = colors.view(a.u, ?s.pick, mem.z(?title), about, ?st, r.kind == config.STYLE);
-    mem.drop[u8](?title);
-    if (r.kind == config.COLOR) { @(r.at::*color.Color) = st.fg; }
-    or                          { @(r.at::*cell.Style) = st; }
-    config.derive(?a.cfg);
-    a.u.theme = a.cfg.theme;
-    if (done == colors.OPEN) { ret; }
-
-    # what was there goes back either way: a choice taken comes in again from the file
-    var value: Bytes = mem.list[u8]();
-    config.show(r, ?value);
-    unpick(a, r);
-    s.mode = app.SET_NONE;
-    if (done == colors.TAKEN) { set(a, r, mem.z(?value)); }
-    mem.drop[u8](?value);
-}
-
-# put back what a setting was before a pick tried colors in it
-fun unpick(a: *App, r: *config.Row) {
-    if (r.kind == config.COLOR) { @(r.at::*color.Color) = a.set.was.fg; }
-    or                          { @(r.at::*cell.Style) = a.set.was; }
-    if (r.own != nil)           { @r.own = a.set.owned; }
-    config.derive(?a.cfg);
-    a.u.theme = a.cfg.theme;
-}
-
-# draw what is open over the view: the box a value is typed in, a color is picked in or a
-# key is pressed in
-#
-# it is drawn once every pane is, so it lies over all of them and no pane's edge cuts it.
-# when the view was not drawn, as when its tab gave way to another, it is closed instead, so
-# no box is left holding the keys with nowhere to be shown.
-# ---
-# a: the app, once its panes are drawn
-pub fun over(a: *App) {
-    val s:    *app.Settings = ?a.set;
-    val seen: bool          = s.drawn;
-    s.drawn = false;
-    if (s.mode == app.SET_NONE) { ret; }
-    var table: config.Rows;
-    config.rows(?a.cfg, ?table);
-    fin { mem.drop[config.Row](?table); }
-    if (seen) {
-        if (s.mode == app.SET_EDIT) { edit(a, ?table.data[s.at.i]); }
-        or (s.mode == app.SET_PICK) { pick(a, ?table.data[s.at.i]); }
-        or                          { capture(a); }
-        ret;
-    }
-    if (s.mode == app.SET_PICK) { unpick(a, ?table.data[s.at.i]); }
-    s.mode = app.SET_NONE;
-    ui.redraw(a.u);
-}
-
-# a number, a text or a list being typed
-fun edit(a: *App, r: *config.Row) {
-    val u:     *ui.Ui        = a.u;
-    val s:     *app.Settings = ?a.set;
-    var title: Bytes         = mem.list[u8]();
-    path_of(r, ?title);
-    val m: modal.Modal = modal.begin(u, "set.edit", mem.z(?title), 72, 7);
-    mem.drop[u8](?title);
-    var shut: bool = ui.active(u) && (modal.dismissed(u) || modal.outside(u, m));
-
-    ui.print_in(u, geom.rect(m.inner.x, m.inner.y, m.inner.w, 1), r.about, th.muted(?u.theme));
-    layout.push(u, geom.rect(m.inner.x, m.inner.y + 2, m.inner.w, 1), ui.Axis.column{}, 0);
-    val rs: ui.Response = field.field(u, "value", ?s.text, nil, nil);
-    layout.pop(u);
-    if (!rs.focused) { ui.focus(u, rs.id); }
-    if (rs.changed)  { s.wrong.len = 0; }
-
-    val under: geom.Rect = geom.rect(m.inner.x, m.inner.y + 4, m.inner.w, 1);
-    if (s.wrong.len > 0)       { ui.print_in(u, under, mem.z(?s.wrong), th.tint(?u.theme, u.theme.danger)); }
-    or (r.kind == config.LIST) { ui.print_in(u, under, "a list, as [\"one\", \"two\"]", th.muted(?u.theme)); }
-    or (r.late)                { ui.print_in(u, under, "read as mide starts, so it shows at the next start", th.muted(?u.theme)); }
-    modal.end(u, m);
-
-    if (rs.activated) {
-        var value: Bytes = mem.list[u8]();
-        if (r.kind == config.TEXT) { config.quote(s.text.data, ?value); }
-        or                         { mem.put(?value, s.text.data, s.text.len); }
-        s.wrong.len = 0;
-        if (config.fits(r, mem.z(?value), ?s.wrong)) {
-            set(a, r, mem.z(?value));
-            shut = true;
-        }
-        mem.drop[u8](?value);
-    }
-    if (shut) {
-        s.mode = app.SET_NONE;
-        ui.redraw(u);
-    }
-}
-
-# the key bar's place for what is open over the view
-# ---
-# a:   the app
-# ret: a hints.AT_ value
-pub fun bar(a: *App) u8 {
-    val s: *app.Settings = ?a.set;
-    if (s.mode == app.SET_EDIT) { ret hints.AT_TYPE; }
-    if (s.mode != app.SET_PICK) { ret hints.AT_PRESS; }
-    var table: config.Rows;
-    config.rows(?a.cfg, ?table);
-    fin { mem.drop[config.Row](?table); }
-    if (table.data[s.at.i].kind == config.STYLE) { ret hints.AT_STYLE; }
-    ret hints.AT_PICK;
-}
-
-# a key being pressed for a command, and the yes a key another command has waits for
-fun capture(a: *App) {
-    val u:       *ui.Ui        = a.u;
-    val s:       *app.Settings = ?a.set;
-    val command: usize         = s.at.i;
-    val m:       modal.Modal   = modal.begin(u, "set.key", commands.all.data[command].title, 66, 7);
-    val line:    geom.Rect     = geom.rect(m.inner.x, m.inner.y, m.inner.w, 1);
-    val under:   geom.Rect     = geom.rect(m.inner.x, m.inner.y + 2, m.inner.w, 1);
-    var shut:    bool          = ui.active(u) && modal.outside(u, m);
-    var name:    Bytes         = mem.list[u8]();
-
-    if (s.mode == app.SET_TAKE) {
-        keymap.show(s.key, ?name);
-        keymap.pretty(?name, 0);
-        mem.puts(?name, " runs ");
-        # every command the chord reaches somewhere loses it, so every one is named
-        var held: usize = 0;
-        var c:    usize = 0;
-        for (c < commands.all.len) {
-            if (c != s.at.i && commands.bound_to(a, s.key, c)) {
-                if (held > 0) { mem.puts(?name, ", and "); }
-                mem.puts(?name, commands.all.data[c].title);
-                held = held + 1;
-            }
-            c = c + 1;
-        }
-        ui.print_in(u, line, mem.z(?name), th.text(?u.theme));
-        ui.print_in(u, under, "Enter takes it for this command. Esc leaves it.", th.muted(?u.theme));
-        if (ui.active(u)) {
-            if (modal.dismissed(u)) { shut = true; }
-            or (ui.take(u, io.KEY_ENTER)) {
-                rebind(a, command, KEY_ADD, s.key);
-                shut = true;
-            }
-        }
-    }
-    or {
-        ui.print_in(u, line, "Press the key for this command.", th.text(?u.theme));
-        if (s.wrong.len > 0) { ui.print_in(u, under, mem.z(?s.wrong), th.tint(?u.theme, u.theme.danger)); }
-        or                   { ui.print_in(u, under, "Esc cancels. Backspace alone takes its keys away.", th.muted(?u.theme)); }
-        var i: usize = 0;
-        for (!shut && i < u.in.nkeys) {
-            val k: *io.Key = ui.key_at(u, i);
-            i = i + 1;
-            if (k == nil) { cnt; }
-            ui.take_at(u, i - 1);
-            val key: io.Key = keymap.normal(@k);
-            if (key.mods == 0 && key.code == io.KEY_ESCAPE) { shut = true; }
-            or (key.mods == 0 && key.code == io.KEY_BACKSPACE) {
-                rebind(a, command, KEY_NONE, key);
-                shut = true;
-            }
-            or (io.is_text(key)) {
-                s.wrong.len = 0;
-                mem.puts(?s.wrong, "That key types. Hold Ctrl or Alt with it, or use an F key.");
-            }
-            or {
-                val has: usize = commands.holder(a, key, command);
-                if (has != keymap.NONE) {
-                    s.key  = key;
-                    s.mode = app.SET_TAKE;
-                }
-                or (commands.bound_to(a, key, command)) {
-                    app.say(a, app.INFO, "that key is the command's already", nil);
-                    shut = true;
-                }
-                or {
-                    rebind(a, command, KEY_ADD, key);
-                    shut = true;
-                }
-            }
-            brk;
-        }
-    }
-    mem.drop[u8](?name);
-    modal.end(u, m);
-    if (shut) {
-        s.mode = app.SET_NONE;
-        ui.redraw(u);
-    }
-}
-
 # print a color's swatch and its name, or a style as itself and its name
 fun value_of(a: *App, r: *config.Row, box: geom.Rect, st: cell.Style) {
     val u:    *ui.Ui = a.u;
@@ -613,8 +430,8 @@ fun value_of(a: *App, r: *config.Row, box: geom.Rect, st: cell.Style) {
         x = x + 3;
         config.style_name(r.at::*cell.Style, ?text);
     }
-    or (r.kind == config.TEXT) { mem.puts(?text, @(r.at::*str)); }
-    or                         { config.show(r, ?text); }
+    or (r.kind == config.TEXT || r.kind == config.CHOICE) { mem.puts(?text, @(r.at::*str)); }
+    or                                                    { config.show(r, ?text); }
     ui.print_in(u, geom.rect(x, box.y, geom.max(box.x + box.w - x, 0), 1), mem.z(?text), st);
     mem.drop[u8](?text);
 }
@@ -631,6 +448,373 @@ fun alike(x: *config.Row, y: *config.Row) bool {
     ret same;
 }
 
+# where a setting's value is from: nil for its default, "yours" or "folder"
+# ---
+# row:   the setting as it is now
+# user:  the same under the user's file alone
+# first: the same as every run starts
+fun source(row: *config.Row, user: *config.Row, first: *config.Row) str {
+    # one that follows the theme is from a file only when a file set it
+    if (row.own != nil && !@row.own)                         { ret nil; }
+    if (row.own != nil && (!@user.own || !alike(row, user))) { ret "folder"; }
+    if (row.own != nil)                                      { ret "yours"; }
+    if (!alike(row, user))                                   { ret "folder"; }
+    if (!alike(row, first))                                  { ret "yours"; }
+    ret nil;
+}
+
+# open what changes a row: a truth flips at once, the rest open their popup
+fun change(a: *App, e: app.Entry, table: *config.Rows) {
+    val s: *app.Settings = ?a.set;
+    if (e.what == app.ROW_FILE) {
+        if (app.based(a)) { s.local = !s.local; }
+        or                { app.say(a, app.INFO, "no folder is open to keep settings of its own", nil); }
+        ret;
+    }
+    s.at = e;
+    if (e.what == app.ROW_KEY) {
+        chords.begin(?s.chord);
+        s.mode = app.SET_CHORD;
+        ret;
+    }
+    if (e.what != app.ROW_SET) { ret; }
+
+    val r: *config.Row = ?table.data[e.i];
+    if (r.kind == config.BOOL) {
+        if (@(r.at::*bool)) { set(a, r, "false"); }
+        or                  { set(a, r, "true"); }
+        ret;
+    }
+    if (r.kind == config.COLOR || r.kind == config.STYLE) {
+        s.was = cell.Style{};
+        if (r.kind == config.COLOR) { s.was.fg = @(r.at::*color.Color); }
+        or                          { s.was = @(r.at::*cell.Style); }
+        # a setting that follows another is its own while colors are tried in it
+        s.owned = r.own != nil && @r.own;
+        if (r.own != nil) { @r.own = true; }
+        s.mode = app.SET_COLOR;
+        colors.begin(?s.pick, s.was.fg);
+        ret;
+    }
+    if (r.kind == config.INT) {
+        number.begin(?s.number, @(r.at::*i64));
+        s.mode = app.SET_NUMBER;
+        ret;
+    }
+    if (r.kind == config.CHOICE) {
+        choose.begin(?s.choice, config.choice_at(r, @(r.at::*str)));
+        s.mode = app.SET_CHOICE;
+        ret;
+    }
+    if (r.kind == config.LIST) {
+        entries.begin(?s.entries, r.at::*Vector[str]);
+        s.mode = app.SET_LIST;
+        ret;
+    }
+    val now: str = @(r.at::*str);
+    typed.begin(?s.text, now, str_len(now));
+    s.mode = app.SET_TEXT;
+}
+
+# put back what a setting was before a pick tried colors in it
+fun unpick(a: *App, r: *config.Row) {
+    if (r.kind == config.COLOR) { @(r.at::*color.Color) = a.set.was.fg; }
+    or                          { @(r.at::*cell.Style) = a.set.was; }
+    if (r.own != nil)           { @r.own = a.set.owned; }
+    config.derive(?a.cfg);
+    a.u.theme = a.cfg.theme;
+}
+
+# the theme's colors, offered as swatches in a color popup
+fun palette(table: *config.Rows, count: usize, out: *Vector[color.Color]) {
+    var i: usize = 0;
+    for (i < count) {
+        val r: *config.Row = ?table.data[i];
+        if (str_equals(r.section, "theme") && r.kind == config.COLOR) { mem.push[color.Color](out, @(r.at::*color.Color)); }
+        i = i + 1;
+    }
+}
+
+# a style as a COLOR or STYLE setting holds it
+fun style_of(r: *config.Row) cell.Style {
+    var st: cell.Style = cell.Style{};
+    if (r.kind == config.COLOR) { st.fg = @(r.at::*color.Color); }
+    or                          { st = @(r.at::*cell.Style); }
+    ret st;
+}
+
+# the frame of the popup for a setting, its body's keys and size left to the caller
+fun head_of(a: *App, r: *config.Row, user: *config.Row, first: *config.Row, about: *Bytes) popup.Head {
+    path_of(r, about);
+    val title: usize = about.len;
+    mem.putc(about, 0);
+    if (r.about != nil) { mem.puts(about, r.about); }
+    or                  { mem.puts(about, "text of this kind in a document"); }
+    if (r.late)         { mem.puts(about, ". read as mide starts, so it shows at the next start"); }
+    if (r.mine)         { mem.puts(about, ". set only in your own settings"); }
+    mem.z(about);
+    var from: str = source(r, user, first);
+    if (from == nil) { from = "default"; }
+    ret popup.Head{
+        key:   "settings.popup",
+        title: about.data,
+        about: ?about.data[title + 1],
+        from:  from,
+        reset: true,
+        chord: true,
+        enter: "Save",
+        esc:   "Cancel",
+        look:  a.cfg.part[config.P_KEY],
+        place: popup.Place.over{a.set.area}
+    };
+}
+
+# the popup open over the view for a setting, and what comes of it
+fun setting(a: *App, now: *config.Rows, count: usize, user: *config.Row, first: *config.Row) {
+    val u:     *ui.Ui              = a.u;
+    val s:     *app.Settings       = ?a.set;
+    val r:     *config.Row         = ?now.data[s.at.i];
+    var about: Bytes               = mem.list[u8]();
+    var h:     popup.Head          = head_of(a, r, user, first, ?about);
+    var pal:   Vector[color.Color] = mem.list[color.Color]();
+    fin {
+        mem.drop[u8](?about);
+        mem.drop[color.Color](?pal);
+    }
+
+    if (s.mode == app.SET_NUMBER) {
+        number.keys(?h.keys);
+        h.w = 40;
+        h.h = number.HEIGHT;
+    }
+    or (s.mode == app.SET_TEXT) {
+        h.w = 64;
+        h.h = typed.HEIGHT;
+    }
+    or (s.mode == app.SET_CHOICE) {
+        choose.keys(?h.keys);
+        h.w = 64;
+        h.h = choose.height(r.count);
+    }
+    or (s.mode == app.SET_LIST) {
+        entries.keys(?s.entries, ?h.keys);
+        h.w = 72;
+        h.h = entries.height(?s.entries);
+        if (entries.typing(?s.entries)) {
+            h.enter = nil;
+            h.esc   = nil;
+        }
+    }
+    or {
+        colors.keys(r.kind == config.STYLE, ?h.keys);
+        h.w = colors.width(u.screen.w);
+        h.h = colors.COLOR_HEIGHT;
+        if (r.kind == config.STYLE) { h.h = colors.STYLE_HEIGHT; }
+        palette(now, count, ?pal);
+    }
+    popup.all(?h, ?s.keys);
+
+    var p:     popup.Popup = popup.begin(u, ?h);
+    var value: Bytes       = mem.list[u8]();
+    fin { mem.drop[u8](?value); }
+    var ok: bool = true;
+    if (s.mode == app.SET_NUMBER) {
+        var v: i64 = 0;
+        ok = number.body(u, ?p, ?s.number, r.lo, r.hi, ?v);
+        mem.puti(?value, v);
+    }
+    or (s.mode == app.SET_TEXT) {
+        var hint: str = nil;
+        if (r.late) { hint = "read as mide starts, so it shows at the next start"; }
+        typed.body(u, ?p, ?s.text, hint);
+        config.quote(s.text.text.data, ?value);
+        s.text.why.len = 0;
+        ok             = config.fits(r, mem.z(?value), ?s.text.why);
+    }
+    or (s.mode == app.SET_CHOICE) {
+        choose.body(u, ?p, ?s.choice, r.choices, r.count, config.choice_at(r, @(r.at::*str)));
+        ok = s.choice.row < r.count;
+        if (ok) { config.quote(r.choices[s.choice.row].name, ?value); }
+    }
+    or (s.mode == app.SET_LIST) {
+        entries.body(u, ?p, ?s.entries, r);
+        config.show_list(?s.entries.list, ?value);
+    }
+    or {
+        var st: cell.Style     = style_of(r);
+        var at: colors.Palette = colors.Palette{at: pal.data, n: pal.len};
+        colors.body(u, ?p, ?s.pick, ?st, r.kind == config.STYLE, ?at, s.was, style_of(first));
+        if (r.kind == config.COLOR) { @(r.at::*color.Color) = st.fg; }
+        or                          { @(r.at::*cell.Style) = st; }
+        config.derive(?a.cfg);
+        a.u.theme = a.cfg.theme;
+        config.show(r, ?value);
+    }
+    val out: popup.Outcome = popup.end(u, ?p);
+    if (sel out.open) { ret; }
+    # a pick is put back either way: a choice taken comes in again from the file
+    if (s.mode == app.SET_COLOR) { unpick(a, r); }
+    # a value not taken keeps the popup open, saying why
+    if (sel out.confirm && !ok) { ret; }
+    val mode: u8 = s.mode;
+    s.mode = app.SET_NONE;
+    if (mode == app.SET_LIST) { entries.free(?s.entries); }
+    if (sel out.reset)        { unset(a, r, first); }
+    if (sel out.confirm)      { set(a, r, mem.z(?value)); }
+}
+
+# the popup open over the view for a command's keys, and what comes of it
+fun keyed(a: *App) {
+    val u:       *ui.Ui        = a.u;
+    val s:       *app.Settings = ?a.set;
+    val command: usize         = s.at.i;
+    var now:     Bytes         = mem.list[u8]();
+    fin { mem.drop[u8](?now); }
+    mem.puts(?now, "now ");
+    val same: bool = keys_of(a, command, ?now);
+    if (now.len == 4) { mem.puts(?now, "no key"); }
+    var from: str = "default";
+    if (!same) { from = "yours"; }
+    var h: popup.Head = popup.Head{
+        key:   "settings.popup",
+        title: commands.all.data[command].title,
+        about: mem.z(?now),
+        from:  from,
+        reset: true,
+        esc:   "Cancel",
+        look:  a.cfg.part[config.P_KEY],
+        w:     60,
+        h:     chords.HEIGHT,
+        place: popup.Place.over{s.area}
+    };
+    chords.keys(?s.chord, ?h.keys);
+    popup.all(?h, ?s.keys);
+    var p:    popup.Popup = popup.begin(u, ?h);
+    val got:  chords.Got  = chords.body(u, ?p, ?s.chord);
+    var shut: bool        = false;
+    if (sel got.cleared) {
+        rebind(a, command, KEY_NONE, io.Key{});
+        shut = true;
+    }
+    or (sel got.chord) {
+        val key: io.Key = got.chord;
+        if (s.chord.held) {
+            rebind(a, command, KEY_ADD, key);
+            shut = true;
+        }
+        or (commands.bound_to(a, key, command)) {
+            app.say(a, app.INFO, "that key is the command's already", nil);
+            shut = true;
+        }
+        or (commands.holder(a, key, command) != keymap.NONE) {
+            # every command the chord reaches somewhere loses it, so every one is named
+            var titles: Vector[str] = mem.list[str]();
+            var c:      usize       = 0;
+            for (c < commands.all.len) {
+                if (c != command && commands.bound_to(a, key, c)) { mem.push[str](?titles, commands.all.data[c].title); }
+                c = c + 1;
+            }
+            var said: Bytes = mem.list[u8]();
+            chords.clash(key, titles.data, titles.len, ?said);
+            chords.hold(?s.chord, key, ?said);
+            mem.drop[u8](?said);
+            mem.drop[str](?titles);
+        }
+        or {
+            rebind(a, command, KEY_ADD, key);
+            shut = true;
+        }
+    }
+    val out: popup.Outcome = popup.end(u, ?p);
+    if (sel out.reset) {
+        rebind(a, command, KEY_FIRST, io.Key{});
+        shut = true;
+    }
+    if (!sel out.open || shut) {
+        s.mode = app.SET_NONE;
+        ui.redraw(u);
+    }
+}
+
+# draw the popup open over the view
+#
+# it is drawn once every pane is, so it lies over all of them and no pane's edge cuts it.
+# when the view was not drawn, as when its tab gave way to another, it is closed instead, so
+# no popup is left holding the keys with nowhere to be shown.
+# ---
+# a: the app, once its panes are drawn
+pub fun over(a: *App) {
+    val s:    *app.Settings = ?a.set;
+    val seen: bool          = s.drawn;
+    s.drawn = false;
+    if (s.mode == app.SET_NONE) { ret; }
+    if (s.mode == app.SET_CHORD) {
+        if (seen) { keyed(a); }
+        or        { s.mode = app.SET_NONE; }
+        ret;
+    }
+    var now:   config.Rows;
+    var user:  config.Rows;
+    var first: config.Rows;
+    val count: usize = config.rows(?a.cfg, ?now);
+    config.rows(?s.user, ?user);
+    config.rows(?s.base, ?first);
+    fin {
+        mem.drop[config.Row](?now);
+        mem.drop[config.Row](?user);
+        mem.drop[config.Row](?first);
+    }
+    if (seen && s.at.i < count && s.at.i < user.len) {
+        setting(a, ?now, count, ?user.data[s.at.i], ?first.data[s.at.i]);
+        ret;
+    }
+    if (s.mode == app.SET_COLOR && s.at.i < count) { unpick(a, ?now.data[s.at.i]); }
+    if (s.mode == app.SET_LIST)                    { entries.free(?s.entries); }
+    s.mode = app.SET_NONE;
+    ui.redraw(a.u);
+}
+
+# draw the keys of the open popup on the key bar
+# ---
+# a: the app, a popup open over the view
+# r: the key bar
+pub fun bar(a: *App, r: geom.Rect) {
+    popup.bar(a.u, ?a.set.keys, r, a.cfg.part[config.P_KEY], a.cfg.part[config.P_KEY_LABEL]);
+}
+
+# the categories at the left of the view, each with its count, a press picking one
+fun sidebar(a: *App, leaf: usize, r: geom.Rect) {
+    val u:    *ui.Ui        = a.u;
+    val s:    *app.Settings = ?a.set;
+    var text: Bytes         = mem.list[u8]();
+    var y:    i32           = r.y;
+    var g:    usize         = 0;
+    for (g < s.groups.len && y < r.y + r.h) {
+        val grp:  *Group     = ?s.groups.data[g];
+        val line: geom.Rect  = geom.rect(r.x, y, r.w, 1);
+        var st:   cell.Style = th.text(?u.theme);
+        if (grp.count == 0) { st = th.muted(?u.theme); }
+        if (g == s.group) {
+            st = th.selected(?u.theme, true);
+            ui.fill(u, line, st);
+        }
+        # a line under all of them parts the editor's own from the extensions'
+        text.len = 0;
+        mem.puti(?text, grp.count::i64);
+        val cw: i32 = ui.text_width(mem.z(?text));
+        ui.print_in(u, geom.rect(line.x + 1, y, geom.max(line.w - cw - 3, 0), 1), grp.name, st);
+        ui.print_in(u, geom.rect(line.x + line.w - cw - 1, y, cw, 1), mem.z(?text), st);
+        if (ui.pressed(u, line, io.BUTTON_LEFT) != nil) {
+            s.group = g;
+            ui.focus(u, app.widget(a, leaf));
+        }
+        y = y + 1;
+        if (g == 0) { y = y + 1; }
+        g = g + 1;
+    }
+    mem.drop[u8](?text);
+}
+
 # the settings view
 # ---
 # a:    the app
@@ -640,6 +824,7 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     val u: *ui.Ui        = a.u;
     val s: *app.Settings = ?a.set;
     s.drawn = true;
+    s.area  = r;
     layers(a);
     var now:   config.Rows;
     var user:  config.Rows;
@@ -653,13 +838,16 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
         mem.drop[config.Row](?first);
     }
 
-    # what is typed over the list narrows it
-    val id:   u64   = ui.id(u, "settings");
-    val idle: bool  = s.mode == app.SET_NONE && ui.active(u) && ui.focused(u, id);
-    val was:  usize = s.filter.len;
+    # what is typed over the list narrows it, and tab goes from one category to the next
+    val id:    u64   = ui.id(u, "settings");
+    val idle:  bool  = s.mode == app.SET_NONE && ui.active(u) && ui.focused(u, id);
+    val was:   usize = s.filter.len;
+    val group: usize = s.group;
     if (idle) {
         if (s.filter.len > 0 && ui.take(u, io.KEY_ESCAPE)) { s.filter.len = 0; }
         for (s.filter.len > 0 && ui.take(u, io.KEY_BACKSPACE)) { s.filter.len = s.filter.len - 1; }
+        if (s.groups.len > 0 && ui.take(u, io.KEY_TAB))                     { s.group = (s.group + 1) % s.groups.len; }
+        if (s.groups.len > 0 && ui.take_chord(u, io.KEY_TAB, io.MOD_SHIFT)) { s.group = (s.group + s.groups.len - 1) % s.groups.len; }
         var i: usize = 0;
         for (i < u.in.nkeys) {
             val k: *io.Key = ui.key_at(u, i);
@@ -669,21 +857,30 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
             mem.putc(?s.filter, k.code::u8);
         }
     }
+
+    # the categories at the left, the list beside them
+    var area: geom.Rect = r;
+    val side: geom.Rect = geom.cut_left(?area, geom.clamp(r.w / 5, 14, 24));
+    geom.cut_left(?area, 1);
+    sidebar(a, leaf, geom.pad(side, geom.Edges{top: 1, right: 0, bottom: 0, left: 0}));
     list(a, ?now, count);
-    if (s.filter.len != was) {
+    if (s.filter.len != was || s.group != group) {
         s.row = 0;
         if (s.rows.len > 2) { s.row = 2; }
     }
     if (s.row >= s.rows.len) { s.row = s.rows.len - 1; }
 
-    var area: geom.Rect = r;
-    val top:  geom.Rect = geom.cut_top(?area, 1);
-    var x:    i32       = ui.print_in(u, geom.rect(top.x + 1, top.y, top.w - 1, 1), "Filter ", th.muted(?u.theme));
-    if (s.filter.len > 0) { ui.print_in(u, geom.rect(x, top.y, geom.max(top.x + top.w - x, 0), 1), mem.z(?s.filter), th.title(?u.theme, true)); }
-    or                    { ui.print_in(u, geom.rect(x, top.y, geom.max(top.x + top.w - x, 0), 1), "type to narrow the list", th.muted(?u.theme)); }
+    val top: geom.Rect = geom.cut_top(?area, 1);
+    var x:   i32       = ui.print_in(u, geom.rect(top.x, top.y, top.w, 1), "Search ", th.muted(?u.theme));
+    if (s.filter.len > 0) { x = ui.print_in(u, geom.rect(x, top.y, geom.max(top.x + top.w - x, 0), 1), mem.z(?s.filter), th.title(?u.theme, true)); }
+    or                    { x = ui.print_in(u, geom.rect(x, top.y, geom.max(top.x + top.w - x, 0), 1), "type to narrow the list", th.muted(?u.theme)); }
+    if (s.group > 0 && s.group < s.groups.len) {
+        x = ui.print_in(u, geom.rect(x, top.y, geom.max(top.x + top.w - x, 0), 1), " in ", th.muted(?u.theme));
+        ui.print_in(u, geom.rect(x, top.y, geom.max(top.x + top.w - x, 0), 1), s.groups.data[s.group].name, th.text(?u.theme));
+    }
 
-    val name_w: i32   = geom.clamp(r.w * 3 / 10, 16, 30);
-    val val_w:  i32   = geom.clamp(r.w * 3 / 10, 12, 36);
+    val name_w: i32   = geom.clamp(area.w * 3 / 10, 16, 30);
+    val val_w:  i32   = geom.clamp(area.w * 3 / 10, 12, 36);
     var go:     usize = s.rows.len;
     var reset:  bool  = false;
     var text:   Bytes = mem.list[u8]();
@@ -691,12 +888,12 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     var rw: rows.Rows = rows.begin_id(u, id, s.rows.len, layout.fill());
     if (rw.focused) { app.holding(a, leaf, app.LIST); }
 
-    # the selection never rests on a table's name
+    # the selection never rests on a category's name
     val before: usize = s.row;
     rows.apply(u, ?rw, ?s.row);
     if (s.rows.data[s.row].what == app.ROW_HEAD) {
-        if (s.row < before) { s.row = s.row - 1; }
-        or                  { s.row = s.row + 1; }
+        if (s.row < before && s.row > 0) { s.row = s.row - 1; }
+        or (s.row + 1 < s.rows.len)      { s.row = s.row + 1; }
         rows.reveal(u, ?rw, s.row);
     }
     if (rw.focused && s.mode == app.SET_NONE && ui.take(u, io.KEY_DELETE)) { reset = true; }
@@ -709,14 +906,21 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
             ui.print_in(u, geom.rect(line.x + 1, line.y, line.w - 1, 1), e.name, th.title(?u.theme, false));
             cnt;
         }
+        val vx:  i32       = line.x + 3 + name_w;
+        val tx:  i32       = vx + val_w + 1;
+        val box: geom.Rect = geom.rect(vx, line.y, geom.min(val_w, geom.max(end - vx, 0)), 1);
+        # a press on a value changes it, as enter does: a truth flips, the rest open
+        if (e.what != app.ROW_HEAD && ui.pressed(u, box, io.BUTTON_LEFT) != nil) {
+            s.row = rw.index;
+            go    = rw.index;
+            ui.focus(u, id);
+        }
         val rs: ui.Response = rows.select(u, ?rw, ?s.row);
         if (rs.activated) { go = rw.index; }
         val st:   cell.Style = rows.style(u, ?rw, s.row);
         val here: bool       = rw.index == s.row && rw.focused;
         var dim:  cell.Style = st;
         if (!here) { dim.fg = u.theme.muted; }
-        val vx: i32 = line.x + 3 + name_w;
-        val tx: i32 = vx + val_w + 1;
 
         if (e.what == app.ROW_FILE) {
             var which: str = "your settings";
@@ -732,8 +936,8 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
             text.len = 0;
             val same: bool = keys_of(a, e.i, ?text);
             ui.print_in(u, geom.rect(line.x + 3, line.y, name_w - 1, 1), commands.all.data[e.i].title, st);
-            if (same)  { ui.print_in(u, geom.rect(vx, line.y, geom.min(val_w, geom.max(end - vx, 0)), 1), mem.z(?text), dim); }
-            or         { ui.print_in(u, geom.rect(vx, line.y, geom.min(val_w, geom.max(end - vx, 0)), 1), mem.z(?text), st); }
+            if (same)  { ui.print_in(u, box, mem.z(?text), dim); }
+            or         { ui.print_in(u, box, mem.z(?text), st); }
             if (!same) { ui.print_in(u, geom.rect(tx, line.y, geom.max(end - tx, 0), 1), "changed", dim); }
             ui.print_in(u, geom.rect(tx + 9, line.y, geom.max(end - tx - 9, 0), 1), commands.all.data[e.i].name, dim);
             cnt;
@@ -741,15 +945,8 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
 
         # a setting: its name, its value, the file the value is from, and what it does
         val row:  *config.Row = ?now.data[e.i];
-        var from: str         = nil;
-        # one that follows the theme is from a file only when a file set it
-        if (row.own != nil && !@row.own)                                              { from = nil; }
-        or (row.own != nil && (!@user.data[e.i].own || !alike(row, ?user.data[e.i]))) { from = "folder"; }
-        or (row.own != nil)                                                           { from = "yours"; }
-        or (!alike(row, ?user.data[e.i]))                                             { from = "folder"; }
-        or (!alike(row, ?first.data[e.i]))                                            { from = "yours"; }
+        val from: str         = source(row, ?user.data[e.i], ?first.data[e.i]);
         ui.print_in(u, geom.rect(line.x + 3, line.y, name_w - 1, 1), row.key, st);
-        val box: geom.Rect = geom.rect(vx, line.y, geom.min(val_w, geom.max(end - vx, 0)), 1);
         if (from == nil) { value_of(a, row, box, dim); }
         or               { value_of(a, row, box, st); }
         ui.print_in(u, geom.rect(tx, line.y, geom.max(end - tx, 0), 1), from, dim);
@@ -769,4 +966,41 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     }
     or (reset && e.what == app.ROW_SET) { unset(a, ?now.data[e.i], ?first.data[e.i]); }
     or (reset && e.what == app.ROW_KEY) { rebind(a, e.i, KEY_FIRST, io.Key{}); }
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+
+test tally__counts_each_category_and_one_for_each_extension {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    val table: [5]config.Row = [5]config.Row{
+        config.Row{section: "editor", key: "a", cat: config.C_EDITOR},
+        config.Row{section: "editor", key: "b", cat: config.C_FILES},
+        config.Row{section: "ui", key: "c", cat: config.C_FILES},
+        config.Row{section: "ann/x", key: "d", cat: config.C_OWN},
+        config.Row{section: "bob/y", key: "e", cat: config.C_OWN}
+    };
+    val hit: [5]bool       = [5]bool{true, true, false, true, true};
+    var out: Vector[Group] = mem.list[Group]();
+    tally(?table[0], 5, ?hit[0], 3, ?out);
+    # all, the editor's own nine, then one for each extension in the order they come
+    if (out.len != 1 + config.CATEGORIES + 2)                       { ret 2; }
+    if (out.data[0].count != 7)                                     { ret 3; }
+    if (out.data[1 + config.C_EDITOR].count != 1)                   { ret 4; }
+    if (out.data[1 + config.C_FILES].count != 1)                    { ret 5; }
+    if (out.data[1 + config.C_KEYS].count != 3)                     { ret 6; }
+    if (!str_equals(out.data[1 + config.CATEGORIES].name, "ann/x")) { ret 7; }
+    if (out.data[2 + config.CATEGORIES].count != 1)                 { ret 8; }
+    # one table parted between two categories, and one category of two tables
+    if (!within(?out.data[1 + config.C_FILES], ?table[1]) || !within(?out.data[1 + config.C_FILES], ?table[2])) { ret 9; }
+    if (within(?out.data[1 + config.CATEGORIES], ?table[4]) || !within(?out.data[0], ?table[4]))                { ret 10; }
+    mem.drop[Group](?out);
 }

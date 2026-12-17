@@ -10,6 +10,7 @@
 # =, so the two are told apart.
 
 use loom.core.color;
+use mide.base.ids;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.paths;
@@ -36,27 +37,6 @@ use std.types.string.str_equals;
 # the table and key the folders are kept under
 val SECTION: str = "extensions";
 val KEY:     str = "dev";
-
-# read an entry of the list
-# ---
-# entry:   the entry: a path, or account=path
-# path:    receives the path, borrowed from the entry
-# account: receives the account it names, left empty when it names none
-# ret:     whether it is one of those
-pub fun parse(entry: str, path: *str, account: *Bytes) bool {
-    account.len = 0;
-    if (paths.is_abs(entry)) {
-        @path = entry;
-        ret true;
-    }
-    var i: usize = 0;
-    for (entry[i] != 0 && entry[i] != '=') { i = i + 1; }
-    if (entry[i] != '=' || !paths.is_abs(?entry[i + 1])) { ret false; }
-    mem.put(account, entry, i);
-    if (!host.named(mem.z(account))) { ret false; }
-    @path = ?entry[i + 1];
-    ret true;
-}
 
 # write an entry of the list
 # ---
@@ -285,7 +265,7 @@ pub fun places(list: *Vector[str], out: *Vector[host.Place], why: *Bytes) {
         val e:    str = list.data[i];
         var path: str = nil;
         i = i + 1;
-        if (!parse(e, ?path, ?whose)) {
+        if (!ids.dev(e, ?path, ?whose)) {
             if (why.len > 0) { mem.puts(why, ", "); }
             mem.puts(why, "an entry is an absolute path, or account=path: ");
             mem.puts(why, e);
@@ -380,7 +360,7 @@ pub fun listed(out: *Vector[str]) {
 fun names(e: str, path: str) bool {
     var p:     str   = nil;
     var whose: Bytes = mem.list[u8]();
-    val ok:    bool  = parse(e, ?p, ?whose);
+    val ok:    bool  = ids.dev(e, ?p, ?whose);
     mem.drop[u8](?whose);
     ret ok && str_equals(p, path);
 }
@@ -390,7 +370,7 @@ fun tell(e: str) {
     var whose: Bytes = mem.list[u8]();
     fin { mem.drop[u8](?whose); }
     var path: str = nil;
-    if (!parse(e, ?path, ?whose)) {
+    if (!ids.dev(e, ?path, ?whose)) {
         print.printlnf("{}\n  not read: an entry is an absolute path, or account=path", e);
         ret;
     }
@@ -529,7 +509,7 @@ pub fun run(args: *str, n: usize) i64 {
         or (path == nil && w[0] != '-') { path = w; }
         or                              { ret 2; }
     }
-    if (whose != nil && (remove || !host.named(whose))) {
+    if (whose != nil && (remove || !ids.word(whose))) {
         print.eprintln("mide: --as names an account, lowercase letters, digits and dashes, of a folder being added");
         ret 2;
     }
@@ -709,12 +689,12 @@ test write__keeps_the_list_in_the_users_text {
     if (!str_equals(back.data[0], list.data[0]) || !str_equals(back.data[1], list.data[1])) { ret 3; }
     var p:     str   = nil;
     var whose: Bytes = mem.list[u8]();
-    if (!parse(back.data[1], ?p, ?whose) || !str_equals(mem.z(?whose), "ann") || !paths.is_abs(p)) { ret 4; }
-    if (!parse(back.data[0], ?p, ?whose) || whose.len != 0)                                        { ret 5; }
-    if (parse("Ann=/x", ?p, ?whose) || parse("x", ?p, ?whose))                                     { ret 6; }
+    if (!ids.dev(back.data[1], ?p, ?whose) || !str_equals(mem.z(?whose), "ann") || !paths.is_abs(p)) { ret 4; }
+    if (!ids.dev(back.data[0], ?p, ?whose) || whose.len != 0)                                        { ret 5; }
+    if (ids.dev("Ann=/x", ?p, ?whose) || ids.dev("x", ?p, ?whose))                                   { ret 6; }
     # what the user wrote is as they wrote it
     var kept: Bytes = mem.list[u8]();
-    if (!store.get(?t, "editor", "tab_width", ?kept) || !str_equals(mem.z(?kept), "2 # kept")) { ret 7; }
+    if (!store.get(?t, "editor", "tab_width", ?kept) || !str_equals(mem.z(?kept), "2")) { ret 7; }
     # taken out to none, the line stays as a default to take the # from
     index.strings_dnit(?back);
     list.len = 0;

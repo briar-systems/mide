@@ -5,6 +5,9 @@ use mide.core.config;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.read;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
@@ -37,7 +40,8 @@ fun add(c: *vm.Call) vm.Value {
     or (str_equals(kind, "number"))           { e.kind = config.INT; }
     or (str_equals(kind, "flag"))             { e.kind = config.BOOL; }
     or (str_equals(kind, "list"))             { e.kind = config.LIST; }
-    or                                        { ret vm.fail(c, "a setting's kind is \"text\", \"number\", \"flag\" or \"list\""); }
+    or (str_equals(kind, "choice"))           { e.kind = config.CHOICE; }
+    or                                        { ret vm.fail(c, "a setting's kind is \"text\", \"number\", \"flag\", \"list\" or \"choice\""); }
     if (e.start.n < e.lo || e.start.n > e.hi) { e.start.n = e.lo; }
     val n: usize = read.len(m, of, "list");
     var i: usize = 0;
@@ -45,10 +49,51 @@ fun add(c: *vm.Call) vm.Value {
         mem.push[str](?e.start.l, read.item_text(m, of, "list", i));
         i = i + 1;
     }
+    e.choices = mem.list[config.Choice]();
+    fin { mem.drop[config.Choice](?e.choices); }
+    if (e.kind == config.CHOICE && !choices(c, x, of, ?e)) { ret vm.NIL; }
     val at: usize = config.declare(e);
     mem.drop[str](?e.start.l);
     if (at == 0 - 1) { ret vm.fail(c, "there is a setting of this name already"); }
     ret vm.NIL;
+}
+
+# the version a choice setting came in
+val CHOICES: host.Api = host.Api{major: 1, minor: 1};
+
+# read a choice setting's values, the one it starts as among them
+# ---
+# ret: false when they were refused, the call failed
+fun choices(c: *vm.Call, x: *Ext, of: vm.Value, e: *config.Extra) bool {
+    val m: *vm.Vm = c.vm;
+    if (!host.satisfies(x.api, CHOICES)) {
+        vm.fail(c, "a choice setting came in api 1.1: the extension's manifest says api = \"1.1\" to declare one");
+        ret false;
+    }
+    val n: usize = read.len(m, of, "choices");
+    var i: usize = 0;
+    for (i < n) {
+        val one:  vm.Value = read.item(m, of, "choices", i);
+        val name: str      = read.text(m, one, "name");
+        if (name[0] == 0) {
+            vm.fail(c, "a choice needs a name");
+            ret false;
+        }
+        mem.push[config.Choice](?e.choices, config.Choice{name: name, about: read.text(m, one, "about")});
+        i = i + 1;
+    }
+    if (n == 0) {
+        vm.fail(c, "a choice setting needs its choices");
+        ret false;
+    }
+    # one that starts as nothing starts as its first
+    if (e.start.s[0] == 0) { e.start.s = e.choices.data[0].name; }
+    var r: config.Row = config.Row{kind: config.CHOICE, choices: e.choices.data, count: e.choices.len};
+    if (config.choice_at(?r, e.start.s) == n) {
+        vm.fail(c, "a choice setting starts as one of its choices");
+        ret false;
+    }
+    ret true;
 }
 
 fun get(c: *vm.Call) vm.Value {
@@ -57,12 +102,12 @@ fun get(c: *vm.Call) vm.Value {
     var k: config.Kind;
     var s: *config.Slot = nil;
     val e: *host.Editor = host.editor;
-    if (e == nil)         { s = config.extra(x.cfg, x.id, read.arg_text(c, 0), ?k); }
-    or                    { s = e.setting(e.ctx, x, read.arg_text(c, 0), ?k); }
-    if (s == nil)         { ret vm.NIL; }
-    if (k == config.INT)  { ret vm.num(s.n::f64); }
-    if (k == config.BOOL) { ret vm.bool(s.b); }
-    if (k == config.TEXT) { ret vm.str(m, View{data: s.s, len: read.size(s.s)}); }
+    if (e == nil)                               { s = config.extra(x.cfg, x.id, read.arg_text(c, 0), ?k); }
+    or                                          { s = e.setting(e.ctx, x, read.arg_text(c, 0), ?k); }
+    if (s == nil)                               { ret vm.NIL; }
+    if (k == config.INT)                        { ret vm.num(s.n::f64); }
+    if (k == config.BOOL)                       { ret vm.bool(s.b); }
+    if (k == config.TEXT || k == config.CHOICE) { ret vm.str(m, View{data: s.s, len: read.size(s.s)}); }
     val list: vm.Value = vm.array(m);
     var i:    usize    = 0;
     for (i < s.l.len) {
