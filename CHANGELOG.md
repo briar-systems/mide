@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- A project keeps a canvas's command and its folder, and not the environment `mide canvas` was started in, which held whatever the shell held, tokens included. A restored canvas runs its command with the editor's environment, and a state written before keeps its environment no longer: it is not used, and the next save leaves it out (#57).
+
 ## [0.2.1] - 2026-12-17
 
 ### Fixed
