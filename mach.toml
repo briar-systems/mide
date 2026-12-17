@@ -78,7 +78,7 @@ pin = "e19867d22d0e437235cba0f6aac29670fb5479da"
 [dep.std]
 git = "https://github.com/briar-systems/mach-std"
 version = "^10.18.0"
-pin = "a094f50182ce9a8c101fabdac94a794d64c673c8"
+pin = "648f40d2a9e5978261752807e7bbf39b3ac457f0"
 
 [dep.git]
 git = "https://github.com/briar-systems/mach-git"
