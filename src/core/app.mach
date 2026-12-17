@@ -414,6 +414,8 @@ pub def Place: u8;
 # then:  what the answer goes to when the editor itself asked, or nil
 # else:  what a no to a yes or no question the editor asked does, or nil for nothing
 # draft: the document lines asked for are written in, until it is saved or closed, or nil
+# back:  the tab that had the keyboard as lines were asked for, given it back once they are
+#        saved or closed, an item of nil for none
 pub rec Asked {
     owner: u16;
     hook:  u32;
@@ -422,6 +424,7 @@ pub rec Asked {
     then:  fun(*App, str);
     else:  fun(*App);
     draft: *Doc;
+    back:  panes.Tab;
 }
 
 # the menu a press of the right button opened
@@ -688,6 +691,7 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.asked.else   = nil;
     a.asked.hook   = calls.NONE;
     a.asked.draft  = nil;
+    a.asked.back   = panes.Tab{kind: 0, item: nil};
     a.asked.title  = mem.list[u8]();
     a.asked.ids    = mem.list[str]();
     a.status       = mem.list[u8]();

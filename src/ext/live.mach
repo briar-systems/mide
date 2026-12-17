@@ -211,6 +211,12 @@ fun ask(ctx: ptr, q: *host.Question) {
         ret;
     }
     if (q.kind == host.TEXT) {
+        # the tab with the keyboard now has it again once the lines are saved or closed
+        a.asked.back = panes.Tab{kind: 0, item: nil};
+        if (panes.leaf(?a.lay, a.lay.focus)) {
+            val had: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
+            if (had != nil) { a.asked.back = @had; }
+        }
         a.asked.draft = docs.draft(a, q.title, q.start);
         app.say(a, app.INFO, "saving the lines hands them on, and closing them unsaved backs out", nil);
         ret;
@@ -238,6 +244,7 @@ fun unask(ctx: ptr, owner: u16) {
     if (a.asked.owner != owner) { ret; }
     a.asked.hook  = calls.NONE;
     a.asked.draft = nil;
+    a.asked.back  = panes.Tab{kind: 0, item: nil};
 }
 
 fun start(ctx: ptr, r: *host.Run) ptr {

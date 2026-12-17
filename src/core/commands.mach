@@ -1221,6 +1221,7 @@ fun drafted(a: *App, d: *Doc) {
     var tab:  usize = 0;
     val leaf: usize = panes.find(?a.lay, app.DOC, d.v, ?tab);
     if (leaf != panes.NONE) { views.close_tab(a, leaf, tab); }
+    views.give_back(a);
 }
 
 # a yes to a question an extension asked, or the editor for one

@@ -143,9 +143,25 @@ pub fun take(a: *App, leaf: usize, tab: usize) {
 pub fun close_tab(a: *App, leaf: usize, tab: usize) {
     val p: *panes.Node = panes.at(?a.lay, leaf);
     if (tab >= p.tabs.len) { ret; }
-    end(a, p.tabs.data[tab]);
+    val t:     panes.Tab = p.tabs.data[tab];
+    val lines: bool      = t.kind == app.DOC && a.asked.draft != nil && (t.item::*doc.View).doc == a.asked.draft;
+    end(a, t);
     take(a, leaf, tab);
     app.focus(a, a.lay.focus);
+    if (lines) { give_back(a); }
+}
+
+# the tab that had the keyboard as lines were asked for has it again, once they are saved or
+# closed, when it is still open
+pub fun give_back(a: *App) {
+    val t: panes.Tab = a.asked.back;
+    a.asked.back = panes.Tab{kind: 0, item: nil};
+    if (t.item == nil) { ret; }
+    var tab:  usize = 0;
+    val leaf: usize = panes.find(?a.lay, t.kind, t.item, ?tab);
+    if (leaf == panes.NONE) { ret; }
+    panes.at(?a.lay, leaf).tab = tab;
+    app.focus(a, leaf);
 }
 
 # end what a tab shows that no pane shows any more: a document's view, the document with its
