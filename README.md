@@ -133,7 +133,7 @@ The file being worked on is drawn in the accent in the file tree (`ui.mark_open_
 
 Two files in the same format, the project's read over the user's:
 
-- `~/.config/mide/config.toml` (or under `$XDG_CONFIG_HOME`)
+- `mide/config.toml` in the host's config folder: `$XDG_CONFIG_HOME` when it is set, otherwise `~/.config` on Linux, `~/Library/Application Support` on macOS and `%APPDATA%` on Windows
 - `.mide.toml` in the project
 
 ### The Settings view
@@ -275,7 +275,7 @@ Each editor listens on a socket of its own, in `$XDG_RUNTIME_DIR/mide` (or `run`
 
 ## Extensions
 
-An extension is a folder in `~/.config/mide/extensions/<account>/<name>/` with an `extension.toml` and a `main.mevl`, and its id is `account/name`, as `briar-systems/lua`. [mide-ext-template](https://github.com/briar-systems/mide-ext-template) is where one starts, and [its README](https://github.com/briar-systems/mide-ext-template#readme) is the guide to writing one. `src/ext/api/` declares everything a program can use.
+An extension is a folder in `extensions/<account>/<name>/` beside the settings file with an `extension.toml` and a `main.mevl`, and its id is `account/name`, as `briar-systems/lua`. [mide-ext-template](https://github.com/briar-systems/mide-ext-template) is where one starts, and [its README](https://github.com/briar-systems/mide-ext-template#readme) is the guide to writing one. `src/ext/api/` declares everything a program can use.
 
 The api is `1.1`. An extension says the least it needs in its manifest, `api = "1.1"`, and one that says `1.0` is not given what came in `1.1`: `mide.file` is not found, and anything else of it is refused with a message naming the manifest line that would allow it. What came in `1.1`:
 
@@ -295,7 +295,7 @@ The api is `1.1`. An extension says the least it needs in its manifest, `api = "
 - `view.focused()` names the extension's view with the keyboard, which is the view a command at a view or an opener, or a detail's button, runs in.
 - `view.state(name, text)` keeps a text for a view with its project's state, and the view's `restore` is handed it once each time the project opens where it was left off, however often the view is added.
 
-Extensions are installed from indexes, git repositories of pins named by `[extensions] registries`, which starts as `https://github.com/briar-systems/mide-ext`. A pin names an extension's own repository, the commit a release tag of it named, and the hash of its files. The indexes are read in the background as the editor starts, and an extension is fetched from its own repository at that commit, checked against the hash and the programs the pin says it may start, and only then installed. What is installed is kept in `~/.config/mide/extensions.lock`, and a settings folder with a lock installs the same pins where they are missing, from a cache when it has them. A pin installs that way with no question only when someone on this machine agreed to it and every program it may start. The others are asked about once, together, as a lock that came with someone else's settings is no yes of yours. What was agreed to is kept in `approved.toml` in the machine's cache, which does not travel with the settings.
+Extensions are installed from indexes, git repositories of pins named by `[extensions] registries`, which starts as `https://github.com/briar-systems/mide-ext`. A pin names an extension's own repository, the commit a release tag of it named, and the hash of its files. The indexes are read in the background as the editor starts, and an extension is fetched from its own repository at that commit, checked against the hash and the programs the pin says it may start, and only then installed. What is installed is kept in `extensions.lock` beside the settings, and a settings folder with a lock installs the same pins where they are missing, from a cache when it has them. A pin installs that way with no question only when someone on this machine agreed to it and every program it may start. The others are asked about once, together, as a lock that came with someone else's settings is no yes of yours. What was agreed to is kept in `approved.toml` in `mide` in the host's cache folder (`$XDG_CACHE_HOME` when set, otherwise `~/.cache`, `~/Library/Caches` or `%LOCALAPPDATA%`), which does not travel with the settings, and so is the cache of fetched indexes and sources.
 
 `Extensions: Show` opens the Extensions view as a tab where documents open, and so does choosing Extensions in an empty pane. It is one list of every extension, installed or in an index, sorted by name, with the picked one's detail beside it, or under it in a pane narrower than 100 columns. `Tab` moves between the filters All, Installed, Updates, Available and Dev, each with its count, and `/` searches ids, names and what each says it does. The header says how each index's last read went: how long ago, still reading, or why it failed. Nothing waits on a read.
 
