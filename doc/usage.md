@@ -100,6 +100,8 @@ Some `Ctrl+Shift` keys only reach mide in terminals that report keys in full: ki
 
 "Extensions: Show" opens the list of installed and available extensions. Pick one and press `i` to install, `u` to update, `d` to remove. `Ctrl+U` updates everything. Each extension may start only the programs its manifest names, and you're asked before it can.
 
+A program is given what mide offers it and mevl's std, except `std.file` and `std.console.read`: it reads files through `mide.file`, and whatever it prints is kept with it.
+
 To work on one, `mide ext dev <folder>` loads it from that folder and reloads it on save, and `mide ext test <folder>` runs its tests without an editor. [mide-ext-template](https://github.com/briar-systems/mide-ext-template) is the guide.
 
 ## Not there yet
