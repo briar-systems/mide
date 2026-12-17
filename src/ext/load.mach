@@ -6,6 +6,7 @@
 # cannot stand in for. a program that only adds data, as a language is, is let go once it
 # has run, and one that left something to call is kept to be called.
 
+use mc: mevl.compile;
 use mevl.vm;
 use mide.base.mem;
 use mide.base.mem.Bytes;
@@ -294,8 +295,8 @@ fun opened(x: *Ext, entry: str, path: *Bytes, text: *Vector[u8]) bool {
     ret true;
 }
 
-# make a vm as every extension's is: the mide.* modules bound, every file it uses found by
-# find, and what an extension is held from taken away unless the program is its author's own
+# make a vm as every extension's is: the mide.* modules bound, and what an extension is held
+# from taken away unless the program is its author's own
 # ---
 # v:   the vm to make, which stays where it is until it is ended
 # x:   the extension, which find and what the program writes are given
@@ -303,7 +304,7 @@ fun opened(x: *Ext, entry: str, path: *Bytes, text: *Vector[u8]) bool {
 fun made(v: *vm.Vm, x: *Ext, way: Way) {
     var out: vm.Output = way.out;
     if (out == nil) { out = say; }
-    vm.init(v, mem.a, vm.Options{threads: 1, out: out, err: out, ctx: x, limit: way.limit, find: find, floor: FLOOR});
+    vm.init(v, mem.a, vm.Options{threads: 1, out: out, err: out, ctx: x, limit: way.limit, floor: FLOOR});
     var i: usize = 0;
     for (i < MODULES_N) {
         MODULES[i].bind(v);
@@ -312,12 +313,25 @@ fun made(v: *vm.Vm, x: *Ext, way: Way) {
     if (!way.own) { held(v); }
 }
 
-# put why a vm did not load or compile a program in what the extension said, where a person reads it
-fun failed(x: *Ext, v: *vm.Vm) {
-    val why: View = vm.failure(v);
+# put why a program did not compile or load in what the extension said, where a person reads it
+fun failed(x: *Ext, why: View) {
     x.why = x.said.len;
     mem.put(?x.said, why.data, why.len);
     mem.putc(?x.said, '\n');
+}
+
+# compile an extension's program from its source, every file it uses found by find, never
+# taken as an image
+# ---
+# x:    the extension, which find is given
+# path: the path its first file goes by
+# text: that file's text
+# made: receives the image, held until mc.dnit, which is called whatever this gives
+# ret:  whether it compiled. when not, said holds why
+fun compiled(x: *Ext, path: str, text: *Vector[u8], made: *mc.Result) bool {
+    val ok: bool = mc.text(made, mem.a, mc.Options{find: find, ctx: x, level: mc.FULL}, path, View{data: text.data, len: text.len});
+    if (!ok) { failed(x, made.problems); }
+    ret ok;
 }
 
 # compile and run a program of an extension, in place of the one it was running, in a vm
@@ -338,12 +352,16 @@ pub fun begin(x: *Ext, way: Way) bool {
     x.vm        = mem.new[vm.Vm]();
     x.strs_seen = false;
     made(x.vm, x, way);
-    # compiled from its source, every file it uses found by find, never taken as an image
-    val ok: bool = vm.load_text(x.vm, mem.z(?path), View{data: text.data, len: text.len});
+    var image: mc.Result;
+    var ok:    bool = compiled(x, mem.z(?path), ?text, ?image);
+    if (ok) {
+        ok = vm.load(x.vm, image.image);
+        if (!ok) { failed(x, vm.failure(x.vm)); }
+    }
+    mc.dnit(?image);
     mem.drop[u8](?text);
     forget();
     if (!ok) {
-        failed(x, x.vm);
         stop(x);
         ret false;
     }
@@ -388,10 +406,15 @@ pub fun compile(x: *Ext) bool {
     # a vm of its own, made as start makes one, which a check leaves holding no program
     var v: vm.Vm;
     made(?v, x, Way{entry: main, limit: host.LIMIT});
-    val ok: bool = vm.check_text(?v, mem.z(?path), View{data: text.data, len: text.len});
+    var image: mc.Result;
+    var ok:    bool = compiled(x, mem.z(?path), ?text, ?image);
+    if (ok) {
+        ok = vm.check(?v, image.image);
+        if (!ok) { failed(x, vm.failure(?v)); }
+    }
+    mc.dnit(?image);
     mem.drop[u8](?text);
     forget();
-    if (!ok) { failed(x, ?v); }
     vm.dnit(?v);
     ret ok;
 }

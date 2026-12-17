@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- mide embeds mevl 0.7.0. An extension is compiled to an image and the image loaded, and a vm that runs out of memory ends without taking the editor with it (#90).
+
 ## [0.5.0] - 2026-12-17
 
 ### Added
