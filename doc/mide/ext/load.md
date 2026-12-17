@@ -14,11 +14,16 @@ Source: [`src/ext/load.mach`](../../../src/ext/load.mach)
 
 Uses types from [`mide.ext.host`](host.md).
 
+| Type | | |
+| :--- | :--- | :--- |
+| [`Way`](#way) | `rec` | how an extension's program is loaded |
+
 | Functions | |
 | :--- | :--- |
 | [`same`](#same) | whether text of a length is a word |
 | [`declare`](#declare) | write what a script can use of the editor to a folder, as mide/\<module>.mevl, for a tool that reads scripts to find where the editor's own programs do |
 | [`stop`](#stop) | take away everything an extension added and end its program |
+| [`begin`](#begin) | compile and run a program of an extension, in place of the one it was running, in a vm made as every extension's is |
 | [`start`](#start) | compile and run an extension's program, in place of the one it was running |
 | [`holds`](#holds) | whether a folder holds an extension: a manifest in it |
 | [`folders`](#folders) | the folders in a folder, by name, each as a full path to be freed by the caller |
@@ -27,6 +32,31 @@ Uses types from [`mide.ext.host`](host.md).
 | [`all`](#all) | load the extensions, deciding in this one place where each id loads from: every one installed, each in a folder of its account's, \<home>/\<account>/\<name>, but for one whose id a dev folder's manifest gives, which loads from that folder in its place |
 
 ---
+
+## Types
+
+### Way
+
+```mach
+pub rec Way {
+    entry: str;
+    limit: f64;
+    out:   mevl.vm.Output;
+    own:   bool;
+}
+```
+
+how an extension's program is loaded. the editor loads it from main.mevl, and a tool may
+from another of its files, as its own tests are. what it is given, the mide.* modules at
+its api and the natives of whichever editor is attached, and where its uses are found are
+the same either way
+
+| Field | Type | |
+| :--- | :--- | :--- |
+| `entry` | `str` | the program's first file, a path in the extension's folder |
+| `limit` | `f64` | the seconds it may run as it loads, 0 for as long as it takes |
+| `out` | `mevl.vm.Output` | where what it writes goes, nil to keep it with the extension for a person to read |
+| `own` | `bool` | the program is its author's own test, run by them on their own machine, which is given what an extension is held from, as a test reads its fixtures from disk |
 
 ## Functions
 
@@ -60,6 +90,21 @@ pub fun stop(x: *Ext)
 ```
 
 take away everything an extension added and end its program
+
+### begin
+
+```mach
+pub fun begin(x: *Ext, way: Way) bool
+```
+
+compile and run a program of an extension, in place of the one it was running, in a vm
+made as every extension's is
+
+| Parameter | |
+| :--- | :--- |
+| `x` | the extension |
+| `way` | its first file, and how long it may run and where what it writes goes |
+| **returns** | whether it loaded and ran. when not, said holds why, and nothing of it is left |
 
 ### start
 

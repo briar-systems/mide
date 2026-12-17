@@ -5,8 +5,10 @@
 # only when the script waits. nothing runs, and no file is read or written.
 
 use loom.core.color;
+use mevl.vm;
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.base.paths;
 use mide.base.peek;
 use mide.core.app;
 use mide.core.calls;
@@ -1238,17 +1240,8 @@ fun clear(s: *Stage) {
     host.attach(nil);
 }
 
-# play a script: load the extension on a stage, read the settings the script starts
-# with, and take each step after, writing down what the extension does
-# ---
-# x:   the extension, its folder set
-# t:   the script
-# out: receives what it did
-# why: receives why the script could not be played: the extension did not load, or a
-#      step could not be done
-# ret: whether it was played
-pub fun play(x: *Ext, t: *Trial, out: *Bytes, why: *Bytes) bool {
-    var s: Stage;
+# set a stage up for an extension, attached as the editor it is given
+fun raise(s: *Stage, x: *Ext, t: *Trial) {
     s.x      = x;
     s.t      = t;
     s.out    = mem.list[u8]();
@@ -1269,7 +1262,21 @@ pub fun play(x: *Ext, t: *Trial, out: *Bytes, why: *Bytes) bool {
     config.defaults(?s.cfg, color.Depth.truecolor{});
     host.settings = ?s.cfg;
     x.cfg         = ?s.cfg;
-    host.attach(editor(?s));
+    host.attach(editor(s));
+}
+
+# play a script: load the extension on a stage, read the settings the script starts
+# with, and take each step after, writing down what the extension does
+# ---
+# x:   the extension, its folder set
+# t:   the script
+# out: receives what it did
+# why: receives why the script could not be played: the extension did not load, or a
+#      step could not be done
+# ret: whether it was played
+pub fun play(x: *Ext, t: *Trial, out: *Bytes, why: *Bytes) bool {
+    var s: Stage;
+    raise(?s, x, t);
     fin {
         clear(?s);
         mem.put(out, s.out.data, s.out.len);
@@ -1310,6 +1317,35 @@ pub fun play(x: *Ext, t: *Trial, out: *Bytes, why: *Bytes) bool {
         settle(?s);
         flush(?s);
     }
+    ret true;
+}
+
+# run a program of an extension on a stage, as its own tests are: made as every extension's
+# is, from another of its files, with the stage's editor behind every mide.* it calls
+# ---
+# x:   the extension, its folder set
+# way: the program's first file, in the extension's folder, where what it writes goes, and
+#      whether it is its author's own test
+# why: receives why it did not load or run
+# ret: whether it ran to its end
+pub fun run_file(x: *Ext, way: load.Way, why: *Bytes) bool {
+    var t: Trial = trial.empty();
+    var s: Stage;
+    raise(?s, x, ?t);
+    fin {
+        clear(?s);
+        mem.drop[u8](?s.out);
+        mem.drop[u8](?s.why);
+        trial.free(?t);
+    }
+    panels.unhand();
+    if (!load.begin(x, way)) {
+        mem.put(why, x.said.data, x.said.len);
+        ret false;
+    }
+    # the tasks it started run to their end, and what it asked of the editor is done
+    vm.drain(x.vm);
+    settle(?s);
     ret true;
 }
 
@@ -1904,4 +1940,134 @@ test play__a_call_a_person_makes_waits_for_where_the_cursor_went {
         \\
     ;
     if (!has(mem.z(?out), shrink)) { ret 7; }
+}
+
+#[testing]
+var heard: Bytes;
+
+#[testing]
+fun hear_out(ctx: ptr, text: View) {
+    mem.put(?heard, text.data, text.len);
+}
+
+test run_file__a_program_of_an_extension_calls_the_stage_and_is_refused_as_at_load {
+    var al:   A.Allocator;
+    val made: err[A.Error] = pages.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    val dir: str = load.scratch();
+    if (dir == nil) { ret 70; }
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+    heard = mem.list[u8]();
+    val unit: str = paths.absolute(dir, "test/unit");
+    val lib:  str = paths.absolute(dir, "lib");
+    fs.create_dir_all(mem.a, unit, 0o755);
+    fs.create_dir_all(mem.a, lib, 0o755);
+    mem.free(unit);
+    mem.free(lib);
+    write_as(dir, "extension.toml", "id = \"kit\"\nmide = \"0.2.0\"\n");
+    write_as(dir, "main.mevl", "use mide.editor\n");
+    write_as(dir, "lib/word.mevl", "fun word() str do ret \"found\" end\n");
+    # its uses start at the extension's folder, and mide.* is the stage behind it
+    write_as(
+        dir,
+        "test/unit/all.mevl",
+        \\use lib.word
+        \\use mide.editor
+        \\use mide.view
+        \\use std.console
+        \\
+        \\editor.warn("careful")
+        \\view.add(view.spec{name: "kit.list", title: "Kit", side: "bottom"})
+        \\view.rows("kit.list", [view.row{id: "a", text: "one"}])
+        \\view.show("kit.list")
+        \\if not view.shown("kit.list") do fail "the view is not shown" end
+        \\view.select("kit.list", "a")
+        \\console.print("{word.word()} {view.picked("kit.list")}")
+        );
+    val x:   *Ext  = host.at(dir, host.LOCAL);
+    val all: str   = paths.absolute(dir, "test/unit/all.mevl");
+    var why: Bytes = mem.list[u8]();
+    val ran: bool  = run_file(x, load.Way{entry: all, out: hear_out}, ?why);
+    mem.free(all);
+    if (!ran)                                    { ret 2; }
+    if (!str_equals(mem.z(?heard), "found a\n")) { ret 3; }
+
+    # what the editor refuses at load is refused the same: an extension that names a mide
+    # before mide.file is not given it, and no file of its own stands in for it
+    write_as(dir, "extension.toml", "id = \"kit\"\nmide = \"0.1.0\"\n");
+    val stand: str = paths.absolute(dir, "mide");
+    fs.create_dir_all(mem.a, stand, 0o755);
+    mem.free(stand);
+    write_as(dir, "mide/file.mevl", "fun size(p: str) num do ret 1 end\n");
+    val uses: str = "use mide.file\nfile.size(\"x\")\n";
+    write_as(dir, "main.mevl", uses);
+    write_as(dir, "test/unit/f.mevl", uses);
+    if (load.start(x)) { ret 4; }
+    var at_load: Bytes = mem.list[u8]();
+    mem.put(?at_load, x.said.data, x.said.len);
+    val f: str = paths.absolute(dir, "test/unit/f.mevl");
+    why.len = 0;
+    val refused: bool = !run_file(x, load.Way{entry: f, out: hear_out}, ?why);
+    mem.free(f);
+    if (!refused) { ret 5; }
+    # the same refusal, but for the file it names
+    if (!has(mem.z(?at_load), "main.mevl:1:10: there is no file for 'mide.file'"))    { ret 6; }
+    if (!has(mem.z(?why), "test/unit/f.mevl:1:10: there is no file for 'mide.file'")) { ret 7; }
+}
+
+test run_file__an_authors_own_test_is_given_the_disk_and_input_the_editor_holds_from_it {
+    var al:   A.Allocator;
+    val made: err[A.Error] = pages.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    val dir: str = load.scratch();
+    if (dir == nil) { ret 70; }
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+    heard = mem.list[u8]();
+    write_as(dir, "extension.toml", "id = \"kit\"\nmide = \"0.2.0\"\n");
+    # a fixture written and read back, and the input named, though never read here
+    # its path as a mevl text, a windows folder's backslashes written forward
+    var at: Bytes = mem.list[u8]();
+    var i:  usize = 0;
+    for (dir[i] != 0) {
+        if (dir[i] == '\\') { mem.putc(?at, '/'); }
+        or                  { mem.putc(?at, dir[i]); }
+        i = i + 1;
+    }
+    var uses: Bytes = mem.list[u8]();
+    mem.puts(?uses, "use std.console\nuse std.file\nfun ask() str do ret console.read() end\nfile.write(\"");
+    mem.puts(?uses, mem.z(?at));
+    mem.puts(?uses, "/fixture.txt\", \"x\")\nconsole.print(file.read(\"");
+    mem.puts(?uses, mem.z(?at));
+    mem.puts(?uses, "/fixture.txt\"))\n");
+    mem.drop[u8](?at);
+    write_as(dir, "main.mevl", mem.z(?uses));
+    write_as(dir, "own.mevl", mem.z(?uses));
+    val x:   *Ext  = host.at(dir, host.LOCAL);
+    var why: Bytes = mem.list[u8]();
+    val own: str   = paths.absolute(dir, "own.mevl");
+    val ran: bool  = run_file(x, load.Way{entry: own, out: hear_out, own: true}, ?why);
+    if (!ran || !str_equals(mem.z(?heard), "x\n")) { ret 2; }
+
+    # the same program is refused it as the editor loads it, and as a tool runs it for another
+    heard.len = 0;
+    val fixture: str = paths.absolute(dir, "fixture.txt");
+    fs.remove_all(mem.a, fixture);
+    mem.free(fixture);
+    if (load.start(x) || !has(mem.z(?x.said), "which this host does not supply") || heard.len != 0) { ret 3; }
+    why.len = 0;
+    if (run_file(x, load.Way{entry: own, out: hear_out}, ?why) || !has(mem.z(?why), "which this host does not supply")) { ret 4; }
+    mem.free(own);
+    # each of the two alone
+    write_as(dir, "main.mevl", "use std.file\nvar t: str = file.read(\"extension.toml\")\n");
+    if (load.start(x) || !has(mem.z(?x.said), "'std.file.read'")) { ret 5; }
+    write_as(dir, "main.mevl", "use std.console\nfun ask() str do ret console.read() end\n");
+    if (load.start(x) || !has(mem.z(?x.said), "'std.console.read'")) { ret 6; }
 }

@@ -10,7 +10,7 @@ extensions.lock: what is installed, each at the pin it was installed at
     tag      = "v0.1.1"
     commit   = "baa67d922bf3e8940c96a5d698b6d0eda1067fe0"
     hash     = "sha256:3ee30ecd..."
-    api      = "1.0"
+    mide     = "0.3.0"
     runs     = ["lua", "lua-language-server", "stylua"]
 
 it is kept beside the settings and written by the editor as it installs, brings up to

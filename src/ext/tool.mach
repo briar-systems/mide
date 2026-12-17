@@ -1,9 +1,16 @@
 # extensions from the command line, with no editor: for whoever writes one, and for a
-# repository of them to check what it is sent
-use mide.core.commands;
+# repository of them to check what it is sent. mide is the whole of an extension's
+# toolchain, the mevl it embeds compiling, running and serving an editor its programs, so
+# none needs a mevl of its own
+use mevl.core.list;
+use mevl.core.list.List;
+use mevl.core.view;
+use mevl.lsp.stdio;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.paths;
+use mide.core.commands;
+use mide.core.config;
 use mide.core.panels;
 use mide.ext.host;
 use mide.ext.host.Ext;
@@ -28,6 +35,7 @@ use std.types.string.str;
 use std.types.string.str_compare;
 use std.types.string.str_ends_with;
 use std.types.string.str_len;
+use std.types.view.View;
 
 # one letter for each class of text, in class order
 val LETTERS: [syntax.CLASSES]u8 = [syntax.CLASSES]u8{' ', 'k', 't', 'f', 'c', 'n', 's', '#', 'a', '$', '.'};
@@ -66,6 +74,76 @@ pub fun api(dir: str) i64 {
         ret 1;
     }
     ret 0;
+}
+
+# the folder of the extension a file is in: the nearest at or above it with an
+# extension.toml, owned, or nil when there is none
+fun home(file: str) str {
+    var dir: str = paths.absolute(file, "..");
+    for (!load.holds(dir)) {
+        val up: str = paths.absolute(dir, "..");
+        if (str_compare(up, dir) == 0) {
+            mem.free(up);
+            mem.free(dir);
+            ret nil;
+        }
+        mem.free(dir);
+        dir = up;
+    }
+    ret dir;
+}
+
+# what a program run from the command line writes, put on stdout as it is written
+fun shout(ctx: ptr, text: View) {
+    var b: Bytes = mem.list[u8]();
+    mem.put(?b, text.data, text.len);
+    print.print(mem.z(?b));
+    mem.drop[u8](?b);
+}
+
+# run a program of an extension with no editor, as its own tests are: loaded as the editor
+# loads its main.mevl, its uses found in the folder of the extension it is in and mide.*
+# what that extension is given, with a stage behind every mide.* it calls
+# ---
+# file: the program's first file
+# ret:  0 when it ran to its end, 1 when it did not compile, load or run
+pub fun run(file: str) i64 {
+    val full: str = paths.absolute(nil, file);
+    fin { mem.free(full); }
+    val dir: str = home(full);
+    if (dir == nil) {
+        print.eprintlnf("mide: {} is in no extension: no folder at or above it has an extension.toml", file);
+        ret 1;
+    }
+    val x: *Ext = host.at(dir, host.LOCAL);
+    mem.free(dir);
+    # the editor's own names are there first, as they are when it runs
+    manage.declare();
+    var why: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?why); }
+    # its author runs their own tests, which may print and read their fixtures as they will
+    if (!stage.run_file(x, load.Way{entry: full, out: shout, own: true}, ?why)) {
+        print.eprint(mem.z(?why));
+        ret 1;
+    }
+    ret 0;
+}
+
+# serve an editor the mevl language over stdin and stdout, the editor's own declarations of
+# mide.* written where it finds them, as `mide ext api` writes them
+# ---
+# ret: 0 once the editor asked to shut down and leave, 1 when it left another way or there
+#      is no folder to write the declarations to
+pub fun lsp() i64 {
+    val dir: str = config.api_path();
+    if (dir == nil || !load.declare(dir)) {
+        print.eprintln("mide: there is no folder to write the declarations of mide.* to");
+        mem.free(dir);
+        ret 1;
+    }
+    var shared: List[View] = list.init[View](mem.a);
+    list.push[View](?shared, view.of(dir));
+    ret stdio.serve(mem.a, shared);
 }
 
 # load an extension and say what it added

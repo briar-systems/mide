@@ -109,7 +109,7 @@ pub rec Index {
 # gains:   the programs that pin starts that it may not now, parted by commas
 # url:     it was installed from a repository no index names
 # index:   the name of the index it is from, when that is not the first
-# needs:   the pin it would install needs an api this mide does not give
+# needs:   the pin it would install needs a newer mide than this one
 # busy:    it is being fetched
 pub rec Item {
     id:      str;
@@ -255,14 +255,13 @@ pub fun has_settings(x: *Ext) bool {
     ret false;
 }
 
-# the first line of why an extension last failed, with no folder before its file's name
+# the first line of why an extension last failed, which names its files as they are in
+# its folder
 fun first_said(x: *Ext, out: *Bytes) {
     var from: usize = x.why;
     if (from > x.said.len) { from = 0; }
     var i: usize = from;
     for (i < x.said.len && x.said.data[i] != '\n') { i = i + 1; }
-    val n: usize = read.size(x.dir);
-    if (i - from > n + 1 && load.same(?x.said.data[from], n, x.dir) && paths.is_separator(x.said.data[from + n])) { from = from + n + 1; }
     mem.put(out, ?x.said.data[from], i - from);
 }
 
@@ -594,7 +593,7 @@ fun relist(a: *App) {
         if (to != nil) {
             mem.free(it.to);
             it.to    = own(to.tag);
-            it.needs = !host.satisfies(host.API, to.api);
+            it.needs = !host.runs_on(to.mide);
             gained(x, to, ?more);
         }
         it.gains = own(mem.z(?more));
@@ -617,7 +616,7 @@ fun relist(a: *App) {
             to:      own(""),
             gains:   own(""),
             index:   index_of(a, e.registry),
-            needs:   !host.satisfies(host.API, e.api),
+            needs:   !host.runs_on(e.mide),
             busy:    busy(e.id),
         });
     }
@@ -858,8 +857,8 @@ fun unpeek(x: *Ext) {
 
 # whether a source that was fetched is what its pin says
 #
-# its files hash to the pin's hash, its manifest's id is the pin's name, it needs an api
-# this editor supplies and it may start exactly the programs the pin names. a source got
+# its files hash to the pin's hash, its manifest's id is the pin's name, it names a mide no
+# newer than this one and it may start exactly the programs the pin names. a source got
 # by url has no pin to hold it to, and what it is becomes its pin.
 # ---
 # g:   the source, its fetch over
@@ -901,7 +900,7 @@ fun verified(g: *Getting, why: *Bytes) bool {
             mem.push[str](?g.pin.runs, mem.dup(x.runs.data[i]));
             i = i + 1;
         }
-        g.pin.api = x.api;
+        g.pin.mide = x.mide;
         ret true;
     }
     if (!str_equals(x.local, g.pin.name)) {
@@ -1140,9 +1139,8 @@ pub fun installable(id: str, why: *Bytes) bool {
         mem.puts(why, "being fetched");
         ret false;
     }
-    if (!host.satisfies(host.API, e.api)) {
-        mem.puts(why, "needs api ");
-        host.api_write(e.api, why);
+    if (!host.runs_on(e.mide)) {
+        host.newer(e.mide, why);
         ret false;
     }
     ret true;
@@ -1227,7 +1225,7 @@ fun update(a: *App, only: str) {
         i = i + 1;
         if (x.gone || only != nil && !str_equals(x.id, only)) { cnt; }
         val e: *Entry = newer(x);
-        if (e == nil || busy(x.id) || !host.satisfies(host.API, e.api)) { cnt; }
+        if (e == nil || busy(x.id) || !host.runs_on(e.mide)) { cnt; }
         var more: Bytes = mem.list[u8]();
         val asks: bool  = gained(x, e, ?more);
         mem.drop[u8](?more);
@@ -1315,9 +1313,8 @@ pub fun updatable(x: *Ext, why: *Bytes) bool {
         mem.puts(why, "at its index's pin");
         ret false;
     }
-    if (!host.satisfies(host.API, e.api)) {
-        mem.puts(why, "needs api ");
-        host.api_write(e.api, why);
+    if (!host.runs_on(e.mide)) {
+        host.newer(e.mide, why);
         ret false;
     }
     ret true;
@@ -1424,7 +1421,7 @@ fun from_url(a: *App, answer: str) {
         tag:      mem.dup(""),
         commit:   mem.dup(""),
         hash:     mem.dup(""),
-        api:      host.API,
+        mide:     host.MIDE,
         runs:     mem.list[str](),
     };
     get(a, ?pin, URL);
@@ -1765,7 +1762,7 @@ fun entry_for(id: str, name: str, tag: str) Entry {
         tag:      mem.dup(tag),
         commit:   mem.dup("baa67d922bf3e8940c96a5d698b6d0eda1067fe0"),
         hash:     mem.dup("sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04"),
-        api:      host.API,
+        mide:     host.MIDE,
         runs:     mem.list[str](),
     };
 }
@@ -1827,6 +1824,27 @@ test question__names_the_extension_with_the_programs_it_may_start {
     question(entry("ann/ini"), ?q);
     if (!str_equals(mem.z(?q), "install ann/ini v0.2.0? it starts no programs")) { ret 3; }
     if (entry("ann/ini") == nil || entry("ann/go") != nil)                       { ret 4; }
+}
+
+test installable__refuses_an_entry_that_needs_a_newer_mide_naming_both {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 9; }
+    mem.a = ?al;
+    known = mem.list[Entry]();
+    var far: Entry = entry_for("ann/far", "far", "v1.0.0");
+    far.mide = host.Version{major: host.MIDE.major, minor: host.MIDE.minor + 1, patch: 0};
+    mem.push[Entry](?known, far);
+    mem.push[Entry](?known, entry_for("ann/near", "near", "v0.1.0"));
+    var why: Bytes = mem.list[u8]();
+    if (!installable("ann/near", ?why) || why.len != 0) { ret 2; }
+    if (installable("ann/far", ?why))                   { ret 3; }
+    var want: Bytes = mem.list[u8]();
+    mem.puts(?want, "it needs mide ");
+    host.version_write(far.mide, ?want);
+    mem.puts(?want, ", and this is mide ");
+    host.version_write(host.MIDE, ?want);
+    if (!str_equals(mem.z(?why), mem.z(?want))) { ret 4; }
 }
 
 test index_name__is_the_last_part_of_the_url {

@@ -8,6 +8,7 @@
 
 use mevl.vm;
 use mide.base.mem;
+use mide.base.mem.Bytes;
 use mide.base.paths;
 use mide.core.calls;
 use mide.core.commands;
@@ -40,6 +41,7 @@ use std.types.bool.true;
 use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
+use std.types.string.str_ends_with;
 use std.types.string.str_equals;
 use std.types.string.str_len;
 use std.types.view.View;
@@ -59,18 +61,16 @@ rec Module {
     since: host.Api;
 }
 
-val V1_0: host.Api = host.Api{major: 1, minor: 0};
-
 val MODULES_N: usize             = 9;
 val MODULES:   [MODULES_N]Module = [MODULES_N]Module{
-    Module{name: "language", text: ?speak.SOURCE[0], len: $length_of(speak.SOURCE), bind: speak.bind, since: V1_0},
-    Module{name: "setting", text: ?tune.SOURCE[0], len: $length_of(tune.SOURCE), bind: tune.bind, since: V1_0},
-    Module{name: "command", text: ?act.COMMAND[0], len: $length_of(act.COMMAND), bind: act.bind_command, since: V1_0},
-    Module{name: "menu", text: ?act.MENU[0], len: $length_of(act.MENU), bind: act.bind_menu, since: V1_0},
-    Module{name: "event", text: ?hear.SOURCE[0], len: $length_of(hear.SOURCE), bind: hear.bind, since: V1_0},
-    Module{name: "process", text: ?spawn.SOURCE[0], len: $length_of(spawn.SOURCE), bind: spawn.bind, since: V1_0},
-    Module{name: "view", text: ?show.SOURCE[0], len: $length_of(show.SOURCE), bind: show.bind, since: V1_0},
-    Module{name: "editor", text: ?desk.SOURCE[0], len: $length_of(desk.SOURCE), bind: desk.bind, since: V1_0},
+    Module{name: "language", text: ?speak.SOURCE[0], len: $length_of(speak.SOURCE), bind: speak.bind, since: host.V1_0},
+    Module{name: "setting", text: ?tune.SOURCE[0], len: $length_of(tune.SOURCE), bind: tune.bind, since: host.V1_0},
+    Module{name: "command", text: ?act.COMMAND[0], len: $length_of(act.COMMAND), bind: act.bind_command, since: host.V1_0},
+    Module{name: "menu", text: ?act.MENU[0], len: $length_of(act.MENU), bind: act.bind_menu, since: host.V1_0},
+    Module{name: "event", text: ?hear.SOURCE[0], len: $length_of(hear.SOURCE), bind: hear.bind, since: host.V1_0},
+    Module{name: "process", text: ?spawn.SOURCE[0], len: $length_of(spawn.SOURCE), bind: spawn.bind, since: host.V1_0},
+    Module{name: "view", text: ?show.SOURCE[0], len: $length_of(show.SOURCE), bind: show.bind, since: host.V1_0},
+    Module{name: "editor", text: ?desk.SOURCE[0], len: $length_of(desk.SOURCE), bind: desk.bind, since: host.V1_0},
     Module{name: "file", text: ?file.SOURCE[0], len: $length_of(file.SOURCE), bind: file.bind, since: host.V1_1}
 };
 
@@ -87,20 +87,55 @@ pub fun same(text: *u8, n: usize, word: str) bool {
     ret word[n] == 0;
 }
 
-# the editor's own text for a module a program uses, as mide.language. ctx is the Ext, and
-# a module that came in a later version than it asks for is not there for it
+# the text of each file of an extension's folder a program being compiled uses, let go
+# once it is compiled
+var texts: Vector[Vector[u8]];
+
+# the text of a file a program uses, by its use path. ctx is the Ext. mide.<name> is the
+# editor's own text, which no file of the extension can stand in for, and a module that
+# came in a later api than the mide it names gives is not there for it. any other path is
+# a file under the extension's folder, a.b at a/b.mevl, so its folder is where every use
+# starts, whichever of its files the program starts at
 fun find(ctx: ptr, name: View, out: *View) bool {
     val x: *Ext = ctx;
-    if (name.len < 6 || !same(name.data, 5, "mide.")) { ret false; }
-    var i: usize = 0;
-    for (i < MODULES_N) {
-        if (same(?name.data[5], name.len - 5, MODULES[i].name) && host.satisfies(x.api, MODULES[i].since)) {
-            @out = View{data: MODULES[i].text, len: MODULES[i].len};
-            ret true;
+    if (name.len >= 5 && same(name.data, 5, "mide.")) {
+        var i: usize = 0;
+        for (i < MODULES_N) {
+            if (same(?name.data[5], name.len - 5, MODULES[i].name) && host.satisfies(host.gate(x), MODULES[i].since)) {
+                @out = View{data: MODULES[i].text, len: MODULES[i].len};
+                ret true;
+            }
+            i = i + 1;
         }
+        ret false;
+    }
+    var rel: Bytes = mem.list[u8]();
+    var i:   usize = 0;
+    for (i < name.len) {
+        if (name.data[i] == '.') { mem.putc(?rel, '/'); }
+        or                       { mem.putc(?rel, name.data[i]); }
         i = i + 1;
     }
-    ret false;
+    mem.puts(?rel, ".mevl");
+    val file: str = paths.absolute(x.dir, mem.z(?rel));
+    mem.drop[u8](?rel);
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, file);
+    mem.free(file);
+    if (sel got.err)    { ret false; }
+    if (texts.a == nil) { texts = mem.list[Vector[u8]](); }
+    mem.push[Vector[u8]](?texts, got.ok);
+    @out = View{data: got.ok.data, len: got.ok.len};
+    ret true;
+}
+
+# let go of the texts a compile read
+fun forget() {
+    var i: usize = 0;
+    for (texts.a != nil && i < texts.len) {
+        mem.drop[u8](?texts.data[i]);
+        i = i + 1;
+    }
+    texts.len = 0;
 }
 
 # write what a script can use of the editor to a folder, as mide/<module>.mevl, for a tool
@@ -190,11 +225,46 @@ fun held(v: *vm.Vm) {
     }
 }
 
-# compile and run an extension's program, in place of the one it was running
+# how an extension's program is loaded. the editor loads it from main.mevl, and a tool may
+# from another of its files, as its own tests are. what it is given, the mide.* modules at
+# its api and the natives of whichever editor is attached, and where its uses are found are
+# the same either way
+# ---
+# entry: the program's first file, a path in the extension's folder
+# limit: the seconds it may run as it loads, 0 for as long as it takes
+# out:   where what it writes goes, nil to keep it with the extension for a person to read
+# own:   the program is its author's own test, run by them on their own machine, which is
+#        given what an extension is held from, as a test reads its fixtures from disk
+pub rec Way {
+    entry: str;
+    limit: f64;
+    out:   vm.Output;
+    own:   bool;
+}
+
+# the use path of a file in an extension's folder, a/b.mevl as a.b, or false when it is not
+# a .mevl file there
+fun use_path(x: *Ext, file: str, out: *Bytes) bool {
+    if (!paths.within(x.dir, file) || !str_ends_with(file, ".mevl")) { ret false; }
+    val rel: str   = paths.under(x.dir, file);
+    val n:   usize = str_len(rel) - 5;
+    if (rel == file || n == 0) { ret false; }
+    var i: usize = 0;
+    for (i < n) {
+        if (rel[i] == '/' || rel[i] == '\\') { mem.putc(out, '.'); }
+        or                                   { mem.putc(out, rel[i]); }
+        i = i + 1;
+    }
+    ret true;
+}
+
+# compile and run a program of an extension, in place of the one it was running, in a vm
+# made as every extension's is
 # ---
 # x:   the extension
+# way: its first file, and how long it may run and where what it writes goes
 # ret: whether it loaded and ran. when not, said holds why, and nothing of it is left
-pub fun start(x: *Ext) bool {
+pub fun begin(x: *Ext, way: Way) bool {
     stop(x);
     x.said.len = 0;
     x.why      = 0;
@@ -207,20 +277,36 @@ pub fun start(x: *Ext) bool {
         mem.putc(?x.said, '\n');
         ret false;
     }
+    var path: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?path); }
+    if (!use_path(x, way.entry, ?path)) {
+        mem.puts(?x.said, way.entry);
+        mem.puts(?x.said, " is not a .mevl file in the extension's folder\n");
+        ret false;
+    }
+    var text: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, way.entry);
+    if (sel text.err) {
+        mem.puts(?x.said, "cannot read ");
+        mem.puts(?x.said, way.entry);
+        mem.putc(?x.said, '\n');
+        ret false;
+    }
 
-    # a program that runs on is cut off, so no extension holds the editor up
+    var out: vm.Output = way.out;
+    if (out == nil) { out = say; }
     x.vm        = mem.new[vm.Vm]();
     x.strs_seen = false;
-    vm.init(x.vm, mem.a, vm.Options{threads: 1, out: say, err: say, ctx: x, limit: host.LIMIT, find: find, floor: FLOOR});
+    vm.init(x.vm, mem.a, vm.Options{threads: 1, out: out, err: out, ctx: x, limit: way.limit, find: find, floor: FLOOR});
     var i: usize = 0;
     for (i < MODULES_N) {
         MODULES[i].bind(x.vm);
         i = i + 1;
     }
-    held(x.vm);
-    val main: str  = paths.absolute(x.dir, "main.mevl");
-    val ok:   bool = vm.load_source(x.vm, main);
-    mem.free(main);
+    if (!way.own) { held(x.vm); }
+    # compiled from its source, every file it uses found by find, never taken as an image
+    val ok: bool = vm.load_text(x.vm, mem.z(?path), View{data: text.ok.data, len: text.ok.len});
+    mem.drop[u8](?text.ok);
+    forget();
     if (!ok) {
         val why: View = vm.failure(x.vm);
         x.why = x.said.len;
@@ -229,6 +315,19 @@ pub fun start(x: *Ext) bool {
         stop(x);
         ret false;
     }
+    ret true;
+}
+
+# compile and run an extension's program, in place of the one it was running
+# ---
+# x:   the extension
+# ret: whether it loaded and ran. when not, said holds why, and nothing of it is left
+pub fun start(x: *Ext) bool {
+    val main: str = paths.absolute(x.dir, "main.mevl");
+    # a program that runs on is cut off, so no extension holds the editor up
+    val ok: bool = begin(x, Way{entry: main, limit: host.LIMIT});
+    mem.free(main);
+    if (!ok) { ret false; }
     # one that left nothing to call has said all it has to, and its program is let go
     if (x.keeps == 0) { rest(x); }
     x.ok = true;
@@ -615,12 +714,26 @@ test start__a_program_adds_a_language_and_takes_it_away_and_a_bad_one_says_why {
     if (start(x)) { ret 29; }
     write_as(dir, "extension.toml", "api = 1\n");
     if (start(x)) { ret 32; }
-    # the api is major.minor, an integer its major, and one this editor does not supply is refused
+    # a first manifest's api is major.minor, an integer its major, read as the mide that gave
+    # it, and one no mide gives is refused
     write_as(dir, "extension.toml", "id = \"lua\"\napi = \"1.0\"\n");
-    if (!start(x) || x.api.major != 1 || x.api.minor != 0) { ret 33; }
+    if (!start(x) || x.mide.minor != 1 || !host.satisfies(host.gate(x), host.V1_0) || host.satisfies(host.gate(x), host.V1_1)) { ret 33; }
+    stop(x);
+    write_as(dir, "extension.toml", "id = \"lua\"\napi = \"1.1\"\n");
+    if (!start(x) || x.mide.minor != 2 || !host.satisfies(host.gate(x), host.V1_1)) { ret 37; }
     stop(x);
     write_as(dir, "extension.toml", "id = \"lua\"\napi = \"1.9\"\n");
-    if (start(x) || !said(x, "it needs api 1.9, and this mide supplies 1.1")) { ret 34; }
+    if (start(x) || !said(x, "it needs api 1.9, which no mide up to this one")) { ret 34; }
+    # a mide names the release, which gives the api, and one newer than this is refused naming both
+    write_as(dir, "extension.toml", "id = \"lua\"\nmide = \"0.2.1\"\napi = \"1.0\"\n");
+    if (!start(x) || x.mide.patch != 1 || !host.satisfies(host.gate(x), host.V1_1)) { ret 38; }
+    stop(x);
+    write_as(dir, "extension.toml", "id = \"lua\"\nmide = \"999.0.0\"\n");
+    if (start(x) || !said(x, "it needs mide 999.0.0, and this is mide ")) { ret 39; }
+    write_as(dir, "extension.toml", "id = \"lua\"\nmide = \"0.3\"\n");
+    if (start(x) || !said(x, "its mide is not major.minor.patch")) { ret 40; }
+    write_as(dir, "extension.toml", "id = \"lua\"\n");
+    if (start(x) || !said(x, "it does not say which mide it needs")) { ret 41; }
     write_as(dir, "extension.toml", "id = \"lua\"\napi = \"2.0\"\n");
     if (start(x)) { ret 35; }
     write_as(dir, "extension.toml", "id = \"lua\"\napi = \"1\"\n");

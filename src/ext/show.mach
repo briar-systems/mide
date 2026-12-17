@@ -132,7 +132,7 @@ fun take_row(c: *vm.Call, x: *Ext, m: *vm.Vm, of: vm.Value, s: *panels.Sheet, ce
         }
     }
     # a heading is not a row to pick, and folds by its id only from api 1.1
-    if (r.head && !host.satisfies(x.api, host.V1_1)) { r.id = 0; }
+    if (r.head && !host.satisfies(host.gate(x), host.V1_1)) { r.id = 0; }
     mem.push[panels.Row](?s.rows, r);
     ret true;
 }

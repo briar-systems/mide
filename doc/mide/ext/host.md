@@ -15,6 +15,7 @@ Uses types from [`mide.core.config`](../core/config.md), [`mide.core.panels`](..
 
 | Type | | |
 | :--- | :--- | :--- |
+| [`Version`](#version) | `rec` | a release of mide, as major.minor.patch |
 | [`Api`](#api) | `rec` | a version of the mide.* modules |
 | [`Kind`](#kind) | `def` | what a program asks a person |
 | [`Item`](#item) | `rec` | one thing to pick among |
@@ -27,10 +28,19 @@ Uses types from [`mide.core.config`](../core/config.md), [`mide.core.panels`](..
 
 | Functions | |
 | :--- | :--- |
+| [`older`](#older) | whether one release came before another |
+| [`runs_on`](#runs_on) | whether this mide runs an extension that names a release as the least it runs on |
+| [`newer`](#newer) | say that an extension needs a newer mide than this one, naming both |
+| [`api_of`](#api_of) | the api a release gives |
+| [`api`](#api-1) | the api this mide gives |
+| [`given_from`](#given_from) | the first release that gives an api, which an extension that needs it names |
+| [`gate`](#gate) | the api an extension is given: what the release its manifest names gives |
 | [`satisfies`](#satisfies) | whether an editor that supplies one version runs a program that needs another |
-| [`needs`](#needs) | whether an extension asks for a version of the modules, as its manifest's api says |
+| [`needs`](#needs) | whether an extension is given a version of the modules, as the release its manifest names gives |
 | [`api_read`](#api_read) | read a version written major.minor, as 1.0 |
 | [`api_write`](#api_write) | write a version as major.minor |
+| [`version_read`](#version_read) | read a release written major.minor.patch, as 0.3.0 |
+| [`version_write`](#version_write) | write a release as major.minor.patch |
 | [`attach`](#attach) | set the editor programs reach, or nil for none, and so what a person's calls to them wait on |
 | [`now`](#now) | the time by the editor's clock in milliseconds, the system's where there is no editor |
 | [`identify`](#identify) | set an extension's id from its account and its manifest's id |
@@ -48,8 +58,9 @@ Uses types from [`mide.core.config`](../core/config.md), [`mide.core.panels`](..
 
 | Name | Type | Value | |
 | :--- | :--- | :--- | :--- |
-| `API` | `Api` |  | the version of the mide.* modules this editor supplies |
-| `V1_1` | `Api` |  | the versions the mide.* modules grew in, each what an extension's manifest asks for to be given what came in it |
+| `MIDE` | `Version` |  | this mide, as its project says |
+| `V1_0` | `Api` |  | the versions the mide.* modules grew in, each what a release gives an extension that names it or a later one |
+| `V1_1` | `Api` |  |  |
 | `LINE` | `Kind` | `0` | a line of text, handed to the function |
 | `PICK` | `Kind` | `1` | one of a list, whose id is handed to the function |
 | `YES` | `Kind` | `2` | a yes or a no, the function called on a yes |
@@ -68,6 +79,25 @@ Uses types from [`mide.core.config`](../core/config.md), [`mide.core.panels`](..
 | `settings` | `*mide.core.config.Config` | `nil` | the editor's settings, set as it starts, which every extension reads its own from |
 
 ## Types
+
+### Version
+
+```mach
+pub rec Version {
+    major: i64;
+    minor: i64;
+    patch: i64;
+}
+```
+
+a release of mide, as major.minor.patch. an extension names the least it runs on, and is
+given what that release gives: the mide.* modules at the api it gives, and the mevl it embeds
+
+| Field | Type | |
+| :--- | :--- | :--- |
+| `major` | `i64` | the release's major |
+| `minor` | `i64` | its minor |
+| `patch` | `i64` | its patch |
 
 ### Api
 
@@ -275,7 +305,7 @@ pub rec Ext {
     name:      str;
     version:   str;
     about:     str;
-    api:       Api;
+    mide:      Version;
     runs:      Vector[str];
     owner:     u16;
     vm:        *mevl.vm.Vm;
@@ -308,7 +338,7 @@ an extension
 | `name` | `str` | what a person calls it |
 | `version` | `str` | its own version, as it writes it |
 | `about` | `str` | what it does, in a line |
-| `api` | `Api` | the least version of the mide.* modules it needs |
+| `mide` | `Version` | the least release of mide it runs on, which gives it the api it is held to |
 | `runs` | `Vector[str]` | the programs it may start, each as it is found on the path |
 | `owner` | `u16` | its number, from 1, which everything it adds carries |
 | `vm` | `*mevl.vm.Vm` | the vm its program runs in, or nil when it holds none |
@@ -348,6 +378,78 @@ a folder an extension is loaded from as it is written, in place of one installed
 
 ## Functions
 
+### older
+
+```mach
+pub fun older(a: Version, b: Version) bool
+```
+
+whether one release came before another
+
+### runs_on
+
+```mach
+pub fun runs_on(need: Version) bool
+```
+
+whether this mide runs an extension that names a release as the least it runs on
+
+### newer
+
+```mach
+pub fun newer(need: Version, out: *Bytes)
+```
+
+say that an extension needs a newer mide than this one, naming both
+
+| Parameter | |
+| :--- | :--- |
+| `need` | the release it names |
+| `out` | receives "it needs mide \<need>, and this is mide \<this>" |
+
+### api_of
+
+```mach
+pub fun api_of(v: Version) Api
+```
+
+the api a release gives
+
+| Parameter | |
+| :--- | :--- |
+| `v` | the release |
+| **returns** | the api of the last level at or before it. a release older than every level gives the first |
+
+### api
+
+```mach
+pub fun api() Api
+```
+
+the api this mide gives
+
+### given_from
+
+```mach
+pub fun given_from(need: Api, out: *Version) bool
+```
+
+the first release that gives an api, which an extension that needs it names
+
+| Parameter | |
+| :--- | :--- |
+| `need` | the api |
+| `out` | receives the release |
+| **returns** | whether any release this mide knows of gives it |
+
+### gate
+
+```mach
+pub fun gate(x: *Ext) Api
+```
+
+the api an extension is given: what the release its manifest names gives
+
 ### satisfies
 
 ```mach
@@ -362,9 +464,9 @@ whether an editor that supplies one version runs a program that needs another
 pub fun needs(c: *mevl.vm.Call, x: *Ext, since: Api, what: str) bool
 ```
 
-whether an extension asks for a version of the modules, as its manifest's api says. what
-came in a later version than it asks for is refused it, so an extension that says 1.0
-behaves as it did on an editor that supplied 1.0, and one that uses more says so
+whether an extension is given a version of the modules, as the release its manifest names
+gives. what came in a later version is refused it, so an extension that names a release
+behaves as it did on that release, and one that uses more says so
 
 | Parameter | |
 | :--- | :--- |
@@ -395,6 +497,28 @@ pub fun api_write(v: Api, out: *Bytes)
 ```
 
 write a version as major.minor
+
+### version_read
+
+```mach
+pub fun version_read(text: str, out: *Version) bool
+```
+
+read a release written major.minor.patch, as 0.3.0
+
+| Parameter | |
+| :--- | :--- |
+| `text` | the release |
+| `out` | receives it |
+| **returns** | whether text is one |
+
+### version_write
+
+```mach
+pub fun version_write(v: Version, out: *Bytes)
+```
+
+write a release as major.minor.patch
 
 ### attach
 

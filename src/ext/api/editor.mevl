@@ -5,8 +5,8 @@
 # started. what happens by itself, as a timer or a file changing does, may say things but
 # not ask them, and what it opens does not take the place of what is being worked on.
 #
-# what is marked (api 1.1) is there for an extension whose manifest says api = "1.1" or
-# later, and is refused one that says less.
+# what is marked (api 1.1) came in mide 0.2.0, and is there for an extension whose manifest
+# says mide = "0.2.0" or later, and refused one that names an older mide.
 
 # one thing to pick among
 def item as {

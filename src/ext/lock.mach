@@ -6,7 +6,7 @@
 #     tag      = "v0.1.1"
 #     commit   = "baa67d922bf3e8940c96a5d698b6d0eda1067fe0"
 #     hash     = "sha256:3ee30ecd..."
-#     api      = "1.0"
+#     mide     = "0.3.0"
 #     runs     = ["lua", "lua-language-server", "stylua"]
 #
 # it is kept beside the settings and written by the editor as it installs, brings up to
@@ -22,6 +22,7 @@ use mide.core.config;
 use mide.ext.host;
 use mide.ext.index;
 use mide.ext.index.Entry;
+use mide.ext.manifest;
 use std.collections.vector.Vector;
 use fs: std.filesystem;
 use std.types.bool.bool;
@@ -101,12 +102,13 @@ pub fun parse_text(text: *u8, n: usize, out: *Vector[Entry], why: *Bytes) bool {
                 tag:      field(p, "tag"),
                 commit:   field(p, "commit"),
                 hash:     field(p, "hash"),
-                api:      host.API,
+                mide:     host.MIDE,
                 runs:     mem.list[str](),
             };
-            val api: opt[str] = lookup.get_str(p, "api");
-            var ok:  bool     = index.is_commit(e.commit) && index.is_hash(e.hash) && e.source[0] != 0;
-            if (sel api.some) { ok = ok && host.api_read(api.some, ?e.api); }
+            # a pin written before there were mides to name says its api
+            var said: Bytes = mem.list[u8]();
+            val ok:   bool  = index.is_commit(e.commit) && index.is_hash(e.hash) && e.source[0] != 0 && manifest.release(p, ?e.mide, ?said);
+            mem.drop[u8](?said);
             val runs: opt[*value.Array] = lookup.get_array(p, "runs");
             if (sel runs.some) {
                 var k: usize = 0;
@@ -166,8 +168,8 @@ pub fun text(pins: *Vector[Entry], out: *Bytes) {
         quoted(out, "tag     ", e.tag);
         quoted(out, "commit  ", e.commit);
         quoted(out, "hash    ", e.hash);
-        mem.puts(out, "api      = \"");
-        host.api_write(e.api, out);
+        mem.puts(out, "mide     = \"");
+        host.version_write(e.mide, out);
         mem.puts(out, "\"\nruns     = [");
         var k: usize = 0;
         for (k < e.runs.len) {
@@ -216,7 +218,7 @@ test text__is_read_back_as_written {
         tag:      mem.dup("v0.1.1"),
         commit:   mem.dup("baa67d922bf3e8940c96a5d698b6d0eda1067fe0"),
         hash:     mem.dup("sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04"),
-        api:      host.Api{major: 1, minor: 2},
+        mide:     host.Version{major: 0, minor: 9, patch: 1},
         runs:     mem.list[str](),
     };
     mem.push[str](?e.runs, mem.dup("lua"));
@@ -228,9 +230,14 @@ test text__is_read_back_as_written {
     var why:  Bytes         = mem.list[u8]();
     if (!parse_text(b.data, b.len, ?back, ?why) || back.len != 1 || why.len != 0) { ret 2; }
     val r: *Entry = ?back.data[0];
-    if (!str_equals(r.id, "ann/lua") || !str_equals(r.account, "ann") || !str_equals(r.name, "lua"))    { ret 3; }
-    if (!str_equals(r.commit, e.commit) || !str_equals(r.hash, e.hash) || !str_equals(r.tag, "v0.1.1")) { ret 4; }
-    if (r.api.minor != 2 || r.runs.len != 2 || !str_equals(r.runs.data[1], "stylua"))                   { ret 5; }
+    if (!str_equals(r.id, "ann/lua") || !str_equals(r.account, "ann") || !str_equals(r.name, "lua"))        { ret 3; }
+    if (!str_equals(r.commit, e.commit) || !str_equals(r.hash, e.hash) || !str_equals(r.tag, "v0.1.1"))     { ret 4; }
+    if (r.mide.minor != 9 || r.mide.patch != 1 || r.runs.len != 2 || !str_equals(r.runs.data[1], "stylua")) { ret 5; }
+
+    # a pin a mide wrote before there were mides to name has its api, read as the mide that gave it
+    val first: str           = "[\"ann/x\"]\nsource = \"https://github.com/ann/x\"\ncommit = \"baa67d922bf3e8940c96a5d698b6d0eda1067fe0\"\nhash = \"sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04\"\napi = \"1.0\"\n";
+    var olds:  Vector[Entry] = mem.list[Entry]();
+    if (!parse_text(first, str_len(first), ?olds, ?why) || olds.len != 1 || olds.data[0].mide.minor != 1) { ret 7; }
 
     # a pin with a short commit is said and left out
     val bad:  str           = "[\"ann/x\"]\nsource = \"https://github.com/ann/x\"\ncommit = \"abc\"\nhash = \"sha256:3ee30ecd2c7aa4378c765c49854b6a8f8298457bcf6f325c367afda4a2930b04\"\n";
