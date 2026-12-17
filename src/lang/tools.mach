@@ -231,6 +231,34 @@ pub fun command(t: *Tool, f: *Fill, args: *Vector[str], out: *Vector[str]) bool 
     ret out.len > 0;
 }
 
+# words with their holes filled, as a run's command line and arguments are
+# ---
+# f:     what fills the holes
+# words: the words
+# out:   receives each filled, owned by the caller, a hole that stands for nothing left empty
+# ret:   whether every hole stood for something
+pub fun filled(f: *Fill, words: *Vector[str], out: *Vector[str]) bool {
+    var one:   Bytes = mem.list[u8]();
+    var whole: bool  = true;
+    var i:     usize = 0;
+    for (i < words.len) {
+        one.len = 0;
+        if (!word(f, words.data[i], ?one)) { whole = false; }
+        mem.push[str](out, mem.dup(mem.z(?one)));
+        i = i + 1;
+    }
+    mem.drop[u8](?one);
+    ret whole;
+}
+
+# one word with its holes filled, owned by the caller, or nil when a hole stood for nothing
+pub fun filled_one(f: *Fill, text: str) str {
+    var one: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?one); }
+    if (!word(f, text, ?one)) { ret nil; }
+    ret mem.dup(mem.z(?one));
+}
+
 # release a command line
 pub fun release(argv: *Vector[str]) {
     var i: usize = 0;

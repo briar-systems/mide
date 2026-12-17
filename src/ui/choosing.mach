@@ -1,0 +1,243 @@
+# Run: Choose What Runs and Test: Choose the Tests: the run or the test the user picks from
+# those the settings have, kept with the project
+#
+# each run is listed with what it starts and the file it is from. what the build wrote is
+# chosen as no run at all. a new one is begun in the project's own settings or the folder's
+# .mide.toml, and a run from the project's own can be kept in the folder's, to share. a
+# choice in a folder that is not a project makes it one, so the choice is kept.
+
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.core.app;
+use mide.core.app.App;
+use mide.core.commands;
+use mide.core.config;
+use mide.core.docs;
+use mide.core.runs;
+use mide.core.setfile;
+use mide.text.buffer.Pos;
+use mide.text.doc.Doc;
+use mide.ui.prompt;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.string.str_starts_with;
+
+val PICK:        str = "pick:";  # an id that picks the run named after it
+val NONE:        str = "none";
+val NEW_PROJECT: str = "new:project";
+val NEW_FOLDER:  str = "new:folder";
+val SHARE:       str = "share";
+
+val FROM: [config.SOURCES]str = [config.SOURCES]str{"your settings", "this project's settings", "this folder's .mide.toml"};
+
+# whether the pick under way is of the tests, not the runs
+var tests: bool;
+
+# add the commands to the table, which cannot name them itself: they reach the prompt
+pub fun declare() {
+    commands.add(commands.Command{name: "build.choose", title: "Run: Choose What Runs", keys: "alt+f5", scope: commands.ALWAYS, run: choose, arg: 0});
+    commands.add(commands.Command{name: "build.choose_test", title: "Test: Choose the Tests", keys: "", scope: commands.ALWAYS, run: choose, arg: 1});
+}
+
+# the word for what is chosen, as the settings file's table names it
+fun key() str {
+    if (tests) { ret "test"; }
+    ret "run";
+}
+
+fun list(a: *App) *Vector[runs.Run] {
+    if (tests) { ret ?a.cfg.runs.tests; }
+    ret ?a.cfg.runs.runs;
+}
+
+fun chose(a: *App) str {
+    if (tests) { ret a.chose_test; }
+    ret a.chose;
+}
+
+# one item of the pick
+fun item(a: *App, label: str, detail: str, id: str) {
+    prompt.add(?a.prompt, label, detail, a.asked.ids.len);
+    mem.push[str](?a.asked.ids, mem.dup(id));
+}
+
+# append what a run starts, as the list says it
+fun starts(r: *runs.Run, out: *Bytes) {
+    if (r.command.len > 0) {
+        var i: usize = 0;
+        for (i < r.command.len) {
+            if (i > 0) { mem.putc(out, ' '); }
+            mem.puts(out, r.command.data[i]);
+            i = i + 1;
+        }
+    }
+    or (r.program != nil) { mem.puts(out, r.program); }
+    or                    { mem.puts(out, "the language's own"); }
+    mem.puts(out, ", in ");
+    mem.puts(out, FROM[r.from]);
+}
+
+# Run: Choose What Runs with 0, Test: Choose the Tests with 1
+fun choose(a: *App, arg: i64) {
+    tests = arg == 1;
+    app.asking(a, picked, nil);
+    a.asked.title.len = 0;
+    if (tests) { mem.puts(?a.asked.title, "Choose the Tests"); }
+    or         { mem.puts(?a.asked.title, "Choose What Runs"); }
+    var i: usize = 0;
+    for (i < a.asked.ids.len) {
+        mem.free(a.asked.ids.data[i]);
+        i = i + 1;
+    }
+    a.asked.ids.len = 0;
+    prompt.ask(?a.prompt, app.Q_EXT_PICK, mem.z(?a.asked.title), nil, false);
+
+    val all:  *Vector[runs.Run] = list(a);
+    val now:  usize             = runs.chosen(all, chose(a));
+    var text: Bytes             = mem.list[u8]();
+    var id:   Bytes             = mem.list[u8]();
+    fin {
+        mem.drop[u8](?text);
+        mem.drop[u8](?id);
+    }
+    i = 0;
+    for (i < all.len) {
+        val r: *runs.Run = ?all.data[i];
+        text.len = 0;
+        if (i == now) { mem.puts(?text, "chosen: "); }
+        starts(r, ?text);
+        id.len = 0;
+        mem.puts(?id, PICK);
+        mem.puts(?id, r.name);
+        item(a, r.name, mem.z(?text), mem.z(?id));
+        i = i + 1;
+    }
+    text.len = 0;
+    if (now == runs.NONE) { mem.puts(?text, "chosen: "); }
+    if (tests) {
+        mem.puts(?text, "the test tool of the file's language");
+        item(a, "The Language's Tests", mem.z(?text), NONE);
+    }
+    or {
+        mem.puts(?text, "the language's run, else the program the build wrote");
+        item(a, "What the Build Wrote", mem.z(?text), NONE);
+    }
+    if (a.folder) { item(a, "New, in This Project's Settings", "kept with the project, yours alone", NEW_PROJECT); }
+    if (app.based(a)) {
+        item(a, "New, in This Folder's .mide.toml", "goes with the folder, to share", NEW_FOLDER);
+        if (now != runs.NONE && all.data[now].from == config.PROJECT) {
+            text.len = 0;
+            mem.puts(?text, "Keep ");
+            mem.puts(?text, all.data[now].name);
+            mem.puts(?text, " in This Folder's .mide.toml");
+            item(a, mem.z(?text), "to share it with the folder", SHARE);
+        }
+    }
+}
+
+# act on what was picked
+fun picked(a: *App, id: str) {
+    if (str_starts_with(id, PICK))   { set(a, ?id[5]); }
+    or (str_equals(id, NONE))        { set(a, ""); }
+    or (str_equals(id, NEW_PROJECT)) { begin(a, config.PROJECT); }
+    or (str_equals(id, NEW_FOLDER))  { begin(a, config.FOLDER); }
+    or (str_equals(id, SHARE))       { share(a); }
+}
+
+# choose a run by name, empty for none of them, and keep the choice with the project
+fun set(a: *App, name: str) {
+    if (a.folder && !a.keeps && app.adopt != nil) { app.adopt(a); }
+    if (tests) {
+        mem.free(a.chose_test);
+        a.chose_test = mem.dup(name);
+    }
+    or {
+        mem.free(a.chose);
+        a.chose = mem.dup(name);
+    }
+    if (name[0] == 0 && tests) { app.say(a, app.INFO, "the tests are the language's own", nil); }
+    or (name[0] == 0)          { app.say(a, app.INFO, "what runs is what the build wrote", nil); }
+    or                         { app.say(a, app.INFO, "chosen: ", name); }
+}
+
+# a name no run of the list has, as "run 2"
+fun fresh(a: *App, out: *Bytes) {
+    var n: i64 = 1;
+    for {
+        out.len = 0;
+        mem.puts(out, key());
+        if (n > 1) {
+            mem.putc(out, ' ');
+            mem.puti(out, n);
+        }
+        if (runs.find(list(a), mem.z(out)) == runs.NONE) { ret; }
+        n = n + 1;
+    }
+}
+
+# append to a settings file and show it, the cursor on the line given
+# ---
+# a:    the app
+# from: which file
+# add:  the text to append
+# line: the line of add the cursor goes to
+fun append(a: *App, from: config.Source, add: *Bytes, line: usize) {
+    val path: str = commands.settings_file(a, from, true);
+    if (path == nil) {
+        app.say(a, app.ERROR, "no file to keep that in", nil);
+        ret;
+    }
+    fin { mem.free(path); }
+    var t: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?t); }
+    val d: *Doc = setfile.read(a, path, ?t);
+    if (t.len > 0 && t.data[t.len - 1] != '\n') { mem.putc(?t, '\n'); }
+    if (t.len > 0)                              { mem.putc(?t, '\n'); }
+    var lines: usize = 0;
+    var i:     usize = 0;
+    for (i < t.len) {
+        if (t.data[i] == '\n') { lines = lines + 1; }
+        i = i + 1;
+    }
+    mem.put(?t, add.data, add.len);
+    if (!setfile.write(a, path, d, ?t)) { ret; }
+    commands.reload(a);
+    val shown: *Doc = docs.visit(a, path);
+    if (shown != nil) { docs.jump(a, shown, Pos{line: lines + line, col: 0}); }
+}
+
+# begin a new run or test in a settings file, to be filled in there
+fun begin(a: *App, from: config.Source) {
+    var name: Bytes = mem.list[u8]();
+    var add:  Bytes = mem.list[u8]();
+    fin {
+        mem.drop[u8](?name);
+        mem.drop[u8](?add);
+    }
+    fresh(a, ?name);
+    mem.puts(?add, "[[");
+    mem.puts(?add, key());
+    mem.puts(?add, "]]\nname = ");
+    config.quote(mem.z(?name), ?add);
+    mem.puts(?add, "\n# program = \"a path in the project\"\n# command = [\"a\", \"command\", \"line\"]\n# args    = []\n# dir     = \"\"\n# env     = {}\n");
+    if (tests) { mem.puts(?add, "# build   = false\n"); }
+    or         { mem.puts(?add, "# build   = true\n"); }
+    mem.puts(?add, "# default = false\n");
+    append(a, from, ?add, 2);
+}
+
+# keep the run chosen, from the project's own settings, in the folder's too
+fun share(a: *App) {
+    val all: *Vector[runs.Run] = list(a);
+    val now: usize             = runs.chosen(all, chose(a));
+    if (now == runs.NONE) { ret; }
+    var add: Bytes = mem.list[u8]();
+    runs.text(?all.data[now], key(), ?add);
+    append(a, config.FOLDER, ?add, 0);
+    mem.drop[u8](?add);
+}

@@ -1,0 +1,484 @@
+# the runs and the tests: what the editor starts for a project, each named, kept in settings
+#
+#     [[run]]
+#     name    = "game"
+#     program = "out/linux-x86_64/debug/bin/game"
+#     args    = ["--windowed"]
+#     dir     = "assets"
+#     env     = { LOG = "debug" }
+#     build   = false
+#     default = true
+#
+# a run starts a program, a path in the project, or a command, a command line, each with
+# the holes a tool's command line has. with neither it starts what the build wrote. what is
+# built first is the language's build, nothing with build = false, or a command line given as
+# build. a [[test]] has the same shape, the language's test tool where it says neither, and
+# builds nothing first unless its build says to.
+#
+# every settings file is read over the one before, and a run of a name an earlier file gave
+# replaces that one whole, never field by field, so what a file says of a run is all of it.
+# which run is chosen is the project's state and not a setting: a run marked default is the
+# one chosen until the user chooses another.
+
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.base.pairs;
+use mide.base.pairs.Pair;
+use A: std.allocator;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.option.opt;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use toml.lookup;
+use toml.value;
+use toml.write;
+
+pub val NONE: usize = 0 - 1;
+
+# what is built before a run starts
+pub def Build: u8;
+
+pub val BUILD_TOOL: Build = 0;  # the language's build
+pub val BUILD_NONE: Build = 1;  # nothing
+pub val BUILD_OWN:  Build = 2;  # the run's own command line
+
+# one run or test
+# ---
+# name:    what it is called, owned, never empty
+# from:    the config.Source of the file it is from
+# build:   what is built before it starts
+# builder: for BUILD_OWN, the command line, each owned
+# program: the program it starts, a path in the project, owned, or nil
+# command: the command line it starts, each owned, empty for none
+# args:    arguments given after the program or the command, each owned
+# dir:     the folder it starts in, under the project, owned, or nil for the project's
+# env:     names set in its environment, over the editor's own
+# default: chosen until the user chooses another
+pub rec Run {
+    name:    str;
+    from:    u8;
+    build:   Build;
+    builder: Vector[str];
+    program: str;
+    command: Vector[str];
+    args:    Vector[str];
+    dir:     str;
+    env:     Vector[Pair];
+    default: bool;
+}
+
+# every run and every test, as the settings files have them
+# ---
+# runs:  the [[run]] tables, in the order their names were first given
+# tests: the [[test]] tables, the same
+pub rec Runs {
+    runs:  Vector[Run];
+    tests: Vector[Run];
+}
+
+# no runs and no tests
+pub fun make() Runs {
+    ret Runs{runs: mem.list[Run](), tests: mem.list[Run]()};
+}
+
+# release a run's text
+pub fun run_dnit(r: *Run) {
+    mem.free(r.name);
+    mem.free(r.program);
+    mem.free(r.dir);
+    strs_free(?r.builder);
+    strs_free(?r.command);
+    strs_free(?r.args);
+    pairs.free(?r.env);
+}
+
+# release every run and test
+pub fun free(rs: *Runs) {
+    list_free(?rs.runs);
+    list_free(?rs.tests);
+}
+
+fun list_free(list: *Vector[Run]) {
+    var i: usize = 0;
+    for (i < list.len) {
+        run_dnit(?list.data[i]);
+        i = i + 1;
+    }
+    mem.drop[Run](list);
+}
+
+fun strs_free(v: *Vector[str]) {
+    var i: usize = 0;
+    for (i < v.len) {
+        mem.free(v.data[i]);
+        i = i + 1;
+    }
+    mem.drop[str](v);
+}
+
+fun strs_copy(v: *Vector[str]) Vector[str] {
+    var out: Vector[str] = mem.list[str]();
+    var i:   usize       = 0;
+    for (i < v.len) {
+        mem.push[str](?out, mem.dup(v.data[i]));
+        i = i + 1;
+    }
+    ret out;
+}
+
+# a copy of a run, its own text
+pub fun copy(r: *Run) Run {
+    var out: Run = @r;
+    out.name    = mem.dup(r.name);
+    out.program = nil;
+    out.dir     = nil;
+    if (r.program != nil) { out.program = mem.dup(r.program); }
+    if (r.dir != nil)     { out.dir = mem.dup(r.dir); }
+    out.builder = strs_copy(?r.builder);
+    out.command = strs_copy(?r.command);
+    out.args    = strs_copy(?r.args);
+    out.env     = pairs.copy(?r.env);
+    ret out;
+}
+
+# the place of the run of a name, or NONE
+pub fun find(list: *Vector[Run], name: str) usize {
+    var i: usize = 0;
+    for (name != nil && i < list.len) {
+        if (str_equals(list.data[i].name, name)) { ret i; }
+        i = i + 1;
+    }
+    ret NONE;
+}
+
+# the run chosen: the one of the name chosen, else the last marked default, else none
+# ---
+# list:   the runs or the tests
+# chosen: the name the user chose, empty when they chose none of them, or nil when they
+#         have not chosen
+# ret:    its place, or NONE
+pub fun chosen(list: *Vector[Run], chosen: str) usize {
+    if (chosen != nil && chosen[0] == 0) { ret NONE; }
+    val named: usize = find(list, chosen);
+    if (named != NONE) { ret named; }
+    var out: usize = NONE;
+    var i:   usize = 0;
+    for (i < list.len) {
+        if (list.data[i].default) { out = i; }
+        i = i + 1;
+    }
+    ret out;
+}
+
+# say a problem in a file's runs
+fun said(problems: *Bytes, what: str, name: str, why: str) {
+    if (problems.len > 0) { mem.puts(problems, ", "); }
+    mem.puts(problems, what);
+    if (name != nil) {
+        mem.puts(problems, " ");
+        mem.puts(problems, name);
+    }
+    mem.puts(problems, ": ");
+    mem.puts(problems, why);
+}
+
+# a list of text, or nothing when the value is not one
+fun strings(v: *value.Value, out: *Vector[str]) bool {
+    if (v.tag != value.TYPE_ARRAY) { ret false; }
+    var i: usize = 0;
+    for (i < lookup.array_len(?v.data.array)) {
+        val e: opt[*value.Value] = lookup.array_get(?v.data.array, i);
+        i = i + 1;
+        if (sel e.none) { ret false; }
+        val item: *value.Value = e.some;
+        if (item.tag != value.TYPE_STRING) { ret false; }
+        mem.push[str](out, mem.dup(item.data.string));
+    }
+    ret true;
+}
+
+# read one [[run]] or [[test]] table
+# ---
+# t:        the table
+# from:     the config.Source of its file
+# what:     "run" or "test", as it is said
+# out:      receives the run, owned, when it is one
+# problems: receives what is wrong with it
+# ret:      whether it is a run
+fun one(t: *value.Table, from: u8, what: str, out: *Run, problems: *Bytes) bool {
+    var first: Build = BUILD_TOOL;
+    if (str_equals(what, "test")) { first = BUILD_NONE; }
+    @out = Run{from: from, build: first, builder: mem.list[str](), command: mem.list[str](), args: mem.list[str](), env: pairs.make()};
+    val name:  opt[str] = lookup.get_str(t, "name");
+    var named: str      = "";
+    if (sel name.some) { named = name.some; }
+    if (named[0] == 0) {
+        said(problems, what, nil, "a name is needed");
+        run_dnit(out);
+        ret false;
+    }
+    out.name = mem.dup(named);
+
+    var good: bool  = true;
+    var k:    usize = 0;
+    for (k < lookup.table_len(t)) {
+        val key:  opt[str]          = lookup.table_key(t, k);
+        val held: opt[*value.Value] = lookup.table_value(t, k);
+        k = k + 1;
+        if (sel key.none)  { cnt; }
+        if (sel held.none) { cnt; }
+        val v:  *value.Value = held.some;
+        val n:  str          = key.some;
+        var ok: bool         = true;
+        if (str_equals(n, "name")) { cnt; }
+        or (str_equals(n, "program")) {
+            ok = v.tag == value.TYPE_STRING && v.data.string[0] != 0;
+            if (ok) { out.program = mem.dup(v.data.string); }
+        }
+        or (str_equals(n, "dir")) {
+            ok = v.tag == value.TYPE_STRING;
+            if (ok && v.data.string[0] != 0) { out.dir = mem.dup(v.data.string); }
+        }
+        or (str_equals(n, "command")) { ok = strings(v, ?out.command) && out.command.len > 0; }
+        or (str_equals(n, "args"))    { ok = strings(v, ?out.args); }
+        or (str_equals(n, "default")) {
+            ok = v.tag == value.TYPE_BOOL;
+            if (ok) { out.default = v.data.boolean; }
+        }
+        or (str_equals(n, "build")) {
+            # true is the language's build, false nothing, and a list a command line
+            if (v.tag == value.TYPE_BOOL && !v.data.boolean) { out.build = BUILD_NONE; }
+            or (v.tag == value.TYPE_BOOL)                    { out.build = BUILD_TOOL; }
+            or {
+                ok = strings(v, ?out.builder) && out.builder.len > 0;
+                if (ok) { out.build = BUILD_OWN; }
+            }
+        }
+        or (str_equals(n, "env")) {
+            ok = v.tag == value.TYPE_TABLE;
+            var e: usize = 0;
+            for (ok && e < lookup.table_len(?v.data.table)) {
+                val ek: opt[str]          = lookup.table_key(?v.data.table, e);
+                val ev: opt[*value.Value] = lookup.table_value(?v.data.table, e);
+                e = e + 1;
+                if (sel ek.none) { cnt; }
+                if (sel ev.none) { cnt; }
+                val item: *value.Value = ev.some;
+                ok = item.tag == value.TYPE_STRING && ek.some[0] != 0;
+                if (ok) { pairs.put(?out.env, ek.some, item.data.string); }
+            }
+        }
+        or {
+            said(problems, what, out.name, "no such key as ");
+            mem.puts(problems, n);
+            cnt;
+        }
+        if (!ok) {
+            said(problems, what, out.name, "a wrong value for ");
+            mem.puts(problems, n);
+            good = false;
+        }
+    }
+
+    if (good && out.program != nil && out.command.len > 0) {
+        said(problems, what, out.name, "a program or a command, not both");
+        good = false;
+    }
+    if (!good) {
+        run_dnit(out);
+        ret false;
+    }
+    ret true;
+}
+
+# read the runs or the tests of one file over those before, a name given again replacing
+# its run whole
+fun read_list(t: *value.Table, key: str, from: u8, list: *Vector[Run], problems: *Bytes) {
+    val got: opt[*value.Value] = lookup.get(t, key);
+    if (sel got.none) { ret; }
+    val v: *value.Value = got.some;
+    if (v.tag == value.TYPE_TABLE) {
+        said(problems, key, nil, "a table in single brackets, as [run] program and args were. each is a table of its own now, in double brackets and named");
+        ret;
+    }
+    if (v.tag != value.TYPE_ARRAY) {
+        said(problems, key, nil, "each is a table of its own, in double brackets");
+        ret;
+    }
+    var i: usize = 0;
+    for (i < lookup.array_len(?v.data.array)) {
+        val e: opt[*value.Value] = lookup.array_get(?v.data.array, i);
+        i = i + 1;
+        if (sel e.none) { cnt; }
+        val item: *value.Value = e.some;
+        if (item.tag != value.TYPE_TABLE) {
+            said(problems, key, nil, "each is a table of its own, in double brackets");
+            cnt;
+        }
+        var r: Run;
+        if (!one(?item.data.table, from, key, ?r, problems)) { cnt; }
+        val had: usize = find(list, r.name);
+        if (had != NONE) {
+            run_dnit(?list.data[had]);
+            list.data[had] = r;
+        }
+        or { mem.push[Run](list, r); }
+    }
+}
+
+# read a settings file's runs and tests over those of the files before it
+# ---
+# rs:       the runs so far
+# t:        the file, parsed
+# from:     its config.Source
+# problems: receives what is wrong in them
+pub fun read(rs: *Runs, t: *value.Table, from: u8, problems: *Bytes) {
+    read_list(t, "run", from, ?rs.runs, problems);
+    read_list(t, "test", from, ?rs.tests, problems);
+}
+
+fun quote(s: str, out: *Bytes) {
+    val body: res[str, A.Error] = write.escape(mem.a, s);
+    if (sel body.err) { mem.refused(); }
+    mem.putc(out, '"');
+    mem.puts(out, body.ok);
+    mem.putc(out, '"');
+    mem.free(body.ok);
+}
+
+fun list_text(v: *Vector[str], out: *Bytes) {
+    mem.putc(out, '[');
+    var i: usize = 0;
+    for (i < v.len) {
+        if (i > 0) { mem.puts(out, ", "); }
+        quote(v.data[i], out);
+        i = i + 1;
+    }
+    mem.putc(out, ']');
+}
+
+# append a run as a settings file holds it, a table of its own, as to keep it in another file
+# ---
+# r:   the run
+# key: "run" or "test"
+# out: receives the text
+pub fun text(r: *Run, key: str, out: *Bytes) {
+    mem.puts(out, "[[");
+    mem.puts(out, key);
+    mem.puts(out, "]]\nname = ");
+    quote(r.name, out);
+    mem.putc(out, '\n');
+    if (r.program != nil) {
+        mem.puts(out, "program = ");
+        quote(r.program, out);
+        mem.putc(out, '\n');
+    }
+    if (r.command.len > 0) {
+        mem.puts(out, "command = ");
+        list_text(?r.command, out);
+        mem.putc(out, '\n');
+    }
+    if (r.args.len > 0) {
+        mem.puts(out, "args = ");
+        list_text(?r.args, out);
+        mem.putc(out, '\n');
+    }
+    if (r.dir != nil) {
+        mem.puts(out, "dir = ");
+        quote(r.dir, out);
+        mem.putc(out, '\n');
+    }
+    if (r.env.len > 0) {
+        mem.puts(out, "env = {");
+        var i: usize = 0;
+        for (i < r.env.len) {
+            if (i > 0) { mem.puts(out, ","); }
+            mem.putc(out, ' ');
+            quote(r.env.data[i].key, out);
+            mem.puts(out, " = ");
+            quote(r.env.data[i].value, out);
+            i = i + 1;
+        }
+        mem.puts(out, " }\n");
+    }
+    if (r.build == BUILD_NONE) { mem.puts(out, "build = false\n"); }
+    if (r.build == BUILD_OWN) {
+        mem.puts(out, "build = ");
+        list_text(?r.builder, out);
+        mem.putc(out, '\n');
+    }
+    if (r.default) { mem.puts(out, "default = true\n"); }
+}
+
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+#[testing]
+use std.types.string.str_len;
+#[testing]
+use toml.error.TomlError;
+#[testing]
+use toml.parse;
+#[testing]
+use toml.tree;
+
+# read one file's text over the runs so far
+#[testing]
+fun read_text(rs: *Runs, text: str, from: u8, problems: *Bytes) bool {
+    var parsed: res[value.Table, TomlError] = parse.parse_bytes(mem.a, text, str_len(text));
+    if (sel parsed.err) { ret false; }
+    read(rs, ?parsed.ok, from, problems);
+    tree.dnit(mem.a, ?parsed.ok);
+    ret true;
+}
+
+test runs__a_later_file_replaces_a_run_whole_and_one_is_chosen {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var rs:       Runs  = make();
+    var problems: Bytes = mem.list[u8]();
+    val project:  str   = "[[run]]\nname = \"game\"\nprogram = \"out/game\"\nargs = [\"--fast\"]\nenv = { LOG = \"debug\" }\n[[run]]\nname = \"server\"\ncommand = [\"make\", \"serve\"]\nbuild = false\n[[test]]\nname = \"unit\"\n";
+    if (!read_text(?rs, project, 1, ?problems) || problems.len != 0)                { ret 2; }
+    if (rs.runs.len != 2 || rs.tests.len != 1)                                      { ret 3; }
+    if (rs.runs.data[0].build != BUILD_TOOL || rs.runs.data[1].build != BUILD_NONE) { ret 4; }
+    # a test builds nothing first unless it says to
+    if (rs.tests.data[0].build != BUILD_NONE) { ret 5; }
+
+    # the folder's run of the same name is all of it: the arguments and environment go
+    val folder: str = "[[run]]\nname = \"game\"\nprogram = \"bin/game\"\ndefault = true\nbuild = [\"make\", \"game\"]\n";
+    if (!read_text(?rs, folder, 2, ?problems) || problems.len != 0) { ret 6; }
+    val g: *Run = ?rs.runs.data[0];
+    if (rs.runs.len != 2 || !str_equals(g.program, "bin/game") || g.args.len != 0 || g.env.len != 0 || g.from != 2) { ret 7; }
+    if (g.build != BUILD_OWN || g.builder.len != 2)                                                                 { ret 8; }
+
+    # the one chosen by name, else the one marked default, and none when none was chosen
+    if (chosen(?rs.runs, "server") != 1 || chosen(?rs.runs, nil) != 0 || chosen(?rs.runs, "gone") != 0) { ret 9; }
+    if (chosen(?rs.runs, "") != NONE || chosen(?rs.tests, nil) != NONE)                                 { ret 10; }
+
+    # one with no name, a program and a command both, or a wrong value is said and left out
+    val bad: str = "[[run]]\nprogram = \"x\"\n[[run]]\nname = \"both\"\nprogram = \"x\"\ncommand = [\"y\"]\n[[run]]\nname = \"odd\"\nargs = \"x\"\n";
+    if (!read_text(?rs, bad, 0, ?problems) || problems.len == 0 || rs.runs.len != 2) { ret 11; }
+
+    # a run's text reads back as the same run
+    var t: Bytes = mem.list[u8]();
+    text(?rs.runs.data[0], "run", ?t);
+    var back: Runs = make();
+    problems.len = 0;
+    if (!read_text(?back, mem.z(?t), 2, ?problems) || problems.len != 0 || back.runs.len != 1) { ret 12; }
+    val b: *Run = ?back.runs.data[0];
+    if (!str_equals(b.name, "game") || !str_equals(b.program, "bin/game") || !b.default || b.build != BUILD_OWN) { ret 13; }
+
+    mem.drop[u8](?t);
+    mem.drop[u8](?problems);
+    free(?back);
+    free(?rs);
+}

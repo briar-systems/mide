@@ -1,6 +1,8 @@
 # the pty of a system that has none here yet: every open is refused
 
 use mide.base.mem.Bytes;
+use mide.base.pairs.Pair;
+use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.size.usize;
@@ -22,7 +24,7 @@ pub fun supported() bool {
 }
 
 # start a program on a new pseudo terminal
-pub fun open(p: *Pty, argv: *str, n: usize, cwd: str, rows: u16, cols: u16) bool {
+pub fun open(p: *Pty, argv: *str, n: usize, cwd: str, env: *Vector[Pair], rows: u16, cols: u16) bool {
     ret false;
 }
 

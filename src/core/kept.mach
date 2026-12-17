@@ -4,6 +4,8 @@
 #     layout  = "files:28 | (file#0,*file#1 / terminal#2:12)"
 #     focus   = 1
 #     docs    = 1
+#     run     = "game"
+#     test    = "unit"
 #
 #     [views]
 #     open       = ["/home/ann/src/mide/src"]
@@ -36,7 +38,8 @@
 # extension's opener showed, by the opener's name; a terminal's
 # folder and title; a canvas's command and its cells, each as the message that does it. focus
 # and docs are the places among the line's panes of the one with the keyboard and the one
-# documents open in. a [panel] table is what an extension's view keeps, by the view's name.
+# documents open in. run and test name the run and the test the user chose, empty for none
+# of them. a [panel] table is what an extension's view keeps, by the view's name.
 #
 # nothing here knows the editor: the records are filled from it and given back to it by
 # resume. TOML, as the settings and extensions.lock are, so the toml dependency reads it,
@@ -136,6 +139,8 @@ pub rec Views {
 # line:   the panes as a numbered line, owned
 # focus:  the place among its panes of the one with the keyboard
 # docs:   that of the one documents open in, or all ones for none
+# run:    the name of the run chosen, empty for none, owned, or nil when none was chosen
+# test:   that of the test chosen, the same
 # tabs:   the tab of each number
 # views:  what the other views keep
 # panels: what extensions' views keep
@@ -143,6 +148,8 @@ pub rec State {
     line:   str;
     focus:  usize;
     docs:   usize;
+    run:    str;
+    test:   str;
     tabs:   Vector[Tab];
     views:  Views;
     panels: Vector[Panel];
@@ -176,6 +183,8 @@ pub fun tab_dnit(t: *Tab) {
 # release everything a state holds
 pub fun dnit(s: *State) {
     mem.free(s.line);
+    mem.free(s.run);
+    mem.free(s.test);
     var i: usize = 0;
     for (i < s.tabs.len) {
         tab_dnit(?s.tabs.data[i]);
@@ -245,6 +254,8 @@ pub fun text(s: *State, out: *Bytes) {
     text_of(out, "layout", s.line);
     int_of(out, "focus", s.focus::i64);
     if (s.docs != 0 - 1) { int_of(out, "docs", s.docs::i64); }
+    text_of(out, "run", s.run);
+    text_of(out, "test", s.test);
 
     mem.puts(out, "\n[views]\nopen = [");
     var i: usize = 0;
@@ -422,6 +433,8 @@ pub fun parse_text(text: *u8, n: usize, out: *State) bool {
     out.focus = at_least(number(t, "focus", 0), 0)::usize;
     val docs: i64 = number(t, "docs", -1);
     if (docs >= 0) { out.docs = docs::usize; }
+    out.run  = field(t, "run");
+    out.test = field(t, "test");
 
     val views: opt[*value.Table] = lookup.get_table(t, "views");
     if (sel views.some) {
@@ -491,6 +504,8 @@ test kept__a_state_reads_back_as_it_was_written {
     s.line  = mem.dup("files:28 | (file#0,*file#1 / terminal#2:12)");
     s.focus = 1;
     s.docs  = 1;
+    s.run   = mem.dup("game");
+    s.test  = mem.dup("");
     mem.push[str](?s.views.open, mem.dup("/src/a"));
     s.views.filter = mem.dup("Installed");
 
@@ -539,6 +554,8 @@ test kept__a_state_reads_back_as_it_was_written {
     if (r.tabs.data[3].kind != CANVAS || !str_equals(r.tabs.data[3].run, c.run) || !str_equals(r.tabs.data[3].cells, c.cells))                { ret 10; }
     if (r.tabs.data[4].kind != FILE || !str_equals(r.tabs.data[4].opener, "ann/hex.bytes") || r.tabs.data[0].opener != nil)                   { ret 14; }
     if (r.panels.len != 1 || !str_equals(r.panels.data[0].name, "ann/git.status") || !str_equals(r.panels.data[0].state, "open: src"))        { ret 11; }
+    # a choice of none is kept as none, apart from no choice
+    if (!str_equals(r.run, "game") || r.test == nil || r.test[0] != 0) { ret 15; }
 
     # a tab that is not one keeps its place, and a state of another version is not read
     val odd: str = "version = 1\nlayout = \"file#1\"\n[[tab]]\nkind = \"spreadsheet\"\n[[tab]]\nkind = \"file\"\npath = \"/x\"\n";

@@ -20,6 +20,7 @@ use mide.base.pairs;
 use mide.base.pairs.Pair;
 use mide.base.paths;
 use mide.core.openers;
+use mide.core.runs;
 use mide.text.syntax;
 use A: std.allocator;
 #[testing]
@@ -89,8 +90,7 @@ pub val REGISTRY: str = "https://github.com/briar-systems/mide-ext";
 # registries:      the indexes extensions are installed from, each a git repository
 # dev:             the folders extensions are loaded from as they are written, each a path or account=path
 # debugger:        the debug adapter's command line, {tty} in it standing for the terminal the program is put on
-# args:            arguments the program is run with
-# program:         the program run and debugged when a build does not say what it wrote
+# runs:            the [[run]] and [[test]] tables, each file's over those before
 # syntax:          the style of each syntax class
 # theme:           the colors of the interface
 # part:            the look of each part of the interface, as the theme gives it or a file set it
@@ -130,8 +130,7 @@ pub rec Config {
     registries:      Vector[str];
     dev:             Vector[str];
     debugger:        Vector[str];
-    args:            Vector[str];
-    program:         str;
+    runs:            runs.Runs;
     syntax:          [syntax.CLASSES]cell.Style;
     theme:           th.Theme;
     part:            [PARTS]cell.Style;
@@ -663,8 +662,6 @@ pub fun rows(c: *Config, out: *Rows) usize {
     row(out, ?n, Row{section: "tools", key: "debugger", kind: LIST, at: (?c.debugger)::ptr, about: "the debug adapter's command line, {tty} standing for the program's terminal", mine: true, cat: C_TOOLS, check: check_word});
     row(out, ?n, Row{section: "extensions", key: "registries", kind: LIST, at: (?c.registries)::ptr, about: "the indexes extensions are installed from and brought up to date with, each a git repository", mine: true, cat: C_EXTENSIONS, check: check_index});
     row(out, ?n, Row{section: "extensions", key: "dev", kind: LIST, at: (?c.dev)::ptr, about: "folders of extensions being written, each loaded from where it is in place of an installed one of its id: a path, or account=path to name whose it is. `mide ext dev` keeps it", mine: true, cat: C_EXTENSIONS, check: check_dev});
-    row(out, ?n, Row{section: "run", key: "args", kind: LIST, at: (?c.args)::ptr, about: "arguments the program is run with", cat: C_TOOLS});
-    row(out, ?n, Row{section: "run", key: "program", kind: TEXT, at: (?c.program)::ptr, about: "the program run and debugged, for a build that does not say what it wrote. empty for what the build wrote", cat: C_TOOLS});
     row(out, ?n, Row{section: "mcp", key: "enabled", kind: BOOL, at: (?c.mcp)::ptr, about: "let an agent drive this editor over MCP, through `mide mcp`: its keys, its pointer and its screen", mine: true, cat: C_MCP});
     row(out, ?n, Row{section: "theme", key: "background", kind: COLOR, at: (?c.theme.background)::ptr, about: "behind everything", cat: C_THEME});
     row(out, ?n, Row{section: "theme", key: "overlay", kind: COLOR, at: (?c.theme.overlay)::ptr, about: "behind popups and dialogs", cat: C_THEME});
@@ -764,9 +761,8 @@ pub fun defaults(c: *Config, depth: color.Depth) {
     mem.push[str](?c.debugger, mem.dup("dap"));
     mem.push[str](?c.debugger, mem.dup("-iex"));
     mem.push[str](?c.debugger, mem.dup("set inferior-tty {tty}"));
-    c.args    = mem.list[str]();
-    c.program = mem.dup("");
-    c.binds   = mem.list[Bind]();
+    c.runs  = runs.make();
+    c.binds = mem.list[Bind]();
 
     # a dark look. every gray is one of the six named above, the one accent is mach's magenta,
     # and a hue that means something is one of the terminal's sixteen, so it stays that
@@ -812,7 +808,7 @@ pub fun defaults(c: *Config, depth: color.Depth) {
 
 # release everything the record owns
 pub fun free(c: *Config) {
-    mem.free(c.program);
+    runs.free(?c.runs);
     mem.free(c.skip);
     pairs.free(?c.open_with);
     mem.free(c.layout);
@@ -822,9 +818,7 @@ pub fun free(c: *Config) {
     list_clear(?c.dev);
     mem.drop[str](?c.dev);
     list_clear(?c.debugger);
-    list_clear(?c.args);
     mem.drop[str](?c.debugger);
-    mem.drop[str](?c.args);
     var i: usize = 0;
     for (i < c.binds.len) {
         mem.free(c.binds.data[i].chord);
@@ -1077,6 +1071,12 @@ pub fun template(out: *Bytes) {
         i = i + 1;
     }
 
+    mem.puts(out, "\n# a run: what Ctrl+F5 builds and starts and F5 debugs, any number of them, each named, the\n");
+    mem.puts(out, "# one started chosen with Alt+F5. program is a path in the project, or command a command\n");
+    mem.puts(out, "# line, and with neither what the build wrote. a [[test]] is the same, for the tests.\n");
+    mem.puts(out, "#   [[run]]\n#   name    = \"app\"\n#   program = \"out/app\"\n#   args    = []\n#   dir     = \"\"\n");
+    mem.puts(out, "#   env     = {}\n#   build   = true\n#   default = false\n");
+
     mem.puts(out, "\n# a key chord to a command by name, as the command palette lists them.\n");
     mem.puts(out, "# an empty name unbinds the chord.\n");
     mem.puts(out, "[keys]\n# \"ctrl+s\" = \"file.save\"\n# \"ctrl+q\" = \"\"\n");
@@ -1279,7 +1279,7 @@ pub fun apply(c: *Config, src: *u8, n: usize, from: Source, problems: *Bytes) bo
         if (sel held.none)    { cnt; }
         val name: str          = section.some;
         val in:   *value.Value = held.some;
-        if (str_equals(name, "keys")) { cnt; }
+        if (str_equals(name, "keys") || str_equals(name, "run") || str_equals(name, "test")) { cnt; }
         if (in.tag != value.TYPE_TABLE) {
             unknown(problems, name, nil);
             cnt;
@@ -1298,6 +1298,8 @@ pub fun apply(c: *Config, src: *u8, n: usize, from: Source, problems: *Bytes) bo
             if (!found && !(moved && str_equals(name, "extensions") && str_equals(key.some, "registry"))) { unknown(problems, name, key.some); }
         }
     }
+
+    runs.read(?c.runs, t, from, problems);
 
     # [keys], kept as written
     val keys: opt[*value.Table] = lookup.get_table(t, "keys");
@@ -1654,9 +1656,9 @@ test apply__layers_settings_styles_and_keys {
     if (kw.attrs != cell.BOLD || !sel kw.fg.rgb || !sel kw.bg.ansi) { ret 4; }
 
     # the project's file sets only what it names, and a wrong shape is reported, not taken
-    val project: str = "[editor]\ntab_width = \"wide\"\n[run]\nprogram = \"out/app\"\n[theme]\nprimary = \"teal\"\n";
+    val project: str = "[editor]\ntab_width = \"wide\"\n[[run]]\nname = \"app\"\nprogram = \"out/app\"\n[theme]\nprimary = \"teal\"\n";
     apply(?c, project, str_len(project), FOLDER, ?problems);
-    if (c.tab != 2 || !str_equals(c.program, "out/app") || problems.len == 0) { ret 5; }
+    if (c.tab != 2 || c.runs.runs.len != 1 || !str_equals(c.runs.runs.data[0].program, "out/app") || problems.len == 0) { ret 5; }
 
     # what is the user's alone to set is not taken from a folder's file, and is from theirs
     val door: str = "[mcp]\nenabled = true\n";
@@ -1766,15 +1768,13 @@ test entry_ok__checks_each_entry_of_a_list_with_why {
     val count: usize = rows(?c, ?table);
     var reg:   usize = count;
     var dbg:   usize = count;
-    var args:  usize = count;
     var i:     usize = 0;
     for (i < count) {
         if (str_equals(table.data[i].key, "registries")) { reg = i; }
         if (str_equals(table.data[i].key, "debugger"))   { dbg = i; }
-        if (str_equals(table.data[i].key, "args"))       { args = i; }
         i = i + 1;
     }
-    if (reg == count || dbg == count || args == count) { ret 2; }
+    if (reg == count || dbg == count) { ret 2; }
     var why: Bytes = mem.list[u8]();
     val r:   *Row  = ?table.data[reg];
     # the list starts with the index mide starts with, so a second of it is refused
@@ -1787,7 +1787,6 @@ test entry_ok__checks_each_entry_of_a_list_with_why {
     if (!entry_ok(r, ?c.registries, 1, "https://example.com/ann/index", ?why))                               { ret 7; }
     why.len = 0;
     if (entry_ok(?table.data[dbg], ?c.debugger, 0, "", ?why) || why.len == 0) { ret 8; }
-    if (!entry_ok(?table.data[args], ?c.args, 0, "", ?why))                   { ret 9; }
     mem.drop[u8](?why);
     mem.drop[Row](?table);
     free(?c);
