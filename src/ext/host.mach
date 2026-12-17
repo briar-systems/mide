@@ -640,6 +640,33 @@ pub fun may_run(x: *Ext, program: str) bool {
     ret false;
 }
 
+# whether an extension may start a program with process.run: one its manifest lists, or what
+# a setting it declared with mine holds now, the first of a list, when what that setting
+# starts as is a program the manifest lists. so a program a person names in their own file
+# in place of the listed one is started, as a tool's command line starts it
+pub fun may_start(x: *Ext, program: str) bool {
+    if (may_run(x, program)) { ret true; }
+    var i: usize = 0;
+    for (config.extras.a != nil && i < config.extras.len) {
+        val e: *config.Extra = ?config.extras.data[i];
+        i = i + 1;
+        if (e.off || !e.mine || !str_equals(e.section, x.id)) { cnt; }
+        if (e.kind != config.TEXT && e.kind != config.LIST)   { cnt; }
+        if (!may_run(x, first(e.kind, ?e.start)))             { cnt; }
+        var kind: config.Kind;
+        val now:  *config.Slot = config.extra(x.cfg, x.id, e.key, ?kind);
+        if (now != nil && str_equals(first(kind, now), program)) { ret true; }
+    }
+    ret false;
+}
+
+# the program a text or list setting names: the text, or the list's first, "" for none
+fun first(kind: config.Kind, s: *config.Slot) str {
+    if (kind == config.TEXT && s.s != nil)  { ret s.s; }
+    if (kind == config.LIST && s.l.len > 0) { ret s.l.data[0]; }
+    ret "";
+}
+
 test api_of__a_release_gives_the_api_of_the_last_level_at_or_before_it {
     if (!satisfies(api_of(Version{major: 0, minor: 1, patch: 0}), V1_0) || satisfies(api_of(Version{major: 0, minor: 1, patch: 9}), V1_1))                                                                    { ret 1; }
     if (!satisfies(api_of(Version{major: 0, minor: 2, patch: 0}), V1_1) || !satisfies(api_of(Version{major: 0, minor: 4, patch: 9}), V1_1) || satisfies(api_of(Version{major: 0, minor: 4, patch: 9}), V1_2)) { ret 2; }

@@ -1073,6 +1073,53 @@ test compile__a_program_and_the_files_it_uses_compile {
     if (x.vm != nil)     { ret 4; }
 }
 
+test start__runs_offered_go_with_the_extension_and_a_mine_setting_names_a_program_to_start {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    val dir: str = scratch_zz();
+    if (dir == nil) { ret 70; }
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+    write_as(dir, "extension.toml", "id = \"zz\"\nmide = \"0.5.0\"\nruns = [\"wc\"]\n");
+    write(
+        dir,
+        \\use mide.language
+        \\use mide.setting
+        \\
+        \\setting.add(setting.spec{key: "counter", text: "wc", mine: true})
+        \\setting.add(setting.spec{key: "other", text: "cat"})
+        \\language.offer([language.offered{name: "game", artifact: "game"}], [language.offered{name: "unit", command: ["wc", "-l"]}])
+        );
+    val x: *Ext = host.at(dir, host.LOCAL);
+    if (!start(x)) { ret 2; }
+    val offered: *runs.Runs = runs.offered_by(x.owner);
+    if (offered == nil || offered.runs.len != 1 || offered.tests.len != 1)                               { ret 3; }
+    if (!str_equals(offered.runs.data[0].artifact, "game") || offered.runs.data[0].from != runs.OFFERED) { ret 4; }
+    if (offered.tests.data[0].build != runs.BUILD_NONE)                                                  { ret 5; }
+
+    # what a mine setting holds in a person's own file is started in place of the listed program
+    var c: config.Config;
+    config.defaults(?c, color.Depth.truecolor{});
+    var problems: Bytes = mem.list[u8]();
+    val text:     str   = "[\"local/zz\"]\ncounter = \"/opt/wc\"\nother = \"/opt/cat\"\n";
+    config.apply(?c, text, str_len(text), config.YOURS, ?problems);
+    x.cfg = ?c;
+    if (problems.len > 0)                                          { ret 9; }
+    if (!host.may_start(x, "wc") || !host.may_start(x, "/opt/wc")) { ret 6; }
+    if (host.may_start(x, "/opt/cat") || host.may_start(x, "cat")) { ret 7; }
+    x.cfg = nil;
+    config.free(?c);
+    mem.drop[u8](?problems);
+
+    stop(x);
+    if (runs.offered_by(x.owner) != nil) { ret 8; }
+}
+
 test compile__none_of_the_program_runs {
     var al:   A.Allocator;
     val made: err[A.Error] = page.make(?al);
