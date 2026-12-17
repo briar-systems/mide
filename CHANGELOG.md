@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-17
+
 ### Added
 
 - Runs and tests: `[[run]]` and `[[test]]` tables in any settings file, each named, saying what is built first, the program or command line started, its arguments, folder and environment. A later file's run replaces one of the same name whole. "Run: Choose What Runs" (`Alt+F5`) picks the run `Ctrl+F5` and `F5` start, kept with the project, begins a new one in the project's or the folder's settings, and copies one into the folder's `.mide.toml`. "Test: Choose the Tests" picks what `F6` runs (#86).
@@ -133,7 +135,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/briar-systems/mide/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/briar-systems/mide/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/briar-systems/mide/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/briar-systems/mide/compare/v0.2.4...v0.3.0
