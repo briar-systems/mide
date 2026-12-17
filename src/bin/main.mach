@@ -31,6 +31,7 @@ use mide.mcp.agent;
 use mide.mcp.bridge;
 use mide.sys.proc;
 use looks: mide.sys.watch;
+use mide.ui.choosing;
 use mide.ui.layout;
 use mide.ui.opening;
 use mide.ui.resume;
@@ -312,6 +313,7 @@ fun main(argc: i64, argv: **u8) i64 {
     manage.declare();
     resume.declare();
     opening.declare();
+    choosing.declare();
     host.settings = ?a.cfg;
     host.attach(running.editor(?a));
     val home: str = config.extensions_path();

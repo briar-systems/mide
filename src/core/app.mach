@@ -16,12 +16,15 @@ use loom.core.ui;
 use loom.widgets.field;
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.base.pairs;
+use mide.base.pairs.Pair;
 use mide.base.paths;
 use mide.core.calls;
 use mide.core.config;
 use mide.core.files;
 use mide.core.keymap;
 use mide.core.panels;
+use mide.core.runs;
 use mide.lang.build;
 use mide.lang.dap;
 use mide.lang.language;
@@ -141,6 +144,7 @@ pub val VIEWS: [KINDS]Info = [KINDS]Info{
 pub val THEN_NOTHING: u8 = 0;
 pub val THEN_RUN:     u8 = 1;
 pub val THEN_DEBUG:   u8 = 2;
+pub val THEN_TEST:    u8 = 3;
 
 # how much a note or a problem matters, as the editor's marks count it
 pub val INFO:    u8 = 0;
@@ -233,8 +237,10 @@ pub val DEBUG_STOPPED:  u8 = 4;
 # breaks: the lines to stop at, kept between sessions
 # tty:    the program has the output terminal to itself, so the adapter's word on what it wrote is not needed
 # code:   what the program exited with, or -1 while it has not
-# aim:    the program last worked out to run or debug, owned, or nil
-# cwd:    the folder the program being debugged runs in, owned
+# aim:    the program being debugged, owned, or nil
+# cwd:    the folder it runs in, owned
+# args:   its arguments, each owned
+# env:    names set in its environment
 pub rec Debug {
     dap:    dap.Session;
     state:  u8;
@@ -248,6 +254,8 @@ pub rec Debug {
     code:   i64;
     aim:    str;
     cwd:    str;
+    args:   Vector[str];
+    env:    Vector[Pair];
 }
 
 # what a yes to the open question does
@@ -487,154 +495,158 @@ pub rec Where {
 
 # everything the editor is
 # ---
-# u:         the ui
-# s:         the terminal session
-# depth:     how many colors the terminal shows, which the look mide starts with is fit to
-# cfg:       the settings
-# keys:      chord to command
-# root:      the folder the tree shows: the one opened, or the project or folder around the file that was
-# folder:    a folder was opened, so the editor stays when its last document closes
-# here:      the folder paths are named under and typed against: the one opened, else the working directory
-# project:   the project around it, the nearest folder up holding a root mark of a language, or nil
-# keeps:     the folder is a project mide keeps, so what is unsaved is kept as it quits
-# docs:      the open documents
-# spoken:    the count of changes to the languages the documents' languages were found at
-# lay:       the panes, and which holds the keyboard
-# editor:    the pane a document was last used in, where shown looks, or panes.NONE
-# into:      the pane last used that a file opens in, one showing a document or nothing
-# tree:      the folder's files
-# picked:    the tree's selected entry
-# followed:  the key of the file the tree's row last followed, or 0
-# choice:    an empty pane's chooser
-# zone:      what holds the keyboard this frame
-# refocus:   give the keyboard to the focused pane on the next frame
-# to_find:   or to the find bar
-# prompt:    the popup every question is asked in
-# find:      the find bar
-# clip:      the text last copied or cut
-# note:      the status bar's message
-# level:     how much the note matters
-# ask:       a yes or no question is open
-# asking:    what a yes to it does, an ASK_ value
-# shut_leaf: the pane the question is about closing
-# shut:      or the tab
-# pulled:    the tab the pointer holds, to drop on another pane
-# pulling:   the pointer has left where it took it, so a release drops it
-# pull_x:    where it took it
-# pull_y:    and the row
-# unfolded:  the pane a press opened, until a new run of presses begins, or NONE
-# question:  its text
-# quit:      the loop should end
-# page:      lines the editor shows, which a page motion moves by
-# problems:  what the compiler and the language server found
-# problem:   the problem selected in the panel
-# build:     the compiler, when it runs
-# then:      what follows the build under way, a THEN_ value
-# tooled:    the place of the language whose tools the build under way and what follows it are
-# speaks:    the place of the language the folder's project is in
-# runner:    the terminal the project's program and its tests run in
-# servers:   every language server started, each at an address and a place it keeps
-# comp:      the completion popup
-# hover:     what the hover popup says, shown while hover_on
-# hover_on:  the hover popup is shown
-# places:    the places the prompt lists: references, or a file's symbols
-# trail:     where the cursor was before each jump, for going back
-# shaping:   the file a format was asked for, owned, or nil
-# dbg:       the debugger
-# outline:   the outline view's symbols
-# later:     keys of a frame kept for the one after, so a burst is acted on in its order
-# turn:      the keys of this frame, those kept from the last one first
-# wanted:    commands asked for by name, run with the frame's keys and before them
-# waited:    the last frame's keys were kept for this one, as a box had just gone
-# guests:    the agents at work in the editor, each with its place
-# follow:    the user's view goes where an agent goes
-# was:       where the user was before the frame's keys and pointer were acted on
-# acted:     how many frames the user has moved or changed something in, for what waits on them
-# set:       the settings view
-# filing:    what the tree's file commands are asking about
-# menu:      the menu a press of the right button opened
-# loaded:    how many times the settings have been read
-# set_at:    the settings files they were read from, one per config.Source, owned or nil
-# set_as:    each as it was on disk when it was read
-# set_look:  the watch on each, which says when to compare it again, or nil
-# cx:        the column of the screen the cursor was drawn at, -1 when it was not
-# cy:        its row
+# u:          the ui
+# s:          the terminal session
+# depth:      how many colors the terminal shows, which the look mide starts with is fit to
+# cfg:        the settings
+# keys:       chord to command
+# root:       the folder the tree shows: the one opened, or the project or folder around the file that was
+# folder:     a folder was opened, so the editor stays when its last document closes
+# here:       the folder paths are named under and typed against: the one opened, else the working directory
+# project:    the project around it, the nearest folder up holding a root mark of a language, or nil
+# keeps:      the folder is a project mide keeps, so what is unsaved is kept as it quits
+# docs:       the open documents
+# spoken:     the count of changes to the languages the documents' languages were found at
+# lay:        the panes, and which holds the keyboard
+# editor:     the pane a document was last used in, where shown looks, or panes.NONE
+# into:       the pane last used that a file opens in, one showing a document or nothing
+# tree:       the folder's files
+# picked:     the tree's selected entry
+# followed:   the key of the file the tree's row last followed, or 0
+# choice:     an empty pane's chooser
+# zone:       what holds the keyboard this frame
+# refocus:    give the keyboard to the focused pane on the next frame
+# to_find:    or to the find bar
+# prompt:     the popup every question is asked in
+# find:       the find bar
+# clip:       the text last copied or cut
+# note:       the status bar's message
+# level:      how much the note matters
+# ask:        a yes or no question is open
+# asking:     what a yes to it does, an ASK_ value
+# shut_leaf:  the pane the question is about closing
+# shut:       or the tab
+# pulled:     the tab the pointer holds, to drop on another pane
+# pulling:    the pointer has left where it took it, so a release drops it
+# pull_x:     where it took it
+# pull_y:     and the row
+# unfolded:   the pane a press opened, until a new run of presses begins, or NONE
+# question:   its text
+# quit:       the loop should end
+# page:       lines the editor shows, which a page motion moves by
+# problems:   what the compiler and the language server found
+# problem:    the problem selected in the panel
+# build:      the compiler, when it runs
+# then:       what follows the build under way, a THEN_ value
+# tooled:     the place of the language whose tools the build under way and what follows it are
+# speaks:     the place of the language the folder's project is in
+# runner:     the terminal the project's program and its tests run in
+# chose:      the name of the run the user chose, owned, or nil for the one marked default
+# chose_test: the name of the test the user chose, the same
+# servers:    every language server started, each at an address and a place it keeps
+# comp:       the completion popup
+# hover:      what the hover popup says, shown while hover_on
+# hover_on:   the hover popup is shown
+# places:     the places the prompt lists: references, or a file's symbols
+# trail:      where the cursor was before each jump, for going back
+# shaping:    the file a format was asked for, owned, or nil
+# dbg:        the debugger
+# outline:    the outline view's symbols
+# later:      keys of a frame kept for the one after, so a burst is acted on in its order
+# turn:       the keys of this frame, those kept from the last one first
+# wanted:     commands asked for by name, run with the frame's keys and before them
+# waited:     the last frame's keys were kept for this one, as a box had just gone
+# guests:     the agents at work in the editor, each with its place
+# follow:     the user's view goes where an agent goes
+# was:        where the user was before the frame's keys and pointer were acted on
+# acted:      how many frames the user has moved or changed something in, for what waits on them
+# set:        the settings view
+# filing:     what the tree's file commands are asking about
+# menu:       the menu a press of the right button opened
+# loaded:     how many times the settings have been read
+# set_at:     the settings files they were read from, one per config.Source, owned or nil
+# set_as:     each as it was on disk when it was read
+# set_look:   the watch on each, which says when to compare it again, or nil
+# cx:         the column of the screen the cursor was drawn at, -1 when it was not
+# cy:         its row
 pub rec App {
-    u:         *ui.Ui;
-    s:         *session.Session;
-    depth:     color.Depth;
-    cfg:       config.Config;
-    keys:      keymap.Map;
-    root:      str;
-    folder:    bool;
-    here:      str;
-    project:   str;
-    keeps:     bool;
-    docs:      Vector[*Doc];
-    spoken:    usize;
-    lay:       panes.Layout;
-    editor:    usize;
-    into:      usize;
-    tree:      files.Tree;
-    picked:    u64;
-    followed:  u64;
-    choice:    Chooser;
-    zone:      Zone;
-    refocus:   bool;
-    to_find:   bool;
-    prompt:    prompt.Prompt;
-    find:      Find;
-    clip:      Bytes;
-    note:      Bytes;
-    level:     u8;
-    ask:       bool;
-    asking:    u8;
-    shut_leaf: usize;
-    shut:      panes.Tab;
-    pulled:    panes.Tab;
-    pulling:   bool;
-    pull_x:    i32;
-    pull_y:    i32;
-    unfolded:  usize;
-    question:  Bytes;
-    quit:      bool;
-    page:      usize;
-    problems:  problems.List;
-    problem:   usize;
-    build:     build.Build;
-    shaper:    shape.Shaper;
-    then:      u8;
-    tooled:    usize;
-    speaks:    usize;
-    runner:    terminal.Terminal;
-    servers:   Vector[*lsp.Server];
-    comp:      Completion;
-    hover:     Bytes;
-    hover_on:  bool;
-    places:    Vector[lsp.Location];
-    trail:     Vector[lsp.Location];
-    shaping:   str;
-    dbg:       Debug;
-    outline:   Outline;
-    later:     Vector[io.Key];
-    turn:      Vector[io.Key];
-    wanted:    Vector[usize];
-    asked:     Asked;
-    status:    Bytes;
-    waited:    bool;
-    guests:    Vector[Guest];
-    follow:    bool;
-    was:       Where;
-    acted:     u64;
-    set:       Settings;
-    filing:    Filing;
-    menu:      Menu;
-    loaded:    u64;
-    set_at:    [config.SOURCES]str;
-    set_as:    [config.SOURCES]doc.Stamp;
-    set_look:  [config.SOURCES]*watch.Look;
-    cx:        i32;
-    cy:        i32;
+    u:          *ui.Ui;
+    s:          *session.Session;
+    depth:      color.Depth;
+    cfg:        config.Config;
+    keys:       keymap.Map;
+    root:       str;
+    folder:     bool;
+    here:       str;
+    project:    str;
+    keeps:      bool;
+    docs:       Vector[*Doc];
+    spoken:     usize;
+    lay:        panes.Layout;
+    editor:     usize;
+    into:       usize;
+    tree:       files.Tree;
+    picked:     u64;
+    followed:   u64;
+    choice:     Chooser;
+    zone:       Zone;
+    refocus:    bool;
+    to_find:    bool;
+    prompt:     prompt.Prompt;
+    find:       Find;
+    clip:       Bytes;
+    note:       Bytes;
+    level:      u8;
+    ask:        bool;
+    asking:     u8;
+    shut_leaf:  usize;
+    shut:       panes.Tab;
+    pulled:     panes.Tab;
+    pulling:    bool;
+    pull_x:     i32;
+    pull_y:     i32;
+    unfolded:   usize;
+    question:   Bytes;
+    quit:       bool;
+    page:       usize;
+    problems:   problems.List;
+    problem:    usize;
+    build:      build.Build;
+    shaper:     shape.Shaper;
+    then:       u8;
+    tooled:     usize;
+    speaks:     usize;
+    runner:     terminal.Terminal;
+    chose:      str;
+    chose_test: str;
+    servers:    Vector[*lsp.Server];
+    comp:       Completion;
+    hover:      Bytes;
+    hover_on:   bool;
+    places:     Vector[lsp.Location];
+    trail:      Vector[lsp.Location];
+    shaping:    str;
+    dbg:        Debug;
+    outline:    Outline;
+    later:      Vector[io.Key];
+    turn:       Vector[io.Key];
+    wanted:     Vector[usize];
+    asked:      Asked;
+    status:     Bytes;
+    waited:     bool;
+    guests:     Vector[Guest];
+    follow:     bool;
+    was:        Where;
+    acted:      u64;
+    set:        Settings;
+    filing:     Filing;
+    menu:       Menu;
+    loaded:     u64;
+    set_at:     [config.SOURCES]str;
+    set_as:     [config.SOURCES]doc.Stamp;
+    set_look:   [config.SOURCES]*watch.Look;
+    cx:         i32;
+    cy:         i32;
 }
 
 # set up an app with no document and no folder
@@ -676,6 +688,8 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     build.init(?a.build);
     shape.init(?a.shaper);
     terminal.init(?a.runner);
+    a.chose        = nil;
+    a.chose_test   = nil;
     a.servers      = mem.list[*lsp.Server]();
     a.comp.open    = false;
     a.comp.items   = mem.list[Item]();
@@ -713,6 +727,8 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.dbg.frames     = mem.list[dap.Frame]();
     a.dbg.aim        = nil;
     a.dbg.cwd        = nil;
+    a.dbg.args       = mem.list[str]();
+    a.dbg.env        = pairs.make();
     a.dbg.vars       = mem.list[Row]();
     a.dbg.breaks     = mem.list[Break]();
     a.dbg.frame      = 0;
@@ -787,6 +803,21 @@ pub fun based(a: *App) bool {
 # so something can be kept for it, and say whether it is one now. the module that keeps
 # projects sets it, as it reaches the views and the core cannot name it
 pub var adopt: fun(*App) bool = nil;
+
+# the run that starts: the one chosen, else the last marked default, else nil for what the
+# build wrote. it is the settings', and a reading of them again leaves it behind
+pub fun run(a: *App) *runs.Run {
+    val at: usize = runs.chosen(?a.cfg.runs.runs, a.chose);
+    if (at == runs.NONE) { ret nil; }
+    ret ?a.cfg.runs.runs.data[at];
+}
+
+# the test that runs, as run says the run, or nil for the language's test tool
+pub fun test(a: *App) *runs.Run {
+    val at: usize = runs.chosen(?a.cfg.runs.tests, a.chose_test);
+    if (at == runs.NONE) { ret nil; }
+    ret ?a.cfg.runs.tests.data[at];
+}
 
 # what a view is: its kind's row, but for a panel, which says its own name, title and side
 # ---

@@ -44,7 +44,7 @@ mide -p <name>    open a saved project where it was left off
 | Go to a pane | `Alt+Arrow` |
 | Split right, down | `Alt+\`, `Alt+-` |
 | Add a view to a pane | `Alt+N` |
-| Build, run, test, debug | `F7`, `Ctrl+F5`, `F6`, `F5` |
+| Build, run, test, debug, choose what runs | `F7`, `Ctrl+F5`, `F6`, `F5`, `Alt+F5` |
 
 A key bar along the bottom always shows the keys that matter where you are. [Usage](doc/usage.md) covers the rest in a few pages.
 

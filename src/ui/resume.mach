@@ -186,6 +186,8 @@ fun capture(a: *App, out: *kept.State) {
     layout.write_numbered(?a.lay, a.editor, ?line, ?tabs, ?out.focus, ?out.docs);
     out.line = mem.dup(mem.z(?line));
     mem.drop[u8](?line);
+    if (a.chose != nil)      { out.run = mem.dup(a.chose); }
+    if (a.chose_test != nil) { out.test = mem.dup(a.chose_test); }
 
     var seen: Vector[*Doc] = mem.list[*Doc]();
     var i:    usize        = 0;
@@ -462,6 +464,12 @@ fun remake(a: *App, t: *kept.Tab, made: *Vector[panes.Tab], gone: *Bytes) panes.
 # s:   the state
 # ret: whether its panes could be read: nothing changed when they could not
 fun restore(a: *App, s: *kept.State) bool {
+    mem.free(a.chose);
+    mem.free(a.chose_test);
+    a.chose      = nil;
+    a.chose_test = nil;
+    if (s.run != nil)  { a.chose = mem.dup(s.run); }
+    if (s.test != nil) { a.chose_test = mem.dup(s.test); }
     var made: Vector[panes.Tab] = mem.list[panes.Tab]();
     var gone: Bytes             = mem.list[u8]();
     var i:    usize             = 0;

@@ -6,6 +6,8 @@
 # made before the fork, since nothing else is safe there.
 
 use mide.base.mem;
+use mide.base.pairs.Pair;
+use std.collections.vector.Vector;
 use std.process.exec;
 use std.system.os;
 use std.system.os.linux;
@@ -138,20 +140,38 @@ pub fun release(p: *Pty) {
     p.slave = 0;
 }
 
+# whether an entry name=value of an environment sets a name
+fun names(entry: str, name: str) bool {
+    var i: usize = 0;
+    for (name[i] != 0 && entry[i] == name[i]) { i = i + 1; }
+    ret name[i] == 0 && entry[i] == '=';
+}
+
 # the environment a child on a terminal gets: this one's, with TERM naming what the
-# emulator speaks
-fun environment() **u8 {
+# emulator speaks, and the names given set over both
+# ---
+# given: names to set, or nil
+# room:  receives the list and the entries made, freed by the caller once the child has it
+# ret:   the list, nil after the last
+fun environment(given: *Vector[Pair], room: *mem.Bytes, made: *Vector[str]) **u8 {
     val ours: **u8  = linux.environ();
     var n:    usize = 0;
     if (ours != nil) {
         for (ours[n] != nil) { n = n + 1; }
     }
-    var env: mem.Bytes = mem.list[u8]();
-    val out: **u8      = mem.room(?env, (n + 3) * $size_of(*u8))::**u8;
-    var k:   usize     = 0;
-    var i:   usize     = 0;
+    var more: usize = 0;
+    if (given != nil) { more = given.len; }
+    val out: **u8  = mem.room(room, (n + more + 3) * $size_of(*u8))::**u8;
+    var k:   usize = 0;
+    var i:   usize = 0;
     for (i < n) {
-        if (!str_starts_with(ours[i], "TERM=") && !str_starts_with(ours[i], "COLORTERM=")) {
+        var kept: bool  = !str_starts_with(ours[i], "TERM=") && !str_starts_with(ours[i], "COLORTERM=");
+        var g:    usize = 0;
+        for (kept && g < more) {
+            if (names(ours[i], given.data[g].key)) { kept = false; }
+            g = g + 1;
+        }
+        if (kept) {
             out[k] = ours[i];
             k      = k + 1;
         }
@@ -159,7 +179,22 @@ fun environment() **u8 {
     }
     out[k]     = "TERM=xterm-256color";
     out[k + 1] = "COLORTERM=truecolor";
-    out[k + 2] = nil;
+    k          = k + 2;
+    var b: mem.Bytes = mem.list[u8]();
+    i = 0;
+    for (i < more) {
+        b.len = 0;
+        mem.puts(?b, given.data[i].key);
+        mem.putc(?b, '=');
+        mem.puts(?b, given.data[i].value);
+        val entry: str = mem.dup(mem.z(?b));
+        mem.push[str](made, entry);
+        out[k] = entry;
+        k      = k + 1;
+        i      = i + 1;
+    }
+    mem.drop[u8](?b);
+    out[k] = nil;
     ret out;
 }
 
@@ -169,10 +204,11 @@ fun environment() **u8 {
 # argv: the program and its arguments, the program looked up on PATH
 # n:    how many
 # cwd:  the directory it runs in, or nil for this one
+# env:  names set in its environment over this one's, or nil
 # rows: the terminal's rows
 # cols: its columns
 # ret:  whether it started
-pub fun open(p: *Pty, argv: *str, n: usize, cwd: str, rows: u16, cols: u16) bool {
+pub fun open(p: *Pty, argv: *str, n: usize, cwd: str, env: *Vector[Pair], rows: u16, cols: u16) bool {
     if (n == 0) { ret false; }
     val program: res[str, exec.Error] = exec.resolve(mem.a, argv[0]);
     if (sel program.err) { ret false; }
@@ -183,7 +219,18 @@ pub fun open(p: *Pty, argv: *str, n: usize, cwd: str, rows: u16, cols: u16) bool
         i       = i + 1;
     }
     args[i] = nil;
-    val env: **u8 = environment();
+    var room: mem.Bytes   = mem.list[u8]();
+    var made: Vector[str] = mem.list[str]();
+    fin {
+        mem.drop[u8](?room);
+        var m: usize = 0;
+        for (m < made.len) {
+            mem.free(made.data[m]);
+            m = m + 1;
+        }
+        mem.drop[str](?made);
+    }
+    val vars: **u8 = environment(env, ?room, ?made);
 
     val master: i64 = linux.syscall4(SYS_OPENAT, AT_FDCWD, "/dev/ptmx"::*u8::usize, O_RDWR | O_NOCTTY | O_CLOEXEC, 0);
     if (master < 0) {
@@ -213,7 +260,7 @@ pub fun open(p: *Pty, argv: *str, n: usize, cwd: str, rows: u16, cols: u16) bool
         if (cwd != nil) { linux.syscall1(SYS_CHDIR, cwd::*u8::usize); }
         # this process ignores SIGPIPE, which a shell must not inherit
         linux.syscall4(SYS_RT_SIGACTION, SIGPIPE, (?dfl[0])::usize, 0, 8);
-        linux.exec(program.ok, ?args[0], os.Environment.given{env});
+        linux.exec(program.ok, ?args[0], os.Environment.given{vars});
         linux.syscall1(SYS_EXIT_GROUP, 127);
     }
     linux.syscall1(SYS_CLOSE, slave::usize);

@@ -7,6 +7,7 @@
 use mide.base.js;
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.base.pairs.Pair;
 use mide.sys.rpc;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
@@ -195,7 +196,8 @@ pub fun stop(s: *Session) {
 # cwd:     the folder it runs in
 # args:    its arguments
 # n:       how many
-pub fun launch(s: *Session, program: str, cwd: str, args: *str, n: usize) {
+# env:     names set in its environment over the adapter's
+pub fun launch(s: *Session, program: str, cwd: str, args: *str, n: usize, env: *Vector[Pair]) {
     val b: *Bytes = begin(s, LAUNCH, 0);
     js.key(b, "program");
     js.string(b, program);
@@ -209,6 +211,17 @@ pub fun launch(s: *Session, program: str, cwd: str, args: *str, n: usize) {
         i = i + 1;
     }
     js.close(b, ']');
+    if (env.len > 0) {
+        js.key(b, "env");
+        js.open(b, '{');
+        i = 0;
+        for (i < env.len) {
+            js.key(b, env.data[i].key);
+            js.string(b, env.data[i].value);
+            i = i + 1;
+        }
+        js.close(b, '}');
+    }
     finish(s);
 }
 

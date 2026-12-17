@@ -270,7 +270,7 @@ pub fun shell(a: *App, dir: str, rows: i32, cols: i32) *terminal.Terminal {
     var argv: [1]str             = [1]str{mem.z(?name)};
     var sh:   *terminal.Terminal = mem.new[terminal.Terminal]();
     terminal.init(sh);
-    if (!terminal.start(sh, ?argv[0], 1, dir, geom.max(rows, 4), geom.max(cols, 20))) {
+    if (!terminal.start(sh, ?argv[0], 1, dir, nil, geom.max(rows, 4), geom.max(cols, 20))) {
         app.say(a, app.ERROR, "cannot start a terminal running ", argv[0]);
         terminal.close(sh);
         mem.del[terminal.Terminal](sh);

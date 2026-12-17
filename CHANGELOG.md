@@ -9,10 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Runs and tests: `[[run]]` and `[[test]]` tables in any settings file, each named, saying what is built first, the program or command line started, its arguments, folder and environment. A later file's run replaces one of the same name whole. "Run: Choose What Runs" (`Alt+F5`) picks the run `Ctrl+F5` and `F5` start, kept with the project, begins a new one in the project's or the folder's settings, and copies one into the folder's `.mide.toml`. "Test: Choose the Tests" picks what `F6` runs (#86).
+
 - A project's own settings, private to you and kept beside its state in mide's state folder, read over yours and under the folder's `.mide.toml`. The Settings view's "Changes go to" picks yours, this project's or this folder's, each setting says which file its value comes from, and "File: Open With..." can keep a pattern in any of the three. "Settings: Open This Project's Settings File" opens it. A folder becomes a project at the first setting kept for it (#85).
 
 ### Changed
 
+- `[run] program` and `[run] args` are gone: a `[[run]]` says both. A file with them is told so (#86).
 - "Settings: Open This Folder's Settings File" is the command `app.folder_settings`. `app.project_settings` opens the project's own settings (#85).
 
 ## [0.4.0] - 2026-12-17

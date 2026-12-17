@@ -11,9 +11,11 @@ use loom.core.io;
 use loom.core.ui;
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.base.pairs.Pair;
 use mide.sys.proc;
 use mide.sys.pty;
 use mide.term.vt;
+use std.collections.vector.Vector;
 use std.process.exec;
 use std.system.os;
 use std.types.bool.bool;
@@ -136,16 +138,17 @@ pub fun name(t: *Terminal, s: str) {
 # argv: the program and its arguments
 # n:    how many
 # cwd:  the directory it runs in, or nil
+# env:  names set in its environment over the editor's, or nil
 # rows: the screen's rows, until the view gives it its real size
 # cols: its columns
 # ret:  whether it started
-pub fun start(t: *Terminal, argv: *str, n: usize, cwd: str, rows: i32, cols: i32) bool {
+pub fun start(t: *Terminal, argv: *str, n: usize, cwd: str, env: *Vector[Pair], rows: i32, cols: i32) bool {
     close(t);
     vt.init(?t.vt, geom.max(rows, 2), geom.max(cols, 10));
     t.open = true;
     t.back = 0;
-    if (cwd != nil)                                                      { t.dir = mem.dup(cwd); }
-    if (!pty.open(?t.pty, argv, n, cwd, t.vt.rows::u16, t.vt.cols::u16)) { ret false; }
+    if (cwd != nil)                                                           { t.dir = mem.dup(cwd); }
+    if (!pty.open(?t.pty, argv, n, cwd, env, t.vt.rows::u16, t.vt.cols::u16)) { ret false; }
     t.pipe = proc.listen(t.pty.master);
     t.live = t.pipe != nil;
     ret t.live;

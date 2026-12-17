@@ -65,10 +65,30 @@ With a language's extension installed:
 | Rename, format, symbols, apply fix, go back | `F2`, `Alt+Shift+F`, `Ctrl+T`, `F4`, `Ctrl+B` |
 | Next and previous problem | `F8`, `Shift+F8` |
 | Build, build and run, test, stop | `F7`, `Ctrl+F5`, `F6`, `Shift+F5` |
+| Choose what runs | `Alt+F5` |
 | Debug or continue, breakpoint | `F5`, `F9` |
 | Step over, into, out | `F10`, `F11`, `Shift+F11` |
 
 Click the gutter to set a breakpoint. `gdb` is the debugger unless a language names another.
+
+### Runs
+
+What `Ctrl+F5` and `F5` start is a run, and a project can have any number. Each is a `[[run]]` table in any of the three settings files below:
+
+```toml
+[[run]]
+name    = "game"
+program = "out/linux-x86_64/debug/bin/game"  # a path in the project
+args    = ["--windowed"]
+dir     = "assets"                           # the folder it starts in, the project's by default
+env     = { LOG = "debug" }
+build   = true                               # the language's build first, false for none, or a command line
+default = true                               # chosen until you choose another
+```
+
+A run starts its `program`, or `command`, a command line, and with neither the language's own run or what the build wrote. Words can hold `{root}`, `{file}` and `{out}`, as a language's tools do. A run with a `command` isn't debugged, since the debugger needs a program. `[[test]]` has the same shape and is what `F6` runs, the language's test tool where it names neither, and it builds nothing first unless its `build` says to.
+
+"Run: Choose What Runs" (`Alt+F5`) lists every run with where it's from, and the choice is kept with the project. It also begins a new run in this project's settings or this folder's `.mide.toml`, and copies a run from this project's settings into `.mide.toml` to share it. A run in a later file replaces one of the same name whole. "Test: Choose the Tests" does the same for tests.
 
 ## Settings
 
