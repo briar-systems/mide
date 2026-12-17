@@ -249,6 +249,8 @@ pub var user: bool = false;
 # aside:     it is installed and set aside, as a dev folder holds its id
 # gone:      it is not loaded and not shown: removed, a dev folder no longer named, or set
 #            aside, and only its number is kept
+# strs:      the program's []str type, NO_TYPE when it names none
+# strs_seen: strs was looked up in the program the vm holds now
 pub rec Ext {
     id:        str;
     local:     str;
@@ -274,6 +276,8 @@ pub rec Ext {
     dev:       str;
     aside:     bool;
     gone:      bool;
+    strs:      vm.Type;
+    strs_seen: bool;
 }
 
 # a folder an extension is loaded from as it is written, in place of one installed of its id

@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A list setting reaches an extension's program as a `[]str` when the program names that type, so `var words: []str = setting.get("words")` holds it. A program that never names `[]str` still gets a `[]any` (#34).
 - A kept arrangement that holds an extension's panel reads back: a view's name with more than letters, digits, `_`, `-` and `.` in it, as `briar-systems/git.changes`, is written in single quotes, so its `/` is not read as a cut (#41).
 
 ## [0.1.0] - 2026-12-16
