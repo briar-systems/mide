@@ -12,8 +12,11 @@ def spec as {
                         # for a document, "files" for the file tree, or the name of a view of
                         # this extension, where its keys can be plain letters. from api 1.1
                         # also the name of an opener, for all its views, or of a page, for
-                        # while that page has the keyboard. view.focused() names the view one
-                        # at a view or an opener runs in, as hex.bytes.2 of the opener hex.bytes
+                        # while that page has the keyboard. the name is looked for as the
+                        # command is used, so it may be added before what it names, and one
+                        # that names no view or opener once the program has run is said.
+                        # view.focused() names the view one at a view or an opener runs in, as
+                        # hex.bytes.2 of the opener hex.bytes
     hint:  str          # a word or two the key bar says of it where it applies
     run:   fun() = nil  # what it does
 }

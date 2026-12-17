@@ -291,6 +291,7 @@ The api is `1.1`. An extension says the least it needs in its manifest, `api = "
 - `editor.copy(text)` puts text on the clipboard, and `editor.ask(title, start, then, true)` asks for lines in a tab of their own, handed on when it is saved.
 - `process.spec{env}` sets variables over the editor's own for a program.
 - A `choice` kind of setting, `choices: [setting.choice{name, about}]`, picked from a list in the Settings view.
+- A command's `at` is looked for by name as the command is used, so a command may be added before the view, the opener or the page it is at. One whose `at` names no view or opener once the program has run is said where the extension's messages go, as a mistyped name would be.
 - `view.focused()` names the extension's view with the keyboard, which is the view a command at a view or an opener, or a detail's button, runs in.
 - `view.state(name, text)` keeps a text for a view with its project's state, and the view's `restore` is handed it when the project opens where it was left off.
 

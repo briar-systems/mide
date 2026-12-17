@@ -1052,7 +1052,7 @@ fun hinted(a: *App, panel: bool, r: geom.Rect, from: i32) i32 {
     for (i < commands.all.len) {
         val c: *commands.Command = ?commands.all.data[i];
         i = i + 1;
-        val one: bool = c.scope == commands.PANEL || c.scope == commands.KIND || c.scope == commands.PAGE;
+        val one: bool = c.scope == commands.PANEL || c.scope == commands.KIND;
         if (c.off || c.hint == nil || one != panel || !commands.holds(a, c)) { cnt; }
         var k: io.Key;
         if (!commands.key_of(a, i - 1, ?k)) { cnt; }

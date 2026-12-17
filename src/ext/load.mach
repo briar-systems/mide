@@ -214,6 +214,8 @@ pub fun start(x: *Ext) bool {
         stop(x);
         ret false;
     }
+    # a command at a name that is nothing yet is said, as a mistyped name is one
+    act.unplaced(x, ?x.said);
     # one that left nothing to call has said all it has to, and its program is let go
     if (x.keeps == 0) { rest(x); }
     x.ok = true;
@@ -796,6 +798,54 @@ test start__a_function_left_is_called_in_its_turn_cut_off_when_it_runs_on_and_go
     # and it takes its panel and its commands up again when it is started again
     if (!start(x) || p.owner != x.owner || commands.find("local/t.count") != count) { ret 19; }
     stop(x);
+}
+
+test start__a_command_is_at_what_its_name_is_as_it_is_used_and_one_at_nothing_is_said {
+    var spans: heap.Source;
+    var al:    A.Allocator;
+    heap.native_source(?spans);
+    val made:  err[A.Error] = heap.init(?test_store, ?spans, 0);
+    val wired: err[A.Error] = heap.allocator(?al, ?test_store);
+    if (sel made.err || sel wired.err) { ret 1; }
+    mem.a = ?al;
+    val dir: str = scratch();
+    if (dir == nil) { ret 70; }
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+
+    # a command added before the view it is at, one at a page, and one at a mistyped name
+    write_as(dir, "extension.toml", "id = \"t\"\napi = \"1.1\"\n");
+    write(
+        dir,
+        \\use mide.command
+        \\use mide.view
+        \\command.add(command.spec{name: "t.copy", title: "Copy", keys: "y", at: "t.log", run: fun() do end})
+        \\command.add(command.spec{name: "t.line", title: "Line", keys: "l", at: "t.diff", run: fun() do end})
+        \\command.add(command.spec{name: "t.typo", title: "Typo", keys: "z", at: "t.lgo", run: fun() do end})
+        \\view.add(view.spec{name: "t.log", title: "Log"})
+        );
+    val x: *Ext = host.at(dir, host.LOCAL);
+    if (!start(x)) { ret 2; }
+    fin { stop(x); }
+    val log:  *panels.Panel = panels.find("local/t.log");
+    val copy: usize         = commands.find("local/t.copy");
+    val line: usize         = commands.find("local/t.line");
+    val typo: usize         = commands.find("local/t.typo");
+    if (log == nil || copy == keymap.NONE || line == keymap.NONE || typo == keymap.NONE)                               { ret 3; }
+    if (!commands.at_place(?commands.all.data[copy], log, nil))                                                        { ret 4; }
+    if (!commands.at_place(?commands.all.data[line], nil, "local/t.diff"))                                             { ret 6; }
+    if (commands.at_place(?commands.all.data[typo], log, nil))                                                         { ret 7; }
+    if (!said(x, "the command t.typo is at t.lgo, which is no view or opener of this extension once its program ran")) { ret 8; }
+    if (said(x, "t.copy is at"))                                                                                       { ret 9; }
+
+    # a 1.0 extension has no commands at a page
+    stop(x);
+    write_as(dir, "extension.toml", "id = \"t\"\napi = \"1.0\"\n");
+    if (!start(x)) { ret 10; }
+    val again: usize = commands.find("local/t.line");
+    if (again == keymap.NONE || commands.at_place(?commands.all.data[again], nil, "local/t.diff")) { ret 11; }
 }
 
 #[testing]

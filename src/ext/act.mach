@@ -36,6 +36,30 @@ fun opened(x: *Ext, name: str) bool {
     ret false;
 }
 
+# say of each command of an extension at a name that is none of its views or openers once
+# its program has run, which then applies only where a page or a view of that name it adds
+# later has the keyboard, a name mistyped among them
+# ---
+# x:   the extension
+# out: receives a line for each
+pub fun unplaced(x: *Ext, out: *Bytes) {
+    var i: usize = 0;
+    for (commands.all.a != nil && i < commands.all.len) {
+        val c: *commands.Command = ?commands.all.data[i];
+        i = i + 1;
+        if (c.owner != x.owner || c.scope != commands.PANEL || c.off) { cnt; }
+        val p: *panels.Panel = panels.find(c.place);
+        if ((p != nil && p.owner == x.owner) || opened(x, c.place)) { cnt; }
+        mem.puts(out, "the command ");
+        mem.puts(out, openers.own(c.name));
+        mem.puts(out, " is at ");
+        mem.puts(out, openers.own(c.place));
+        mem.puts(out, ", which is no view or opener of this extension once its program ran: its keys apply where a view");
+        if (c.pages) { mem.puts(out, " or a page"); }
+        mem.puts(out, " of that name has the keyboard\n");
+    }
+}
+
 fun add(c: *vm.Call) vm.Value {
     val x:     *Ext     = vm.host(c);
     val m:     *vm.Vm   = c.vm;
@@ -53,6 +77,7 @@ fun add(c: *vm.Call) vm.Value {
     to.owner = x.owner;
     to.run   = commands.call;
     to.place = nil;
+    to.pages = false;
     if (!host.mine(x, wrote)) { ret vm.fail(c, "a command's name begins with the extension's id and a dot"); }
     if (to.title[0] == 0)     { to.title = to.name; }
     val at: str = read.text(m, of, "at");
@@ -61,16 +86,12 @@ fun add(c: *vm.Call) vm.Value {
     or (str_equals(at, "editor")) { to.scope = commands.EDITOR; }
     or (str_equals(at, "files"))  { to.scope = commands.TREE; }
     or {
-        # a view or an opener of this extension added before it, or from api 1.1 a page
+        # a view of this extension, the views of an opener, or from api 1.1 a page, found
+        # as the command is used, so it may be added before what it is at
+        if (!host.mine(x, at)) { ret vm.fail(c, "a command is at \"app\", \"always\", \"editor\", \"files\", or a view, an opener or a page of this extension"); }
         to.scope = commands.PANEL;
         to.place = host.full(x, at, ?where);
-        val p: *panels.Panel = panels.find(to.place);
-        if (p != nil && p.owner == x.owner)                       {}
-        or (opened(x, to.place))                                  {}
-        or (host.mine(x, at) && host.satisfies(x.api, host.V1_1)) { to.scope = commands.PAGE; }
-        or {
-            ret vm.fail(c, "a command is at \"app\", \"always\", \"editor\", \"files\", a view or an opener this extension added before it, or a page of its");
-        }
+        to.pages = host.satisfies(x.api, host.V1_1);
     }
     to.arg = commands.call_arg(x.owner, host.hold(x, vm.at(m, of, "run")));
     if (commands.add(to) == keymap.NONE) { ret vm.fail(c, "there is a command of this name already"); }
