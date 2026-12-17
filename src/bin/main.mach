@@ -32,6 +32,7 @@ use mide.mcp.bridge;
 use mide.sys.proc;
 use looks: mide.sys.watch;
 use mide.ui.layout;
+use mide.ui.opening;
 use mide.ui.resume;
 use mide.ui.shell;
 use mide.ui.views;
@@ -294,6 +295,7 @@ fun main(argc: i64, argv: **u8) i64 {
     commands.begin();
     manage.declare();
     resume.declare();
+    opening.declare();
     host.settings = ?a.cfg;
     host.attach(running.editor(?a));
     val home: str = config.extensions_path();
