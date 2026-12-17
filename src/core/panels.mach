@@ -175,6 +175,7 @@ pub def Source: fun(*Panel, usize, usize);
 # dpick:    the function called with a detail row's id when it is chosen
 # dmoved:   the function called as the detail's cursor moves
 # restore:  the function handed what the view kept, as a project opens where it was left off
+# handed:   whether it was handed that since the project's state was last read
 # dtold:    where the detail's cursor was when dmoved was last called
 # pick:     the function called with a row's id when it is chosen
 # run:      for a panel the editor fills itself, the command a chosen row runs. nil for an
@@ -214,6 +215,7 @@ pub rec Panel {
     dpick:    u32;
     dmoved:   u32;
     restore:  u32;
+    handed:   bool;
     dtold:    usize;
     pick:     u32;
     run:      str;
@@ -328,6 +330,7 @@ pub fun named(name: str) *Panel {
     p.dpick    = calls.NONE;
     p.dmoved   = calls.NONE;
     p.restore  = calls.NONE;
+    p.handed   = false;
     p.told[0]  = NONE;
     p.dtold    = NONE;
     mem.push[*Panel](?all, p);
@@ -812,9 +815,20 @@ pub fun choose_detail(p: *Panel, at: usize) {
     calls.post(c);
 }
 
-# hand a view what it kept, when its program asked to be handed it
+# the project's state is read again, so each view is handed what it kept once more
+pub fun unhand() {
+    var i: usize = 0;
+    for (all.a != nil && i < all.len) {
+        all.data[i].handed = false;
+        i                  = i + 1;
+    }
+}
+
+# hand a view what it kept, when its program asked to be handed it, once for each time the
+# project's state is read, however often the view is added again
 pub fun restored(p: *Panel, state: str) {
-    if (p.owner == 0 || p.restore == calls.NONE) { ret; }
+    if (p.owner == 0 || p.restore == calls.NONE || p.handed) { ret; }
+    p.handed = true;
     var c: calls.Call = calls.to(p.owner, p.restore, false);
     calls.word(?c, state);
     calls.post(c);

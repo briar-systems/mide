@@ -29,6 +29,9 @@
 #                        from 1, are on screen, as many as n
 #   move <view> <index> [<stop>]  put the cursor on a row by its index, counted from 1, and
 #                        a stop of it, as the keys would
+#   cursor <page> <line> [<column>]  put the cursor of a page the extension showed on a line
+#                        and a column, counted from 1, the page taking the keyboard, so
+#                        editor.line and a command at the page see it
 #   fold <view> <id>     fold or open the heading of an id
 #   pick <view> <id>     choose the row of an id in a view's detail
 #   press <view> <label> press a button of a view's detail
@@ -74,9 +77,10 @@ pub val FOLD:    Act = 13;
 pub val PICK:    Act = 14;
 pub val PRESS:   Act = 15;
 pub val WRITE:   Act = 16;
+pub val CURSOR:  Act = 17;
 
-val ACTS_N: usize       = 17;
-val ACTS:   [ACTS_N]str = [ACTS_N]str{"set", "run", "open", "save", "close", "choose", "hide", "answer", "dismiss", "wait", "change", "scroll", "move", "fold", "pick", "press", "write"};
+val ACTS_N: usize       = 18;
+val ACTS:   [ACTS_N]str = [ACTS_N]str{"set", "run", "open", "save", "close", "choose", "hide", "answer", "dismiss", "wait", "change", "scroll", "move", "fold", "pick", "press", "write", "cursor"};
 
 # one step of a script
 # ---
@@ -539,7 +543,7 @@ pub fun parse(src: *u8, n: usize, name: str, out: *Trial, why: *Bytes) bool {
         var may:  usize = 0;
         if (act == CHOOSE || act == FOLD || act == PICK || act == PRESS) { want = 2; }
         if (act == SCROLL)                                               { want = 3; }
-        if (act == MOVE) {
+        if (act == MOVE || act == CURSOR) {
             want = 3;
             may  = 1;
         }

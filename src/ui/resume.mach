@@ -489,6 +489,7 @@ fun restore(a: *App, s: *kept.State) bool {
     mem.puts(?a.set.filter, s.views.settings);
     extensions.look(s.views.extensions, s.views.filter);
     panels_clear();
+    panels.unhand();
     i = 0;
     for (i < s.panels.len) {
         mem.push[kept.Panel](?keeping.panels, kept.Panel{name: mem.dup(s.panels.data[i].name), state: mem.dup(s.panels.data[i].state)});

@@ -89,6 +89,7 @@ rec Open {
 # out:    what the extension did, written down
 # clock:  milliseconds since the script began
 # docs:   the documents open
+# pages:  the pages the extension showed
 # shown:  the one being worked on, or nil
 # views:  the panels on screen
 # drawn:  each panel of the extension as it was last written down
@@ -101,12 +102,14 @@ rec Open {
 # file:   the settings file, its table for the extension
 # why:    why a step could not be done
 # focus:  the view with the keyboard: the last a step acted in, or shown taking it
+# back:   the view that had it as lines were asked for, which has it again after
 pub rec Stage {
     x:      *Ext;
     t:      *Trial;
     out:    Bytes;
     clock:  i64;
     docs:   Vector[Open];
+    pages:  Vector[*Doc];
     shown:  *Doc;
     views:  Vector[*panels.Panel];
     drawn:  Vector[Drawn];
@@ -119,6 +122,7 @@ pub rec Stage {
     file:   Bytes;
     why:    Bytes;
     focus:  *panels.Panel;
+    back:   *panels.Panel;
 }
 
 var side: host.Editor;
@@ -309,8 +313,32 @@ fun open(ctx: ptr, said: str, line: usize, column: usize, grab: bool, with: str)
     s.shown = hold(s, whole(said, ?path));
 }
 
+# the page of a full name the extension showed, or nil
+fun page_of(s: *Stage, name: str) *Doc {
+    var i: usize = 0;
+    for (i < s.pages.len) {
+        if (str_equals(s.pages.data[i].page, name)) { ret s.pages.data[i]; }
+        i = i + 1;
+    }
+    ret nil;
+}
+
 fun page(ctx: ptr, p: *host.Page) {
     val s: *Stage = at(ctx);
+    # held as the editor holds it, its text in place of what it had and its cursor at its start
+    var d: *Doc = page_of(s, p.name);
+    if (d == nil) {
+        d = mem.new[Doc]();
+        doc.init(d);
+        d.page = mem.dup(p.name);
+        mem.push[*Doc](?s.pages, d);
+    }
+    doc.edit(d, Pos{line: 0, col: 0}, tb.end(?d.buf), p.text.data, p.text.len);
+    doc.place(d, Pos{line: 0, col: 0});
+    if (p.focus) {
+        s.shown = d;
+        s.focus = nil;
+    }
     mem.puts(?s.out, "page");
     word(s, own(s.x, p.name));
     word(s, p.title);
@@ -333,6 +361,11 @@ fun asking(ctx: ptr) bool {
 
 fun forget(s: *Stage) {
     if (!s.open) { ret; }
+    # lines written or backed out of give the keyboard back to the view that had it
+    if (s.asked.kind == host.TEXT) {
+        s.focus = s.back;
+        s.back  = nil;
+    }
     mem.free(s.asked.title);
     var i: usize = 0;
     for (i < s.asked.items.len) {
@@ -353,6 +386,11 @@ fun ask(ctx: ptr, q: *host.Question) {
         word(s, q.title);
         mem.putc(?s.out, '\n');
         ret;
+    }
+    # lines are written in a tab of their own, which takes the keyboard
+    if (q.kind == host.TEXT) {
+        s.back  = s.focus;
+        s.focus = nil;
     }
     if (q.kind == host.LINE || q.kind == host.TEXT) {
         mem.puts(?s.out, "ask");
@@ -582,6 +620,7 @@ fun unopen(ctx: ptr, p: *panels.Panel, why: str) {
 # a view's tab is closed: off screen, and gone when it was a file's
 fun gone(s: *Stage, p: *panels.Panel) {
     if (s.focus == p) { s.focus = nil; }
+    if (s.back == p)  { s.back = nil; }
     var i: usize = 0;
     for (i < s.views.len) {
         if (s.views.data[i] == p) { mem.cut[*panels.Panel](?s.views, i, 1); }
@@ -1036,6 +1075,20 @@ fun step(s: *Stage, st: *trial.Step) bool {
         panels.tell(p);
         ret true;
     }
+    if (st.act == trial.CURSOR) {
+        var named: Bytes = mem.list[u8]();
+        fin { mem.drop[u8](?named); }
+        val d:   *Doc = page_of(s, host.full(s.x, st.a, ?named));
+        var ln:  i64  = 0;
+        var col: i64  = 1;
+        if (d == nil)                                                            { ret cannot(s, st, "the extension showed no page ", st.a); }
+        if (!trial.integer(st.b, ?ln) || ln < 1 || ln::usize > tb.count(?d.buf)) { ret cannot(s, st, "the page has no line ", st.b); }
+        if (st.c[0] != 0 && (!trial.integer(st.c, ?col) || col < 1))             { ret cannot(s, st, "a column is counted from 1", nil); }
+        doc.place(d, tb.clamp(?d.buf, Pos{line: (ln - 1)::usize, col: (col - 1)::usize}));
+        s.shown = d;
+        s.focus = nil;
+        ret true;
+    }
     if (st.act == trial.FOLD) {
         val p: *panels.Panel = view_of(s, st.a);
         if (p == nil)                                 { ret cannot(s, st, "the extension has no view ", st.a); }
@@ -1147,6 +1200,13 @@ fun clear(s: *Stage) {
         i = i + 1;
     }
     mem.drop[Open](?s.docs);
+    i = 0;
+    for (i < s.pages.len) {
+        doc.free(s.pages.data[i]);
+        mem.del[Doc](s.pages.data[i]);
+        i = i + 1;
+    }
+    mem.drop[*Doc](?s.pages);
     mem.drop[*panels.Panel](?s.views);
     i = 0;
     for (i < s.drawn.len) {
@@ -1180,6 +1240,7 @@ pub fun play(x: *Ext, t: *Trial, out: *Bytes, why: *Bytes) bool {
     s.out    = mem.list[u8]();
     s.clock  = 0;
     s.docs   = mem.list[Open]();
+    s.pages  = mem.list[*Doc]();
     s.shown  = nil;
     s.views  = mem.list[*panels.Panel]();
     s.drawn  = mem.list[Drawn]();
@@ -1187,6 +1248,7 @@ pub fun play(x: *Ext, t: *Trial, out: *Bytes, why: *Bytes) bool {
     s.wanted = mem.list[usize]();
     s.open   = false;
     s.focus  = nil;
+    s.back   = nil;
     s.looks  = mem.list[*Look]();
     s.file   = mem.list[u8]();
     s.why    = mem.list[u8]();
@@ -1202,6 +1264,8 @@ pub fun play(x: *Ext, t: *Trial, out: *Bytes, why: *Bytes) bool {
         mem.drop[u8](?s.why);
     }
 
+    # each play is a project opened, whose views are handed what they kept once
+    panels.unhand();
     put(?s, "> start");
     if (!load.start(x)) {
         mem.puts(?s.why, "the extension did not load:\n");
@@ -1495,8 +1559,10 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\command.add(command.spec{name: "hx.diff", title: "Hx: Diff", run: fun() do
         \\    editor.show(editor.page{name: "hx.diff", title: "Diff", language: "diff", text: "+a\n-b"})
         \\end})
+        \\command.add(command.spec{name: "hx.line", title: "Hx: Line", keys: "l", at: "hx.diff", run: fun() do editor.say("on line {editor.line()}") end})
         \\command.add(command.spec{name: "hx.msg", title: "Hx: Message", run: fun() do
         \\    editor.ask("message", "subject", fun(s: str) do
+        \\        editor.say("back in {view.focused()}")
         \\        process.run(process.spec{run: ["git", "commit", "-F", "-"], input: s, env: {GIT_EDITOR: "true"}, done: fun(code: num, out: str, errs: str) do editor.say("committed {code}") end})
         \\    end, true)
         \\end})
@@ -1508,6 +1574,12 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\command.add(command.spec{name: "hx.where", title: "Hx: Where", at: "hx.bytes", run: fun() do
         \\    editor.say("in {view.focused()}")
         \\    view.select_at(view.focused(), 1, 3)
+        \\end})
+        \\fun side() do view.add(view.spec{name: "hx.side", title: "Side", restore: fun(s: str) do editor.say("side {s}") end}) end
+        \\side()
+        \\command.add(command.spec{name: "hx.again", title: "Hx: Again", run: fun() do
+        \\    side()
+        \\    view.columns("hx.log", [view.column{name: "SUBJECT"}, view.column{name: "WHO", width: 4}])
         \\end})
         \\command.add(command.spec{name: "hx.as_bytes", title: "Hx: As Bytes", run: fun() do editor.open("note.txt", 0, 0, "hx.bytes") end})
         \\editor.opener(editor.file_opener{name: "hx.bad", patterns: ["*.bad"], open: fun(path: str, name: str, asked: bool) do fail "no" end})
@@ -1527,7 +1599,7 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\> open x.bad
         \\show hx.bad.1 focus
         \\unopen hx.bad.1 "its open function failed"
-        \\error "main.mevl:73: no"
+        \\error "main.mevl:81: no"
         \\say "closed hx.bad.1"
         \\> open y.lazy
         \\show hx.lazy.1 focus
@@ -1540,6 +1612,7 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         x,
         \\program git commit -F -
         \\state hx.log c1
+        \\state hx.side s1
         \\file big.bin 00010203040506070809
         \\file note.txt
         \\| plain
@@ -1547,16 +1620,20 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\move hx.bytes.1 2 2
         \\move hx.bytes.1 3
         \\run hx.where
+        \\run hx.again
+        \\run hx.again
         \\fold hx.log old
         \\fold hx.log old
         \\run hx.jump
         \\move hx.log 2
         \\pick hx.log f1
         \\press hx.log Copy
-        \\run hx.diff
         \\run hx.msg
         \\write
         \\| hello
+        \\run hx.diff
+        \\cursor hx.diff 2
+        \\run hx.line
         \\hide hx.bytes.1
         \\open note.txt
         \\run hx.as_bytes
@@ -1567,14 +1644,17 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
     val want: str =
         \\> start
         \\say "restored c1"
+        \\say "side s1"
         \\view hx.log Log main
         \\  columns GRAPH/3 SUBJECT/fill WHO/6/right
         \\> head Today id today
         \\    row */lane1 | main/head " fix it" | ann id c1
         \\    row |/lane2 | older | bo id c2
         \\  head Older id old folded
+        \\view hx.side Side
         \\> open big.bin
         \\show hx.bytes.1 focus
+        \\say "at 1 1"
         \\view hx.bytes.1 hex main file big.bin count 3
         \\  columns OFF/4/right BYTES/fill
         \\> 1 row 0 | 00*^ 01* 02* 03* id 1
@@ -1596,14 +1676,23 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\> 3 row 8 | 08*^ 09* id 3
         \\> run hx.where
         \\say "in hx.bytes.1"
+        \\say "at 1 3"
         \\view hx.bytes.1 hex main file big.bin count 3
         \\  columns OFF/4/right BYTES/fill
         \\> 1 row 0 | 00* 01* 02*^ 03* id 1
         \\  2 row 4 | 04* 05* 06* 07* id 2
         \\  3 row 8 | 08* 09* id 3
+        \\> run hx.again
+        \\view hx.log Log main
+        \\  columns SUBJECT/fill WHO/4
+        \\> head Today id today
+        \\    row */lane1 | main/head " fix it" | ann id c1
+        \\    row |/lane2 | older | bo id c2
+        \\  head Older id old folded
+        \\> run hx.again
         \\> fold hx.log old
         \\view hx.log Log main
-        \\  columns GRAPH/3 SUBJECT/fill WHO/6/right
+        \\  columns SUBJECT/fill WHO/4
         \\  head Today id today
         \\    row */lane1 | main/head " fix it" | ann id c1
         \\    row |/lane2 | older | bo id c2
@@ -1611,7 +1700,7 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\    row * | first | cy id c3
         \\> fold hx.log old
         \\view hx.log Log main
-        \\  columns GRAPH/3 SUBJECT/fill WHO/6/right
+        \\  columns SUBJECT/fill WHO/4
         \\  head Today id today
         \\    row */lane1 | main/head " fix it" | ann id c1
         \\    row |/lane2 | older | bo id c2
@@ -1619,15 +1708,22 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\> run hx.jump
         \\keep hx.log c3
         \\view hx.log Log main
-        \\  columns GRAPH/3 SUBJECT/fill WHO/6/right
+        \\  columns SUBJECT/fill WHO/4
         \\  head Today id today
         \\    row */lane1 | main/head " fix it" | ann id c1
         \\    row |/lane2 | older | bo id c2
         \\  head Older id old
         \\>   row * | first | cy id c3
+        \\  detail
+        \\  columns KIND/5 VALUE/fill/right
+        \\  button Copy key y
+        \\  button Push command hx.push off "nothing to push"
+        \\  > row a.txt id f1 tone added
+        \\    row "of c3"
+        \\    row u8 | 7 id k
         \\> move hx.log 2
         \\view hx.log Log main
-        \\  columns GRAPH/3 SUBJECT/fill WHO/6/right
+        \\  columns SUBJECT/fill WHO/4
         \\  head Today id today
         \\>   row */lane1 | main/head " fix it" | ann id c1
         \\    row |/lane2 | older | bo id c2
@@ -1644,23 +1740,28 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\copy "picked f1"
         \\> press hx.log Copy
         \\key y
-        \\> run hx.diff
-        \\page hx.diff Diff language diff
-        \\| +a
-        \\| -b
         \\> run hx.msg
         \\ask lines message start subject
         \\> write
+        \\say "back in hx.log"
         \\start git commit -F - env GIT_EDITOR=true
         \\ input
         \\| hello
         \\say "committed 0"
+        \\> run hx.diff
+        \\page hx.diff Diff language diff
+        \\| +a
+        \\| -b
+        \\> cursor hx.diff 2
+        \\> run hx.line
+        \\say "on line 2"
         \\> hide hx.bytes.1
         \\say "closed hx.bytes.1"
         \\> open note.txt
         \\> run hx.as_bytes
         \\open note.txt with hx.bytes focus
         \\show hx.bytes.2 focus
+        \\say "at 1 1"
         \\view hx.bytes.2 hex main file note.txt count 2
         \\  columns OFF/4/right BYTES/fill
         \\> 1 row 0 | 70*^ 6c* 61* 69* id 1
@@ -1672,6 +1773,10 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
     if (played(x, "press hx.log Push\n", ?out, ?why))                                                                                                     { ret 4; }
     if (played(x, "move hx.log 2\npress hx.log Push\n", ?out, ?why) || !str_equals(mem.z(?why), "line 2: the button cannot be pressed: nothing to push")) { ret 5; }
     if (!played(x, "file t.txt\n| text\nopen t.txt\n", ?out, ?why) || has(mem.z(?out), "hx.bytes"))                                                       { ret 6; }
+
+    # a cursor is put in a page that was shown, on a line it has
+    if (played(x, "cursor hx.diff 1\n", ?out, ?why) || !str_equals(mem.z(?why), "line 1: the extension showed no page hx.diff")) { ret 16; }
+    if (played(x, "run hx.diff\ncursor hx.diff 3\n", ?out, ?why) || !str_equals(mem.z(?why), "line 2: the page has no line 3"))  { ret 17; }
 
     # an extension whose manifest asks for api 1.0 has none of it
     write_as(dir, "extension.toml", "id = \"hx\"\napi = \"1.0\"\n");

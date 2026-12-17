@@ -19,8 +19,9 @@
 # its columns, and through the parts of each cell in turn, so moved tells the same stop by
 # the same number whatever the view's width.
 #
-# a view's columns change by add called again with the new ones: rows filled after are set
-# in them, and a view filled on demand fills those on screen again.
+# a view's columns change with view.columns, and the count of one filled on demand with
+# view.count. add is for adding a view, and a view added again is handed restore no more
+# than once for each time its project is opened.
 
 # a run of a row's text in one tone (api 1.1)
 def part as {
@@ -128,6 +129,10 @@ fun select_at(name: str, index: num, stop: num = 0)
 # again (api 1.1)
 fun changed(name: str)
 
+# a view has these columns now: rows given after are set in them, and a view filled on
+# demand fills those on screen again (api 1.1)
+fun columns(name: str, list: []column)
+
 # a view filled on demand has a count of rows now, and those on screen are filled again.
 # the cursor stays on its index, within the count (api 1.1)
 fun count(name: str, n: num)
@@ -137,7 +142,7 @@ fun count(name: str, n: num)
 # buttons over them. its rows of cells are set in its own columns, under a header of their
 # names, as a view's are. called again, as from moved, it puts these in place of the ones it
 # had, the cursor kept on the row of the id it was on (api 1.1)
-fun detail(name: str, list: []row, buttons: []button, columns: []column = [])
+fun detail(name: str, list: []row, buttons: []button, detail_columns: []column = [])
 
 # keep a text for a view, as where its cursor was or what it was showing, which its restore
 # is handed when the project opens again. 64 KiB at the most, and kept only in a project

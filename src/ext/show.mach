@@ -162,6 +162,14 @@ fun ask(p: *panels.Panel, from: usize, n: usize) {
     calls.post(c);
 }
 
+# tell a view's program where its cursor is, as it comes to rest, when the view has the
+# keyboard: the one place both the editor that runs and mide ext test do it from, after the
+# program or its rows put the cursor
+fun follow(p: *panels.Panel) {
+    val e: *host.Editor = host.editor;
+    if (e != nil && e.focused(e.ctx) == p) { panels.tell(p); }
+}
+
 # take in the rows a fill function gave back
 fun filled(c: *calls.Call, at: ptr, gave: ptr) {
     val p: *panels.Panel = panels.by_serial(c.ctx);
@@ -176,6 +184,7 @@ fun filled(c: *calls.Call, at: ptr, gave: ptr) {
     if (vm.is_array(list) && vm.len(list)::usize > MOST) { list = vm.NIL; }
     take_rows(nil, x, m, list, ?got, p.columns.len);
     panels.filled_in(p, c.gen, c.args[0].num::usize - 1, ?got);
+    follow(p);
     panels.wipe(?got);
     mem.drop[panels.Row](?got.rows);
     mem.drop[panels.Part](?got.parts);
@@ -391,6 +400,7 @@ fun select(c: *vm.Call) vm.Value {
     val p: *panels.Panel = panel(c, vm.host(c));
     if (p == nil) { ret vm.NIL; }
     panels.select(p, read.arg_text(c, 1));
+    follow(p);
     redraw(p);
     ret vm.NIL;
 }
@@ -408,6 +418,7 @@ fun select_at(c: *vm.Call) vm.Value {
     panels.select_at(p, at::usize - 1);
     if (stop >= 1.0) { p.stop = stop::usize - 1; }
     panels.hold_stop(p);
+    follow(p);
     redraw(p);
     ret vm.NIL;
 }
@@ -429,6 +440,18 @@ fun changed(c: *vm.Call) vm.Value {
     val p: *panels.Panel = demanded(c, "changed");
     if (p == nil) { ret vm.NIL; }
     panels.refill(p);
+    redraw(p);
+    ret vm.NIL;
+}
+
+fun set_columns(c: *vm.Call) vm.Value {
+    val x: *Ext = vm.host(c);
+    if (!host.needs(c, x, host.V1_1, "view.columns")) { ret vm.NIL; }
+    val p: *panels.Panel = panel(c, x);
+    if (p == nil)                                       { ret vm.NIL; }
+    if (!columns(c, c.vm, vm.arg(c, 1), p, ?p.columns)) { ret vm.NIL; }
+    # rows filled for the columns before are filled again for these
+    if (panels.on_demand(p)) { panels.refill(p); }
     redraw(p);
     ret vm.NIL;
 }
@@ -484,6 +507,7 @@ pub fun bind(m: *vm.Vm) {
     vm.native(m, "mide.view.select_at", select_at);
     vm.native(m, "mide.view.changed", changed);
     vm.native(m, "mide.view.count", count);
+    vm.native(m, "mide.view.columns", set_columns);
     vm.native(m, "mide.view.detail", detail);
     vm.native(m, "mide.view.state", state);
     vm.native(m, "mide.view.focused", focused);
