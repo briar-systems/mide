@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Extensions: Install From a Repository` installs an extension from a repository no index names, at its default branch, pinned to the commit it was fetched at (#10).
 - `mide ext dev <path>` loads the extension in a folder an author works in, or each in a folder of them, from where it is, in place of an installed one of its id. It is kept in `[extensions] dev`, which a running editor takes up as it changes, and is watched and loaded again on save. Its account is its clone's git origin's, `local` with none, or `--as <account>`. The installed copy is set aside, never updated over, and comes back with `mide ext dev --remove <path>`. `mide ext dev` lists the folders and what each holds, and the Extensions panel marks dev extensions `d` (#11).
 
+### Removed
+
+- `examples/` and `doc/extensions.md`. An extension starts from the template repository [briar-systems/mide-ext-template](https://github.com/briar-systems/mide-ext-template), whose README is the guide to writing one (#13).
+
 ### Security
 
 - A pin of `extensions.lock` installs with no question only when someone on this machine agreed to it and every program it may start, as `approved.toml` in the machine's cache records. The others are asked about once, together, so a lock that came with someone else's settings starts nothing unasked (#24).
