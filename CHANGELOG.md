@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `mide ext compile <folder>...` compiles an extension's program, `main.mevl` and every file it uses, found as the editor finds them, against the `mide.*` this mide gives it, with `std.file` and `std.console.read` refused as a load refuses them, and runs none of it. Each problem is said as the editor says it, by the file's path in the extension's folder, `lib/diff.mevl:3:7`, and it fails when one does not compile. An index checks the sources it is sent with it and needs no mevl of its own (#76).
+
+### Changed
+
+- mide embeds mevl 0.6.0, which checks a program would load without running any of it (#76).
+
 ## [0.3.1] - 2026-12-17
 
 ### Fixed

@@ -115,6 +115,7 @@ mide is the whole toolchain for writing one, with no mevl of its own to install:
 
 - `mide ext dev <folder>` loads it from that folder and reloads it on save.
 - `mide ext check <folder>` loads it with no editor, its program compiled by the mevl mide embeds, and says what it adds.
+- `mide ext compile <folder>` compiles its program as the editor loads it, `main.mevl` and every file it uses, against the `mide.*` this mide gives it and with `std.file` and `std.console.read` refused, and runs none of it. Each problem is said by its file in the folder, `lib/diff.mevl:3:7`. It is how an index checks sources it does not trust.
 - `mide ext test <folder>` plays its `test/<name>.test` scripts with no editor and compares what it did with `test/<name>.out`.
 - `mide ext run <file>` runs one of an extension's files with no editor, as its own unit tests, `mide ext run test/unit/all.mevl`. It is loaded exactly as the editor loads `main.mevl`: its uses are found in the extension's folder, `mide.*` is what that extension is given, and the stage `mide ext test` plays stands behind every `mide.*` it calls. Being your own tests on your own machine, it is also given `std.file` and `std.console.read`, so a suite can read its fixtures.
 - `mide ext lsp` is a language server for mevl over stdin and stdout, for your editor, which knows `mide.*`.

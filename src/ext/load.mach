@@ -258,6 +258,66 @@ fun use_path(x: *Ext, file: str, out: *Bytes) bool {
     ret true;
 }
 
+# what a load and a compile both start from: the extension's manifest read, its id its own
+# among those loaded, and the program's first file read with the use path it goes by
+# ---
+# x:     the extension
+# entry: the program's first file, a path in the extension's folder
+# path:  where its use path is put
+# text:  set to its text, the caller's to drop, when this gives true
+# ret:   whether all of it is there. when not, said holds why
+fun opened(x: *Ext, entry: str, path: *Bytes, text: *Vector[u8]) bool {
+    if (!manifest.read(x)) { ret false; }
+    # two folders whose manifests give one id would take each other's names
+    val other: *Ext = host.find(x.id);
+    if (other != nil && other != x) {
+        mem.puts(?x.said, "another extension has this id already: ");
+        mem.puts(?x.said, x.id);
+        mem.putc(?x.said, '\n');
+        ret false;
+    }
+    if (!use_path(x, entry, path)) {
+        mem.puts(?x.said, entry);
+        mem.puts(?x.said, " is not a .mevl file in the extension's folder\n");
+        ret false;
+    }
+    val got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, entry);
+    if (sel got.err) {
+        mem.puts(?x.said, "cannot read ");
+        mem.puts(?x.said, entry);
+        mem.putc(?x.said, '\n');
+        ret false;
+    }
+    @text = got.ok;
+    ret true;
+}
+
+# make a vm as every extension's is: the mide.* modules bound, every file it uses found by
+# find, and what an extension is held from taken away unless the program is its author's own
+# ---
+# v:   the vm to make, which stays where it is until it is ended
+# x:   the extension, which find and what the program writes are given
+# way: how long it may run, where what it writes goes and whether it is its author's own
+fun made(v: *vm.Vm, x: *Ext, way: Way) {
+    var out: vm.Output = way.out;
+    if (out == nil) { out = say; }
+    vm.init(v, mem.a, vm.Options{threads: 1, out: out, err: out, ctx: x, limit: way.limit, find: find, floor: FLOOR});
+    var i: usize = 0;
+    for (i < MODULES_N) {
+        MODULES[i].bind(v);
+        i = i + 1;
+    }
+    if (!way.own) { held(v); }
+}
+
+# put why a vm did not load or compile a program in what the extension said, where a person reads it
+fun failed(x: *Ext, v: *vm.Vm) {
+    val why: View = vm.failure(v);
+    x.why = x.said.len;
+    mem.put(?x.said, why.data, why.len);
+    mem.putc(?x.said, '\n');
+}
+
 # compile and run a program of an extension, in place of the one it was running, in a vm
 # made as every extension's is
 # ---
@@ -268,50 +328,20 @@ pub fun begin(x: *Ext, way: Way) bool {
     stop(x);
     x.said.len = 0;
     x.why      = 0;
-    if (!manifest.read(x)) { ret false; }
-    # two folders whose manifests give one id would take each other's names
-    val other: *Ext = host.find(x.id);
-    if (other != nil && other != x) {
-        mem.puts(?x.said, "another extension has this id already: ");
-        mem.puts(?x.said, x.id);
-        mem.putc(?x.said, '\n');
-        ret false;
-    }
     var path: Bytes = mem.list[u8]();
+    var text: Vector[u8];
     fin { mem.drop[u8](?path); }
-    if (!use_path(x, way.entry, ?path)) {
-        mem.puts(?x.said, way.entry);
-        mem.puts(?x.said, " is not a .mevl file in the extension's folder\n");
-        ret false;
-    }
-    var text: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, way.entry);
-    if (sel text.err) {
-        mem.puts(?x.said, "cannot read ");
-        mem.puts(?x.said, way.entry);
-        mem.putc(?x.said, '\n');
-        ret false;
-    }
+    if (!opened(x, way.entry, ?path, ?text)) { ret false; }
 
-    var out: vm.Output = way.out;
-    if (out == nil) { out = say; }
     x.vm        = mem.new[vm.Vm]();
     x.strs_seen = false;
-    vm.init(x.vm, mem.a, vm.Options{threads: 1, out: out, err: out, ctx: x, limit: way.limit, find: find, floor: FLOOR});
-    var i: usize = 0;
-    for (i < MODULES_N) {
-        MODULES[i].bind(x.vm);
-        i = i + 1;
-    }
-    if (!way.own) { held(x.vm); }
+    made(x.vm, x, way);
     # compiled from its source, every file it uses found by find, never taken as an image
-    val ok: bool = vm.load_text(x.vm, mem.z(?path), View{data: text.ok.data, len: text.ok.len});
-    mem.drop[u8](?text.ok);
+    val ok: bool = vm.load_text(x.vm, mem.z(?path), View{data: text.data, len: text.len});
+    mem.drop[u8](?text);
     forget();
     if (!ok) {
-        val why: View = vm.failure(x.vm);
-        x.why = x.said.len;
-        mem.put(?x.said, why.data, why.len);
-        mem.putc(?x.said, '\n');
+        failed(x, x.vm);
         stop(x);
         ret false;
     }
@@ -332,6 +362,36 @@ pub fun start(x: *Ext) bool {
     if (x.keeps == 0) { rest(x); }
     x.ok = true;
     ret true;
+}
+
+# compile an extension's program as start loads it, against the same mide.* and natives
+# with what it is held from refused, and run none of it. its manifest is read again, and a
+# program it is running is left as it is
+# ---
+# x:   the extension
+# ret: whether a start would load it as far as its top level. when not, said holds why, in
+#      the words a start would say it
+pub fun compile(x: *Ext) bool {
+    x.said.len = 0;
+    x.why      = 0;
+    val main: str   = paths.absolute(x.dir, "main.mevl");
+    var path: Bytes = mem.list[u8]();
+    var text: Vector[u8];
+    fin {
+        mem.free(main);
+        mem.drop[u8](?path);
+    }
+    if (!opened(x, main, ?path, ?text)) { ret false; }
+
+    # a vm of its own, made as start makes one, which a check leaves holding no program
+    var v: vm.Vm;
+    made(?v, x, Way{entry: main, limit: host.LIMIT});
+    val ok: bool = vm.check_text(?v, mem.z(?path), View{data: text.data, len: text.len});
+    mem.drop[u8](?text);
+    forget();
+    if (!ok) { failed(x, ?v); }
+    vm.dnit(?v);
+    ret ok;
 }
 
 # whether a folder holds an extension: a manifest in it
@@ -977,6 +1037,113 @@ test start__a_program_is_not_given_the_disk_or_the_editors_input {
     write(dir, "use std.console\nconsole.print(\"kept\")\n");
     if (!start(x)) { ret 7; }
     stop(x);
+}
+
+# a scratch extension of id zz, with a lib folder, for a compile's tests
+#[testing]
+fun scratch_zz() str {
+    val dir: str = scratch();
+    if (dir == nil) { ret nil; }
+    write_as(dir, "extension.toml", "id = \"zz\"\nname = \"Zz\"\nmide = \"0.3.0\"\n");
+    val lib: str = paths.absolute(dir, "lib");
+    fs.create_dir(lib, 0o755);
+    mem.free(lib);
+    ret dir;
+}
+
+test compile__a_program_and_the_files_it_uses_compile {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    val dir: str = scratch_zz();
+    if (dir == nil) { ret 70; }
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+    write_as(dir, "lib/tag.mevl", "fun name() str do\n    ret \"zz\"\nend\n");
+    write(dir, "use lib.tag\nuse mide.language\n\nlanguage.add(language.spec{id: tag.name(), files: [\".zz\"]})\n");
+    val x: *Ext = host.at(dir, host.LOCAL);
+    if (!compile(x))     { ret 2; }
+    if (x.said.len != 0) { ret 3; }
+    if (x.vm != nil)     { ret 4; }
+}
+
+test compile__none_of_the_program_runs {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    val dir: str = scratch_zz();
+    if (dir == nil) { ret 70; }
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+    write(dir, "use mide.language\nuse std.console\n\nlanguage.add(language.spec{id: \"zz\", files: [\".zz\"]})\nconsole.print(\"ran\")\n");
+    val x: *Ext = host.at(dir, host.LOCAL);
+    # its top level would add a language and print, and neither is seen
+    if (!compile(x))                                    { ret 2; }
+    if (said(x, "ran"))                                 { ret 3; }
+    if (language.of("a/b.zz", nil, 0) != language.NONE) { ret 4; }
+
+    # and a start, which runs it, sees both
+    if (!start(x))                                      { ret 5; }
+    if (!said(x, "ran"))                                { ret 6; }
+    if (language.of("a/b.zz", nil, 0) == language.NONE) { ret 7; }
+    stop(x);
+}
+
+test compile__a_problem_is_said_by_its_file_in_the_extension_s_folder {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    val dir: str = scratch_zz();
+    if (dir == nil) { ret 70; }
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+    write_as(dir, "lib/diff.mevl", "# a file with a problem\nfun f() num do\n    ret nope\nend\n");
+    write(dir, "use lib.diff\n");
+    val x: *Ext = host.at(dir, host.LOCAL);
+    if (compile(x))                     { ret 2; }
+    if (!said(x, "lib/diff.mevl:3:9:")) { ret 3; }
+    # the folder itself is never said, so the path reads the same on every machine
+    if (said(x, dir)) { ret 4; }
+}
+
+test compile__what_an_extension_is_held_from_is_refused_as_a_start_refuses_it {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    val dir: str = scratch_zz();
+    if (dir == nil) { ret 70; }
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+    val x: *Ext = host.at(dir, host.LOCAL);
+    write(dir, "use std.file\nvar t: str = file.read(\"extension.toml\")\n");
+    if (compile(x))            { ret 2; }
+    if (!said(x, "std.file.")) { ret 3; }
+
+    # in the words a start says it
+    var first: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?first); }
+    mem.put(?first, x.said.data, x.said.len);
+    if (start(x))                                                                { ret 4; }
+    if (first.len != x.said.len || !same(first.data, first.len, mem.z(?x.said))) { ret 5; }
+
+    write(dir, "use std.console\nvar t: str = console.read()\n");
+    if (compile(x)) { ret 6; }
 }
 
 test start__a_command_is_at_what_its_name_is_as_it_is_used {
