@@ -7,8 +7,9 @@ in a popup made for its kind
 
 the rows are the settings' own table and the command table, so a new setting or a new
 command shows here with nothing added to this file. a change is one line set in the
-user's file or the project's, and the settings are then read again, so the view only
-ever shows what the files say and a hand edit and a change made here are the same thing.
+user's file, the project's own or the folder's, and the settings are then read again, so
+the view only ever shows what the files say and a hand edit and a change made here are
+the same thing.
 
 the categories are the rows' own, at the left with how many of each the search leaves.
 a truth flips where it is. every other kind opens a popup over the view: a number is

@@ -2,17 +2,21 @@
 
 # mide.core.config
 
-settings: one record, filled from defaults, then the user's file, then the project's
+settings: one record, filled from defaults, then the user's file, then the project's own,
+then the folder's
 
 a setting is a field of Config and one row of the table rows builds, which names the key
 it is read from and what it holds. load reads a TOML file over the record, so a file sets
-only what it names and the project's file wins over the user's. the [keys] table maps a
+only what it names and each file wins over the ones before it. the [keys] table maps a
 key chord to a command by name, and is kept as written for the command table to resolve.
 
 the user's file is mide/config.toml in the host's config folder, as std.process.env.config_dir
-finds it, and a project's is .mide.toml at its root.
+finds it. a project's own is private to the user, beside its state in the state folder, as
+the projects module names it. a folder's is .mide.toml at its root, and goes with the folder.
 
 Source: [`src/core/config.mach`](../../../src/core/config.mach)
+
+Uses types from [`mide.core.runs`](runs.md).
 
 | Type | | |
 | :--- | :--- | :--- |
@@ -93,8 +97,10 @@ Source: [`src/core/config.mach`](../../../src/core/config.mach)
 | `C_OWN` | `Category` | `9` | an extension's own, named by its id |
 | `CATEGORIES` | `usize` | `9` | those named here, before the extensions' |
 | `CATEGORY_NAMES` | `[CATEGORIES]str` |  |  |
-| `YOURS` | `Source` | `0` | the user's own |
-| `FOLDER` | `Source` | `1` | the open folder's, which came with the folder |
+| `YOURS` | `Source` | `0` | the user's own, in every folder |
+| `PROJECT` | `Source` | `1` | the user's own for one project, kept in the state folder |
+| `FOLDER` | `Source` | `2` | the open folder's, which came with the folder |
+| `SOURCES` | `usize` | `3` | how many there are, each read over the one before |
 | `P_LIST` | `usize` | `0` |  |
 | `P_LIST_TEXT` | `usize` | `1` |  |
 | `P_LIST_IDLE` | `usize` | `2` |  |
@@ -189,8 +195,7 @@ pub rec Config {
     registries:      Vector[str];
     dev:             Vector[str];
     debugger:        Vector[str];
-    args:            Vector[str];
-    program:         str;
+    runs:            mide.core.runs.Runs;
     syntax:          [syntax.CLASSES]loom.core.cell.Style;
     theme:           loom.core.theme.Theme;
     part:            [PARTS]loom.core.cell.Style;
@@ -237,8 +242,7 @@ every setting
 | `registries` | `Vector[str]` | the indexes extensions are installed from, each a git repository |
 | `dev` | `Vector[str]` | the folders extensions are loaded from as they are written, each a path or account=path |
 | `debugger` | `Vector[str]` | the debug adapter's command line, {tty} in it standing for the terminal the program is put on |
-| `args` | `Vector[str]` | arguments the program is run with |
-| `program` | `str` | the program run and debugged when a build does not say what it wrote |
+| `runs` | `mide.core.runs.Runs` | the [[run]] and [[test]] tables, each file's over those before |
 | `syntax` | `[syntax.CLASSES]loom.core.cell.Style` | the style of each syntax class |
 | `theme` | `loom.core.theme.Theme` | the colors of the interface |
 | `part` | `[PARTS]loom.core.cell.Style` | the look of each part of the interface, as the theme gives it or a file set it |

@@ -128,7 +128,7 @@ name a terminal until its program names it itself
 ### start
 
 ```mach
-pub fun start(t: *Terminal, argv: *str, n: usize, cwd: str, rows: i32, cols: i32) bool
+pub fun start(t: *Terminal, argv: *str, n: usize, cwd: str, env: *Vector[Pair], rows: i32, cols: i32) bool
 ```
 
 start a program on a fresh screen
@@ -139,6 +139,7 @@ start a program on a fresh screen
 | `argv` | the program and its arguments |
 | `n` | how many |
 | `cwd` | the directory it runs in, or nil |
+| `env` | names set in its environment over the editor's, or nil |
 | `rows` | the screen's rows, until the view gives it its real size |
 | `cols` | its columns |
 | **returns** | whether it started |

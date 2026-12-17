@@ -21,8 +21,7 @@ Uses types from [`mide.lang.dap`](dap.md).
 | [`follow`](#follow) | keep a document's breakpoints on their lines as the text around them changes |
 | [`ended`](#ended) | say what a program exited with, where it shows whether or not its output does |
 | [`stop`](#stop) | end the session |
-| [`program`](#program) | the program a project is run and debugged as: the one run.program names, under the project's folder, else what the build wrote |
-| [`launch`](#launch) | run what the build wrote under the adapter |
+| [`launch`](#launch) | run a program under the adapter |
 | [`step`](#step) | run on, or step, from where the program stopped |
 | [`pause`](#pause) | stop a running program where it is |
 | [`count`](#count) | how many rows the debug view lists |
@@ -101,33 +100,21 @@ pub fun stop(a: *App)
 
 end the session
 
-### program
-
-```mach
-pub fun program(a: *App, root: str) str
-```
-
-the program a project is run and debugged as: the one run.program names, under the
-project's folder, else what the build wrote
-
-| Parameter | |
-| :--- | :--- |
-| `a` | the app |
-| `root` | the project's folder |
-| **returns** | its path, good until this is asked again, or nil when there is none |
-
 ### launch
 
 ```mach
-pub fun launch(a: *App, cwd: str)
+pub fun launch(a: *App, program: str, cwd: str, args: *Vector[str], env: *Vector[Pair])
 ```
 
-run what the build wrote under the adapter
+run a program under the adapter
 
 | Parameter | |
 | :--- | :--- |
 | `a` | the app |
-| `cwd` | the folder the program runs in |
+| `program` | the program's file, copied |
+| `cwd` | the folder it runs in, copied |
+| `args` | its arguments, copied |
+| `env` | names set in its environment, copied, or nil |
 
 ### step
 

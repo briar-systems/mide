@@ -8,7 +8,7 @@
 | [`calls`](calls.md) | ordered callbacks and file events for extensions |
 | [`choices`](choices.md) | what an empty pane can be given to show, grouped and narrowed by a search |
 | [`commands`](commands.md) | the commands: everything a key, the palette or a menu can do, as one table |
-| [`config`](config.md) | settings: one record, filled from defaults, then the user's file, then the project's |
+| [`config`](config.md) | settings: one record, filled from defaults, then the user's file, then the project's own, then the folder's |
 | [`disk`](disk.md) | disk: a document against the file it was read from |
 | [`docs`](docs.md) | the open documents: opened, found, shown, renamed and saved |
 | [`editing`](editing.md) | what the commands that act on the shown document do: typing's relatives, the clipboard, undo, and what is asked of the language server about the cursor |
@@ -19,6 +19,7 @@
 | [`openers`](openers.md) | openers: extensions that open files in views of their own, in place of a text document |
 | [`panels`](panels.md) | panels: the views extensions fill with rows |
 | [`projects`](projects.md) | the projects: folders kept with where their work was left off, named in an index |
+| [`runs`](runs.md) | the runs and the tests: what the editor starts for a project, each named, kept in settings |
 | [`setfile`](setfile.md) | a settings file as the editor changes it: its text read from the tab it is open in or from the disk, and put back where it came from |
 | [`tasks`](tasks.md) | what the editor runs: the compiler, the project's program, its tests and a shell |
 

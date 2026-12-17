@@ -53,7 +53,7 @@ whether this system has a pty
 ### open
 
 ```mach
-pub fun open(p: *Pty, argv: *str, n: usize, cwd: str, rows: u16, cols: u16) bool
+pub fun open(p: *Pty, argv: *str, n: usize, cwd: str, env: *Vector[Pair], rows: u16, cols: u16) bool
 ```
 
 start a program on a new pseudo terminal

@@ -13,7 +13,7 @@ is asked for and is not on screen, and any pane takes any kind.
 
 Source: [`src/core/app.mach`](../../../src/core/app.mach)
 
-Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), [`mide.core.keymap`](keymap.md), [`mide.lang.build`](../lang/build.md), [`mide.lang.dap`](../lang/dap.md), [`mide.lang.lsp`](../lang/lsp.md), [`mide.lang.problems`](../lang/problems.md), [`mide.lang.shape`](../lang/shape.md), [`mide.sys.watch`](../sys/watch.md), [`mide.term.terminal`](../term/terminal.md), [`mide.text.doc`](../text/doc.md), [`mide.text.edit`](../text/edit.md), [`mide.ui.body.choice`](../ui/body/choice.md), [`mide.ui.body.chord`](../ui/body/chord.md), [`mide.ui.body.color`](../ui/body/color.md), [`mide.ui.body.entries`](../ui/body/entries.md), [`mide.ui.body.number`](../ui/body/number.md), [`mide.ui.body.table`](../ui/body/table.md), [`mide.ui.body.text`](../ui/body/text.md), [`mide.ui.panes`](../ui/panes.md), [`mide.ui.popup`](../ui/popup.md), [`mide.ui.prompt`](../ui/prompt.md).
+Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), [`mide.core.keymap`](keymap.md), [`mide.core.runs`](runs.md), [`mide.lang.build`](../lang/build.md), [`mide.lang.dap`](../lang/dap.md), [`mide.lang.lsp`](../lang/lsp.md), [`mide.lang.problems`](../lang/problems.md), [`mide.lang.shape`](../lang/shape.md), [`mide.sys.watch`](../sys/watch.md), [`mide.term.terminal`](../term/terminal.md), [`mide.text.doc`](../text/doc.md), [`mide.text.edit`](../text/edit.md), [`mide.ui.body.choice`](../ui/body/choice.md), [`mide.ui.body.chord`](../ui/body/chord.md), [`mide.ui.body.color`](../ui/body/color.md), [`mide.ui.body.entries`](../ui/body/entries.md), [`mide.ui.body.number`](../ui/body/number.md), [`mide.ui.body.table`](../ui/body/table.md), [`mide.ui.body.text`](../ui/body/text.md), [`mide.ui.panes`](../ui/panes.md), [`mide.ui.popup`](../ui/popup.md), [`mide.ui.prompt`](../ui/prompt.md).
 
 | Type | | |
 | :--- | :--- | :--- |
@@ -26,6 +26,7 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | [`Break`](#break) | `rec` | a line the debugger is to stop at |
 | [`Row`](#row) | `rec` | a row of the debugger's variables: a scope, a variable, or a part of one |
 | [`Debug`](#debug) | `rec` | the debugger |
+| [`Along`](#along) | `rec` | a run started alongside the one in the run terminal |
 | [`Symbol`](#symbol) | `rec` | what a yes to the open question does one symbol of the outline |
 | [`Outline`](#outline) | `rec` | the outline view: the symbols of the document being worked on |
 | [`Find`](#find) | `rec` | the find bar |
@@ -49,6 +50,10 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | [`say`](#say) | show a message in the status bar |
 | [`base`](#base) | the folder tools run in: the project, else the folder opened, else the working directory |
 | [`based`](#based) | whether the root is a place to work in, a folder that was opened or a project, and not just whatever folder a lone file happens to lie in |
+| [`running`](#running) | whether a program the editor ran is going: the run terminal's, or one started alongside |
+| [`runs_all`](#runs_all) | every run and test: the settings', over those extensions offer, made again when either changed |
+| [`run`](#run) | the run that starts: the one chosen, else the last marked default, else nil for what the build wrote |
+| [`test`](#test) | the test that runs, as run says the run, or nil for the language's test tool |
 | [`info_of`](#info_of) | what a view is: its kind's row, but for a panel, which says its own name, title and side |
 | [`info`](#info-1) | what a tab's view is |
 | [`widget`](#widget) | the id of the widget that takes a pane's keyboard |
@@ -106,6 +111,7 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | `THEN_NOTHING` | `u8` | `0` | what follows a build that succeeds |
 | `THEN_RUN` | `u8` | `1` |  |
 | `THEN_DEBUG` | `u8` | `2` |  |
+| `THEN_TEST` | `u8` | `3` |  |
 | `INFO` | `u8` | `0` | how much a note or a problem matters, as the editor's marks count it |
 | `ERROR` | `u8` | `1` |  |
 | `WARNING` | `u8` | `2` |  |
@@ -148,6 +154,12 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | `SET_COLOR` | `u8` | `5` | a color or a style being picked |
 | `SET_CHORD` | `u8` | `6` | a chord being pressed for a command |
 | `SET_MAP` | `u8` | `7` | a table of text to text being edited |
+
+## Variables
+
+| Name | Type | Value | |
+| :--- | :--- | :--- | :--- |
+| `adopt` | `fun(*App) bool` | `nil` | make the folder opened a project mide keeps, under its own name, when it is not one yet, so something can be kept for it, and say whether it is one now |
 
 ## Types
 
@@ -311,6 +323,8 @@ pub rec Debug {
     code:   i64;
     aim:    str;
     cwd:    str;
+    args:   Vector[str];
+    env:    Vector[Pair];
 }
 ```
 
@@ -328,8 +342,26 @@ the debugger
 | `breaks` | `Vector[Break]` | the lines to stop at, kept between sessions |
 | `tty` | `bool` | the program has the output terminal to itself, so the adapter's word on what it wrote is not needed |
 | `code` | `i64` | what the program exited with, or -1 while it has not |
-| `aim` | `str` | the program last worked out to run or debug, owned, or nil |
-| `cwd` | `str` | the folder the program being debugged runs in, owned |
+| `aim` | `str` | the program being debugged, owned, or nil |
+| `cwd` | `str` | the folder it runs in, owned |
+| `args` | `Vector[str]` | its arguments, each owned |
+| `env` | `Vector[Pair]` | names set in its environment |
+
+### Along
+
+```mach
+pub rec Along {
+    name: str;
+    term: *mide.term.terminal.Terminal;
+}
+```
+
+a run started alongside the one in the run terminal
+
+| Field | Type | |
+| :--- | :--- | :--- |
+| `name` | `str` | the run's name, owned |
+| `term` | `*mide.term.terminal.Terminal` | its terminal, owned |
 
 ### Symbol
 
@@ -447,7 +479,7 @@ a category of the settings view, and how many of its rows the search leaves
 ```mach
 pub rec Settings {
     row:     usize;
-    local:   bool;
+    to:      mide.core.config.Source;
     filter:  Bytes;
     rows:    Vector[Entry];
     groups:  Vector[Group];
@@ -465,8 +497,7 @@ pub rec Settings {
     table:   mide.ui.body.table.Table;
     pick:    mide.ui.body.color.Pick;
     chord:   mide.ui.body.chord.Chord;
-    base:    mide.core.config.Config;
-    user:    mide.core.config.Config;
+    under:   [config.SOURCES]mide.core.config.Config;
     stamp:   u64;
     drawn:   bool;
 }
@@ -477,7 +508,7 @@ the settings view
 | Field | Type | |
 | :--- | :--- | :--- |
 | `row` | `usize` | the row picked |
-| `local` | `bool` | changes go to the project's file, not the user's |
+| `to` | `mide.core.config.Source` | whose file changes go to |
 | `filter` | `Bytes` | what the rows are narrowed to |
 | `rows` | `Vector[Entry]` | the rows shown, made again each frame |
 | `groups` | `Vector[Group]` | the categories, made again each frame |
@@ -495,9 +526,8 @@ the settings view
 | `table` | `mide.ui.body.table.Table` | the table popup's body |
 | `pick` | `mide.ui.body.color.Pick` | the color popup's body |
 | `chord` | `mide.ui.body.chord.Chord` | the key popup's body |
-| `base` | `mide.core.config.Config` | the settings every run starts from |
-| `user` | `mide.core.config.Config` | those under the user's file |
-| `stamp` | `u64` | the reading of the settings base and user are of, 0 for none |
+| `under` | `[config.SOURCES]mide.core.config.Config` | one per config.Source: the settings read with only the files before it |
+| `stamp` | `u64` | the reading of the settings under is of, 0 for none |
 | `drawn` | `bool` | the view was drawn this frame |
 
 ### Place
@@ -624,81 +654,88 @@ where the user is: the pane with the keyboard, and in a document the cursor and 
 
 ```mach
 pub rec App {
-    u:         *loom.core.ui.Ui;
-    s:         *loom.core.session.Session;
-    depth:     loom.core.color.Depth;
-    cfg:       mide.core.config.Config;
-    keys:      mide.core.keymap.Map;
-    root:      str;
-    folder:    bool;
-    here:      str;
-    project:   str;
-    keeps:     bool;
-    docs:      Vector[*Doc];
-    spoken:    usize;
-    lay:       mide.ui.panes.Layout;
-    editor:    usize;
-    into:      usize;
-    tree:      mide.core.files.Tree;
-    picked:    u64;
-    followed:  u64;
-    choice:    Chooser;
-    zone:      Zone;
-    refocus:   bool;
-    to_find:   bool;
-    prompt:    mide.ui.prompt.Prompt;
-    find:      Find;
-    clip:      Bytes;
-    note:      Bytes;
-    level:     u8;
-    ask:       bool;
-    asking:    u8;
-    shut_leaf: usize;
-    shut:      mide.ui.panes.Tab;
-    pulled:    mide.ui.panes.Tab;
-    pulling:   bool;
-    pull_x:    i32;
-    pull_y:    i32;
-    unfolded:  usize;
-    question:  Bytes;
-    quit:      bool;
-    page:      usize;
-    problems:  mide.lang.problems.List;
-    problem:   usize;
-    build:     mide.lang.build.Build;
-    shaper:    mide.lang.shape.Shaper;
-    then:      u8;
-    tooled:    usize;
-    speaks:    usize;
-    runner:    mide.term.terminal.Terminal;
-    servers:   Vector[*mide.lang.lsp.Server];
-    comp:      Completion;
-    hover:     Bytes;
-    hover_on:  bool;
-    places:    Vector[mide.lang.lsp.Location];
-    trail:     Vector[mide.lang.lsp.Location];
-    shaping:   str;
-    dbg:       Debug;
-    outline:   Outline;
-    later:     Vector[loom.core.io.Key];
-    turn:      Vector[loom.core.io.Key];
-    wanted:    Vector[usize];
-    asked:     Asked;
-    status:    Bytes;
-    waited:    bool;
-    guests:    Vector[Guest];
-    follow:    bool;
-    was:       Where;
-    acted:     u64;
-    set:       Settings;
-    filing:    Filing;
-    menu:      Menu;
-    loaded:    u64;
-    set_at:    [2]str;
-    set_as:    [2]mide.text.doc.Stamp;
-    set_look:  [2]*mide.sys.watch.Look;
-    cx:        i32;
-    cy:        i32;
+    u:          *loom.core.ui.Ui;
+    s:          *loom.core.session.Session;
+    depth:      loom.core.color.Depth;
+    cfg:        mide.core.config.Config;
+    keys:       mide.core.keymap.Map;
+    root:       str;
+    folder:     bool;
+    here:       str;
+    project:    str;
+    keeps:      bool;
+    docs:       Vector[*Doc];
+    spoken:     usize;
+    lay:        mide.ui.panes.Layout;
+    editor:     usize;
+    into:       usize;
+    tree:       mide.core.files.Tree;
+    picked:     u64;
+    followed:   u64;
+    choice:     Chooser;
+    zone:       Zone;
+    refocus:    bool;
+    to_find:    bool;
+    prompt:     mide.ui.prompt.Prompt;
+    find:       Find;
+    clip:       Bytes;
+    note:       Bytes;
+    level:      u8;
+    ask:        bool;
+    asking:     u8;
+    shut_leaf:  usize;
+    shut:       mide.ui.panes.Tab;
+    pulled:     mide.ui.panes.Tab;
+    pulling:    bool;
+    pull_x:     i32;
+    pull_y:     i32;
+    unfolded:   usize;
+    question:   Bytes;
+    quit:       bool;
+    page:       usize;
+    problems:   mide.lang.problems.List;
+    problem:    usize;
+    build:      mide.lang.build.Build;
+    shaper:     mide.lang.shape.Shaper;
+    then:       u8;
+    tooled:     usize;
+    speaks:     usize;
+    runner:     mide.term.terminal.Terminal;
+    ran:        str;
+    along:      Vector[Along];
+    along_at:   usize;
+    chose:      str;
+    chose_test: str;
+    runs:       mide.core.runs.Runs;
+    runs_at:    u64;
+    servers:    Vector[*mide.lang.lsp.Server];
+    comp:       Completion;
+    hover:      Bytes;
+    hover_on:   bool;
+    places:     Vector[mide.lang.lsp.Location];
+    trail:      Vector[mide.lang.lsp.Location];
+    shaping:    str;
+    dbg:        Debug;
+    outline:    Outline;
+    later:      Vector[loom.core.io.Key];
+    turn:       Vector[loom.core.io.Key];
+    wanted:     Vector[usize];
+    asked:      Asked;
+    status:     Bytes;
+    waited:     bool;
+    guests:     Vector[Guest];
+    follow:     bool;
+    was:        Where;
+    acted:      u64;
+    set:        Settings;
+    filing:     Filing;
+    menu:       Menu;
+    loaded:     u64;
+    set_at:     [config.SOURCES]str;
+    set_as:     [config.SOURCES]mide.text.doc.Stamp;
+    set_look:   [config.SOURCES]*mide.sys.watch.Look;
+    cx:         i32;
+    cy:         i32;
 }
 ```
 
@@ -752,6 +789,13 @@ everything the editor is
 | `tooled` | `usize` | the place of the language whose tools the build under way and what follows it are |
 | `speaks` | `usize` | the place of the language the folder's project is in |
 | `runner` | `mide.term.terminal.Terminal` | the terminal the project's program and its tests run in |
+| `ran` | `str` | what runner runs is called, owned, or nil |
+| `along` | `Vector[Along]` | the runs started alongside it, each in a terminal of its own |
+| `along_at` | `usize` | which the Output view shows: 0 for runner, else one more than its place in along |
+| `chose` | `str` | the name of the run the user chose, owned, or nil for the one marked default |
+| `chose_test` | `str` | the name of the test the user chose, the same |
+| `runs` | `mide.core.runs.Runs` | every run and test, the settings' over those extensions offer, made by runs_all |
+| `runs_at` | `u64` | the runs.offered they were made at, 0 when the settings changed since |
 | `servers` | `Vector[*mide.lang.lsp.Server]` | every language server started, each at an address and a place it keeps |
 | `comp` | `Completion` | the completion popup |
 | `hover` | `Bytes` | what the hover popup says, shown while hover_on |
@@ -773,9 +817,9 @@ everything the editor is
 | `filing` | `Filing` | what the tree's file commands are asking about |
 | `menu` | `Menu` | the menu a press of the right button opened |
 | `loaded` | `u64` | how many times the settings have been read |
-| `set_at` | `[2]str` | the settings files they were read from, the user's and the folder's, owned or nil |
-| `set_as` | `[2]mide.text.doc.Stamp` | each as it was on disk when it was read |
-| `set_look` | `[2]*mide.sys.watch.Look` | the watch on each, which says when to compare it again, or nil |
+| `set_at` | `[config.SOURCES]str` | the settings files they were read from, one per config.Source, owned or nil |
+| `set_as` | `[config.SOURCES]mide.text.doc.Stamp` | each as it was on disk when it was read |
+| `set_look` | `[config.SOURCES]*mide.sys.watch.Look` | the watch on each, which says when to compare it again, or nil |
 | `cx` | `i32` | the column of the screen the cursor was drawn at, -1 when it was not |
 | `cy` | `i32` | its row |
 
@@ -844,6 +888,40 @@ pub fun based(a: *App) bool
 
 whether the root is a place to work in, a folder that was opened or a project, and not
 just whatever folder a lone file happens to lie in
+
+### running
+
+```mach
+pub fun running(a: *App) bool
+```
+
+whether a program the editor ran is going: the run terminal's, or one started alongside
+
+### runs_all
+
+```mach
+pub fun runs_all(a: *App) *mide.core.runs.Runs
+```
+
+every run and test: the settings', over those extensions offer, made again when either
+changed. a run given before then is left behind
+
+### run
+
+```mach
+pub fun run(a: *App) *mide.core.runs.Run
+```
+
+the run that starts: the one chosen, else the last marked default, else nil for what the
+build wrote. a change to the settings or to what is offered leaves it behind
+
+### test
+
+```mach
+pub fun test(a: *App) *mide.core.runs.Run
+```
+
+the test that runs, as run says the run, or nil for the language's test tool
 
 ### info_of
 

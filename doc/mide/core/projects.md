@@ -26,6 +26,7 @@ Source: [`src/core/projects.mach`](../../../src/core/projects.mach)
 | [`list_dnit`](#list_dnit) | release a list of projects |
 | [`index_path`](#index_path) | the index's file, owned, or nil when no state folder is known |
 | [`state_path`](#state_path) | a project's state file, owned, or nil when no state folder is known |
+| [`settings_path`](#settings_path) | a project's own settings file, owned, or nil when no state folder is known |
 | [`by_folder`](#by_folder) | the project of a folder, or NONE |
 | [`by_name`](#by_name) | the project of a name, or NONE |
 | [`add`](#add) | make a folder a project, or give the project it is a new name |
@@ -100,6 +101,17 @@ pub fun state_path(p: *Project) str
 ```
 
 a project's state file, owned, or nil when no state folder is known
+
+### settings_path
+
+```mach
+pub fun settings_path(p: *Project) str
+```
+
+a project's own settings file, owned, or nil when no state folder is known
+
+it is the state file's name with .settings before .toml. a state file's stem has no dot,
+so the two never name one file.
 
 ### by_folder
 

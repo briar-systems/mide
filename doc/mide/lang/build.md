@@ -36,6 +36,7 @@ pub rec Build {
     reader:   mide.lang.language.Reader;
     root:     str;
     out:      str;
+    outs:     Vector[Pair];
     ok:       bool;
     errors:   usize;
     warnings: usize;
@@ -52,6 +53,7 @@ a build under way or done
 | `reader` | `mide.lang.language.Reader` | how its lines are read, a copy the build owns |
 | `root` | `str` | the folder it runs in, owned |
 | `out` | `str` | the file the last good build wrote, as an absolute path, or nil |
+| `outs` | `Vector[Pair]` | each output it names by its artifact, to its absolute path |
 | `ok` | `bool` | the last build succeeded |
 | `errors` | `usize` | errors the last build reported |
 | `warnings` | `usize` | warnings the last build reported |

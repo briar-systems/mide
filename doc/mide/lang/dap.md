@@ -204,7 +204,7 @@ end the adapter and the program it runs
 ### launch
 
 ```mach
-pub fun launch(s: *Session, program: str, cwd: str, args: *str, n: usize)
+pub fun launch(s: *Session, program: str, cwd: str, args: *str, n: usize, env: *Vector[Pair])
 ```
 
 run a program under the debugger
@@ -216,6 +216,7 @@ run a program under the debugger
 | `cwd` | the folder it runs in |
 | `args` | its arguments |
 | `n` | how many |
+| `env` | names set in its environment over the adapter's |
 
 ### breakpoints
 
