@@ -815,6 +815,21 @@ pub fun choose_detail(p: *Panel, at: usize) {
     calls.post(c);
 }
 
+# where the header of a sheet's columns goes: before its first row set in them, or NONE
+# when it has none or no columns
+# ---
+# s:    the sheet
+# cols: how many columns it is set in
+pub fun header_at(s: *Sheet, cols: usize) usize {
+    if (cols == 0) { ret NONE; }
+    var i: usize = 0;
+    for (i < s.rows.len) {
+        if (s.rows.data[i].cells) { ret i; }
+        i = i + 1;
+    }
+    ret NONE;
+}
+
 # the project's state is read again, so each view is handed what it kept once more
 pub fun unhand() {
     var i: usize = 0;

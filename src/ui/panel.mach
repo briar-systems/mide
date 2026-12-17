@@ -206,27 +206,34 @@ rec Laid {
     n:     usize;
 }
 
-# lay columns out in a rect and draw their header on its first row, which is cut off it
+# lay columns out across a rect
 # ---
-# a:    the app
 # cols: the columns, none for rows with no cells
-# r:    where the rows go, less the header after
+# r:    where the rows go
 # out:  receives where each column is
-fun lay(a: *App, cols: *Vector[panels.Column], r: *geom.Rect, out: *Laid) {
+fun lay(cols: *Vector[panels.Column], r: geom.Rect, out: *Laid) {
     out.n = cols.len;
     if (out.n == 0) { ret; }
-    var want:  [columns.MOST]i32;
-    var names: [columns.MOST]str;
-    var i:     usize = 0;
+    var want: [columns.MOST]i32;
+    var i:    usize = 0;
     for (i < out.n) {
         want[i]      = cols.data[i].width;
         out.right[i] = cols.data[i].right;
-        names[i]     = cols.data[i].name;
         i            = i + 1;
     }
     columns.lay(?want[0], out.n, r.x + 1, geom.max(r.w - 2, 0), ?out.at[0], ?out.wide[0]);
-    columns.header(a.u, r.y, ?names[0], ?out.at[0], ?out.wide[0], ?out.right[0], out.n, th.title(?a.u.theme, false));
-    geom.cut_top(r, 1);
+}
+
+# draw the names of columns laid out, on one line
+fun header(a: *App, cols: *Vector[panels.Column], laid: *Laid, y: i32) {
+    if (laid.n == 0) { ret; }
+    var names: [columns.MOST]str;
+    var i:     usize = 0;
+    for (i < laid.n) {
+        names[i] = cols.data[i].name;
+        i        = i + 1;
+    }
+    columns.header(a.u, y, ?names[0], ?laid.at[0], ?laid.wide[0], ?laid.right[0], laid.n, th.title(?a.u.theme, false));
 }
 
 # the id the detail's rows take the keyboard by
@@ -277,29 +284,51 @@ fun detail(a: *App, leaf: usize, p: *panels.Panel, r: geom.Rect) {
     var rest: geom.Rect = geom.rect(r.x, y, r.w, geom.max(r.y + r.h - y, 0));
     if (p.detail.rows.len == 0 || rest.h <= 0) { ret; }
     var cols: Laid;
-    lay(a, ?p.dcolumns, ?rest, ?cols);
+    lay(?p.dcolumns, rest, ?cols);
+    # the columns' header is a line of its own over the first row set in them, as a table
+    # is set among the prose of the detail, so lines from it on are one further down
+    val h:   usize = panels.header_at(?p.detail, p.dcolumns.len);
+    var all: usize = p.detail.rows.len;
+    var cur: usize = p.dat;
+    if (h != panels.NONE) {
+        all = all + 1;
+        if (cur >= h) { cur = cur + 1; }
+    }
     var go: usize = panels.NONE;
     layout.push(u, rest, ui.Axis.column{}, 0);
-    var list: rows.Rows = rows.begin_id(u, detail_id(a, p), p.detail.rows.len, layout.fill());
+    var list: rows.Rows = rows.begin_id(u, detail_id(a, p), all, layout.fill());
     if (list.focused) {
         app.holding(a, leaf, app.LIST);
         p.inside = true;
     }
     for (rows.next(u, ?list)) {
-        val row: *panels.Row = ?p.detail.rows.data[list.index];
-        val rs:  ui.Response = rows.select(u, ?list, ?p.dat);
-        if (rs.activated && row.id != 0) { go = list.index; }
+        if (list.index == h) {
+            header(a, ?p.dcolumns, ?cols, list.rect.y);
+            cnt;
+        }
+        var at: usize = list.index;
+        if (h != panels.NONE && at > h) { at = at - 1; }
+        val row: *panels.Row = ?p.detail.rows.data[at];
+        val rs:  ui.Response = rows.select(u, ?list, ?cur);
+        if (rs.activated && row.id != 0) { go = at; }
         if (rs.clicked) {
             ui.focus(u, detail_id(a, p));
             p.inside = true;
         }
-        var st: cell.Style = rows.style(u, ?list, p.dat);
+        var st: cell.Style = rows.style(u, ?list, cur);
         if (row.head) { st.attrs = st.attrs | cell.BOLD; }
-        var l: Line = Line{a: a, s: ?p.detail, r: row, box: list.rect, st: st, here: list.index == p.dat && list.focused, stop: panels.NONE, hit: -1, at: ?cols.at[0], wide: ?cols.wide[0], right: ?cols.right[0], n: cols.n};
+        var l: Line = Line{a: a, s: ?p.detail, r: row, box: list.rect, st: st, here: list.index == cur && list.focused, stop: panels.NONE, hit: -1, at: ?cols.at[0], wide: ?cols.wide[0], right: ?cols.right[0], n: cols.n};
         line(?l, false);
     }
     rows.end(u, ?list);
     layout.pop(u);
+    # the header is no row: the cursor moved onto it goes on past it the way it moved
+    if (h != panels.NONE && cur == h) {
+        if (list.step < 0 && h > 0) { cur = h - 1; }
+        or                          { cur = h + 1; }
+    }
+    if (h != panels.NONE && cur > h) { cur = cur - 1; }
+    p.dat = geom.min(cur::i32, (p.detail.rows.len - 1)::i32)::usize;
     # the cursor rests only on rows with an id
     for (p.dat < p.detail.rows.len && p.detail.rows.data[p.dat].id == 0 && p.dat + 1 < p.detail.rows.len && list.step >= 0) { p.dat = p.dat + 1; }
     for (p.dat > 0 && p.detail.rows.data[p.dat].id == 0 && list.step < 0) { p.dat = p.dat - 1; }
@@ -341,7 +370,11 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     if (beside) { aside.split(r, ?lr, ?dr); }
 
     var cols: Laid;
-    lay(a, ?p.columns, ?lr, ?cols);
+    lay(?p.columns, lr, ?cols);
+    if (cols.n > 0) {
+        header(a, ?p.columns, ?cols, lr.y);
+        geom.cut_top(?lr, 1);
+    }
 
     # a cursor of parts moves along its row on the arrows, and home and end go to its ends,
     # with ctrl to the first row and the last

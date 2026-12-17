@@ -752,10 +752,11 @@ fun put_row(s: *panels.Sheet, r: *panels.Row, stop: usize, out: *Bytes) {
     mem.putc(out, '\n');
 }
 
-# write columns, each its name, its width and how it is set, when there are any
-fun put_columns(cols: *Vector[panels.Column], out: *Bytes) {
+# write columns after a lead, each its name, its width and how it is set, when there are any
+fun put_columns(cols: *Vector[panels.Column], lead: str, out: *Bytes) {
     if (cols.len == 0) { ret; }
-    mem.puts(out, "  columns");
+    mem.puts(out, lead);
+    mem.puts(out, "columns");
     var i: usize = 0;
     for (i < cols.len) {
         val c: *panels.Column = ?cols.data[i];
@@ -788,7 +789,7 @@ fun draw(x: *Ext, p: *panels.Panel, out: *Bytes) {
         mem.puti(out, p.count::i64);
     }
     mem.putc(out, '\n');
-    put_columns(?p.columns, out);
+    put_columns(?p.columns, "  ", out);
     var i: usize = 0;
     for (i < panels.shown(p)) {
         val at: usize       = panels.nth_shown(p, i);
@@ -807,7 +808,6 @@ fun draw(x: *Ext, p: *panels.Panel, out: *Bytes) {
     }
     if (p.detail.rows.len == 0 && p.buttons.len == 0) { ret; }
     mem.puts(out, "  detail\n");
-    put_columns(?p.dcolumns, out);
     i = 0;
     for (i < p.buttons.len) {
         val b: *panels.Button = ?p.buttons.data[i];
@@ -828,9 +828,12 @@ fun draw(x: *Ext, p: *panels.Panel, out: *Bytes) {
         }
         mem.putc(out, '\n');
     }
+    # the columns' header is over the first row set in them, as the editor draws it
+    val h: usize = panels.header_at(?p.detail, p.dcolumns.len);
     i = 0;
     for (i < p.detail.rows.len) {
         val r: *panels.Row = ?p.detail.rows.data[i];
+        if (i == h)                  { put_columns(?p.dcolumns, "    ", out); }
         if (i == p.dat && r.id != 0) { mem.puts(out, "  > "); }
         or                           { mem.puts(out, "    "); }
         put_row(?p.detail, r, panels.NONE, out);
@@ -1715,11 +1718,11 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\  head Older id old
         \\>   row * | first | cy id c3
         \\  detail
-        \\  columns KIND/5 VALUE/fill/right
         \\  button Copy key y
         \\  button Push command hx.push off "nothing to push"
         \\  > row a.txt id f1 tone added
         \\    row "of c3"
+        \\    columns KIND/5 VALUE/fill/right
         \\    row u8 | 7 id k
         \\> move hx.log 2
         \\view hx.log Log main
@@ -1730,11 +1733,11 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\  head Older id old
         \\    row * | first | cy id c3
         \\  detail
-        \\  columns KIND/5 VALUE/fill/right
         \\  button Copy key y
         \\  button Push command hx.push off "nothing to push"
         \\  > row a.txt id f1 tone added
         \\    row "of c1"
+        \\    columns KIND/5 VALUE/fill/right
         \\    row u8 | 7 id k
         \\> pick hx.log f1
         \\copy "picked f1"

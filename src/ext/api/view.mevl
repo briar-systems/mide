@@ -139,8 +139,9 @@ fun count(name: str, n: num)
 
 # fill the area beside a view's rows, or under them where the view is narrower than 100
 # columns: its rows, which the cursor moves in once tab or a press takes it there, and the
-# buttons over them. its rows of cells are set in its own columns, under a header of their
-# names, as a view's are. called again, as from moved, it puts these in place of the ones it
+# buttons over them. its rows of cells are set in its own columns, with a header of their
+# names on a line of its own just over the first of them, as a table among the rows of text
+# around it. called again, as from moved, it puts these in place of the ones it
 # had, the cursor kept on the row of the id it was on (api 1.1)
 fun detail(name: str, list: []row, buttons: []button, detail_columns: []column = [])
 
