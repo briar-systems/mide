@@ -1,0 +1,290 @@
+[mide](../README.md) / [core](README.md) / **docs**
+
+# mide.core.docs
+
+the open documents: opened, found, shown, renamed and saved
+
+a document is held once however many tabs show it. opening a path that is open shows the
+document there is, and the file it came from is written and followed here.
+
+Source: [`src/core/docs.mach`](../../../src/core/docs.mach)
+
+| Functions | |
+| :--- | :--- |
+| [`make`](#make) | a new empty document in no tab yet, its one view for the tab that will show it |
+| [`loaded`](#loaded) | have a file's document, reading it when it is not open, in no tab yet |
+| [`place`](#place) | find the project the folder is in, and the language it is a project of |
+| [`respeak`](#respeak) | find every document's language again once the languages have changed, and the project |
+| [`fresh`](#fresh) | a new empty document, shown |
+| [`repath`](#repath) | give a document another path, as when it is saved under a new name or its file is moved |
+| [`moved`](#moved) | follow a file or a folder to where it was moved: the documents open from it, and the breakpoints set in it |
+| [`doc_at`](#doc_at) | the open document with a path, or nil |
+| [`hold`](#hold) | have a file open in a tab, reading it when it is not, without showing it |
+| [`seen`](#seen) | a pane that shows a document now, the one documents open in before any other |
+| [`show`](#show) | have a document be the tab shown where documents open, the keyboard left where it is |
+| [`open_file`](#open_file) | open a file a person asked for: in a view of the extension's opener that takes it, else as a document |
+| [`open`](#open) | open a file where documents open, in a view of its own when that pane does not show it |
+| [`visit`](#visit) | go to a file something points into, by a view it already has when there is one |
+| [`page`](#page) | show a text that is no file's in a tab of its own, in place of what the page of its name showed |
+| [`draft`](#draft) | a document with no file for a person to write lines in, as an extension asked for them, taking the keyboard |
+| [`jump`](#jump) | put the cursor at a place in the shown document, a third of the way down the view |
+| [`save`](#save) | write a document to its path |
+| [`unsaved`](#unsaved) | how many documents hold changes not on disk |
+
+---
+
+## Functions
+
+### make
+
+```mach
+pub fun make(a: *App) *Doc
+```
+
+a new empty document in no tab yet, its one view for the tab that will show it
+
+### loaded
+
+```mach
+pub fun loaded(a: *App, path: str) *Doc
+```
+
+have a file's document, reading it when it is not open, in no tab yet
+
+a path that names no file opens empty, and the file is made when it is saved.
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `path` | the file's absolute path |
+| **returns** | its document, or nil when it is there and cannot be read |
+
+### place
+
+```mach
+pub fun place(a: *App, prefer: usize)
+```
+
+find the project the folder is in, and the language it is a project of
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `prefer` | the language it is rather of where its folder holds the marks of several, or NONE |
+
+### respeak
+
+```mach
+pub fun respeak(a: *App)
+```
+
+find every document's language again once the languages have changed, and the project
+
+### fresh
+
+```mach
+pub fun fresh(a: *App) *Doc
+```
+
+a new empty document, shown
+
+### repath
+
+```mach
+pub fun repath(a: *App, d: *Doc, path: str)
+```
+
+give a document another path, as when it is saved under a new name or its file is moved
+
+the language server knows a document by its path, so it is closed there and opened again
+under the new one by the next sync.
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `d` | the document |
+| `path` | the new path, copied |
+
+### moved
+
+```mach
+pub fun moved(a: *App, from: str, to: str)
+```
+
+follow a file or a folder to where it was moved: the documents open from it, and the
+breakpoints set in it
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `from` | where it was |
+| `to` | where it is |
+
+### doc_at
+
+```mach
+pub fun doc_at(a: *App, path: str) *Doc
+```
+
+the open document with a path, or nil
+
+### hold
+
+```mach
+pub fun hold(a: *App, path: str) *Doc
+```
+
+have a file open in a tab, reading it when it is not, without showing it
+
+a path that names no file opens empty, and the file is made when it is saved.
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `path` | the file's absolute path |
+| **returns** | its document, or nil when it is there and cannot be read |
+
+### seen
+
+```mach
+pub fun seen(a: *App, d: *Doc) usize
+```
+
+a pane that shows a document now, the one documents open in before any other
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `d` | the document |
+| **returns** | the pane, NONE when none shows it |
+
+### show
+
+```mach
+pub fun show(a: *App, d: *Doc) usize
+```
+
+have a document be the tab shown where documents open, the keyboard left where it is
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `d` | the document |
+| **returns** | the pane it is shown in |
+
+### open_file
+
+```mach
+pub fun open_file(a: *App, path: str)
+```
+
+open a file a person asked for: in a view of the extension's opener that takes it, else
+as a document
+
+of the openers that take a file, one whose pattern fits its name comes before one that
+takes binary files, a longer pattern before a shorter, and of two alike the one added
+first. a file a view is open on already goes to that view. a view whose open function
+fails, or gives back without setting the view up, is closed and the file opens as a
+document, which is said.
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `path` | the file |
+
+### open
+
+```mach
+pub fun open(a: *App, path: str) *Doc
+```
+
+open a file where documents open, in a view of its own when that pane does not show it
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `path` | the file, which need not exist yet |
+| **returns** | the document, acting through that view, or nil when it cannot be read |
+
+### visit
+
+```mach
+pub fun visit(a: *App, path: str) *Doc
+```
+
+go to a file something points into, by a view it already has when there is one
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `path` | the file |
+| **returns** | the document, acting through that view, or nil when it cannot be read |
+
+### page
+
+```mach
+pub fun page(a: *App, name: str, title: str, like: str, lang: str, text: *u8, n: usize, grab: bool) *Doc
+```
+
+show a text that is no file's in a tab of its own, in place of what the page of its name showed
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `name` | which page it is |
+| `title` | what the tab says |
+| `like` | a file's name its language is found by, or nil |
+| `text` | the text |
+| `n` | its length in bytes |
+| `grab` | give it the keyboard. without, it does not take the place of what is being worked on |
+| **returns** | the document |
+
+### draft
+
+```mach
+pub fun draft(a: *App, title: str, start: str) *Doc
+```
+
+a document with no file for a person to write lines in, as an extension asked for them,
+taking the keyboard. saving it hands its text to what asked
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `title` | what its tab says |
+| `start` | the text it starts with |
+| **returns** | the document |
+
+### jump
+
+```mach
+pub fun jump(a: *App, d: *Doc, p: Pos)
+```
+
+put the cursor at a place in the shown document, a third of the way down the view
+
+### save
+
+```mach
+pub fun save(a: *App, d: *Doc) bool
+```
+
+write a document to its path
+
+the file is written in place rather than swapped for a new one, so a path that is a
+link stays a link and the file keeps its owner and mode.
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `d` | the document, which has a path |
+| **returns** | whether it was written |
+
+### unsaved
+
+```mach
+pub fun unsaved(a: *App) usize
+```
+
+how many documents hold changes not on disk
+

@@ -1,0 +1,89 @@
+# Agents in mide
+
+mide speaks the [model context protocol](https://modelcontextprotocol.io), so an agent can work in the editor you're watching. It presses keys, edits documents, runs commands and draws, all on screen, and you can take over at any moment.
+
+## Turning it on
+
+MCP is off until you turn it on, with "MCP: Turn On or Off" in the palette or in your settings:
+
+```toml
+[mcp]
+enabled = true
+```
+
+Only your own settings can turn it on. A folder's `.mide.toml` can't. The status bar shows `mcp on`, and how many agents are connected.
+
+Then register mide with the agent. `mide mcp` is the server, and it's the same binary. For Claude Code:
+
+```sh
+claude mcp add --scope user mide -- mide mcp
+```
+
+With several editors running, a call goes to the one whose folder holds the agent's working folder, and every tool takes an `instance` to name one.
+
+## What an agent sees and does
+
+An agent has a cursor of its own, drawn in blue beside yours. It never moves your cursor or scrolls your view. Each change it makes is one step that `Ctrl+Z` takes back, and stays unsaved until it saves. "Agent: Follow the Agent, or Stop" has your view follow its cursor until you move.
+
+The first tools are your own eyes and hands. They act on the pane you're in, as your keyboard and mouse do.
+
+| | |
+|---|---|
+| `screen` | the screen as text, with its size, the cursor, and optionally the styles |
+| `keys` | press chords in order, as `ctrl+p` or `alt+left` |
+| `type`, `paste` | type text a key at a time, or paste it whole |
+| `mouse` | click, double click, drag or scroll at a cell |
+| `wait` | wait for text to appear or go, for a build or a program to end, or for a time |
+| `instances` | the editors running with MCP on |
+
+The rest work by name and need no screen.
+
+| | |
+|---|---|
+| `state` | panes, tabs, cursors, open documents and their versions, what's running, any open box |
+| `commands`, `run` | list every command, run one by name |
+| `open`, `read` | show a file to you, read a document, a file, a terminal or a view |
+| `replace`, `edit`, `write`, `save` | change a document by text or by place, give a file all its text, save it |
+| `cursor` | put the agent's cursor somewhere, or select with it |
+| `user` | where you are and what you've selected, and with `wait` your next move |
+| `files`, `search` | the folder's files, and the lines that hold some text |
+| `problems`, `code` | the errors and warnings, and what the language server knows of a name |
+| `shell` | run a command line and get its output, or leave it running in the Runs view |
+| `canvas`, `canvas_input` | draw in a canvas pane, and read what you did there |
+
+Changes carry the document version they were read at, and a stale one is refused. Lines and columns in documents count from 1.
+
+To keep an agent working where you can see it, start it with its own file and shell tools off. For Claude Code that is `claude --disallowedTools "Read,Edit,Write,Glob,Grep,Bash"`.
+
+## Canvases
+
+A canvas is a pane an agent or a program draws in: a diagram, a board, a plot, a game. It's a grid of cells, and each cell is also two pixels, one over the other, so 80 by 24 cells is 80 by 48 pixels in full color.
+
+Everything is JSON, one message a line:
+
+| Message | Does |
+|---|---|
+| `{"text":"hi","at":[2,1],"fg":"#ff00ff","bold":true}` | writes text |
+| `{"fill":[x,y,w,h],"bg":"#202020","ch":"."}` | fills a rectangle of cells |
+| `{"px":"<base64 RGB>","at":[x,y],"size":[w,h]}` | sets pixels, three bytes each |
+| `{"cells":{"at":[x,y],"size":[w,h],"text":"...","fg":"...","bg":"...","attrs":"..."}}` | sets a rectangle of cells whole |
+| `{"read":[x,y,w,h]}` | answers with those cells |
+| `{"clear":true}`, `{"title":"..."}` | clears it, names its tab |
+
+What you do in it comes back the same way: `{"text":"a"}`, `{"key":"enter"}`, `{"paste":"..."}`, `{"press":"left","at":[12,3]}`, `{"release":...}`, `{"drag":...}`, `{"wheel":"up","at":[12,3]}` and `{"size":[80,24]}`.
+
+Any program can draw in one. It prints messages on its output and reads what you do on its input:
+
+```sh
+mide canvas -- python3 doc/torus.py
+```
+
+That opens a canvas and runs the command in it, the way the banner was made. `mide canvas 3 -- <command>` uses canvas 3, and `mide canvas new` with no command joins its own input and output to a new one. The tab shows `▸` while the program runs and `■` when it has ended, and "Canvas: Run Its Program Again" restarts it.
+
+[`torus.py`](torus.py) is a complete example: a raymarched torus that turns by itself, follows a mouse drag, zooms on the wheel, and pauses on `space`. It needs numpy.
+
+## Not there yet
+
+- An agent has one cursor, where you can have many.
+- `search` finds plain text, not patterns.
+- `mide canvas` reaches an editor only while MCP is on.
