@@ -267,9 +267,11 @@ Extensions are installed from indexes, git repositories of pins named by `[exten
 | `d` | remove one the editor installed |
 | `r` | read the indexes again |
 
-Installing asks first, naming the programs each extension may start, and so does an update that would start a program the extension does not now. A row marked `!` did not load and `^` has a newer pin in its index. `Extensions: Install From a Repository` installs one from its repository's default branch with no index, pinned to the commit it was fetched at. `Extensions: Load Again` loads them all again, and one whose files change is loaded again by itself.
+Installing asks first, naming the programs each extension may start, and so does an update that would start a program the extension does not now. A row marked `!` did not load, `^` has a newer pin in its index and `d` is loaded from a dev folder. `Extensions: Install From a Repository` installs one from its repository's default branch with no index, pinned to the commit it was fetched at. `Extensions: Load Again` loads them all again, and one whose files change is loaded again by itself.
 
 An extension starts only the programs its manifest lists, each with its words given one by one and never through a shell. A setting that names a program is read only from your own settings file, never a folder's. A program of an extension runs for two seconds as it loads and a quarter of a second each time it is called, and is cut off past that.
+
+`mide ext dev <path>` loads the extension in a folder you work in, or each in a folder of them, from where it is, in place of an installed one of its id, and it is watched there and loaded again on save. It goes in `[extensions] dev` in your settings, and a running editor takes it up at once. Its account is the one its clone's git origin names, so a clone of `mide-ext-lua` is `briar-systems/lua`, or `local` with no origin, and `--as <account>` names another. The installed copy stays as it is, and indexes never update or write over a dev folder. `mide ext dev --remove <path>` gives the installed copy back, and `mide ext dev` lists the folders and the extensions each holds.
 
 The default index has the languages (Mach, mevl, C, C++, C#, Go, Java, Rust, Zig, Python, JavaScript, TypeScript, Ruby, PHP, Lua, shell, fish, and the formats: TOML, JSON, YAML, Markdown, HTML, CSS, SQL, make, INI, Dockerfile, diff, gitignore) and git, a panel of what changed with stage, unstage, discard, commit, branches, push and pull.
 
