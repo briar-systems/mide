@@ -1,0 +1,111 @@
+# Using mide
+
+mide works the way desktop editors do. If you're unsure what something does, press `Ctrl+P` and type: every command is there with its key, and the key bar at the bottom shows the keys that matter where you are.
+
+## Panes
+
+The screen is a tree of panes. Each pane is a row of tabs, and any pane can show any view: documents, Files, Outline, Problems, Terminal, Output, Debugger, Settings, Extensions.
+
+- `Alt+Arrow` goes to the pane on that side. Clicking a pane does the same.
+- `Alt+\` splits right and `Alt+-` splits down. A new pane lists what it can show. Type to narrow the list and press `Enter`.
+- `Alt+N` adds a view to the pane.
+- `Alt+Delete` closes the tab and `Alt+Shift+Delete` the pane.
+- `Alt+Enter` folds a pane away and brings it back. `Alt+F` fills the screen with it.
+- `Alt+Shift+Arrow` resizes the pane. You can also drag the line between two panes, or double click it to fit.
+- `Ctrl+Alt+Arrow` moves the tab to the pane on that side. You can also drag a tab: drop it on another pane's tabs to join them, or near an edge to make a new pane.
+- `Alt+1` to `Alt+9` pick a tab by number, and `Alt+PageUp`/`Alt+PageDown` step through them.
+
+The rule is simple. **Alt arranges the screen. Ctrl acts on text and files. The F keys build, run and debug.**
+
+Nothing opens by itself. A failed build or a test run reports in the status bar, and the view with the details comes to the front only if it's already on screen.
+
+### Keeping an arrangement
+
+"Layout: Keep This Arrangement for This Folder" saves the panes to the folder's `.mide.toml`, and "Layout: Keep This Arrangement as My Default" saves them for every folder. "Layout: Back to the Kept Arrangement" restores it. It's one line you can also write by hand:
+
+```toml
+[ui]
+layout = "files:28 | (file / problems,terminal:12)"
+```
+
+`|` puts panes side by side and `/` stacks them. Commas list a pane's tabs. `:28` holds a pane at 28 cells, `:40%` gives it a share, and `:folded` folds it.
+
+## Projects
+
+"Project: Save This Folder as a Project" turns a folder into a project. From then on mide keeps everything as it changes: panes, tabs, cursors, scroll, unsaved text, terminals and canvases. Open it again with `mide <folder>` or `mide -p <name>` and it's all where you left it, even after a crash.
+
+`mide projects` lists projects. `mide <folder> -n` opens one fresh without touching its saved state.
+
+## Editing
+
+| | |
+|---|---|
+| Open a file by name or path | `Ctrl+O` |
+| New, save, save all, close, quit | `Ctrl+N`, `Ctrl+S`, `Ctrl+Alt+S`, `Ctrl+W`, `Ctrl+Q` |
+| Undo, redo, cut, copy, paste | `Ctrl+Z`, `Ctrl+Y`, `Ctrl+X`, `Ctrl+C`, `Ctrl+V` |
+| Find, replace, next, previous | `Ctrl+F`, `Ctrl+R`, `F3`, `Shift+F3` |
+| Go to line | `Ctrl+G` |
+| Select all, line, next match | `Ctrl+A`, `Ctrl+L`, `Ctrl+D` |
+| Cursor above or below, back to one | `Ctrl+Up/Down`, `Esc` |
+| Move a line, comment it | `Ctrl+Shift+Up/Down`, `Ctrl+/` |
+| Delete a line, duplicate it | `Alt+Shift+K`, `Alt+Shift+D` |
+| Word wrap | `Alt+Z` |
+
+The mouse does what you expect: click to place the cursor, drag to select, double click a word, triple click a line, `Alt+click` for another cursor, and the wheel scrolls whatever it's over. Right click opens a menu for what's under the pointer.
+
+In the file tree, `Ctrl+N` makes a file (a name ending in `/` makes a folder), `F2` renames or moves, and `Delete` deletes after asking.
+
+## Code
+
+With a language's extension installed:
+
+| | |
+|---|---|
+| Complete, describe, go to definition, references | `Ctrl+Space`, `Ctrl+K`, `F12`, `Shift+F12` |
+| Rename, format, symbols, apply fix, go back | `F2`, `Alt+Shift+F`, `Ctrl+T`, `F4`, `Ctrl+B` |
+| Next and previous problem | `F8`, `Shift+F8` |
+| Build, build and run, test, stop | `F7`, `Ctrl+F5`, `F6`, `Shift+F5` |
+| Debug or continue, breakpoint | `F5`, `F9` |
+| Step over, into, out | `F10`, `F11`, `Shift+F11` |
+
+Click the gutter to set a breakpoint. `gdb` is the debugger unless a language names another.
+
+## Settings
+
+"View: Settings" (or `mide --settings`) shows every setting, color and key, searchable and grouped. `Enter` changes a value and `Delete` resets it. The same settings live in plain TOML:
+
+- yours, in `mide/config.toml` in your config folder (`~/.config` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows)
+- a folder's, in `.mide.toml` at its root, read over yours
+
+"Settings: Open Your Settings File" opens yours as text, with every setting listed. A change in either file applies at once, in every running editor.
+
+```toml
+[editor]
+tab_width = 4
+format_on_save = true
+
+[tools]
+shell = "fish"
+
+[keys]
+"alt+shift+b" = "build.build"
+"f6" = ""
+```
+
+The theme starts dark, with a magenta accent. `[theme]` holds the few colors everything is drawn from, and `[interface]` lets you set any single part.
+
+Some `Ctrl+Shift` keys only reach mide in terminals that report keys in full: kitty, foot, ghostty, wezterm, alacritty, or tmux with `extended-keys on`. Every command also has a key that works in any terminal.
+
+## Extensions
+
+"Extensions: Show" opens the list of installed and available extensions. Pick one and press `i` to install, `u` to update, `d` to remove. `Ctrl+U` updates everything. Each extension may start only the programs its manifest names, and you're asked before it can.
+
+To work on one, `mide ext dev <folder>` loads it from that folder and reloads it on save, and `mide ext test <folder>` runs its tests without an editor. [mide-ext-template](https://github.com/briar-systems/mide-ext-template) is the guide.
+
+## Not there yet
+
+- The terminal pane is Linux only. Elsewhere a debugged program's output comes through the debugger.
+- The terminal has no selection or copy of its own. Use your terminal's.
+- Paste from the system clipboard comes through your terminal's paste. Copy reaches it through OSC 52.
+- The debugger follows one thread, without watch expressions or conditional breakpoints.
+- A program started with no terminal that asks for a password (sudo, ssh) can draw over the editor.
