@@ -21,6 +21,8 @@ use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
 use std.types.string.str_len;
+#[testing]
+use std.types.string.str_starts_with;
 
 # what fills the holes of a command line
 # ---
@@ -634,6 +636,31 @@ test command__fills_holes_and_leaves_out_what_has_none {
     config.undeclare(7);
 }
 
+# the folder the reading test's problems are under, as the host spells a whole path
+$if ($mach.build.sys == $mach.sys.windows) {
+    #[testing]
+    val ROOT: str = "C:\\p";
+}
+$or {
+    #[testing]
+    val ROOT: str = "/p";
+}
+
+# whether a path is a name under ROOT, given with / between its segments
+#[testing]
+fun at_root(got: str, rel: str) bool {
+    val n: usize = str_len(ROOT);
+    if (!str_starts_with(got, ROOT) || got[n] != paths.separator()) { ret false; }
+    var i: usize = 0;
+    for (rel[i] != 0) {
+        var want: u8 = rel[i];
+        if (want == '/')            { want = paths.separator(); }
+        if (got[n + 1 + i] != want) { ret false; }
+        i = i + 1;
+    }
+    ret got[n + 1 + i] == 0;
+}
+
 test read__problems_by_pattern_and_by_json_path {
     var al:   A.Allocator;
     val made: err[A.Error] = page.make(?al);
@@ -649,26 +676,31 @@ test read__problems_by_pattern_and_by_json_path {
     mem.push[str](?r.lines, mem.dup("{file}:{line}: {message}"));
 
     val a: str = "src/main.c:12:5: warning: unused variable 'x'";
-    read(?r, "/p", a, str_len(a), ?list, ?built);
+    read(?r, ROOT, a, str_len(a), ?list, ?built);
     if (list.len != 1) { ret 2; }
     var p: *problems.Problem = ?list.data[0];
-    if (p.level != problems.WARNING || !str_equals(p.path, "/p/src/main.c") || p.from.line != 11 || p.from.col != 4) { ret 3; }
-    if (!str_equals(p.text, "unused variable 'x'"))                                                                  { ret 4; }
+    if (p.level != problems.WARNING || !at_root(p.path, "src/main.c") || p.from.line != 11 || p.from.col != 4) { ret 3; }
+    if (!str_equals(p.text, "unused variable 'x'"))                                                            { ret 4; }
 
     # a colon in the message, a code in brackets, and a file with a colon in its name
     val b: str = "C:/x/y.rs:3:9: error[E0308]: mismatched types: expected `i32`";
-    read(?r, "/p", b, str_len(b), ?list, ?built);
+    read(?r, ROOT, b, str_len(b), ?list, ?built);
     if (list.len != 2) { ret 5; }
+    # the list is in path order, and a drive's path is whole on windows and under ROOT elsewhere
     p = ?list.data[0];
+    if (p.level != problems.ERROR)                                                                        { p = ?list.data[1]; }
     if (p.level != problems.ERROR || p.from.line != 2 || p.from.col != 8 || !str_equals(p.code, "E0308")) { ret 6; }
     if (!str_equals(p.text, "mismatched types: expected `i32`"))                                          { ret 7; }
+    $if ($mach.build.sys == $mach.sys.windows) {
+        if (!str_equals(p.path, "C:\\x\\y.rs")) { ret 20; }
+    }
 
     # a line with no column, and lines that report nothing
     val c: str = "./a.go:7: undefined: x";
-    read(?r, "/p", c, str_len(c), ?list, ?built);
+    read(?r, ROOT, c, str_len(c), ?list, ?built);
     val d: str = "make: *** [all] Error 1";
-    read(?r, "/p", d, str_len(d), ?list, ?built);
-    read(?r, "/p", "", 0, ?list, ?built);
+    read(?r, ROOT, d, str_len(d), ?list, ?built);
+    read(?r, ROOT, "", 0, ?list, ?built);
     if (list.len != 3) { ret 8; }
 
     problems.clear(?list, problems.BUILD, nil);
@@ -686,16 +718,22 @@ test read__problems_by_pattern_and_by_json_path {
     language.set(?r.built_when, "reason=compiler-artifact");
     language.set(?r.built, "executable");
     val j: str = "{\"reason\":\"compiler-message\",\"message\":{\"level\":\"error\",\"message\":\"mismatched types\",\"code\":{\"code\":\"E0308\"},\"spans\":[{\"file_name\":\"src/lib.rs\",\"line_start\":1,\"column_start\":1,\"is_primary\":false},{\"file_name\":\"src/main.rs\",\"line_start\":4,\"column_start\":18,\"is_primary\":true}]}}";
-    read(?r, "/p", j, str_len(j), ?list, ?built);
+    read(?r, ROOT, j, str_len(j), ?list, ?built);
     if (list.len != 1 || built != nil) { ret 9; }
     p = ?list.data[0];
-    if (p.level != problems.ERROR || !str_equals(p.path, "/p/src/main.rs") || p.from.line != 3 || p.from.col != 17) { ret 10; }
-    if (!str_equals(p.code, "E0308") || !str_equals(p.text, "mismatched types"))                                    { ret 11; }
-    val k: str = "{\"reason\":\"compiler-artifact\",\"executable\":\"/p/target/debug/app\"}";
-    read(?r, "/p", k, str_len(k), ?list, ?built);
+    if (p.level != problems.ERROR || !at_root(p.path, "src/main.rs") || p.from.line != 3 || p.from.col != 17) { ret 10; }
+    if (!str_equals(p.code, "E0308") || !str_equals(p.text, "mismatched types"))                              { ret 11; }
+    # an absolute path is taken as it is
+    $if ($mach.build.sys == $mach.sys.windows) {
+        val k: str = "{\"reason\":\"compiler-artifact\",\"executable\":\"C:/p/target/debug/app\"}";
+    }
+    $or {
+        val k: str = "{\"reason\":\"compiler-artifact\",\"executable\":\"/p/target/debug/app\"}";
+    }
+    read(?r, ROOT, k, str_len(k), ?list, ?built);
     val m: str = "{\"reason\":\"compiler-artifact\",\"executable\":null}";
-    read(?r, "/p", m, str_len(m), ?list, ?built);
-    if (list.len != 1 || built == nil || !str_equals(built, "/p/target/debug/app")) { ret 12; }
+    read(?r, ROOT, m, str_len(m), ?list, ?built);
+    if (list.len != 1 || built == nil || !at_root(built, "target/debug/app")) { ret 12; }
 
     # help said after the message, a problem with no file put on the manifest, a place's end
     # taken, and what was built read from an item of a list
@@ -717,17 +755,17 @@ test read__problems_by_pattern_and_by_json_path {
     language.set(?r.built_when, "record=summary");
     language.set(?r.built, "built[0].out");
     val d1: str = "{\"schema\":4,\"record\":\"diagnostic\",\"severity\":\"error\",\"code\":\"name.unresolved\",\"message\":\"unresolved identifier `bb`\",\"primary\":{\"file\":\"src/bin/main.mach\",\"line\":10,\"column\":22,\"end_line\":10,\"end_column\":24},\"help\":[\"did you mean `b`?\"]}";
-    if (read(?r, "/p", d1, str_len(d1), ?list, ?built) != problems.ERROR || list.len != 1) { ret 13; }
+    if (read(?r, ROOT, d1, str_len(d1), ?list, ?built) != problems.ERROR || list.len != 1) { ret 13; }
     p = ?list.data[0];
-    if (!str_equals(p.path, "/p/src/bin/main.mach") || p.from.line != 9 || p.from.col != 21 || p.to.col != 23)           { ret 14; }
+    if (!at_root(p.path, "src/bin/main.mach") || p.from.line != 9 || p.from.col != 21 || p.to.col != 23)                 { ret 14; }
     if (!str_equals(p.text, "unresolved identifier `bb` (did you mean `b`?)") || !str_equals(p.code, "name.unresolved")) { ret 15; }
     val d2: str = "{\"record\":\"diagnostic\",\"severity\":\"warning\",\"message\":\"no artifact\"}";
-    if (read(?r, "/p", d2, str_len(d2), ?list, ?built) != problems.WARNING || list.len != 2) { ret 16; }
+    if (read(?r, ROOT, d2, str_len(d2), ?list, ?built) != problems.WARNING || list.len != 2) { ret 16; }
     var k2: usize = 0;
-    for (k2 < list.len && !str_equals(list.data[k2].path, "/p/mach.toml")) { k2 = k2 + 1; }
+    for (k2 < list.len && !at_root(list.data[k2].path, "mach.toml")) { k2 = k2 + 1; }
     if (k2 == list.len) { ret 17; }
     val d3: str = "{\"record\":\"summary\",\"outcome\":\"success\",\"built\":[{\"out\":\"out/bin/app\"}]}";
-    if (read(?r, "/p", d3, str_len(d3), ?list, ?built) != NOTHING || !str_equals(built, "/p/out/bin/app")) { ret 18; }
+    if (read(?r, ROOT, d3, str_len(d3), ?list, ?built) != NOTHING || !at_root(built, "out/bin/app")) { ret 18; }
 
     # a line too long to be a report is passed over
     language.reader_free(?r);
@@ -739,5 +777,5 @@ test read__problems_by_pattern_and_by_json_path {
         mem.puts(?long, "a:1:");
         n = n + 1;
     }
-    if (read(?r, "/p", long.data, long.len, ?list, ?built) != NOTHING || list.len != 2) { ret 19; }
+    if (read(?r, ROOT, long.data, long.len, ?list, ?built) != NOTHING || list.len != 2) { ret 19; }
 }

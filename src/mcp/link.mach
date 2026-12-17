@@ -96,10 +96,18 @@ pub rec Link {
 # there, or false when no place for it is known
 pub fun home(out: *Bytes) bool {
     out.len = 0;
-    if (config.env_text("XDG_RUNTIME_DIR", out)) { mem.puts(out, "/mide"); }
-    or (config.env_text("LOCALAPPDATA", out))    { mem.puts(out, "/mide/run"); }
-    or (config.env_text("HOME", out))            { mem.puts(out, "/.local/state/mide/run"); }
-    or                                           { ret false; }
+    if (config.env_text("XDG_RUNTIME_DIR", out)) { paths.append(out, "mide"); }
+    or (config.env_text("LOCALAPPDATA", out)) {
+        paths.append(out, "mide");
+        paths.append(out, "run");
+    }
+    or (config.env_text("HOME", out)) {
+        paths.append(out, ".local");
+        paths.append(out, "state");
+        paths.append(out, "mide");
+        paths.append(out, "run");
+    }
+    or { ret false; }
     val made: err[fs.FsError] = fs.create_dir_all(mem.a, mem.z(out), 0o700);
     ret !sel made.err;
 }

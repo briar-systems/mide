@@ -424,7 +424,7 @@ test take__hashes_as_sha256sum_does_and_leaves_what_an_install_does_not_take {
     if (sel made.err) { ret 1; }
     mem.a = ?al;
     val dir: str = load.scratch();
-    if (dir == nil) { ret 77; }
+    if (dir == nil) { ret 70; }
     put(dir, "extension.toml", "id = \"t\"\n");
     put(dir, "main.mevl", "x\n");
     put(dir, "lib/a.mevl", "");
@@ -462,10 +462,7 @@ test source__agrees_with_the_index_on_a_real_pin {
     if (sel made.err) { ret 1; }
     mem.a = ?al;
     val dir: str = load.scratch();
-    if (dir == nil) {
-        print.eprintln("no scratch folder");
-        ret 77;
-    }
+    if (dir == nil) { ret 70; }
     val to: str  = paths.absolute(dir, "lua");
     val j:  *Job = start(SOURCE, "https://github.com/briar-systems/mide-ext-lua", "baa67d922bf3e8940c96a5d698b6d0eda1067fe0", to);
     if (j == nil) { ret 2; }

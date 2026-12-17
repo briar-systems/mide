@@ -1208,9 +1208,10 @@ pub fun user_path() str {
             mem.drop[u8](?out);
             ret nil;
         }
-        mem.puts(?out, "/.config");
+        paths.append(?out, ".config");
     }
-    mem.puts(?out, "/mide/config.toml");
+    paths.append(?out, "mide");
+    paths.append(?out, "config.toml");
     val path: str = mem.dup(mem.z(?out));
     mem.drop[u8](?out);
     ret path;

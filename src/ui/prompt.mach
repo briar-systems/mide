@@ -15,6 +15,7 @@ use loom.core.ui;
 use loom.widgets.field;
 use loom.widgets.rows;
 use mide.base.mem;
+use mide.base.paths;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -199,7 +200,7 @@ pub fun score(label: str, f: *u8, n: usize) i32 {
         if (lower(label[i]) == lower(f[j])) {
             run = run + 1;
             s   = s + run * 4;
-            if (i == 0 || label[i - 1] == '/' || label[i - 1] == '.' || label[i - 1] == '_' || label[i - 1] == ' ') { s = s + 5; }
+            if (i == 0 || paths.is_separator(label[i - 1]) || label[i - 1] == '.' || label[i - 1] == '_' || label[i - 1] == ' ') { s = s + 5; }
             j = j + 1;
         }
         or { run = 0; }

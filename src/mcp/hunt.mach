@@ -8,6 +8,7 @@ use mide.base.clock;
 use mide.base.js;
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.base.paths;
 use mide.core.app;
 use mide.core.app.App;
 use mide.core.docs;
@@ -79,6 +80,11 @@ fun find(p: *u8, len: usize, what: str, n: usize, fold: bool) usize {
     ret len;
 }
 
+# whether a character of a pattern names one of a path, any separator the host reads naming any
+fun alike(p: u8, c: u8) bool {
+    ret p == c || paths.is_separator(p) && paths.is_separator(c);
+}
+
 # whether a path is one a pattern names
 #
 # `*` is any run of characters and `?` any one, the whole path matched. a pattern with
@@ -92,7 +98,16 @@ fun named(pat: str, s: str) bool {
         if (pat[i] == '*' || pat[i] == '?') { wild = true; }
         i = i + 1;
     }
-    if (!wild) { ret n == 0 || find(s, len, pat, n, false) < len; }
+    if (!wild) {
+        var at: usize = 0;
+        for (at + n <= len) {
+            var j: usize = 0;
+            for (j < n && alike(pat[j], s[at + j])) { j = j + 1; }
+            if (j == n) { ret true; }
+            at = at + 1;
+        }
+        ret n == 0;
+    }
 
     # the last star met is gone back to, taking one character more, when what follows it fails
     var p:    usize = 0;
@@ -100,7 +115,7 @@ fun named(pat: str, s: str) bool {
     var star: usize = n;
     var from: usize = 0;
     for (c < len) {
-        if (p < n && (pat[p] == '?' || pat[p] == s[c])) {
+        if (p < n && (pat[p] == '?' || alike(pat[p], s[c]))) {
             p = p + 1;
             c = c + 1;
         }
@@ -175,8 +190,7 @@ fun one(a: *App, h: *Hunt, out: *Bytes) {
 
     var path: Bytes = mem.list[u8]();
     mem.puts(?path, h.walk.root);
-    mem.putc(?path, '/');
-    mem.puts(?path, rel);
+    paths.append(?path, rel);
     val d: *Doc = docs.doc_at(a, mem.z(?path));
     if (d != nil) {
         h.read = h.read + 1;
@@ -311,9 +325,12 @@ pub fun search(a: *App, args: *js.Value, k: *Ask) {
 }
 
 test named__matches_a_part_of_a_path_or_a_pattern_over_the_whole_of_it {
-    if (!named("agent", "src/agent.mach") || named("agents", "src/agent.mach"))                     { ret 1; }
-    if (!named("*.mach", "src/agent.mach") || named("*.mach", "src/agent.machx"))                   { ret 2; }
-    if (!named("src/*/ma?n.mach", "src/bin/main.mach") || named("src/?.mach", "src/ab.mach"))       { ret 3; }
+    if (!named("agent", "src/agent.mach") || named("agents", "src/agent.mach"))               { ret 1; }
+    if (!named("*.mach", "src/agent.mach") || named("*.mach", "src/agent.machx"))             { ret 2; }
+    if (!named("src/*/ma?n.mach", "src/bin/main.mach") || named("src/?.mach", "src/ab.mach")) { ret 3; }
+    $if ($mach.build.sys == $mach.sys.windows) {
+        if (!named("src/*.mach", "src\\agent.mach") || !named("mcp/hunt", "src\\mcp\\hunt.mach")) { ret 5; }
+    }
     if (!named("*", "") || !named("", "x") || !named("a*b*c", "aXbXbc") || named("a*b*c", "aXbXb")) { ret 4; }
     if (find("Hello", 5, "LL", 2, true) != 2 || find("Hello", 5, "LL", 2, false) != 5)              { ret 5; }
 }

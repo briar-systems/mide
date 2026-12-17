@@ -163,7 +163,7 @@ fun first_said(x: *Ext, out: *Bytes) {
     var i: usize = from;
     for (i < x.said.len && x.said.data[i] != '\n') { i = i + 1; }
     val n: usize = read.size(x.dir);
-    if (i - from > n + 1 && load.same(?x.said.data[from], n, x.dir) && x.said.data[from + n] == '/') { from = from + n + 1; }
+    if (i - from > n + 1 && load.same(?x.said.data[from], n, x.dir) && paths.is_separator(x.said.data[from + n])) { from = from + n + 1; }
     mem.put(out, ?x.said.data[from], i - from);
 }
 
@@ -1446,7 +1446,7 @@ test copy__takes_a_folder_and_refuses_one_that_holds_a_link {
     if (sel made.err) { ret 1; }
     mem.a = ?al;
     val dir: str = load.scratch();
-    if (dir == nil) { ret 77; }
+    if (dir == nil) { ret 70; }
     val from: str             = paths.absolute(dir, "from");
     val sub:  str             = paths.absolute(from, "lib");
     val a:    err[fs.FsError] = fs.create_dir_all(mem.a, sub, 0o755);

@@ -10,6 +10,7 @@
 use mide.base.js;
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.base.paths;
 use mide.sys.rpc;
 use tb: mide.text.buffer;
 use mide.text.buffer.Pos;
@@ -322,15 +323,18 @@ pub fun narrow(s: *Server, line: *u8, n: usize, col: usize) usize {
     ret tb.col_of(line, n, col);
 }
 
-# append a path as a file uri
+# append a path as a file uri: its separators as /, and a / before a path that starts with
+# none, as a windows drive's does
 pub fun uri(path: str, out: *Bytes) {
     val hex: str = "0123456789ABCDEF";
     mem.puts(out, "file://");
+    if (!paths.is_separator(path[0])) { mem.putc(out, '/'); }
     var i: usize = 0;
     for (path[i] != 0) {
         val c:     u8   = path[i];
-        val plain: bool = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '/' || c == '.' || c == '-' || c == '_' || c == '~';
-        if (plain) { mem.putc(out, c); }
+        val plain: bool = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_' || c == '~' || c == ':';
+        if (paths.is_separator(c)) { mem.putc(out, '/'); }
+        or (plain)                 { mem.putc(out, c); }
         or {
             mem.putc(out, '%');
             mem.putc(out, hex[c >> 4]);
@@ -347,51 +351,71 @@ fun hex(c: u8) u8 {
     ret 0;
 }
 
+# the path a file uri names, owned by the caller, with the host's separator: a host before
+# its path as //host, and the / before a path that is whole without it dropped, as before a
+# windows drive
+fun path_in(raw: *u8, n: usize) str {
+    var i: usize = 0;
+    if (n >= 5 && raw[4] == ':') { i = 5; }
+    var out: Bytes = mem.list[u8]();
+    if (i + 1 < n && raw[i] == '/' && raw[i + 1] == '/') {
+        i = i + 2;
+        val host: usize = i;
+        for (i < n && raw[i] != '/') { i = i + 1; }
+        if (i > host && !(i - host == 9 && same(?raw[host], "localhost", 9))) {
+            mem.puts(?out, "//");
+            mem.put(?out, ?raw[host], i - host);
+        }
+    }
+    val from: usize = out.len;
+    for (i < n) {
+        if (raw[i] == '%' && i + 2 < n) {
+            mem.putc(?out, hex(raw[i + 1]) * 16 + hex(raw[i + 2]));
+            i = i + 3;
+        }
+        or {
+            mem.putc(?out, raw[i]);
+            i = i + 1;
+        }
+    }
+    val text: str   = mem.z(?out);
+    var at:   usize = 0;
+    if (from == 0 && out.len > 1 && text[0] == '/' && !paths.is_separator(text[1]) && paths.is_abs(?text[1])) { at = 1; }
+    var k: usize = at;
+    for (k < out.len) {
+        if (text[k] == '/') { text[k] = paths.separator(); }
+        k = k + 1;
+    }
+    val path: str = mem.dup_n(?text[at], out.len - at);
+    mem.drop[u8](?out);
+    ret path;
+}
+
+fun same(p: *u8, word: str, n: usize) bool {
+    var i: usize = 0;
+    for (i < n) {
+        if (p[i] != word[i]) { ret false; }
+        i = i + 1;
+    }
+    ret true;
+}
+
 # the path a file uri names, owned by the caller
 pub fun path_of(v: *js.Value) str {
     var raw: Bytes = mem.list[u8]();
     js.text(v, ?raw);
-    var out: Bytes = mem.list[u8]();
-    var i:   usize = 0;
-    if (raw.len >= 7 && raw.data[4] == ':' && raw.data[5] == '/' && raw.data[6] == '/') { i = 7; }
-    for (i < raw.len) {
-        if (raw.data[i] == '%' && i + 2 < raw.len) {
-            mem.putc(?out, hex(raw.data[i + 1]) * 16 + hex(raw.data[i + 2]));
-            i = i + 3;
-        }
-        or {
-            mem.putc(?out, raw.data[i]);
-            i = i + 1;
-        }
-    }
-    val path: str = mem.dup_n(out.data, out.len);
+    val path: str = path_in(raw.data, raw.len);
     mem.drop[u8](?raw);
-    mem.drop[u8](?out);
     ret path;
 }
 
 # the path an object's member is keyed by, when its keys are file uris, owned by the caller
 pub fun member_path(v: *js.Value, i: usize) str {
-    var out: Bytes = mem.list[u8]();
-    js.key_text(v, i, ?out);
-    var from: usize = 0;
-    if (out.len >= 7 && out.data[4] == ':') { from = 7; }
-    var path: Bytes = mem.list[u8]();
-    var k:    usize = from;
-    for (k < out.len) {
-        if (out.data[k] == '%' && k + 2 < out.len) {
-            mem.putc(?path, hex(out.data[k + 1]) * 16 + hex(out.data[k + 2]));
-            k = k + 3;
-        }
-        or {
-            mem.putc(?path, out.data[k]);
-            k = k + 1;
-        }
-    }
-    val r: str = mem.dup_n(path.data, path.len);
-    mem.drop[u8](?out);
-    mem.drop[u8](?path);
-    ret r;
+    var raw: Bytes = mem.list[u8]();
+    js.key_text(v, i, ?raw);
+    val path: str = path_in(raw.data, raw.len);
+    mem.drop[u8](?raw);
+    ret path;
 }
 
 # a position the server wrote
@@ -818,22 +842,50 @@ pub fun edits(v: *js.Value, out: *Vector[Edit]) {
     }
 }
 
+# whether a path is written as a uri and read back from one as itself
+#[testing]
+fun round_trips(path: str, want: str) bool {
+    var b: Bytes = mem.list[u8]();
+    js.open(?b, '[');
+    var u: Bytes = mem.list[u8]();
+    uri(path, ?u);
+    if (!str_equals(mem.z(?u), want)) { ret false; }
+    js.str_n(?b, u.data, u.len);
+    js.close(?b, ']');
+    var v: js.Value;
+    if (!js.read(b.data, b.len, ?v)) { ret false; }
+    ret str_equals(path_of(js.at(?v, 0)), path);
+}
+
+# whether a uri is read as a path
+#[testing]
+fun reads(u: str, want: str) bool {
+    var b: Bytes = mem.list[u8]();
+    js.open(?b, '[');
+    js.str_n(?b, u, str_len(u));
+    js.close(?b, ']');
+    var v: js.Value;
+    if (!js.read(b.data, b.len, ?v)) { ret false; }
+    ret str_equals(path_of(js.at(?v, 0)), want);
+}
+
 test uri__round_trips_a_path_with_odd_characters {
     var al:   A.Allocator;
     val made: err[A.Error] = page.make(?al);
     if (sel made.err) { ret 1; }
     mem.a = ?al;
 
-    var b: Bytes = mem.list[u8]();
-    js.open(?b, '[');
-    var u: Bytes = mem.list[u8]();
-    uri("/a b/c#d.mach", ?u);
-    js.str_n(?b, u.data, u.len);
-    js.close(?b, ']');
-    var v: js.Value;
-    if (!js.read(b.data, b.len, ?v)) { ret 2; }
-    val back: str = path_of(js.at(?v, 0));
-    if (!str_equals(back, "/a b/c#d.mach")) { ret 3; }
+    $if ($mach.build.sys == $mach.sys.windows) {
+        if (!round_trips("C:\\a b\\c#d.mach", "file:///C:/a%20b/c%23d.mach"))    { ret 2; }
+        if (!round_trips("\\\\srv\\share\\a.mach", "file:////srv/share/a.mach")) { ret 3; }
+        if (!reads("file:///c%3A/x/y.mach", "c:\\x\\y.mach"))                    { ret 4; }
+        if (!reads("file://srv/share/a.mach", "\\\\srv\\share\\a.mach"))         { ret 5; }
+    }
+    $or {
+        if (!round_trips("/a b/c#d.mach", "file:///a%20b/c%23d.mach")) { ret 2; }
+        if (!round_trips("/x:/y", "file:///x:/y"))                     { ret 3; }
+        if (!reads("file://localhost/x/y", "/x/y"))                    { ret 4; }
+    }
 }
 
 test named__reads_runs_by_the_servers_own_list_in_its_own_columns_and_passes_over_what_is_not_there {

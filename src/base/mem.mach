@@ -23,8 +23,9 @@ pub var a: *A.Allocator = nil;
 # called before the process dies of a refused allocation, to hand the terminal back
 pub var dying: fun() = nil;
 
+# die of a refused allocation, the one policy for one
 #[noreturn]
-fun refused() {
+pub fun refused() {
     if (dying != nil) { dying(); }
     panic.panic("mide: out of memory\n");
 }

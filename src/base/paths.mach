@@ -1,4 +1,9 @@
-# paths as text: making one absolute, and naming one for a reader
+# paths as text by the host's rules, which are std.types.path's: making one absolute, and
+# naming one for a reader
+#
+# a path mide builds is spelled with the host's own separator, as std builds them, while one
+# it is given may use any the host reads, so a portable relative name as "../extensions"
+# works everywhere.
 
 use mide.base.mem;
 use mide.base.mem.Bytes;
@@ -6,7 +11,10 @@ use A: std.allocator;
 #[testing]
 use std.allocator.page;
 use std.process.env;
+use std.types.bool.bool;
+use std.types.bool.false;
 use std.types.error.err;
+use std.types.path;
 use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.OwnedString;
@@ -17,59 +25,74 @@ use std.types.string.str_equals;
 use std.types.string.str_len;
 use std.types.string.str_starts_with;
 
-# append a path's segments to an absolute path, . and .. resolved as text
-fun walk_into(out: *Bytes, p: str) {
-    var i: usize = 0;
-    for (p[i] != 0) {
-        for (p[i] == '/') { i = i + 1; }
-        var e: usize = i;
-        for (p[e] != 0 && p[e] != '/') { e = e + 1; }
-        val n: usize = e - i;
-        if (n == 2 && p[i] == '.' && p[i + 1] == '.') {
-            for (out.len > 0 && out.data[out.len - 1] != '/') { out.len = out.len - 1; }
-            if (out.len > 1) { out.len = out.len - 1; }
-        }
-        or (n > 0 && !(n == 1 && p[i] == '.')) {
-            if (out.len == 0 || out.data[out.len - 1] != '/') { mem.putc(out, '/'); }
-            mem.put(out, ?p[i], n);
-        }
-        i = e;
+fwd path.is_abs;
+fwd path.is_separator;
+fwd path.is_root;
+fwd path.separator;
+
+fun kept(r: res[path.Path, A.Error]) str {
+    if (sel r.err) { mem.refused(); }
+    ret r.ok;
+}
+
+# the working directory, owned, or the root when it cannot be read
+fun here() str {
+    var cwd: res[OwnedString, env.EnvError] = env.current_dir(mem.a);
+    if (sel cwd.err) {
+        var root: [2]u8 = [2]u8{separator(), 0};
+        ret mem.dup(?root[0]);
     }
-    if (out.len == 0) { mem.putc(out, '/'); }
+    val r:    str          = mem.dup(cwd.ok.data);
+    val gone: err[A.Error] = owned_dnit(?cwd.ok);
+    ret r;
 }
 
 # a path as an absolute one with no . or .. in it, owned by the caller
 # ---
 # base: what a relative path is under, or nil for the working directory
 # p:    the path
-# ret:  the absolute path
+# ret:  the absolute path, spelled with the host's separator
 pub fun absolute(base: str, p: str) str {
-    var out: Bytes = mem.list[u8]();
-    if (p[0] != '/') {
-        if (base != nil) { walk_into(?out, base); }
-        or {
-            var cwd: res[OwnedString, env.EnvError] = env.current_dir(mem.a);
-            if (sel cwd.ok) {
-                walk_into(?out, cwd.ok.data);
-                val gone: err[A.Error] = owned_dnit(?cwd.ok);
-            }
-        }
-    }
-    walk_into(?out, p);
-    val r: str = mem.dup(mem.z(?out));
-    mem.drop[u8](?out);
+    if (is_abs(p)) { ret kept(path.clean(mem.a, p)); }
+    var from: str = nil;
+    if (base == nil)  { from = here(); }
+    or (is_abs(base)) { from = mem.dup(base); }
+    or                { from = absolute(nil, base); }
+    val joined: str = kept(path.resolve(mem.a, from, p));
+    val r:      str = kept(path.clean(mem.a, joined));
+    mem.free(joined);
+    mem.free(from);
     ret r;
 }
 
-# the last segment of a path
+# append a name to a path with one host separator between them
+# ---
+# out:  the path, or empty for the name alone
+# name: what goes under it
+pub fun append(out: *Bytes, name: str) {
+    if (out.len > 0 && !is_separator(out.data[out.len - 1]) && !is_separator(name[0])) { mem.putc(out, separator()); }
+    mem.puts(out, name);
+}
+
+# the last segment of a path, or the whole of a path that is only a root
 pub fun leaf(p: str) str {
     var at: str   = p;
-    var i:  usize = 0;
+    var i:  usize = path.root(p).len;
     for (p[i] != 0) {
-        if (p[i] == '/' && p[i + 1] != 0) { at = ?p[i + 1]; }
+        if (is_separator(p[i]) && p[i + 1] != 0) { at = ?p[i + 1]; }
         i = i + 1;
     }
     ret at;
+}
+
+# whether a path is a folder or lies inside it
+# ---
+# base: the folder
+# p:    the path
+pub fun within(base: str, p: str) bool {
+    if (!str_starts_with(p, base)) { ret false; }
+    val n: usize = str_len(base);
+    ret p[n] == 0 || is_separator(p[n]) || (n > 0 && is_separator(base[n - 1]));
 }
 
 # a path as it reads under a folder: what follows the folder when it is inside, else whole
@@ -80,7 +103,7 @@ pub fun leaf(p: str) str {
 pub fun under(base: str, p: str) str {
     if (base != nil && str_starts_with(p, base)) {
         val n: usize = str_len(base);
-        if (p[n] == '/') { ret ?p[n + 1]; }
+        if (is_separator(p[n])) { ret ?p[n + 1]; }
     }
     ret p;
 }
@@ -90,8 +113,85 @@ test absolute__resolves_dots_against_a_base {
     val made: err[A.Error] = page.make(?al);
     if (sel made.err) { ret 1; }
     mem.a = ?al;
-    if (!str_equals(absolute("/a/b", "c/./d"), "/a/b/c/d"))   { ret 2; }
-    if (!str_equals(absolute("/a/b", "../x//y/"), "/a/x/y"))  { ret 3; }
-    if (!str_equals(absolute("/a/b", "/etc/../tmp"), "/tmp")) { ret 4; }
-    if (!str_equals(absolute("/", "../.."), "/"))             { ret 5; }
+    $if ($mach.build.sys == $mach.sys.windows) {
+        if (!str_equals(absolute("C:\\a\\b", "c/./d"), "C:\\a\\b\\c\\d"))                                                      { ret 2; }
+        if (!str_equals(absolute("C:\\a\\b", "..\\x//y/"), "C:\\a\\x\\y"))                                                     { ret 3; }
+        if (!str_equals(absolute("C:\\a\\b", "D:/etc/../tmp"), "D:\\tmp"))                                                     { ret 4; }
+        if (!str_equals(absolute("C:\\", "../.."), "C:\\"))                                                                    { ret 5; }
+        if (!str_equals(absolute("\\\\srv\\share\\a", "..\\.."), "\\\\srv\\share"))                                            { ret 6; }
+        if (!str_equals(absolute("C:\\Users\\x\\AppData\\Local\\Temp\\", "mide"), "C:\\Users\\x\\AppData\\Local\\Temp\\mide")) { ret 7; }
+    }
+    $or {
+        if (!str_equals(absolute("/a/b", "c/./d"), "/a/b/c/d"))   { ret 2; }
+        if (!str_equals(absolute("/a/b", "../x//y/"), "/a/x/y"))  { ret 3; }
+        if (!str_equals(absolute("/a/b", "/etc/../tmp"), "/tmp")) { ret 4; }
+        if (!str_equals(absolute("/", "../.."), "/"))             { ret 5; }
+        if (!str_equals(absolute("/a", "b\\c"), "/a/b\\c"))       { ret 6; }
+    }
+}
+
+test absolute__puts_a_relative_base_under_the_working_directory {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    val here: str = absolute(nil, ".");
+    if (!is_abs(here)) { ret 2; }
+    val one: str = absolute("x", "y");
+    val two: str = absolute(here, "x/y");
+    if (!str_equals(one, two)) { ret 3; }
+}
+
+test leaf__is_the_last_segment_or_a_whole_root {
+    $if ($mach.build.sys == $mach.sys.windows) {
+        if (!str_equals(leaf("C:\\a\\b"), "b"))                    { ret 1; }
+        if (!str_equals(leaf("C:\\a/b\\"), "b\\"))                 { ret 2; }
+        if (!str_equals(leaf("C:\\"), "C:\\"))                     { ret 3; }
+        if (!str_equals(leaf("\\\\srv\\share"), "\\\\srv\\share")) { ret 4; }
+    }
+    $or {
+        if (!str_equals(leaf("/a/b"), "b"))    { ret 1; }
+        if (!str_equals(leaf("/a/b/"), "b/"))  { ret 2; }
+        if (!str_equals(leaf("/"), "/"))       { ret 3; }
+        if (!str_equals(leaf("a\\b"), "a\\b")) { ret 4; }
+    }
+    if (!str_equals(leaf("name"), "name")) { ret 5; }
+}
+
+test under__and_within_split_at_the_hosts_separators {
+    $if ($mach.build.sys == $mach.sys.windows) {
+        if (!str_equals(under("C:\\p", "C:\\p\\src/a"), "src/a")) { ret 1; }
+        if (!str_equals(under("C:\\p", "C:\\px"), "C:\\px"))      { ret 2; }
+        if (!within("C:\\p", "C:\\p/a"))                          { ret 3; }
+        if (!within("C:\\", "C:\\a"))                             { ret 4; }
+        if (within("C:\\p", "C:\\px"))                            { ret 5; }
+    }
+    $or {
+        if (!str_equals(under("/p", "/p/src/a"), "src/a")) { ret 1; }
+        if (!str_equals(under("/p", "/px"), "/px"))        { ret 2; }
+        if (!within("/p", "/p/a"))                         { ret 3; }
+        if (!within("/", "/a"))                            { ret 4; }
+        if (within("/p", "/px"))                           { ret 5; }
+        if (within("/p", "/p\\a"))                         { ret 6; }
+    }
+    if (!within("x", "x")) { ret 7; }
+}
+
+test append__puts_one_separator_between {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var b: Bytes = mem.list[u8]();
+    append(?b, "a");
+    append(?b, "b");
+    mem.putc(?b, separator());
+    append(?b, "c");
+    var want: Bytes = mem.list[u8]();
+    mem.putc(?want, 'a');
+    mem.putc(?want, separator());
+    mem.putc(?want, 'b');
+    mem.putc(?want, separator());
+    mem.putc(?want, 'c');
+    if (!str_equals(mem.z(?b), mem.z(?want))) { ret 2; }
 }

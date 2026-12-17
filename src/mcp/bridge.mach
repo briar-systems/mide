@@ -273,13 +273,6 @@ fun list(out: *Bytes) {
     if (n == 0) { mem.puts(out, "no mide is running with MCP on. start one, and turn on `enabled` under `[mcp]` in your settings, or run \"MCP: Turn On or Off\" from its palette (ctrl+p).\n"); }
 }
 
-# whether a path is a folder or lies inside it
-fun holds(folder: str, path: str) bool {
-    val n: usize = str_len(folder);
-    if (!str_starts_with(path, folder)) { ret false; }
-    ret path[n] == 0 || path[n] == '/' || (n > 0 && folder[n - 1] == '/');
-}
-
 # the editor a call is for
 #
 # the one it names. else the one whose folder holds the folder this was started in, the
@@ -313,11 +306,11 @@ fun pick(args: *js.Value, why: *Bytes) *Peer {
         if (!p.live) { cnt; }
         live = live + 1;
         only = p;
-        if (holds(p.root, here) && (best == nil || str_len(p.root) > deep)) {
+        if (paths.within(p.root, here) && (best == nil || str_len(p.root) > deep)) {
             best = p;
             deep = str_len(p.root);
         }
-        if (holds(here, p.root)) {
+        if (paths.within(here, p.root)) {
             in  = p;
             nin = nin + 1;
         }

@@ -6,6 +6,7 @@
 use loom.core.ui;
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.base.paths;
 use mide.core.app;
 use mide.core.app.App;
 use mide.core.calls;
@@ -32,7 +33,6 @@ use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
 use std.types.string.str_len;
-use std.types.string.str_starts_with;
 
 # a new empty document in a tab of a pane
 fun blank(a: *App, leaf: usize) *Doc {
@@ -103,7 +103,7 @@ pub fun moved(a: *App, from: str, to: str) {
     var i:   usize = 0;
     for (i < a.docs.len) {
         val d: *Doc = a.docs.data[i];
-        if (d.path != nil && str_starts_with(d.path, from) && (d.path[n] == 0 || d.path[n] == '/')) {
+        if (d.path != nil && paths.within(from, d.path)) {
             now.len = 0;
             mem.puts(?now, to);
             mem.puts(?now, ?d.path[n]);
@@ -114,7 +114,7 @@ pub fun moved(a: *App, from: str, to: str) {
     i = 0;
     for (i < a.dbg.breaks.len) {
         val b: *app.Break = ?a.dbg.breaks.data[i];
-        if (str_starts_with(b.path, from) && (b.path[n] == 0 || b.path[n] == '/')) {
+        if (paths.within(from, b.path)) {
             now.len = 0;
             mem.puts(?now, to);
             mem.puts(?now, ?b.path[n]);
@@ -356,18 +356,9 @@ pub fun save(a: *App, d: *Doc) bool {
     }
 
     # the folders above a new file are made with it
-    var up:   Bytes = mem.list[u8]();
-    var last: usize = 0;
-    var i:    usize = 0;
-    for (d.path[i] != 0) {
-        if (d.path[i] == '/') { last = i; }
-        i = i + 1;
-    }
-    if (last > 0) {
-        mem.put(?up, d.path, last);
-        val made: err[fs.FsError] = fs.create_dir_all(mem.a, mem.z(?up), 0o755);
-    }
-    mem.drop[u8](?up);
+    val up: str = paths.absolute(d.path, "..");
+    if (!paths.is_root(up)) { val made: err[fs.FsError] = fs.create_dir_all(mem.a, up, 0o755); }
+    mem.free(up);
 
     var out: Bytes = mem.list[u8]();
     tb.save(?d.buf, ?out);
