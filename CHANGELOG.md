@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-17
+
 ### Security
 
 - An extension's program is no longer given mevl's `std.file` or `std.console.read`, so it cannot read or write files behind the editor's back or take its input. One that names them does not load. It reads files through `mide.file`, and what it prints is still kept with it (#70).
@@ -84,7 +86,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/briar-systems/mide/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/briar-systems/mide/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/briar-systems/mide/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/briar-systems/mide/compare/v0.2.0...v0.2.1

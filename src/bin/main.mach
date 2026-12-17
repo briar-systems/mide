@@ -55,7 +55,7 @@ use std.types.string.str;
 use std.types.string.str_equals;
 use std.types.string.str_len;
 
-val VERSION: str = "0.2.3";
+val VERSION: str = "0.2.4";
 val USAGE:   str =
     \\usage: mide [--settings] [-n] [path]
     \\       mide [--settings] -p name
