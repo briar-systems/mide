@@ -97,17 +97,14 @@ pub rec Link {
 pub fun home(out: *Bytes) bool {
     out.len = 0;
     if (config.env_text("XDG_RUNTIME_DIR", out)) { paths.append(out, "mide"); }
-    or (config.env_text("LOCALAPPDATA", out)) {
-        paths.append(out, "mide");
+    or {
+        # with no runtime folder, a folder of the state folder
+        val state: str = config.state_path();
+        if (state == nil) { ret false; }
+        mem.puts(out, state);
         paths.append(out, "run");
+        mem.free(state);
     }
-    or (config.env_text("HOME", out)) {
-        paths.append(out, ".local");
-        paths.append(out, "state");
-        paths.append(out, "mide");
-        paths.append(out, "run");
-    }
-    or { ret false; }
     val made: err[fs.FsError] = fs.create_dir_all(mem.a, mem.z(out), 0o700);
     ret !sel made.err;
 }

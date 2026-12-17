@@ -15,7 +15,6 @@ use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.paths;
 use mide.text.syntax;
-#[testing]
 use A: std.allocator;
 #[testing]
 use std.allocator.page;
@@ -38,6 +37,7 @@ use toml.lookup;
 use toml.parse;
 use toml.tree;
 use toml.value;
+use toml.write;
 
 # a key chord bound to a command, as a file wrote it
 # ---
@@ -859,14 +859,12 @@ pub fun style_name(st: *cell.Style, out: *Bytes) {
 # s:   the text
 # out: receives it
 pub fun quote(s: str, out: *Bytes) {
+    val body: res[str, A.Error] = write.escape(mem.a, s);
+    if (sel body.err) { mem.refused(); }
     mem.putc(out, '"');
-    var i: usize = 0;
-    for (s[i] != 0) {
-        if (s[i] == '"' || s[i] == '\\') { mem.putc(out, '\\'); }
-        mem.putc(out, s[i]);
-        i = i + 1;
-    }
+    mem.puts(out, body.ok);
     mem.putc(out, '"');
+    mem.free(body.ok);
 }
 
 # append a setting's value as a file holds it
@@ -1226,6 +1224,33 @@ pub fun cache_path() str {
     val dir: str = paths.absolute(file, "../cache");
     mem.free(file);
     ret dir;
+}
+
+# mide in the host's state folder, owned, or nil when none is known: what this machine keeps
+# of the work done on it, its own paths and unsaved text, which never travels with the settings
+pub fun state_path() str {
+    # std's env.state_dir takes this place once mach-std#1336 is released
+    var out: Bytes = mem.list[u8]();
+    if (!env_text("XDG_STATE_HOME", ?out)) {
+        $if ($mach.build.sys == $mach.sys.windows) {
+            if (!env_text("LOCALAPPDATA", ?out)) {
+                mem.drop[u8](?out);
+                ret nil;
+            }
+        }
+        $or {
+            if (!env_text("HOME", ?out)) {
+                mem.drop[u8](?out);
+                ret nil;
+            }
+            paths.append(?out, ".local");
+            paths.append(?out, "state");
+        }
+    }
+    paths.append(?out, "mide");
+    val path: str = mem.dup(mem.z(?out));
+    mem.drop[u8](?out);
+    ret path;
 }
 
 # the user's settings file, owned by the caller, or nil when no home is known
