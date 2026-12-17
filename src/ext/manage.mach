@@ -23,6 +23,7 @@ use mide.core.config;
 use mide.core.disk;
 use mide.core.docs;
 use mide.core.panels;
+use mide.ext.approved;
 use mide.ext.fetch;
 use mide.ext.host;
 use mide.ext.host.Ext;
@@ -78,21 +79,23 @@ rec Getting {
 
 val LIST: str = "extensions.list";  # the panel's name, as an arrangement keeps it
 
-var pane:    *panels.Panel = nil;    # the panel
-var known:   Vector[Entry];          # every index's entries, by id, the first index's where two have one
-var pins:    Vector[Entry];          # the lock
-var reading: Vector[*fetch.Job];     # the indexes being fetched
-var getting: Vector[Getting];        # the sources being fetched
-var held:    Vector[Getting];        # sources fetched by url, waiting on a person's yes
-var marks:   Vector[str];            # the ids of the rows marked to be installed together
-var wanted:  Vector[str];            # the ids a question about installing is about
-var owed:    Vector[str];            # the ids whose newer pin starts more, asked about together
-var strays:  Vector[str];            # folders in the extensions folder itself, which loads none
-var chosen:  Bytes;                  # the id of the extension a question about removing is about
-var done:    Bytes;                  # what the sources fetched since the last word came to
-var bad:     Bytes;                  # what they did not, and why
-var listed:  bool          = false;  # the panel was given its first rows
-var stamp:   usize         = 0;      # the last staging folder's number
+var pane:    *panels.Panel = nil;     # the panel
+var known:   Vector[Entry];           # every index's entries, by id, the first index's where two have one
+var pins:    Vector[Entry];           # the lock
+var reading: Vector[*fetch.Job];      # the indexes being fetched
+var getting: Vector[Getting];         # the sources being fetched
+var held:    Vector[Getting];         # sources fetched by url, waiting on a person's yes
+var marks:   Vector[str];             # the ids of the rows marked to be installed together
+var wanted:  Vector[str];             # the ids a question about installing is about
+var owed:    Vector[str];             # the ids whose newer pin starts more, asked about together
+var strays:  Vector[str];             # folders in the extensions folder itself, which loads none
+var grants:  Vector[approved.Grant];  # what a person on this machine agreed extensions may start
+var unasked: Vector[str];             # the ids of the lock's pins no one here agreed to, asked about together
+var chosen:  Bytes;                   # the id of the extension a question about removing is about
+var done:    Bytes;                   # what the sources fetched since the last word came to
+var bad:     Bytes;                   # what they did not, and why
+var listed:  bool          = false;   # the panel was given its first rows
+var stamp:   usize         = 0;       # the last staging folder's number
 
 # say what an extension is and what it adds
 # ---
@@ -296,6 +299,17 @@ fun kept(under: str) str {
     ret dir;
 }
 
+# a folder of this machine's cache, owned, or nil when no home is known
+# ---
+# under: its path in the cache, as indexes
+fun cache(under: str) str {
+    val root: str = config.cache_path();
+    if (root == nil) { ret nil; }
+    val dir: str = paths.absolute(root, under);
+    mem.free(root);
+    ret dir;
+}
+
 # the folder an index's copy is kept in, owned: its url after the scheme, with what a
 # folder cannot be named by made underscores
 fun copy_of(url: str) str {
@@ -310,7 +324,7 @@ fun copy_of(url: str) str {
         or                                                                                                { mem.putc(?name, '_'); }
         i = i + 1;
     }
-    val root: str = kept("cache/indexes");
+    val root: str = cache("indexes");
     val dir:  str = paths.absolute(root, mem.z(?name));
     mem.free(root);
     mem.drop[u8](?name);
@@ -319,7 +333,7 @@ fun copy_of(url: str) str {
 
 # the folder a source's verified files are kept in, owned, named by the hex of its hash
 fun cached(hash: str) str {
-    val root: str = kept("cache/sources");
+    val root: str = cache("sources");
     val dir:  str = paths.absolute(root, ?hash[7]);
     mem.free(root);
     ret dir;
@@ -846,6 +860,12 @@ fun settle_in(g: *Getting, why: *Bytes) bool {
     }
     if (!lock.write(?pins)) { mem.puts(why, "it is installed, but extensions.lock could not be written"); }
 
+    # only a pin a person agreed to is put in place, so this machine notes that they did
+    if (!approved.covers(?grants, g.pin.id, ?g.pin.runs)) {
+        approved.give(?grants, g.pin.id, ?g.pin.runs);
+        if (!approved.write(?grants)) { mem.puts(why, "it is installed, but what was agreed to could not be written"); }
+    }
+
     val now: *Ext = host.at(to, g.pin.account);
     val ok:  bool = load.start(now);
     watched(now);
@@ -917,8 +937,11 @@ fun landed(a: *App, g: *Getting) {
     }
     if (settle_in(g, ?why)) {
         tally(?done, g.pin.id, nil);
-        mem.putc(?done, ' ');
-        mem.puts(?done, g.pin.tag);
+        # one installed by url has no tag
+        if (g.pin.tag[0] != 0) {
+            mem.putc(?done, ' ');
+            mem.puts(?done, g.pin.tag);
+        }
     }
     or { tally(?bad, g.pin.id, ?why); }
     forget(g);
@@ -1079,15 +1102,49 @@ fun update(a: *App, only: str) {
     ask_owed(a);
 }
 
-# install every pin of the lock that is not installed
+# install every pin of the lock that is not installed: one agreed to on this machine at once,
+# and the others once a person has read what they may start, as a lock that came with
+# someone else's settings is no one's yes here
 fun restore(a: *App) {
+    index.strings_dnit(?unasked);
+    unasked = mem.list[str]();
     var i: usize = 0;
     for (i < pins.len) {
         val p: *Entry = ?pins.data[i];
         i = i + 1;
-        if (host.find(p.id) != nil || busy(p.id)) { cnt; }
-        get(a, p, RESTORE);
+        if (host.find(p.id) != nil || busy(p.id))    { cnt; }
+        if (approved.covers(?grants, p.id, ?p.runs)) { get(a, p, RESTORE); }
+        or                                           { mem.push[str](?unasked, mem.dup(p.id)); }
     }
+    if (unasked.len == 0) { ret; }
+    var q: Bytes = mem.list[u8]();
+    mem.puts(?q, "install what extensions.lock names that no one on this machine agreed to? ");
+    var k: usize = 0;
+    for (k < unasked.len) {
+        val p: *Entry = pin_of(unasked.data[k]);
+        if (k > 0) { mem.puts(?q, ", "); }
+        mem.puts(?q, unasked.data[k]);
+        if (p != nil) {
+            mem.puts(?q, " (");
+            runs_said(p, ?q);
+            mem.putc(?q, ')');
+        }
+        k = k + 1;
+    }
+    asking(a, restore_agreed);
+    app.question(a, app.ASK_EXT, mem.z(?q), nil);
+    mem.drop[u8](?q);
+}
+
+fun restore_agreed(a: *App, answer: str) {
+    for (unasked.len > 0) {
+        val id: str = unasked.data[0];
+        mem.cut[str](?unasked, 0, 1);
+        val p: *Entry = pin_of(id);
+        if (p != nil && host.find(id) == nil && !busy(id)) { get(a, p, RESTORE); }
+        mem.free(id);
+    }
+    fill(a);
 }
 
 # the row the cursor is on is chosen: an extension that is installed is told of on a page,
@@ -1271,6 +1328,8 @@ pub fun declare() {
     marks    = mem.list[str]();
     wanted   = mem.list[str]();
     owed     = mem.list[str]();
+    unasked  = mem.list[str]();
+    grants   = mem.list[approved.Grant]();
     pane     = panels.named(LIST);
     pane.run = "extensions.open";
     panels.retitle(pane, "Extensions");
@@ -1312,6 +1371,7 @@ pub fun begin(a: *App) {
         app.say(a, app.WARNING, "extensions.lock: ", mem.z(?odd));
     }
     mem.drop[u8](?odd);
+    approved.read(?grants);
     restore(a);
     survey(a);
     read_all(a);

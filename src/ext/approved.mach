@@ -1,0 +1,242 @@
+# approved.toml: what a person on this machine agreed an extension may do
+#
+#     ["briar-systems/lua"]
+#     runs = ["lua", "lua-language-server", "stylua"]
+#
+# it is kept in the machine's cache, never beside the settings, so it does not travel with
+# them. the editor writes it as an install or an update a person agreed to lands, and a pin
+# of extensions.lock installs with no question only when this record covers it.
+
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.base.paths;
+use mide.core.config;
+use mide.ext.index;
+use std.collections.vector.Vector;
+use fs: std.filesystem;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.option.opt;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+#[testing]
+use std.types.string.str_len;
+use toml.error.TomlError;
+use toml.lookup;
+use toml.parse;
+use toml.tree;
+use toml.value;
+
+# what was agreed for one extension
+# ---
+# id:   its id, account/name
+# runs: the programs it may start
+pub rec Grant {
+    id:   str;
+    runs: Vector[str];
+}
+
+pub fun grant_dnit(g: *Grant) {
+    mem.free(g.id);
+    index.strings_dnit(?g.runs);
+}
+
+# let go of every grant
+pub fun grants_dnit(v: *Vector[Grant]) {
+    var i: usize = 0;
+    for (v.a != nil && i < v.len) {
+        grant_dnit(?v.data[i]);
+        i = i + 1;
+    }
+    mem.drop[Grant](v);
+}
+
+# the record's file, owned, or nil when no home is known
+pub fun path() str {
+    val dir: str = config.cache_path();
+    if (dir == nil) { ret nil; }
+    val out: str = paths.absolute(dir, "approved.toml");
+    mem.free(dir);
+    ret out;
+}
+
+fun holds(v: *Vector[str], name: str) bool {
+    var i: usize = 0;
+    for (i < v.len) {
+        if (str_equals(v.data[i], name)) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+fun find(grants: *Vector[Grant], id: str) *Grant {
+    var i: usize = 0;
+    for (grants.a != nil && i < grants.len) {
+        if (str_equals(grants.data[i].id, id)) { ret ?grants.data[i]; }
+        i = i + 1;
+    }
+    ret nil;
+}
+
+# whether an extension was agreed to here with every program it would start
+# ---
+# grants: the record
+# id:     the extension's id
+# runs:   the programs its pin may start
+pub fun covers(grants: *Vector[Grant], id: str, runs: *Vector[str]) bool {
+    val g: *Grant = find(grants, id);
+    if (g == nil) { ret false; }
+    var i: usize = 0;
+    for (i < runs.len) {
+        if (!holds(?g.runs, runs.data[i])) { ret false; }
+        i = i + 1;
+    }
+    ret true;
+}
+
+# note that an extension was agreed to with the programs it may start, beside what was before
+# ---
+# grants: the record
+# id:     the extension's id
+# runs:   the programs, copied
+pub fun give(grants: *Vector[Grant], id: str, runs: *Vector[str]) {
+    var g: *Grant = find(grants, id);
+    if (g == nil) {
+        mem.push[Grant](grants, Grant{id: mem.dup(id), runs: mem.list[str]()});
+        g = ?grants.data[grants.len - 1];
+    }
+    var i: usize = 0;
+    for (i < runs.len) {
+        if (!holds(?g.runs, runs.data[i])) { mem.push[str](?g.runs, mem.dup(runs.data[i])); }
+        i = i + 1;
+    }
+}
+
+# read a record's text, leaving out what is not a grant
+# ---
+# text: its bytes
+# n:    how many
+# out:  receives each grant, owned
+# ret:  whether the text is TOML
+pub fun parse_text(text: *u8, n: usize, out: *Vector[Grant]) bool {
+    var parsed: res[value.Table, TomlError] = parse.parse_bytes(mem.a, text, n);
+    if (sel parsed.err) { ret false; }
+    val t: *value.Table = ?parsed.ok;
+    fin { tree.dnit(mem.a, t); }
+    var i: usize = 0;
+    for (i < lookup.table_len(t)) {
+        val key:  opt[str]          = lookup.table_key(t, i);
+        val held: opt[*value.Value] = lookup.table_value(t, i);
+        i = i + 1;
+        if (sel key.none)   { cnt; }
+        if (!sel held.some) { cnt; }
+        val v: *value.Value = held.some;
+        if (v.tag != value.TYPE_TABLE) { cnt; }
+        var g: Grant = Grant{id: nil, runs: mem.list[str]()};
+        if (sel key.some) { g.id = mem.dup(key.some); }
+        val runs: opt[*value.Array] = lookup.get_array(?v.data.table, "runs");
+        if (sel runs.some) {
+            var k: usize = 0;
+            for (k < lookup.array_len(runs.some)) {
+                val one: opt[*value.Value] = lookup.array_get(runs.some, k);
+                k = k + 1;
+                if (!sel one.some) { cnt; }
+                val r: *value.Value = one.some;
+                if (r.tag == value.TYPE_STRING) { mem.push[str](?g.runs, mem.dup(r.data.string)); }
+            }
+        }
+        mem.push[Grant](out, g);
+    }
+    ret true;
+}
+
+# read the record, which need not be there
+# ---
+# out: receives each grant, owned
+pub fun read(out: *Vector[Grant]) {
+    val file: str = path();
+    if (file == nil) { ret; }
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, file);
+    mem.free(file);
+    if (sel got.err)                               { ret; }
+    if (!parse_text(got.ok.data, got.ok.len, out)) { grants_dnit(out); }
+    mem.drop[u8](?got.ok);
+}
+
+# the text of a record, its grants in the order given
+pub fun text(grants: *Vector[Grant], out: *Bytes) {
+    mem.puts(out, "# what was agreed on this machine that each extension may start. mide writes this file\n");
+    var i: usize = 0;
+    for (i < grants.len) {
+        val g: *Grant = ?grants.data[i];
+        i = i + 1;
+        mem.puts(out, "\n[\"");
+        mem.puts(out, g.id);
+        mem.puts(out, "\"]\nruns = [");
+        var k: usize = 0;
+        for (k < g.runs.len) {
+            if (k > 0) { mem.puts(out, ", "); }
+            mem.putc(out, '"');
+            mem.puts(out, g.runs.data[k]);
+            mem.putc(out, '"');
+            k = k + 1;
+        }
+        mem.puts(out, "]\n");
+    }
+}
+
+# write the record whole, in place of what it held
+# ---
+# grants: every grant
+# ret:    whether it was written
+pub fun write(grants: *Vector[Grant]) bool {
+    val file: str = path();
+    if (file == nil) { ret false; }
+    var b: Bytes = mem.list[u8]();
+    text(grants, ?b);
+    val wrote: err[fs.FsError] = fs.replace_bytes_atomic(mem.a, file, b.data, b.len, 0o644, 0o755);
+    mem.drop[u8](?b);
+    mem.free(file);
+    ret !sel wrote.err;
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+
+test covers__holds_only_what_was_agreed {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var grants: Vector[Grant] = mem.list[Grant]();
+    var lua:    Vector[str]   = mem.list[str]();
+    mem.push[str](?lua, "lua");
+    give(?grants, "ann/lua", ?lua);
+    if (!covers(?grants, "ann/lua", ?lua)) { ret 2; }
+
+    # a program it did not have, and an id never agreed to, are not covered
+    var more: Vector[str] = mem.list[str]();
+    mem.push[str](?more, "lua");
+    mem.push[str](?more, "stylua");
+    if (covers(?grants, "ann/lua", ?more)) { ret 3; }
+    var none: Vector[str] = mem.list[str]();
+    if (covers(?grants, "bob/lua", ?none))  { ret 4; }
+    if (!covers(?grants, "ann/lua", ?none)) { ret 5; }
+
+    # agreeing again adds to what was agreed, and the text reads back the same
+    give(?grants, "ann/lua", ?more);
+    if (grants.len != 1 || grants.data[0].runs.len != 2) { ret 6; }
+    var b: Bytes = mem.list[u8]();
+    text(?grants, ?b);
+    var back: Vector[Grant] = mem.list[Grant]();
+    if (!parse_text(b.data, b.len, ?back) || back.len != 1)                          { ret 7; }
+    if (!str_equals(back.data[0].id, "ann/lua") || !covers(?back, "ann/lua", ?more)) { ret 8; }
+    val bad: str = "not = [toml";
+    if (parse_text(bad, str_len(bad), ?back)) { ret 9; }
+}

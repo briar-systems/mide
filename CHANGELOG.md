@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `extensions.lock` beside the settings records each installed extension's pin. A settings folder with a lock installs the same pins where they are missing, from a cache of verified sources when it has them (#10).
 - `Extensions: Install From a Repository` installs an extension from a repository no index names, at its default branch, pinned to the commit it was fetched at (#10).
 
+### Security
+
+- A pin of `extensions.lock` installs with no question only when someone on this machine agreed to it and every program it may start, as `approved.toml` in the machine's cache records. The others are asked about once, together, so a lock that came with someone else's settings starts nothing unasked (#24).
+
 ## [0.1.0] - 2026-12-16
 
 ### Added
