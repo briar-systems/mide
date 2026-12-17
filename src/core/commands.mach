@@ -241,7 +241,8 @@ pub fun begin() {
     }
 }
 
-# add a command for an owner, or give one of that name it took away back its place
+# add a command for an owner, in the place of one of that name that was taken away, as
+# its own was when it is loaded again or another extension of its id is loaded in its place
 # ---
 # c:   the command, its text copied
 # ret: its index, or keymap.NONE when another owner has a command of that name
@@ -251,7 +252,7 @@ pub fun add(c: Command) usize {
     for (at < all.len && !str_equals(all.data[at].name, c.name)) { at = at + 1; }
     if (at < all.len) {
         val was: *Command = ?all.data[at];
-        if (was.owner != c.owner || !was.off) { ret keymap.NONE; }
+        if (!was.off) { ret keymap.NONE; }
         mem.free(was.name);
         mem.free(was.title);
         mem.free(was.keys);

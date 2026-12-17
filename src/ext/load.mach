@@ -27,6 +27,7 @@ use mide.ext.spawn;
 use mide.ext.speak;
 use mide.ext.tune;
 use mide.lang.language;
+use mide.sys.watch;
 use mide.ui.menu;
 use std.collections.vector.Vector;
 use fs:       std.filesystem;
@@ -37,7 +38,6 @@ use std.types.bool.true;
 use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
-#[testing]
 use std.types.string.str_equals;
 use std.types.string.str_len;
 use std.types.view.View;
@@ -218,7 +218,7 @@ pub fun holds(dir: str) bool {
 }
 
 # the folders in a folder, by name, each as a full path to be freed by the caller
-fun folders(dir: str) Vector[str] {
+pub fun folders(dir: str) Vector[str] {
     var out: Vector[str]                        = mem.list[str]();
     var got: res[Vector[fs.Listed], fs.FsError] = fs.read_dir(mem.a, dir);
     if (sel got.err) { ret out; }
@@ -232,27 +232,147 @@ fun folders(dir: str) Vector[str] {
     ret out;
 }
 
-# start every extension in a folder of extensions, each in a folder of its account's:
-# <home>/<account>/<name>
-# ---
-# home: the folder, which need not be there
-pub fun all(home: str) {
-    var accounts: Vector[str] = folders(home);
-    var i:        usize       = 0;
-    for (i < accounts.len) {
-        val account: str = accounts.data[i];
+# the dev extension that holds an id, or nil
+fun holder(id: str) *Ext {
+    var i: usize = 0;
+    for (i < host.all.len) {
+        val x: *Ext = host.all.data[i];
         i = i + 1;
-        var each: Vector[str] = folders(account);
-        var k:    usize       = 0;
-        for (k < each.len) {
-            if (holds(each.data[k])) { start(host.at(each.data[k], paths.leaf(account))); }
-            mem.free(each.data[k]);
-            k = k + 1;
-        }
-        mem.drop[str](?each);
-        mem.free(account);
+        if (x.dev != nil && !x.gone && str_equals(x.id, id)) { ret x; }
     }
-    mem.drop[str](?accounts);
+    ret nil;
+}
+
+# take an extension out of play: ended, unwatched and not shown, its folder left as it is
+pub fun away(x: *Ext) {
+    stop(x);
+    watch.drop(x.seen[0]);
+    watch.drop(x.seen[1]);
+    x.seen[0] = nil;
+    x.seen[1] = nil;
+    x.gone    = true;
+}
+
+# set aside every installed extension whose id a dev one holds, and start again each set
+# aside whose id none holds now
+fun give_way() {
+    var i: usize = 0;
+    for (i < host.all.len) {
+        val x: *Ext = host.all.data[i];
+        i = i + 1;
+        if (x.dev != nil || x.gone || holder(x.id) == nil) { cnt; }
+        away(x);
+        x.aside = true;
+    }
+    i = 0;
+    for (i < host.all.len) {
+        val x: *Ext = host.all.data[i];
+        i = i + 1;
+        if (!x.aside || holder(x.id) != nil) { cnt; }
+        x.aside = false;
+        x.gone  = false;
+        start(x);
+    }
+}
+
+# read a dev extension's manifest before it starts, so what it is in place of is known
+fun peek(x: *Ext) {
+    stop(x);
+    x.said.len = 0;
+    manifest.read(x);
+}
+
+# load an extension again, as its files changed. a dev one may now give another id, so
+# what it is in place of is decided again first
+# ---
+# x:   the extension
+# ret: whether it loaded and ran
+pub fun again(x: *Ext) bool {
+    if (x.dev != nil) {
+        peek(x);
+        give_way();
+    }
+    ret start(x);
+}
+
+# load the extensions, deciding in this one place where each id loads from: every one
+# installed, each in a folder of its account's, <home>/<account>/<name>, but for one whose
+# id a dev folder's manifest gives, which loads from that folder in its place. the
+# installed copy is set aside, kept on disk as it is, and loads again once no dev folder
+# holds its id
+# ---
+# home:  the extensions folder, which need not be there, or nil for none
+# dev:   the dev folders, each with its account
+# fresh: start again what is running already, where false starts only what is not
+pub fun all(home: str, dev: *Vector[host.Place], fresh: bool) {
+    if (host.all.a == nil) { host.all = mem.list[*Ext](); }
+    # a dev folder no longer named is put away
+    var i: usize = 0;
+    for (i < host.all.len) {
+        val x: *Ext = host.all.data[i];
+        i = i + 1;
+        if (x.dev == nil) { cnt; }
+        var k: usize = 0;
+        for (k < dev.len && !str_equals(dev.data[k].dir, x.dir)) { k = k + 1; }
+        if (k < dev.len) { cnt; }
+        away(x);
+        mem.free(x.dev);
+        x.dev = nil;
+    }
+    # every dev folder's id is read before anything starts, to know what each is in place of
+    var starting: Vector[*Ext] = mem.list[*Ext]();
+    fin { mem.drop[*Ext](?starting); }
+    i = 0;
+    for (i < dev.len) {
+        val p:    *host.Place = ?dev.data[i];
+        val x:    *Ext        = host.at(p.dir, p.account);
+        var stir: bool        = fresh || !x.ok || x.dev == nil || x.gone;
+        i = i + 1;
+        if (!str_equals(x.account, p.account)) {
+            mem.free(x.account);
+            x.account = mem.dup(p.account);
+            stir      = true;
+        }
+        mem.free(x.dev);
+        x.dev   = mem.dup(p.from);
+        x.aside = false;
+        x.gone  = false;
+        if (!stir) { cnt; }
+        peek(x);
+        mem.push[*Ext](?starting, x);
+    }
+    if (home != nil) {
+        var accounts: Vector[str] = folders(home);
+        i = 0;
+        for (i < accounts.len) {
+            val account: str = accounts.data[i];
+            i = i + 1;
+            var each: Vector[str] = folders(account);
+            var k:    usize       = 0;
+            for (k < each.len) {
+                val dir: str = each.data[k];
+                k = k + 1;
+                if (holds(dir)) {
+                    val x: *Ext = host.at(dir, paths.leaf(account));
+                    # one set aside, or named as a dev folder itself, is decided below
+                    if (!x.aside && x.dev == nil && (fresh || !x.ok)) {
+                        peek(x);
+                        if (holder(x.id) == nil) { start(x); }
+                    }
+                }
+                mem.free(dir);
+            }
+            mem.drop[str](?each);
+            mem.free(account);
+        }
+        mem.drop[str](?accounts);
+    }
+    give_way();
+    i = 0;
+    for (i < starting.len) {
+        start(starting.data[i]);
+        i = i + 1;
+    }
 }
 
 #[testing]
@@ -643,4 +763,80 @@ test start__a_function_left_is_called_in_its_turn_cut_off_when_it_runs_on_and_go
     # and it takes its panel and its commands up again when it is started again
     if (!start(x) || p.owner != x.owner || commands.find("local/t.count") != count) { ret 19; }
     stop(x);
+}
+
+#[testing]
+val LUA: str =
+    \\use mide.command
+    \\use mide.language
+    \\use mide.setting
+    \\setting.add(setting.spec{key: "path", text: "lua"})
+    \\language.add(language.spec{id: "lua", files: [".lua"]})
+    \\command.add(command.spec{name: "lua.go", title: "Go", run: fun() do end})
+;
+
+test all__a_dev_folder_loads_in_place_of_an_installed_one_and_gives_it_back {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    val dir: str = scratch();
+    if (dir == nil) { ret 70; }
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+    val home: str             = paths.absolute(dir, "home");
+    val inst: str             = paths.absolute(home, "ann/lua");
+    val work: str             = paths.absolute(dir, "work");
+    val a:    err[fs.FsError] = fs.create_dir_all(mem.a, inst, 0o755);
+    val b:    err[fs.FsError] = fs.create_dir_all(mem.a, work, 0o755);
+    var cfg:  config.Config;
+    config.defaults(?cfg, color.Depth.truecolor{});
+    host.settings = ?cfg;
+    # both add the same names, which only one of them holds at a time
+    write_as(inst, "extension.toml", "id = \"lua\"\napi = 1\n");
+    write(inst, LUA);
+    write_as(work, "extension.toml", "id = \"lua\"\napi = 1\n");
+    write(work, LUA);
+
+    var none: Vector[host.Place] = mem.list[host.Place]();
+    all(home, ?none, true);
+    val x: *Ext = host.find("ann/lua");
+    if (x == nil || !str_equals(x.dir, inst) || !x.ok) { ret 2; }
+
+    # named as a dev folder, it loads in place of the installed copy, which stays on disk
+    var dev: Vector[host.Place] = mem.list[host.Place]();
+    mem.push[host.Place](?dev, host.Place{dir: work, account: "ann", from: work});
+    all(home, ?dev, false);
+    val d: *Ext = host.find("ann/lua");
+    if (d == nil || !str_equals(d.dir, work) || !d.ok || d.dev == nil)                                                 { ret 3; }
+    if (!x.aside || !x.gone || x.ok || !holds(inst))                                                                   { ret 4; }
+    if (commands.find("ann/lua.go") == keymap.NONE || commands.all.data[commands.find("ann/lua.go")].owner != d.owner) { ret 12; }
+    if (language.at(language.find("lua")).owner != d.owner || config.declared("ann/lua", "path").owner != d.owner)     { ret 13; }
+
+    # a dev one that comes to give another id gives the installed copy back, and takes it again
+    write_as(work, "extension.toml", "id = \"lua2\"\napi = 1\n");
+    write(work, "use std.console\n");
+    if (!again(d) || host.find("ann/lua2") != d) { ret 5; }
+    if (host.find("ann/lua") != x || !x.ok)      { ret 6; }
+    write_as(work, "extension.toml", "id = \"lua\"\napi = 1\n");
+    write(work, LUA);
+    if (!again(d) || host.find("ann/lua") != d || !x.aside) { ret 7; }
+
+    # loaded again from the start, the installed copy stays aside
+    all(home, ?dev, true);
+    if (host.find("ann/lua") != d || !d.ok || x.ok) { ret 8; }
+
+    # no longer named, the dev one is put away and the installed copy is back
+    all(home, ?none, false);
+    if (host.find("ann/lua") != x || !x.ok || x.aside)                                                             { ret 9; }
+    if (language.at(language.find("lua")).owner != x.owner || config.declared("ann/lua", "path").owner != x.owner) { ret 14; }
+    if (!d.gone || d.dev != nil || d.ok)                                                                           { ret 10; }
+
+    # named again under another account, it is that account's and the installed copy stays
+    dev.data[0].account = "bob";
+    write(work, "use std.console\n");
+    all(home, ?dev, false);
+    if (host.find("bob/lua") != d || !d.ok || host.find("ann/lua") != x || !x.ok) { ret 11; }
 }

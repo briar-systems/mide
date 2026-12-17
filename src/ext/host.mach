@@ -113,7 +113,11 @@ pub var user: bool = false;
 # cfg:       the settings as they now are, which its program reads its own from
 # seen:      the watches on its manifest and its program, so it is loaded again when one changes
 # was:       those two files as they were when it was last loaded
-# gone:      it was removed, and only its number is kept
+# dev:       the path [extensions] dev names it by, which is its folder or the folder its
+#            folder is in, owned, or nil for one that is installed
+# aside:     it is installed and set aside, as a dev folder holds its id
+# gone:      it is not loaded and not shown: removed, a dev folder no longer named, or set
+#            aside, and only its number is kept
 pub rec Ext {
     id:        str;
     local:     str;
@@ -136,7 +140,20 @@ pub rec Ext {
     cfg:       *config.Config;
     seen:      [2]*watch.Look;
     was:       [2]doc.Stamp;
+    dev:       str;
+    aside:     bool;
     gone:      bool;
+}
+
+# a folder an extension is loaded from as it is written, in place of one installed of its id
+# ---
+# dir:     the extension's folder
+# account: whose it is
+# from:    the path [extensions] dev names, which is dir or the folder dir is in
+pub rec Place {
+    dir:     str;
+    account: str;
+    from:    str;
 }
 
 # every extension there is, each at an address it keeps
@@ -177,7 +194,8 @@ pub fun identify(x: *Ext, local: str) {
     mem.drop[u8](?id);
 }
 
-# the extension in a folder, made when there is none yet
+# the extension in a folder, made when there is none yet. one that was gone is in play
+# again, but for one set aside, which comes back only once no dev folder holds its id
 # ---
 # dir:     its folder
 # account: who publishes it
@@ -186,7 +204,7 @@ pub fun at(dir: str, account: str) *Ext {
     var i: usize = 0;
     for (i < all.len) {
         if (str_equals(all.data[i].dir, dir)) {
-            all.data[i].gone = false;
+            if (!all.data[i].aside) { all.data[i].gone = false; }
             ret all.data[i];
         }
         i = i + 1;
@@ -211,6 +229,9 @@ pub fun at(dir: str, account: str) *Ext {
     x.said      = mem.list[u8]();
     x.ok        = false;
     x.cfg       = settings;
+    x.dev       = nil;
+    x.aside     = false;
+    x.gone      = false;
     mem.push[*Ext](?all, x);
     ret x;
 }
