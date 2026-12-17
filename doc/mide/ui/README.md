@@ -15,6 +15,7 @@
 | [`hints`](hints.md) | the key bar's hints: which keys are named where the keyboard is |
 | [`layout`](layout.md) | the arrangement of the panes as one line of text, written and read |
 | [`menu`](menu.md) | the menu a press of the right button opens: the commands for what was pressed |
+| [`opening`](opening.md) | File: Open With...: a file opened in the opener a person picks, or as text, and the pick kept as a pattern of [files] open_with when they say so |
 | [`panel`](panel.md) | the view of a panel an extension fills: its rows, lined up in its columns, and the detail of the row the cursor is on beside them |
 | [`panes`](panes.md) | the panes: the screen cut into a tree of splits, each leaf a stack of tabs |
 | [`popup`](popup.md) | a popup: a box over a view that changes one thing, around a body of the caller's own |

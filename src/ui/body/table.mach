@@ -1,0 +1,328 @@
+# a popup's body that edits a table of text to text: add, change and remove its pairs
+#
+# the table is a copy, changed as the person works and taken whole when the popup is
+# confirmed. a pair is made in two steps: its key is typed, then its value is picked from
+# what the setting offers, or typed where it offers nothing. a pair the setting's rule
+# refuses is not kept, with the reason under it.
+
+use loom.core.cell;
+use loom.core.geom;
+use loom.core.io;
+use loom.core.layout;
+use th: loom.core.theme;
+use loom.core.ui;
+use loom.widgets.field;
+use loom.widgets.rows;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.base.pairs;
+use mide.base.pairs.Pair;
+use mide.core.config;
+use mide.core.config.Choice;
+use mide.ui.popup;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.string.str_len;
+
+val CAP:  usize = 512;  # bytes a key or a value is typed in
+val TALL: i32   = 8;    # rows of the table shown at most
+
+# what the body is doing
+val IDLE:  u8 = 0;  # on the table
+val KEY:   u8 = 1;  # a key is being typed
+val VALUE: u8 = 2;  # a value is being typed
+val PICK:  u8 = 3;  # a value is being picked from what is offered
+
+# the keys of the key bar the body knows by number
+val K_ADD:    u8 = 1;
+val K_EDIT:   u8 = 2;
+val K_REMOVE: u8 = 3;
+val K_KEEP:   u8 = 4;
+val K_BACK:   u8 = 5;
+
+# a table being edited
+# ---
+# map:    the pairs, each owned
+# offers: what a value is picked from, owned, empty for a value typed
+# row:    the pair the table is on
+# mode:   IDLE, KEY, VALUE or PICK
+# adding: the pair being made is a new one, else the one the table is on
+# pick:   the offer the pick is on
+# key:    the key typed, owned while a value is being given, else nil
+# data:   the typed bytes
+# text:   the key or value being typed
+# why:    why the pair is refused, empty while it is taken
+pub rec Table {
+    map:    Vector[Pair];
+    offers: Vector[Choice];
+    row:    usize;
+    mode:   u8;
+    adding: bool;
+    pick:   usize;
+    key:    str;
+    data:   [CAP]u8;
+    text:   field.Text;
+    why:    Bytes;
+}
+
+# release the table and what it offers
+pub fun free(b: *Table) {
+    pairs.free(?b.map);
+    if (b.offers.a != nil) { config.choices_free(?b.offers); }
+    b.offers = Vector[Choice]{};
+    mem.free(b.key);
+    b.key = nil;
+}
+
+# start on a copy of a table, its values offered as the setting offers them
+# ---
+# b: the body
+# m: the table
+# r: the setting, a MAP
+pub fun begin(b: *Table, m: *Vector[Pair], r: *config.Row) {
+    free(b);
+    if (b.why.a == nil) { b.why = mem.list[u8](); }
+    b.map = pairs.copy(m);
+    config.offered(r, ?b.offers);
+    b.row     = 0;
+    b.mode    = IDLE;
+    b.why.len = 0;
+}
+
+# the rows the body takes
+pub fun height(b: *Table) i32 {
+    var n: i32 = b.map.len::i32 + 1;
+    if (b.mode == PICK) { n = b.offers.len::i32; }
+    ret geom.clamp(n, 3, TALL) + 3;
+}
+
+# whether enter and escape are the body's own now, as they are while a pair is made
+pub fun typing(b: *Table) bool {
+    ret b.mode != IDLE;
+}
+
+# name the keys the body takes
+pub fun keys(b: *Table, out: *popup.Keys) {
+    if (b.mode == PICK) {
+        popup.add(out, "Up/Down", "Choose", popup.NONE);
+        popup.add(out, "Enter", "Keep", K_KEEP);
+        popup.add(out, "Esc", "Back", K_BACK);
+        ret;
+    }
+    if (b.mode != IDLE) {
+        popup.add(out, "Enter", "Next", K_KEEP);
+        popup.add(out, "Esc", "Back", K_BACK);
+        ret;
+    }
+    popup.add(out, "Up/Down", "Choose", popup.NONE);
+    popup.add(out, "A", "Add", K_ADD);
+    popup.add(out, "E", "Edit", K_EDIT);
+    popup.add(out, "Delete", "Remove", K_REMOVE);
+}
+
+# the place of a value among the offers, or their count when it is none of them
+fun offer_at(b: *Table, value: str) usize {
+    var i: usize = 0;
+    for (i < b.offers.len && !str_equals(b.offers.data[i].name, value)) { i = i + 1; }
+    ret i;
+}
+
+# start typing a text, filled with what it holds now
+fun typed(b: *Table, mode: u8, now: str) {
+    b.mode    = mode;
+    b.why.len = 0;
+    b.text    = field.text(?b.data[0], CAP, nil);
+    if (now != nil) { field.set(?b.text, now, str_len(now)); }
+}
+
+# start making a pair: a new one, or the one the table is on
+fun start(b: *Table, adding: bool) {
+    b.adding = adding;
+    mem.free(b.key);
+    b.key = nil;
+    if (adding) { typed(b, KEY, nil); }
+    or          { typed(b, KEY, b.map.data[b.row].key); }
+}
+
+# the place of the pair being made in the table, its length for a new one
+fun place(b: *Table) usize {
+    if (b.adding) { ret b.map.len; }
+    ret b.row;
+}
+
+# the key is typed: on to its value, picked when values are offered
+fun keyed(b: *Table, r: *config.Row) {
+    b.why.len = 0;
+    if (!config.pair_ok(r, ?b.map, place(b), b.text.data, "-", ?b.why)) { ret; }
+    b.key = mem.dup(b.text.data);
+    var now: str = nil;
+    if (!b.adding) { now = b.map.data[b.row].value; }
+    if (b.offers.len == 0) {
+        typed(b, VALUE, now);
+        ret;
+    }
+    b.mode = PICK;
+    b.pick = 0;
+    if (now != nil && offer_at(b, now) < b.offers.len) { b.pick = offer_at(b, now); }
+}
+
+# keep the pair made, when the rule takes it
+fun keep(b: *Table, r: *config.Row, value: str) {
+    b.why.len = 0;
+    if (!config.pair_ok(r, ?b.map, place(b), b.key, value, ?b.why)) { ret; }
+    if (b.adding) {
+        pairs.put(?b.map, b.key, value);
+        b.row = b.map.len - 1;
+    }
+    or {
+        mem.free(b.map.data[b.row].key);
+        mem.free(b.map.data[b.row].value);
+        b.map.data[b.row].key   = mem.dup(b.key);
+        b.map.data[b.row].value = mem.dup(value);
+    }
+    mem.free(b.key);
+    b.key  = nil;
+    b.mode = IDLE;
+}
+
+# a step back: from a value to its key, from a key to the table
+fun back(b: *Table) {
+    b.why.len = 0;
+    if (b.mode == KEY) {
+        b.mode = IDLE;
+        ret;
+    }
+    val k: str = b.key;
+    b.key = nil;
+    typed(b, KEY, k);
+    mem.free(k);
+}
+
+# what a value is said to be beside it: its offer's line, or nothing
+fun about(b: *Table, value: str) str {
+    val at: usize = offer_at(b, value);
+    if (at < b.offers.len) { ret b.offers.data[at].about; }
+    if (b.offers.len > 0)  { ret "not offered now"; }
+    ret "";
+}
+
+# draw the table and the pair being made, and take the body's keys
+# ---
+# u: the ui
+# p: the popup it is the body of
+# b: the table
+# r: the setting, whose rule checks each pair
+pub fun body(u: *ui.Ui, p: *popup.Popup, b: *Table, r: *config.Row) {
+    val area: geom.Rect = p.body;
+    var act:  u8        = popup.NONE;
+    if (ui.active(u) && b.mode == IDLE) {
+        # enter is the popup's, before the table can take it
+        if (ui.take(u, io.KEY_ENTER))                     { popup.confirm(p); }
+        if (ui.take(u, io.KEY_DELETE))                    { act = K_REMOVE; }
+        or (ui.take(u, 'a') || ui.take(u, io.KEY_INSERT)) { act = K_ADD; }
+        or (ui.take(u, 'e') || ui.take(u, io.f(2)))       { act = K_EDIT; }
+    }
+    or (ui.active(u)) {
+        if (ui.take(u, io.KEY_ESCAPE))                  { act = K_BACK; }
+        or (b.mode == PICK && ui.take(u, io.KEY_ENTER)) { act = K_KEEP; }
+    }
+    if (p.press != popup.NONE && act == popup.NONE)       { act = p.press; }
+    if (act == K_ADD && b.mode == IDLE)                   { start(b, true); }
+    or (act == K_EDIT && b.mode == IDLE && b.map.len > 0) { start(b, false); }
+    or (act == K_REMOVE && b.mode == IDLE) {
+        pairs.remove(?b.map, b.row);
+        if (b.row >= b.map.len && b.row > 0) { b.row = b.row - 1; }
+    }
+    or (act == K_BACK && b.mode != IDLE)                          { back(b); }
+    or (act == K_KEEP && b.mode == KEY)                           { keyed(b, r); }
+    or (act == K_KEEP && b.mode == VALUE)                         { keep(b, r, b.text.data); }
+    or (act == K_KEEP && b.mode == PICK && b.pick < b.offers.len) { keep(b, r, b.offers.data[b.pick].name); }
+
+    val list: geom.Rect = geom.rect(area.x, area.y, area.w, geom.max(area.h - 3, 1));
+    val keyw: i32       = geom.clamp(list.w * 2 / 5, 8, 32);
+    if (b.mode == PICK) { offers(u, b, list); }
+    or (b.map.len == 0) { ui.print_in(u, list, "no entries: A adds one", th.muted(?u.theme)); }
+    or {
+        layout.push(u, list, ui.Axis.column{}, 0);
+        var rw: rows.Rows = rows.begin(u, "pairs", b.map.len, layout.cells(list.h));
+        if (b.mode == IDLE) { ui.focus(u, rw.id); }
+        for (rows.next(u, ?rw)) {
+            val rs:   ui.Response = rows.select(u, ?rw, ?b.row);
+            val line: geom.Rect   = rw.rect;
+            val st:   cell.Style  = rows.style(u, ?rw, b.row);
+            var dim:  cell.Style  = st;
+            if (rw.index != b.row)              { dim = th.muted(?u.theme); }
+            if (rs.activated && b.mode == IDLE) { start(b, false); }
+            val pair: *Pair = ?b.map.data[rw.index];
+            ui.print_in(u, geom.rect(line.x + 1, line.y, keyw - 1, 1), pair.key, st);
+            val vx: i32 = ui.print_in(u, geom.rect(line.x + keyw + 1, line.y, geom.max(line.w - keyw - 1, 0), 1), pair.value, st);
+            ui.print_in(u, geom.rect(vx + 2, line.y, geom.max(line.x + line.w - vx - 2, 0), 1), about(b, pair.value), dim);
+        }
+        rows.end(u, ?rw);
+        layout.pop(u);
+    }
+
+    val at:    geom.Rect = geom.rect(area.x, area.y + area.h - 2, area.w, 1);
+    val under: geom.Rect = geom.rect(area.x, area.y + area.h - 1, area.w, 1);
+    if (b.mode == IDLE) {
+        var said: Bytes = mem.list[u8]();
+        mem.puti(?said, b.map.len::i64);
+        if (b.map.len == 1) { mem.puts(?said, " entry"); }
+        or                  { mem.puts(?said, " entries"); }
+        ui.print_in(u, at, mem.z(?said), th.muted(?u.theme));
+        mem.drop[u8](?said);
+        ret;
+    }
+    if (b.mode == PICK) {
+        val x: i32 = ui.print_in(u, at, "value for ", th.muted(?u.theme));
+        ui.print_in(u, geom.rect(x, at.y, geom.max(at.x + at.w - x, 0), 1), b.key, th.title(?u.theme, true));
+    }
+    or {
+        var label: str = "key ";
+        if (b.mode == VALUE) { label = "value "; }
+        val x: i32 = ui.print_in(u, at, label, th.muted(?u.theme));
+        layout.push(u, geom.rect(x, at.y, geom.max(at.x + at.w - x, 1), 1), ui.Axis.column{}, 0);
+        val rs: ui.Response = field.field(u, "pair", ?b.text, nil, nil);
+        layout.pop(u);
+        if (!rs.focused)                     { ui.focus(u, rs.id); }
+        if (rs.activated && b.mode == KEY)   { keyed(b, r); }
+        or (rs.activated && b.mode == VALUE) { keep(b, r, b.text.data); }
+    }
+    if (b.why.len > 0) {
+        val wx: i32 = ui.print_in(u, under, "refused: ", th.tint(?u.theme, u.theme.danger));
+        ui.print_in(u, geom.rect(wx, under.y, geom.max(under.x + under.w - wx, 0), 1), mem.z(?b.why), th.tint(?u.theme, u.theme.danger));
+    }
+}
+
+# the values offered, one of which is picked for the pair being made
+fun offers(u: *ui.Ui, b: *Table, list: geom.Rect) {
+    var namew: i32   = 0;
+    var i:     usize = 0;
+    for (i < b.offers.len) {
+        namew = geom.max(namew, ui.text_width(b.offers.data[i].name));
+        i     = i + 1;
+    }
+    namew = geom.min(namew, list.w / 2);
+    layout.push(u, list, ui.Axis.column{}, 0);
+    var rw: rows.Rows = rows.begin(u, "offers", b.offers.len, layout.cells(list.h));
+    ui.focus(u, rw.id);
+    for (rows.next(u, ?rw)) {
+        val rs:   ui.Response = rows.select(u, ?rw, ?b.pick);
+        val line: geom.Rect   = rw.rect;
+        val st:   cell.Style  = rows.style(u, ?rw, b.pick);
+        var dim:  cell.Style  = st;
+        if (rw.index != b.pick) { dim = th.muted(?u.theme); }
+        val c: *Choice = ?b.offers.data[rw.index];
+        ui.print_in(u, geom.rect(line.x + 1, line.y, namew, 1), c.name, st);
+        val ax: i32 = line.x + 3 + namew;
+        ui.print_in(u, geom.rect(ax, line.y, geom.max(line.x + line.w - ax, 0), 1), c.about, dim);
+        if (rs.clicked) { b.pick = rw.index; }
+    }
+    rows.end(u, ?rw);
+    layout.pop(u);
+}

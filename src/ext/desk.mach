@@ -247,7 +247,7 @@ fun opener(c: *vm.Call) vm.Value {
     if (hook == calls.NONE) { ret vm.fail(c, "an opener has an open function"); }
     var named: Bytes = mem.list[u8]();
     fin { mem.drop[u8](?named); }
-    var o: openers.Opener = openers.Opener{name: mem.dup(host.full(x, wrote, ?named)), owner: x.owner, binary: binary, patterns: mem.list[str](), hook: hook, back: opened};
+    var o: openers.Opener = openers.Opener{name: mem.dup(host.full(x, wrote, ?named)), ext: mem.dup(x.name), owner: x.owner, binary: binary, patterns: mem.list[str](), hook: hook, back: opened};
     var i: usize          = 0;
     for (i < n) {
         val pattern: str = read.item_text(m, of, "patterns", i);
@@ -256,6 +256,7 @@ fun opener(c: *vm.Call) vm.Value {
     }
     if (!openers.add(o)) {
         mem.free(o.name);
+        mem.free(o.ext);
         ret vm.fail(c, "there is an opener of this name already");
     }
     ret vm.NIL;

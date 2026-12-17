@@ -18,6 +18,11 @@
 #     top     = 3
 #
 #     [[tab]]
+#     kind   = "file"
+#     path   = "/home/ann/src/mide/firmware.bin"
+#     opener = "briar-systems/hex.bytes"
+#
+#     [[tab]]
 #     kind  = "terminal"
 #     dir   = "/home/ann/src/mide"
 #     title = "fish"
@@ -27,7 +32,8 @@
 #
 # the panes are the layout module's numbered line, and the tab of each number is a [[tab]]
 # in that order: a document's view with its cursors (anchor line and column, then head), its
-# scroll and, when it is unsaved, its text as base64 and its file as it was then; a terminal's
+# scroll and, when it is unsaved, its text as base64 and its file as it was then; a file an
+# extension's opener showed, by the opener's name; a terminal's
 # folder and title; a canvas's command and its cells, each as the message that does it. focus
 # and docs are the places among the line's panes of the one with the keyboard and the one
 # documents open in. a [panel] table is what an extension's view keeps, by the view's name.
@@ -72,6 +78,7 @@ val     NAMES:    [KINDS]str = [KINDS]str{"file", "terminal", "canvas"};
 # ---
 # kind:    what it is
 # path:    a document's file, or nil for one with none. owned
+# opener:  the full name of the opener a file was shown by, or nil for a document. owned
 # title:   a terminal's or a canvas's title, or a document's with no file. owned or nil
 # sels:    a document's selections
 # main:    which is the primary
@@ -87,6 +94,7 @@ val     NAMES:    [KINDS]str = [KINDS]str{"file", "terminal", "canvas"};
 pub rec Tab {
     kind:    u8;
     path:    str;
+    opener:  str;
     title:   str;
     sels:    Vector[Sel];
     main:    usize;
@@ -156,6 +164,7 @@ pub fun tab(kind: u8) Tab {
 # release a tab's text
 pub fun tab_dnit(t: *Tab) {
     mem.free(t.path);
+    mem.free(t.opener);
     mem.free(t.title);
     mem.free(t.dir);
     mem.free(t.run);
@@ -257,6 +266,7 @@ pub fun text(s: *State, out: *Bytes) {
         # a tab of a kind not kept holds its number, and nothing comes of it
         if (t.kind::usize < KINDS) { text_of(out, "kind", NAMES[t.kind]); }
         text_of(out, "path", t.path);
+        text_of(out, "opener", t.opener);
         text_of(out, "title", t.title);
         if (t.kind == FILE) {
             mem.puts(out, "cursors = [");
@@ -353,16 +363,17 @@ fun tab_of(t: *value.Table, out: *Tab) bool {
     var k: usize = 0;
     for (k < KINDS && !str_equals(NAMES[k], kind.some)) { k = k + 1; }
     if (k == KINDS) { ret false; }
-    @out      = tab(k::u8);
-    out.path  = field(t, "path");
-    out.title = field(t, "title");
-    out.dir   = field(t, "dir");
-    out.run   = field(t, "run");
-    out.cells = field(t, "cells");
-    out.main  = at_least(number(t, "main", 0), 0)::usize;
-    out.top   = at_least(number(t, "top", 0), 0)::usize;
-    out.from  = at_least(number(t, "from", 0), 0)::usize;
-    out.left  = at_least(number(t, "left", 0), 0)::i32;
+    @out       = tab(k::u8);
+    out.path   = field(t, "path");
+    out.opener = field(t, "opener");
+    out.title  = field(t, "title");
+    out.dir    = field(t, "dir");
+    out.run    = field(t, "run");
+    out.cells  = field(t, "cells");
+    out.main   = at_least(number(t, "main", 0), 0)::usize;
+    out.top    = at_least(number(t, "top", 0), 0)::usize;
+    out.from   = at_least(number(t, "from", 0), 0)::usize;
+    out.left   = at_least(number(t, "left", 0), 0)::i32;
     val cursors: *value.Array = array(t, "cursors");
     var i:       usize        = 0;
     for (cursors != nil && i < lookup.array_len(cursors)) {
@@ -506,13 +517,17 @@ test kept__a_state_reads_back_as_it_was_written {
     c.run   = mem.dup("{\"run\":[\"top\"],\"dir\":\"/src\"}");
     c.cells = mem.dup("{\"cells\":{\"at\":[0,0],\"size\":[1,1],\"text\":\"x\"}}");
     mem.push[Tab](?s.tabs, c);
+    var h: Tab = tab(FILE);
+    h.path   = mem.dup("/src/a/fw.bin");
+    h.opener = mem.dup("ann/hex.bytes");
+    mem.push[Tab](?s.tabs, h);
     mem.push[Panel](?s.panels, Panel{name: mem.dup("ann/git.status"), state: mem.dup("open: src")});
 
     var b: Bytes = mem.list[u8]();
     text(?s, ?b);
     var r: State;
     if (!parse_text(b.data, b.len, ?r))                                                               { ret 2; }
-    if (!str_equals(r.line, s.line) || r.focus != 1 || r.docs != 1 || r.tabs.len != 4)                { ret 3; }
+    if (!str_equals(r.line, s.line) || r.focus != 1 || r.docs != 1 || r.tabs.len != 5)                { ret 3; }
     if (r.views.open.len != 1 || !str_equals(r.views.filter, "Installed") || r.views.settings != nil) { ret 4; }
     val rf: *Tab = ?r.tabs.data[0];
     if (rf.kind != FILE || !str_equals(rf.path, "/src/a/main.mach") || rf.sels.len != 2 || rf.main != 1 || rf.top != 2) { ret 5; }
@@ -522,6 +537,7 @@ test kept__a_state_reads_back_as_it_was_written {
     if (ru.path != nil || !str_equals(ru.title, "untitled") || !ru.unsaved || ru.text.len != 3 || ru.disk.there)                              { ret 8; }
     if (r.tabs.data[2].kind != TERMINAL || !str_equals(r.tabs.data[2].dir, "/src/a/b") || !str_equals(r.tabs.data[2].title, "fish \\ there")) { ret 9; }
     if (r.tabs.data[3].kind != CANVAS || !str_equals(r.tabs.data[3].run, c.run) || !str_equals(r.tabs.data[3].cells, c.cells))                { ret 10; }
+    if (r.tabs.data[4].kind != FILE || !str_equals(r.tabs.data[4].opener, "ann/hex.bytes") || r.tabs.data[0].opener != nil)                   { ret 14; }
     if (r.panels.len != 1 || !str_equals(r.panels.data[0].name, "ann/git.status") || !str_equals(r.panels.data[0].state, "open: src"))        { ret 11; }
 
     # a tab that is not one keeps its place, and a state of another version is not read

@@ -7,7 +7,8 @@
 # what was written last, so two editors on one project leave it as the last to close had it.
 #
 # what is kept is kept's to say. here it is read from the editor and given back to it: the
-# documents with their cursors and unsaved text, terminals as new shells in their folders,
+# documents with their cursors and unsaved text, the files extensions' openers showed in
+# those openers, terminals as new shells in their folders,
 # canvases with what was drawn and their programs run again, and the views' searches.
 
 use bid: loom.core.id;
@@ -220,6 +221,14 @@ fun capture(a: *App, out: *kept.State) {
             }
             mem.push[kept.Tab](?out.tabs, k);
         }
+        or (t.kind == app.PANEL) {
+            # a file an extension's opener showed is kept as the file and the opener
+            val p: *panels.Panel = t.item;
+            var k: kept.Tab      = kept.tab(kept.FILE);
+            k.path   = mem.dup(p.path);
+            k.opener = mem.dup(p.family);
+            mem.push[kept.Tab](?out.tabs, k);
+        }
         or (t.kind == app.TERMINAL) {
             val sh: *terminal.Terminal = t.item;
             var k:  kept.Tab           = kept.tab(kept.TERMINAL);
@@ -407,6 +416,11 @@ fun view_for(d: *Doc, made: *Vector[panes.Tab]) *doc.View {
 # make what a kept tab shows again
 fun remake(a: *App, t: *kept.Tab, made: *Vector[panes.Tab], gone: *Bytes) panes.Tab {
     if (t.kind == kept.FILE) {
+        # a file with nothing unsaved opens in what showed it, or what open_with names now
+        if (t.path != nil && !t.unsaved && docs.doc_at(a, t.path) == nil && disk.stamp(t.path).there) {
+            val v: *panels.Panel = docs.reviewer(a, t.path, t.opener);
+            if (v != nil) { ret panes.Tab{kind: app.PANEL, item: v}; }
+        }
         val d: *Doc = document(a, t, gone);
         if (d == nil) { ret panes.Tab{kind: app.DOC}; }
         val v: *doc.View = view_for(d, made);

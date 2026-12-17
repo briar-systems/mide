@@ -310,7 +310,7 @@ fun open(ctx: ptr, said: str, line: usize, column: usize, grab: bool, with: str)
     # a file an opener takes opens in its view, as in the editor that runs
     var v: *panels.Panel = nil;
     if (with[0] != 0) { v = openers.take_with(openers.named(with), whole(said, ?path), grab); }
-    or                { v = openers.take(whole(said, ?path), sniff, grab); }
+    or                { v = openers.take(whole(said, ?path), sniff, nil, nil, grab); }
     if (v != nil) {
         show(s, v, grab);
         ret;
@@ -1021,7 +1021,7 @@ fun step(s: *Stage, st: *trial.Step) bool {
         ret true;
     }
     if (st.act == trial.OPEN && !st.has) {
-        val v: *panels.Panel = openers.take(whole(st.a, ?path), sniff, true);
+        val v: *panels.Panel = openers.take(whole(st.a, ?path), sniff, nil, nil, true);
         if (v != nil) {
             show(s, v, true);
             ret true;

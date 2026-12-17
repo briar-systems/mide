@@ -9,7 +9,7 @@
 # the categories are the rows' own, at the left with how many of each the search leaves.
 # a truth flips where it is. every other kind opens a popup over the view: a number is
 # typed or stepped within its bounds, a text is typed, a choice is picked from its list, a
-# list is edited entry by entry, a color and a style are picked with the interface taking
+# list is edited entry by entry, a table pair by pair, a color and a style are picked with the interface taking
 # them on as they are tried, and a key is pressed.
 
 use loom.core.cell;
@@ -22,6 +22,8 @@ use loom.core.ui;
 use loom.widgets.rows;
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.base.pairs;
+use mide.base.pairs.Pair;
 use mide.base.paths;
 use mide.base.store;
 use mide.core.app;
@@ -37,7 +39,8 @@ use chords: mide.ui.body.chord;
 use colors: mide.ui.body.color;
 use mide.ui.body.entries;
 use mide.ui.body.number;
-use typed: mide.ui.body.text;
+use tables: mide.ui.body.table;
+use typed:  mide.ui.body.text;
 use mide.ui.popup;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
@@ -511,6 +514,23 @@ fun change(a: *App, e: app.Entry, table: *config.Rows) {
         s.mode = app.SET_LIST;
         ret;
     }
+    if (r.kind == config.MAP) {
+        # a file's keys are read over another's, so the table edited is the one file's own
+        val path: str = target(a);
+        if (path == nil) {
+            app.say(a, app.ERROR, "no file to keep that in", nil);
+            ret;
+        }
+        var from: config.Source = config.YOURS;
+        if (s.local) { from = config.FOLDER; }
+        var m: Vector[Pair];
+        setfile.own_map(a, path, from, r.section, r.key, ?m);
+        tables.begin(?s.table, ?m, r);
+        pairs.free(?m);
+        mem.free(path);
+        s.mode = app.SET_MAP;
+        ret;
+    }
     val now: str = @(r.at::*str);
     typed.begin(?s.text, now, str_len(now));
     s.mode = app.SET_TEXT;
@@ -605,6 +625,15 @@ fun setting(a: *App, now: *config.Rows, count: usize, user: *config.Row, first: 
             h.esc   = nil;
         }
     }
+    or (s.mode == app.SET_MAP) {
+        tables.keys(?s.table, ?h.keys);
+        h.w = 80;
+        h.h = tables.height(?s.table);
+        if (tables.typing(?s.table)) {
+            h.enter = nil;
+            h.esc   = nil;
+        }
+    }
     or {
         colors.keys(r.kind == config.STYLE, ?h.keys);
         h.w = colors.width(u.screen.w);
@@ -640,6 +669,10 @@ fun setting(a: *App, now: *config.Rows, count: usize, user: *config.Row, first: 
         entries.body(u, ?p, ?s.entries, r);
         config.show_list(?s.entries.list, ?value);
     }
+    or (s.mode == app.SET_MAP) {
+        tables.body(u, ?p, ?s.table, r);
+        config.show_map(?s.table.map, ?value);
+    }
     or {
         var st: cell.Style     = style_of(r);
         var at: colors.Palette = colors.Palette{at: pal.data, n: pal.len};
@@ -659,6 +692,7 @@ fun setting(a: *App, now: *config.Rows, count: usize, user: *config.Row, first: 
     val mode: u8 = s.mode;
     s.mode = app.SET_NONE;
     if (mode == app.SET_LIST) { entries.free(?s.entries); }
+    if (mode == app.SET_MAP)  { tables.free(?s.table); }
     if (sel out.reset)        { unset(a, r, first); }
     if (sel out.confirm)      { set(a, r, mem.z(?value)); }
 }
@@ -770,6 +804,7 @@ pub fun over(a: *App) {
     }
     if (s.mode == app.SET_COLOR && s.at.i < count) { unpick(a, ?now.data[s.at.i]); }
     if (s.mode == app.SET_LIST)                    { entries.free(?s.entries); }
+    if (s.mode == app.SET_MAP)                     { tables.free(?s.table); }
     s.mode = app.SET_NONE;
     ui.redraw(a.u);
 }

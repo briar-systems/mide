@@ -11,7 +11,8 @@ as an agent's are. what is written is all of it each time, and only when it diff
 what was written last, so two editors on one project leave it as the last to close had it.
 
 what is kept is kept's to say. here it is read from the editor and given back to it: the
-documents with their cursors and unsaved text, terminals as new shells in their folders,
+documents with their cursors and unsaved text, the files extensions' openers showed in
+those openers, terminals as new shells in their folders,
 canvases with what was drawn and their programs run again, and the views' searches.
 
 Source: [`src/ui/resume.mach`](../../../src/ui/resume.mach)

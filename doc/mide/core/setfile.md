@@ -7,11 +7,15 @@ from the disk, and put back where it came from
 
 Source: [`src/core/setfile.mach`](../../../src/core/setfile.mach)
 
+Uses types from [`mide.core.config`](config.md).
+
 | Functions | |
 | :--- | :--- |
 | [`read`](#read) | the text of the file changes go to: the open document's when it is open, the file's, or a new file's when there is none yet |
 | [`write`](#write) | put the changed text where it came from |
 | [`put`](#put) | set one setting in a settings file, leaving the rest of it as it is written |
+| [`own_map`](#own_map) | what a map setting holds in one settings file alone, over what it starts as |
+| [`put_pair`](#put_pair) | map one key of a map setting in a settings file, the map's other keys as the file has them |
 
 ---
 
@@ -67,5 +71,41 @@ set one setting in a settings file, leaving the rest of it as it is written
 | `section` | the table the setting is in |
 | `key` | its name there |
 | `value` | its value, as a file holds it |
+| **returns** | whether it was written |
+
+### own_map
+
+```mach
+pub fun own_map(a: *App, path: str, from: mide.core.config.Source, section: str, key: str, out: *Vector[Pair])
+```
+
+what a map setting holds in one settings file alone, over what it starts as
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `path` | the file |
+| `from` | whose file it is |
+| `section` | the table the setting is in |
+| `key` | its name there |
+| `out` | receives a copy of the map, empty when the file cannot be read as settings |
+
+### put_pair
+
+```mach
+pub fun put_pair(a: *App, path: str, from: mide.core.config.Source, section: str, key: str, k: str, v: str) bool
+```
+
+map one key of a map setting in a settings file, the map's other keys as the file has them
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `path` | the file |
+| `from` | whose file it is |
+| `section` | the table the setting is in |
+| `key` | its name there |
+| `k` | the key of the map |
+| `v` | what it maps to |
 | **returns** | whether it was written |
 

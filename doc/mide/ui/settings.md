@@ -13,7 +13,7 @@ ever shows what the files say and a hand edit and a change made here are the sam
 the categories are the rows' own, at the left with how many of each the search leaves.
 a truth flips where it is. every other kind opens a popup over the view: a number is
 typed or stepped within its bounds, a text is typed, a choice is picked from its list, a
-list is edited entry by entry, a color and a style are picked with the interface taking
+list is edited entry by entry, a table pair by pair, a color and a style are picked with the interface taking
 them on as they are tried, and a key is pressed.
 
 Source: [`src/ui/settings.mach`](../../../src/ui/settings.mach)

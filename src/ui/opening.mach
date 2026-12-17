@@ -1,0 +1,237 @@
+# File: Open With...: a file opened in the opener a person picks, or as text, and the pick
+# kept as a pattern of [files] open_with when they say so
+#
+# the openers offered are those that can open the file whatever it would be chosen for:
+# those whose patterns fit its name, then those that take binary files. the file the palette
+# means is the one the tab with the keyboard shows, and the file tree's menu means its entry.
+# what shows the file in that tab gives way to the one picked. keeping it writes the file's
+# extension as a pattern, *.bin, to the person's settings or the folder's.
+
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.base.pairs;
+use mide.base.paths;
+use mide.core.app;
+use mide.core.app.App;
+use mide.core.commands;
+use mide.core.config;
+use mide.core.docs;
+use mide.core.files;
+use mide.core.openers;
+use mide.core.panels;
+use mide.core.setfile;
+use mide.text.doc;
+use mide.text.doc.Doc;
+use mide.ui.panes;
+use mide.ui.prompt;
+use mide.ui.views;
+use std.collections.vector.Vector;
+use std.types.bool.false;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+
+val ONCE:   str = "once";  # the answers to whether a pick is kept
+val YOURS:  str = "yours";
+val FOLDER: str = "folder";
+
+# what is being asked
+# ---
+# path: the file, owned while asked
+# with: what it was opened in, owned while keeping it is asked
+var asked: Asked;
+
+rec Asked {
+    path: str;
+    with: str;
+}
+
+# add Open With to the table, which cannot name it itself: it reaches the views
+pub fun declare() {
+    commands.add(commands.Command{name: "file.open_with", title: "File: Open With...", keys: "", scope: commands.APP, run: open_with, arg: 0});
+    commands.add(commands.Command{name: "files.open_with", title: "Files: Open With...", keys: "", scope: commands.TREE, run: open_with, arg: 1});
+}
+
+# the file the tab with the keyboard shows, else the shown document's, or nil
+fun shown_file(a: *App) str {
+    val t: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
+    if (t != nil && t.kind == app.PANEL && panels.of_file(t.item)) {
+        val p: *panels.Panel = t.item;
+        ret p.path;
+    }
+    var d: *Doc = app.doc_of(t);
+    if (d == nil)                  { d = app.shown(a); }
+    if (d != nil && d.page == nil) { ret d.path; }
+    ret nil;
+}
+
+# the file tree's entry, when it is a file, or nil
+fun entry_file(a: *App) str {
+    val e: *files.Entry = files.find(?a.tree, a.picked);
+    if (e == nil || e.dir || a.picked == 0) { ret nil; }
+    ret e.path;
+}
+
+# start a pick the editor asks, its answer going to then by the id of the item picked
+fun pick(a: *App, title: str, then: fun(*App, str)) {
+    app.asking(a, then, nil);
+    a.asked.title.len = 0;
+    mem.puts(?a.asked.title, title);
+    var i: usize = 0;
+    for (i < a.asked.ids.len) {
+        mem.free(a.asked.ids.data[i]);
+        i = i + 1;
+    }
+    a.asked.ids.len = 0;
+    prompt.ask(?a.prompt, app.Q_EXT_PICK, mem.z(?a.asked.title), nil, false);
+}
+
+# one item of the pick
+fun item(a: *App, label: str, detail: str, id: str) {
+    prompt.add(?a.prompt, label, detail, a.asked.ids.len);
+    mem.push[str](?a.asked.ids, mem.dup(id));
+}
+
+# File: Open With..., for the shown file with 0 and the file tree's entry with 1
+fun open_with(a: *App, arg: i64) {
+    var path: str = nil;
+    if (arg == 1) { path = entry_file(a); }
+    or            { path = shown_file(a); }
+    if (path == nil) {
+        app.say(a, app.INFO, "Open With is for a file, and none is shown here", nil);
+        ret;
+    }
+    mem.free(asked.path);
+    asked.path = mem.dup(path);
+    var title: Bytes = mem.list[u8]();
+    mem.puts(?title, "Open ");
+    mem.puts(?title, paths.leaf(path));
+    mem.puts(?title, " With");
+    pick(a, mem.z(?title), picked);
+    mem.drop[u8](?title);
+    var can: Vector[usize] = mem.list[usize]();
+    openers.able(path, ?can);
+    var i: usize = 0;
+    for (i < can.len) {
+        val o: *openers.Opener = ?openers.all.data[can.data[i]];
+        item(a, o.name, o.ext, o.name);
+        i = i + 1;
+    }
+    mem.drop[usize](?can);
+    item(a, "Text", "a text document", openers.TEXT);
+}
+
+# the tab with the keyboard, when it shows a file, gives way to what it is opened in now
+# ---
+# a:    the app
+# path: the file
+# with: what it is opened in
+fun give_way(a: *App, path: str, with: str) {
+    val leaf: usize = a.lay.focus;
+    if (leaf == panes.NONE || !panes.leaf(?a.lay, leaf)) { ret; }
+    val in: *panes.Node = panes.at(?a.lay, leaf);
+    if (in.tab >= in.tabs.len) { ret; }
+    val t: *panes.Tab = ?in.tabs.data[in.tab];
+    if (t.kind == app.PANEL && panels.of_file(t.item)) {
+        val p: *panels.Panel = t.item;
+        if (str_equals(p.path, path) && !str_equals(p.family, with)) { views.close_tab(a, leaf, in.tab); }
+        ret;
+    }
+    val d: *Doc = app.doc_of(t);
+    # a document with changes not saved stays, so nothing is lost
+    if (d != nil && d.path != nil && str_equals(d.path, path) && !str_equals(with, openers.TEXT) && !doc.dirty(d)) { views.close_tab(a, leaf, in.tab); }
+}
+
+# the pattern a pick for a file is kept as: its extension, or its whole name with none
+fun pattern_of(path: str, out: *Bytes) {
+    val name: str   = paths.leaf(path);
+    var dot:  usize = 0;
+    var i:    usize = 1;
+    for (name[0] != 0 && name[i] != 0) {
+        if (name[i] == '.') { dot = i; }
+        i = i + 1;
+    }
+    if (dot == 0) {
+        mem.puts(out, name);
+        ret;
+    }
+    mem.putc(out, '*');
+    mem.puts(out, ?name[dot]);
+}
+
+# an opener was picked: the file opens in it, and keeping it is offered
+fun picked(a: *App, id: str) {
+    val with: str = mem.dup(id);
+    mem.free(asked.with);
+    asked.with = with;
+    give_way(a, asked.path, with);
+    docs.open_with(a, asked.path, with);
+
+    var glob: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?glob); }
+    pattern_of(asked.path, ?glob);
+    val now: str = pairs.get(?a.cfg.open_with, mem.z(?glob));
+    if (now != nil && str_equals(now, with)) { ret; }
+    var title: Bytes = mem.list[u8]();
+    mem.puts(?title, "Open Every ");
+    mem.puts(?title, mem.z(?glob));
+    mem.puts(?title, " With ");
+    if (str_equals(with, openers.TEXT)) { mem.puts(?title, "Text"); }
+    or                                  { mem.puts(?title, with); }
+    pick(a, mem.z(?title), keep);
+    mem.drop[u8](?title);
+    item(a, "Just This Time", nil, ONCE);
+    item(a, "Always, in Your Settings", "[files] open_with", YOURS);
+    if (app.based(a)) { item(a, "Always, in This Folder's Settings", ".mide.toml", FOLDER); }
+}
+
+# keep the pick as a pattern in the settings file asked for
+fun keep(a: *App, id: str) {
+    if (asked.path == nil || asked.with == nil || str_equals(id, ONCE)) { ret; }
+    var path: str           = nil;
+    var from: config.Source = config.YOURS;
+    if (str_equals(id, FOLDER)) {
+        path = commands.project_settings(a);
+        from = config.FOLDER;
+    }
+    or { path = config.user_path(); }
+    if (path == nil) {
+        app.say(a, app.ERROR, "no file to keep that in", nil);
+        ret;
+    }
+    var glob: Bytes = mem.list[u8]();
+    pattern_of(asked.path, ?glob);
+    if (setfile.put_pair(a, path, from, "files", "open_with", mem.z(?glob), asked.with)) {
+        commands.reload(a);
+        mem.puts(?glob, " opens with ");
+        mem.puts(?glob, asked.with);
+        mem.puts(?glob, " from now on");
+        app.say(a, app.INFO, mem.z(?glob), nil);
+    }
+    mem.drop[u8](?glob);
+    mem.free(path);
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+
+test pattern_of__the_extension_or_the_whole_name {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 9; }
+    mem.a = ?al;
+    var b: Bytes = mem.list[u8]();
+    pattern_of("/a/fw.img.bin", ?b);
+    if (!str_equals(mem.z(?b), "*.bin")) { ret 1; }
+    b.len = 0;
+    pattern_of("/a/Makefile", ?b);
+    if (!str_equals(mem.z(?b), "Makefile")) { ret 2; }
+    b.len = 0;
+    pattern_of("/a/.bashrc", ?b);
+    if (!str_equals(mem.z(?b), ".bashrc")) { ret 3; }
+    mem.drop[u8](?b);
+}
