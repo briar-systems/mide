@@ -37,6 +37,7 @@ val AT_ONCE: usize = 16;       # the programs one extension may have running
 # argv:   its words, owned, until it is started
 # folder: where it runs, as the program said it, owned
 # input:  what it is fed
+# env:    the variables it is given over the editor's own, each name=value, owned
 # on:     it was started
 # child:  the program as the editor runs it
 # out:    what it wrote
@@ -51,6 +52,7 @@ rec Job {
     argv:   Vector[str];
     folder: str;
     input:  Bytes;
+    env:    Vector[str];
     on:     bool;
     child:  ptr;
     out:    Bytes;
@@ -82,6 +84,11 @@ fun run(c: *vm.Call) vm.Value {
         i = i + 1;
     }
     if (mine >= AT_ONCE) { ret vm.fail(c, "the extension has too many programs running at once"); }
+    var env: Vector[str] = mem.list[str]();
+    if (!variables(c, x, vm.at(m, of, "env"), ?env)) {
+        free_all(?env);
+        ret vm.NIL;
+    }
 
     val j: *Job = mem.new[Job]();
     j.argv = mem.list[str]();
@@ -92,6 +99,7 @@ fun run(c: *vm.Call) vm.Value {
     }
     j.folder = mem.dup(read.text(m, of, "folder"));
     j.input  = mem.list[u8]();
+    j.env    = env;
     val input: View = vm.as_str(vm.at(m, of, "input"));
     if (input.len > 0) { mem.put(?j.input, input.data, input.len); }
     j.on    = false;
@@ -108,6 +116,56 @@ fun run(c: *vm.Call) vm.Value {
     ret vm.num(j.id::f64);
 }
 
+# let go of texts and the list of them
+fun free_all(v: *Vector[str]) {
+    var i: usize = 0;
+    for (i < v.len) {
+        mem.free(v.data[i]);
+        i = i + 1;
+    }
+    mem.drop[str](v);
+}
+
+# read the variables a program is given, each name=value, false when they are wrong
+fun variables(c: *vm.Call, x: *Ext, of: vm.Value, out: *Vector[str]) bool {
+    val m:     *vm.Vm = c.vm;
+    var place: u64    = 0;
+    var key:   vm.Value;
+    var value: vm.Value;
+    var line:  Bytes  = mem.list[u8]();
+    fin { mem.drop[u8](?line); }
+    for (vm.next(m, of, ?place, ?key, ?value)) {
+        if (out.len == 0 && !host.needs(c, x, host.V1_1, "a program's env")) { ret false; }
+        if (!vm.is_str(key) || !vm.is_str(value)) {
+            vm.fail(c, "a program's env names each variable by a text and gives it a text");
+            ret false;
+        }
+        val name: View  = vm.as_str(key);
+        val is:   View  = vm.as_str(value);
+        var bad:  bool  = name.len == 0;
+        var i:    usize = 0;
+        for (i < name.len) {
+            if (name.data[i] == '=' || name.data[i] == 0) { bad = true; }
+            i = i + 1;
+        }
+        i = 0;
+        for (i < is.len) {
+            if (is.data[i] == 0) { bad = true; }
+            i = i + 1;
+        }
+        if (bad) {
+            vm.fail(c, "a variable's name is not empty and holds no = or NUL, and its value holds no NUL");
+            ret false;
+        }
+        line.len = 0;
+        mem.put(?line, name.data, name.len);
+        mem.putc(?line, '=');
+        if (is.len > 0) { mem.put(?line, is.data, is.len); }
+        mem.push[str](out, mem.dup_n(line.data, line.len));
+    }
+    ret true;
+}
+
 # let go of what a program is started from
 fun spent(j: *Job) {
     var i: usize = 0;
@@ -118,13 +176,14 @@ fun spent(j: *Job) {
     mem.drop[str](?j.argv);
     mem.free(j.folder);
     mem.drop[u8](?j.input);
+    free_all(?j.env);
     j.folder = nil;
 }
 
 # start a program that waits to be, false when it cannot be
 fun begin(j: *Job) bool {
     val e: *host.Editor = host.editor;
-    var r: host.Run     = host.Run{argv: j.argv.data, n: j.argv.len, folder: j.folder, input: View{data: j.input.data, len: j.input.len}};
+    var r: host.Run     = host.Run{argv: j.argv.data, n: j.argv.len, folder: j.folder, input: View{data: j.input.data, len: j.input.len}, env: j.env.data, vars: j.env.len};
     j.child = e.start(e.ctx, ?r);
     j.on    = j.child != nil;
     spent(j);

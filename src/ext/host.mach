@@ -39,9 +39,40 @@ pub rec Api {
 # needs, and one that needs what this editor does not supply is not loaded
 pub val API: Api = Api{major: 1, minor: 1};
 
+# the versions the mide.* modules grew in, each what an extension's manifest asks for to be
+# given what came in it. 1.1: rows of parts and columns, rows on demand, views as tabs with a
+# detail, folding, file openers and mide.file, page languages and commands, copy, lines
+# asked for, a program's env, the closed event, and choice settings
+pub val V1_1: Api = Api{major: 1, minor: 1};
+
 # whether an editor that supplies one version runs a program that needs another
 pub fun satisfies(have: Api, need: Api) bool {
     ret have.major == need.major && have.minor >= need.minor;
+}
+
+# whether an extension asks for a version of the modules, as its manifest's api says. what
+# came in a later version than it asks for is refused it, so an extension that says 1.0
+# behaves as it did on an editor that supplied 1.0, and one that uses more says so
+# ---
+# c:    the call that uses it, which fails, saying why, when it may not
+# x:     the extension
+# since: the version what it uses came in, as V1_1
+# what:  what it uses, said in the failure, as "a view at main"
+# ret:   whether it may
+pub fun needs(c: *vm.Call, x: *Ext, since: Api, what: str) bool {
+    if (satisfies(x.api, since)) { ret true; }
+    var why: Bytes = mem.list[u8]();
+    mem.puts(?why, what);
+    mem.puts(?why, " came in api ");
+    api_write(since, ?why);
+    mem.puts(?why, ", and this extension's manifest asks for ");
+    api_write(x.api, ?why);
+    mem.puts(?why, ": its manifest says api = \"");
+    api_write(since, ?why);
+    mem.puts(?why, "\" to use it");
+    vm.fail(c, mem.z(?why));
+    mem.drop[u8](?why);
+    ret false;
 }
 
 # read a version written major.minor, as 1.0
@@ -91,6 +122,7 @@ pub def Kind: u8;
 pub val LINE: Kind = 0;  # a line of text, handed to the function
 pub val PICK: Kind = 1;  # one of a list, whose id is handed to the function
 pub val YES:  Kind = 2;  # a yes or a no, the function called on a yes
+pub val TEXT: Kind = 3;  # text of any number of lines, written in a tab of its own, handed to the function
 
 # one thing to pick among
 # ---
@@ -109,8 +141,9 @@ pub rec Item {
 # owner: the extension that asks
 # hook:  the function the answer goes to
 # title: what the box is headed, or the question
-# start: the text a line starts as, "" for none
+# start: the text a line or a text starts as, "" for none
 # items: for PICK, what there is to pick among
+# like:  for TEXT, a file's name or ending that says its language, "" for none
 pub rec Question {
     kind:  Kind;
     owner: u16;
@@ -118,6 +151,7 @@ pub rec Question {
     title: str;
     start: str;
     items: Vector[Item];
+    like:  str;
 }
 
 # a text shown in a tab that is no file's
@@ -125,12 +159,14 @@ pub rec Question {
 # name:  its full name, beginning with the extension's account and id
 # title: what its tab says
 # like:  a file's name or ending that says its language, "" for none
+# lang:  the id of the language it is in, which comes before like, "" for none
 # text:  what it holds
 # focus: it takes the keyboard
 pub rec Page {
     name:  str;
     title: str;
     like:  str;
+    lang:  str;
     text:  View;
     focus: bool;
 }
@@ -141,11 +177,15 @@ pub rec Page {
 # n:      how many there are
 # folder: where it runs as the program said it, "" for the folder the editor is open on
 # input:  what it is fed
+# env:    variables set over the editor's own, each name=value
+# vars:   how many there are
 pub rec Run {
     argv:   *str;
     n:      usize;
     folder: str;
     input:  View;
+    env:    *str;
+    vars:   usize;
 }
 
 # the editor's side of the mide.* modules: everything a program's call does past what the
@@ -181,6 +221,12 @@ pub rec Run {
 # changed: whether a path watched changed since this was last asked
 # unlook:  watch a path no longer
 # setting: what a setting of an extension holds, its kind set, or nil when it declared none
+# copy:    put text on the clipboard
+# read:    read bytes of a file a program said from an offset, as many as there are up to
+#          a count, appended. false when it cannot be read
+# size:    the size of a file a program said, false when it cannot be read
+# unopen:  an opener did not set up the view it was handed for a file: the view goes, the
+#          file opening as text in its place, and why is said
 pub rec Editor {
     ctx:     ptr;
     now:     fun(ptr) i64;
@@ -206,6 +252,10 @@ pub rec Editor {
     changed: fun(ptr, ptr) bool;
     unlook:  fun(ptr, ptr);
     setting: fun(ptr, *Ext, str, *config.Kind) *config.Slot;
+    copy:    fun(ptr, View);
+    read:    fun(ptr, str, u64, usize, *Bytes) bool;
+    size:    fun(ptr, str, *u64) bool;
+    unopen:  fun(ptr, *panels.Panel, str);
 }
 
 # the editor programs reach, set as it starts. nil in a tool that has none

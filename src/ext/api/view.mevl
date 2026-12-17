@@ -2,34 +2,100 @@
 #
 # the editor draws the panel, moves the cursor in it, scrolls it and docks it with its other
 # views. the extension says what its rows are, and is told which one was chosen. keys in a
-# panel are commands whose `at` is the panel's name.
+# panel are commands whose `at` is the panel's name, and the key bar names those that have
+# a hint.
+#
+# what is marked (api 1.1) is there for an extension whose manifest says api = "1.1" or
+# later, and is refused one that says less.
+#
+# a view's rows are given as a list with rows, or on demand: a count, and a fill function
+# the editor calls for the rows on screen alone, so a view of millions of rows costs what
+# is shown. rows are counted from 1.
+#
+# a view whose cursor is "part" rests on the parts of a row that are stops. left and right
+# move a stop, home and end to the first and last of a row, and ctrl with them to the first
+# row and the last. a row's stops
+# are counted from 1 across the whole row in the order it is drawn: left to right through
+# its columns, and through the parts of each cell in turn, so moved tells the same stop by
+# the same number whatever the view's width.
+#
+# a view's columns change by add called again with the new ones: rows filled after are set
+# in them, and a view filled on demand fills those on screen again.
+
+# a run of a row's text in one tone (api 1.1)
+def part as {
+    text: str   # what it says
+    tone: str   # as a row's tone, or "lane1" to "lane8" for the lanes of a graph, or "ref",
+                # "head", "tag" or "remote" for a badge, drawn as a filled label
+    stop: bool  # the cursor can rest on it, in a view whose cursor is "part"
+}
+
+# a column the editor lines rows of cells up in (api 1.1)
+def column as {
+    name:  str           # what its header says
+    width: any = "fill"  # how many cells wide it is, or "fill" for a share of what the
+                         # others leave
+    align: str = "left"  # "left", or "right" to set its text against its right edge
+}
+
+# a button over a view's detail, which names its key (api 1.1)
+def button as {
+    label:   str  # what it says
+    command: str  # the command it runs. the button names the key the command is on now
+    key:     str  # for a button that runs no command, the key in the view it presses, which
+                  # it names, as "enter" to choose the row the cursor is on
+    off:     str  # why it cannot be pressed now, said greyed under it. "" for one that can
+}
 
 # a row
 def row as {
-    id:     str   # what the row is to the extension. a row with none cannot be picked
-    text:   str   # what it says
-    detail: str   # said after it, dimmer
-    mark:   str   # a letter or two before it
-    tone:   str   # how the mark is colored, or the text of a row with no mark: "" for
-                  # plain, "muted", "added", "changed", "removed", "error", "warning", "note"
-    head:   bool  # it is a heading over the rows after it
-    depth:  num   # how far in it is set
+    id:     str     # what the row is to the extension. a row with none cannot be picked
+    text:   str     # what it says
+    detail: str     # said after it, dimmer
+    mark:   str     # a letter or two before it
+    tone:   str     # how the mark is colored, or the text of a row with no mark: "" for
+                    # plain, "muted", "added", "changed", "removed", "error", "warning", "note"
+    head:   bool    # it is a heading over the rows after it. one with an id can be folded,
+                    # hiding the rows under it up to a heading set no further in (api 1.1)
+    depth:  num     # how far in it is set
+    parts:  []part  # what it says, in place of text, each part in a tone of its own (api 1.1)
+    cells:  []any   # in a view with columns, one value for each column, a str or a []part,
+                    # which the editor lines up and cuts short with … (api 1.1)
+    folded: bool    # a heading that starts folded, the first time its id is seen (api 1.1)
 }
 
 # a panel
 def spec as {
-    name:  str             # what settings call it, which begins with the extension's id and a dot
-    title: str             # what its tab says
-    side:  str = "left"    # where it opens: "left" or "bottom"
-    empty: str             # what it says while it has no rows
-    pick:  fun(str) = nil  # called with a row's id when enter or a second press chooses it
+    name:    str               # what settings call it, which begins with the extension's id and a dot
+    title:   str               # what its tab says
+    side:    str = "left"      # where it opens: "left", "bottom", or "main" where documents
+                               # open, as a tab among them (api 1.1)
+    empty:   str               # what it says while it has no rows
+    pick:    fun(str) = nil    # called with a row's id when enter or a second press chooses it
+    columns: []column          # the columns rows of cells are set in, under a header of their
+                               # names (api 1.1)
+    count:   num               # for a view filled on demand, how many rows it has (api 1.1)
+    fill:    fun(num, num) []row = nil  # for a view filled on demand, the rows from an index,
+                               # as many as a count, fewer past the last. it is called for the
+                               # rows on screen alone, and its rows are kept until changed or
+                               # count says they are not what they were (api 1.1)
+    moved:   fun(str, num) = nil  # called as the cursor comes to rest on a row, with its id
+                               # and the stop it is on, counted from 1, or 0 in a view whose
+                               # cursor is "row" (api 1.1)
+    cursor:  str = "row"       # "row", or "part" for a cursor that moves among the parts of a
+                               # row that are stops: left and right a stop, on to the row
+                               # before or after, and home and end its first and last (api 1.1)
+    detail_pick:  fun(str) = nil  # called with a detail row's id when it is chosen (api 1.1)
+    detail_moved: fun(str) = nil  # called as the detail's cursor comes to rest on a row, with
+                               # its id (api 1.1)
 }
 
-# add a panel, or take up again one this extension had before
+# add a panel, or take up again one this extension had before. for a view an opener's open
+# was handed, this sets it up
 fun add(v: spec)
 
 # give a panel its rows, in place of the ones it has. the cursor stays on the row it was on
-# when that is still there
+# when that is still there, and a heading folded stays folded
 fun rows(name: str, list: []row)
 
 # change what a panel's tab says
@@ -47,3 +113,22 @@ fun picked(name: str) str
 
 # put the cursor on the row of an id
 fun select(name: str, id: str)
+
+# put the cursor on the row of an index, counted from 1, and scroll it into view. a row
+# under a folded heading opens it. in a view filled on demand the row need not be filled
+# yet (api 1.1)
+fun select_at(name: str, index: num)
+
+# the rows a view filled on demand has are not what they were: those on screen are filled
+# again (api 1.1)
+fun changed(name: str)
+
+# a view filled on demand has a count of rows now, and those on screen are filled again.
+# the cursor stays on its index, within the count (api 1.1)
+fun count(name: str, n: num)
+
+# fill the area beside a view's rows, or under them where the view is narrower than 100
+# columns: its rows, which the cursor moves in once tab or a press takes it there, and the
+# buttons over them. called again, as from moved, it puts these in place of the ones it had,
+# the cursor kept on the row of the id it was on (api 1.1)
+fun detail(name: str, list: []row, buttons: []button)

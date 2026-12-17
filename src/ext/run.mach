@@ -43,14 +43,18 @@ pub fun trim(x: *Ext) {
 # make one call, and say so on the status bar when the function failed or ran on
 fun make(c: *calls.Call) {
     val x: *Ext = host.of(c.owner);
-    if (x == nil || x.vm == nil || c.hook::usize >= x.hooks.len) { ret; }
+    if (x == nil || x.vm == nil || c.hook::usize >= x.hooks.len) {
+        if (c.back != nil) { c.back(c, nil, nil); }
+        ret;
+    }
     val wait: i64 = clock.now() - c.posted;
     if (c.posted != 0 && wait > x.peak_wait) { x.peak_wait = wait; }
     val m: *vm.Vm = x.vm;
     var v: [calls.ARGS]vm.Value;
     var i: usize  = 0;
     for (i < c.n) {
-        if (!c.args[i].is)           { v[i] = vm.num(c.args[i].num); }
+        if (c.args[i].bit)           { v[i] = vm.bool(c.args[i].num != 0.0); }
+        or (!c.args[i].is)           { v[i] = vm.num(c.args[i].num); }
         or (c.args[i].text.len == 0) { v[i] = vm.str(m, View{data: "", len: 0}); }
         or                           { v[i] = vm.str(m, View{data: c.args[i].text.data, len: c.args[i].text.len}); }
         i = i + 1;
@@ -58,11 +62,16 @@ fun make(c: *calls.Call) {
     val f: vm.Value = x.hooks.data[c.hook];
     host.user = c.user;
     vm.limit(m, host.CALL_LIMIT);
-    var ok: bool = false;
-    if (c.n == 0) { ok = vm.call(m, f, nil); }
-    or (c.n == 1) { ok = vm.call(m, f, nil, v[0]); }
-    or (c.n == 2) { ok = vm.call(m, f, nil, v[0], v[1]); }
-    or            { ok = vm.call(m, f, nil, v[0], v[1], v[2]); }
+    var ok:   bool     = false;
+    var gave: vm.Value = vm.NIL;
+    if (c.n == 0) { ok = vm.call(m, f, ?gave); }
+    or (c.n == 1) { ok = vm.call(m, f, ?gave, v[0]); }
+    or (c.n == 2) { ok = vm.call(m, f, ?gave, v[0], v[1]); }
+    or            { ok = vm.call(m, f, ?gave, v[0], v[1], v[2]); }
+    if (c.back != nil) {
+        if (ok) { c.back(c, m, ?gave); }
+        or      { c.back(c, nil, nil); }
+    }
     host.user = false;
     if (ok) { ret; }
 

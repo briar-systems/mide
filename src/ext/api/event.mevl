@@ -11,6 +11,9 @@
 # extension has loaded, and again whenever a settings file changes. a program reads its
 # settings there and not as it loads, when no file has been read yet. the function is
 # given ""
+#
+# "closed" tells when a view of this extension has its tab closed, an opener's view of a
+# file among them, which is then gone. the function is given the view's name (api 1.1)
 fun on(what: str, then: fun(str))
 
 # call a function again and again, every so many seconds. gives the timer's number

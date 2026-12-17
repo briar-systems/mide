@@ -14,9 +14,11 @@ use mide.core.commands;
 use mide.core.config;
 #[testing]
 use mide.core.keymap;
+use mide.core.openers;
 use mide.core.panels;
 use mide.ext.act;
 use mide.ext.desk;
+use mide.ext.file;
 use mide.ext.hear;
 use mide.ext.host;
 use mide.ext.host.Ext;
@@ -44,27 +46,32 @@ use std.types.view.View;
 
 # one module of the editor a program can use
 # ---
-# name: the last part of its path: mide.<name>
-# text: its declarations
-# len:  their length in bytes
-# bind: supplies its functions to a vm
+# name:  the last part of its path: mide.<name>
+# text:  its declarations
+# len:   their length in bytes
+# bind:  supplies its functions to a vm
+# since: the version it came in, which a program that asks for less does not find it in
 rec Module {
-    name: str;
-    text: *u8;
-    len:  usize;
-    bind: fun(*vm.Vm);
+    name:  str;
+    text:  *u8;
+    len:   usize;
+    bind:  fun(*vm.Vm);
+    since: host.Api;
 }
 
-val MODULES_N: usize             = 8;
+val V1_0: host.Api = host.Api{major: 1, minor: 0};
+
+val MODULES_N: usize             = 9;
 val MODULES:   [MODULES_N]Module = [MODULES_N]Module{
-    Module{name: "language", text: ?speak.SOURCE[0], len: $length_of(speak.SOURCE), bind: speak.bind},
-    Module{name: "setting", text: ?tune.SOURCE[0], len: $length_of(tune.SOURCE), bind: tune.bind},
-    Module{name: "command", text: ?act.COMMAND[0], len: $length_of(act.COMMAND), bind: act.bind_command},
-    Module{name: "menu", text: ?act.MENU[0], len: $length_of(act.MENU), bind: act.bind_menu},
-    Module{name: "event", text: ?hear.SOURCE[0], len: $length_of(hear.SOURCE), bind: hear.bind},
-    Module{name: "process", text: ?spawn.SOURCE[0], len: $length_of(spawn.SOURCE), bind: spawn.bind},
-    Module{name: "view", text: ?show.SOURCE[0], len: $length_of(show.SOURCE), bind: show.bind},
-    Module{name: "editor", text: ?desk.SOURCE[0], len: $length_of(desk.SOURCE), bind: desk.bind}
+    Module{name: "language", text: ?speak.SOURCE[0], len: $length_of(speak.SOURCE), bind: speak.bind, since: V1_0},
+    Module{name: "setting", text: ?tune.SOURCE[0], len: $length_of(tune.SOURCE), bind: tune.bind, since: V1_0},
+    Module{name: "command", text: ?act.COMMAND[0], len: $length_of(act.COMMAND), bind: act.bind_command, since: V1_0},
+    Module{name: "menu", text: ?act.MENU[0], len: $length_of(act.MENU), bind: act.bind_menu, since: V1_0},
+    Module{name: "event", text: ?hear.SOURCE[0], len: $length_of(hear.SOURCE), bind: hear.bind, since: V1_0},
+    Module{name: "process", text: ?spawn.SOURCE[0], len: $length_of(spawn.SOURCE), bind: spawn.bind, since: V1_0},
+    Module{name: "view", text: ?show.SOURCE[0], len: $length_of(show.SOURCE), bind: show.bind, since: V1_0},
+    Module{name: "editor", text: ?desk.SOURCE[0], len: $length_of(desk.SOURCE), bind: desk.bind, since: V1_0},
+    Module{name: "file", text: ?file.SOURCE[0], len: $length_of(file.SOURCE), bind: file.bind, since: host.V1_1}
 };
 
 # the bytes a program that is kept hands out before it collects what it no longer holds
@@ -80,12 +87,14 @@ pub fun same(text: *u8, n: usize, word: str) bool {
     ret word[n] == 0;
 }
 
-# the editor's own text for a module a program uses, as mide.language. ctx is the Ext
+# the editor's own text for a module a program uses, as mide.language. ctx is the Ext, and
+# a module that came in a later version than it asks for is not there for it
 fun find(ctx: ptr, name: View, out: *View) bool {
+    val x: *Ext = ctx;
     if (name.len < 6 || !same(name.data, 5, "mide.")) { ret false; }
     var i: usize = 0;
     for (i < MODULES_N) {
-        if (same(?name.data[5], name.len - 5, MODULES[i].name)) {
+        if (same(?name.data[5], name.len - 5, MODULES[i].name) && host.satisfies(x.api, MODULES[i].since)) {
             @out = View{data: MODULES[i].text, len: MODULES[i].len};
             ret true;
         }
@@ -160,6 +169,7 @@ pub fun stop(x: *Ext) {
     calls.purge(x.owner);
     hear.drop(x.owner);
     spawn.drop(x.owner);
+    openers.drop(x.owner);
     panels.orphan(x.owner);
     desk.drop(x);
     rest(x);
@@ -730,15 +740,15 @@ test start__a_function_left_is_called_in_its_turn_cut_off_when_it_runs_on_and_go
     val spin:  usize = commands.find("local/t.spin");
     if (count == keymap.NONE || spin == keymap.NONE) { ret 4; }
     val p: *panels.Panel = panels.find("local/t.list");
-    if (p == nil || p.owner != x.owner)                                                       { ret 5; }
-    if (commands.all.data[spin].scope != commands.PANEL || commands.all.data[spin].view != p) { ret 6; }
+    if (p == nil || p.owner != x.owner)                                                                        { ret 5; }
+    if (commands.all.data[spin].scope != commands.PANEL || !str_equals(commands.all.data[spin].place, p.name)) { ret 6; }
 
     # running the command only leaves a call, which is made when the calls are
     commands.all.data[count].run(nil, commands.all.data[count].arg);
     if (said(x, "ran 1") || calls.count() != 1) { ret 7; }
     if (!run.drain() || !said(x, "ran 1"))      { ret 8; }
     # its rows are the panel's, the cursor on the first that can be picked
-    if (p.rows.len != 3 || p.at != 1 || !str_equals(panels.picked(p), "a1")) { ret 9; }
+    if (p.list.rows.len != 3 || p.at != 1 || !str_equals(panels.picked(p), "a1")) { ret 9; }
     panels.select(p, "b");
     commands.all.data[count].run(nil, commands.all.data[count].arg);
     run.drain();
@@ -781,7 +791,7 @@ test start__a_function_left_is_called_in_its_turn_cut_off_when_it_runs_on_and_go
     stop(x);
     if (calls.count() != 0 || x.vm != nil || x.keeps != 0)                             { ret 16; }
     if (commands.find("local/t.count") != keymap.NONE || calls.heard[calls.SAVE] != 0) { ret 17; }
-    if (p.owner != 0 || p.rows.len != 0)                                               { ret 18; }
+    if (p.owner != 0 || p.list.rows.len != 0)                                          { ret 18; }
 
     # and it takes its panel and its commands up again when it is started again
     if (!start(x) || p.owner != x.owner || commands.find("local/t.count") != count) { ret 19; }

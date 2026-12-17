@@ -10,7 +10,9 @@ def spec as {
     keys:  str          # the keys it starts on, parted by blanks, as "ctrl+shift+g"
     at:    str = "app"  # where it applies: "app" for anywhere but a terminal, "always", "editor"
                         # for a document, "files" for the file tree, or the name of a view of
-                        # this extension, where its keys can be plain letters
+                        # this extension, where its keys can be plain letters. from api 1.1
+                        # also the name of an opener, for all its views, or of a page, for
+                        # while that page has the keyboard
     hint:  str          # a word or two the key bar says of it where it applies
     run:   fun() = nil  # what it does
 }

@@ -4,6 +4,9 @@
 # they ran, a row they chose, an answer they gave, or the end of a program one of those
 # started. what happens by itself, as a timer or a file changing does, may say things but
 # not ask them, and what it opens does not take the place of what is being worked on.
+#
+# what is marked (api 1.1) is there for an extension whose manifest says api = "1.1" or
+# later, and is refused one that says less.
 
 # one thing to pick among
 def item as {
@@ -12,14 +15,39 @@ def item as {
     detail: str  # said after it, dimmer
 }
 
-# a text shown in a tab that is no file's, to be read and not typed into
+# a text shown in a tab that is no file's, to be read and not typed into. a command whose
+# `at` is a page's name applies while that page has the keyboard, and line, column and
+# selected read the page then, so a command can act on the line its cursor is on
 def page as {
-    name:  str  # which page it is, beginning with the extension's id and a dot. showing a
-                # page of a name again puts the new text in the tab the last one has
-    title: str  # what its tab says
-    text:  str  # what it holds
-    like:  str  # a file's name or its ending, as ".diff", that says what language it is in
-    focus: bool # give it the keyboard, when a person asked for what is running
+    name:     str  # which page it is, beginning with the extension's id and a dot. showing a
+                   # page of a name again puts the new text in the tab the last one has
+    title:    str  # what its tab says
+    text:     str  # what it holds
+    like:     str  # a file's name or its ending, as ".diff", that says what language it is in
+    language: str  # the id of the language it is in, as "diff", colored as whichever
+                   # extension added that language colors it. it comes before like (api 1.1)
+    focus:    bool # give it the keyboard, when a person asked for what is running
+}
+
+# an extension that opens files in views of its own, in place of a text document (api 1.1)
+#
+# when a person opens a file it takes, the editor makes a view for the file where documents
+# open, named for the opener, a dot and a number, as "hex.bytes.3", and calls open with the
+# file's whole path, the view's name, and whether a person asked for it, so the view may
+# take the keyboard. open sets the view up with view.add of that name, its side "main". an
+# open that fails or gives back without setting the view up loses the file to a text
+# document, and why is said. a file a view is open on already goes to that view, and the
+# view goes once its tab is closed, which event "closed" tells of.
+#
+# of several openers that take a file, one whose pattern fits its name comes before one
+# that takes it for being binary, a longer pattern before a shorter, and of two alike the
+# one added first. a command whose `at` is an opener's name applies in all its views, and
+# "File: Open as Text" opens the file of the view that has the keyboard as text.
+def file_opener as {
+    name:     str    # what it is called, which begins with the extension's id and a dot
+    binary:   bool   # it takes binary files: those with a NUL in their first 8 KiB
+    patterns: []str  # the names of files it takes, * for any run of characters and ? for one
+    open:     fun(str, str, bool)  # sets up the view for a file
 }
 
 # say something on the status bar
@@ -43,7 +71,8 @@ fun text() str
 # the text that is selected in it
 fun selected() str
 
-# the line the cursor is on, counted from 1, and its column, counted from 1 in characters
+# the line the cursor is on, counted from 1, and its column, counted from 1 in characters,
+# in the document or the page being worked on
 fun line() num
 fun column() num
 
@@ -58,11 +87,19 @@ fun open(path: str, at_line: num = 0, at_column: num = 0)
 fun show(p: page)
 
 # ask for a line of text. the function is given what was typed, and is not called when
-# the person backs out
-fun ask(title: str, start: str, then: fun(str))
+# the person backs out. with lines, the text is written in a tab of its own, as a document
+# is, any number of lines and start its first: saving it hands it to the function and
+# closes the tab, and closing the tab unsaved backs out (lines: api 1.1)
+fun ask(title: str, start: str, then: fun(str), lines: bool = false)
 
 # ask for one of a list. the function is given the id of the one picked
 fun pick(title: str, items: []item, then: fun(str))
 
 # ask a question a person answers with yes or no. the function is called on a yes
 fun confirm(question: str, then: fun())
+
+# put a text on the clipboard, as copying it would (api 1.1)
+fun copy(what: str)
+
+# add an opener, or put one this extension added before back as it is now (api 1.1)
+fun opener(o: file_opener)

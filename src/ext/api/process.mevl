@@ -10,6 +10,8 @@ def spec as {
     folder: str     # where it runs: the folder the editor is open on when empty, and a path
                     # that does not begin at the root is under that
     input:  str     # what it reads as its input, which is closed after it
+    env:    rec     # variables it is given, each a name and a text, set over those the
+                    # editor has, which it is given too (api 1.1)
     done:   fun(num, str, str) = nil  # called when it ends with its exit code, what it wrote
                                       # and what it wrote to its error stream
     line:   fun(str) = nil            # called with each line it writes, as it comes

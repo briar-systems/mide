@@ -204,8 +204,9 @@ pub fun adds(x: *Ext, b: *Bytes, lead: str) {
         mem.puts(b, lead);
         mem.puts(b, "view      ");
         mem.puts(b, p.name);
-        if (p.bottom) { mem.puts(b, " bottom"); }
-        or            { mem.puts(b, " left"); }
+        if (p.side == panels.BOTTOM) { mem.puts(b, " bottom"); }
+        or (p.side == panels.MAIN)   { mem.puts(b, " main"); }
+        or                           { mem.puts(b, " left"); }
         mem.putc(b, '\n');
     }
     i = 0;
@@ -221,9 +222,9 @@ pub fun adds(x: *Ext, b: *Bytes, lead: str) {
             mem.puts(b, c.keys);
             mem.putc(b, ']');
         }
-        if (c.view != nil) {
+        if (c.place != nil) {
             mem.puts(b, " in ");
-            mem.puts(b, c.view.name);
+            mem.puts(b, c.place);
         }
         mem.putc(b, '\n');
     }
