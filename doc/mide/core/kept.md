@@ -22,6 +22,11 @@ what a project keeps of the editor, as the text of its state file and back
     top     = 3
 
     [[tab]]
+    kind   = "file"
+    path   = "/home/ann/src/mide/firmware.bin"
+    opener = "briar-systems/hex.bytes"
+
+    [[tab]]
     kind  = "terminal"
     dir   = "/home/ann/src/mide"
     title = "fish"
@@ -31,7 +36,8 @@ what a project keeps of the editor, as the text of its state file and back
 
 the panes are the layout module's numbered line, and the tab of each number is a [[tab]]
 in that order: a document's view with its cursors (anchor line and column, then head), its
-scroll and, when it is unsaved, its text as base64 and its file as it was then; a terminal's
+scroll and, when it is unsaved, its text as base64 and its file as it was then; a file an
+extension's opener showed, by the opener's name; a terminal's
 folder and title; a canvas's command and its cells, each as the message that does it. focus
 and docs are the places among the line's panes of the one with the keyboard and the one
 documents open in. a [panel] table is what an extension's view keeps, by the view's name.
@@ -80,6 +86,7 @@ Uses types from [`mide.text.buffer`](../text/buffer.md).
 pub rec Tab {
     kind:    u8;
     path:    str;
+    opener:  str;
     title:   str;
     sels:    Vector[Sel];
     main:    usize;
@@ -101,6 +108,7 @@ one tab of the table
 | :--- | :--- | :--- |
 | `kind` | `u8` | what it is |
 | `path` | `str` | a document's file, or nil for one with none. owned |
+| `opener` | `str` | the full name of the opener a file was shown by, or nil for a document. owned |
 | `title` | `str` | a terminal's or a canvas's title, or a document's with no file. owned or nil |
 | `sels` | `Vector[Sel]` | a document's selections |
 | `main` | `usize` | which is the primary |

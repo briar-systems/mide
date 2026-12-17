@@ -9,6 +9,8 @@ document there is, and the file it came from is written and followed here.
 
 Source: [`src/core/docs.mach`](../../../src/core/docs.mach)
 
+Uses types from [`mide.core.panels`](panels.md).
+
 | Functions | |
 | :--- | :--- |
 | [`make`](#make) | a new empty document in no tab yet, its one view for the tab that will show it |
@@ -22,7 +24,10 @@ Source: [`src/core/docs.mach`](../../../src/core/docs.mach)
 | [`hold`](#hold) | have a file open in a tab, reading it when it is not, without showing it |
 | [`seen`](#seen) | a pane that shows a document now, the one documents open in before any other |
 | [`show`](#show) | have a document be the tab shown where documents open, the keyboard left where it is |
-| [`open_file`](#open_file) | open a file a person asked for: in a view of the extension's opener that takes it, else as a document |
+| [`viewer`](#viewer) | the view a file opens in when it is not a text document: the one it is open in already, else one made of the opener named, else of the one chosen for it |
+| [`reviewer`](#reviewer) | the view a file a project kept opens in again |
+| [`open_file`](#open_file) | open a file a person asked for, as viewer chooses |
+| [`open_with`](#open_with) | open a file a person asked for in the view of an opener, or as viewer chooses |
 | [`open`](#open) | open a file where documents open, in a view of its own when that pane does not show it |
 | [`visit`](#visit) | go to a file something points into, by a view it already has when there is one |
 | [`page`](#page) | show a text that is no file's in a tab of its own, in place of what the page of its name showed |
@@ -172,25 +177,74 @@ have a document be the tab shown where documents open, the keyboard left where i
 | `d` | the document |
 | **returns** | the pane it is shown in |
 
+### viewer
+
+```mach
+pub fun viewer(a: *App, path: str, with: str, grab: bool) *mide.core.panels.Panel
+```
+
+the view a file opens in when it is not a text document: the one it is open in already,
+else one made of the opener named, else of the one chosen for it
+
+a person's [files] open_with is asked first, its longest pattern that fits the file's name
+naming an opener or text. then of the openers that take a file, one whose pattern fits its
+name comes before one that takes binary files, a longer pattern before a shorter, and of
+two alike the one added first. an opener open_with names that is not here is passed over,
+which is said the first time. a view whose open function fails, or gives back without
+setting the view up, is closed and the file opens as a document, which is said.
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `path` | the file's whole path |
+| `with` | an opener's full name or openers.TEXT, or nil or empty for the one chosen |
+| `grab` | a person asked for it, so the view may take the keyboard |
+| **returns** | the view, or nil when the file opens as a text document |
+
+### reviewer
+
+```mach
+pub fun reviewer(a: *App, path: str, opener: str) *mide.core.panels.Panel
+```
+
+the view a file a project kept opens in again
+
+a file kept as an opener's view opens in that opener, and in what is chosen for it when it
+is not here. one kept as a document stays one unless open_with names an opener for it.
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `path` | the file's whole path |
+| `opener` | the opener's full name it was kept with, or nil for a document |
+| **returns** | the view, or nil when the file opens as a text document |
+
 ### open_file
 
 ```mach
 pub fun open_file(a: *App, path: str)
 ```
 
-open a file a person asked for: in a view of the extension's opener that takes it, else
-as a document
-
-of the openers that take a file, one whose pattern fits its name comes before one that
-takes binary files, a longer pattern before a shorter, and of two alike the one added
-first. a file a view is open on already goes to that view. a view whose open function
-fails, or gives back without setting the view up, is closed and the file opens as a
-document, which is said.
+open a file a person asked for, as viewer chooses
 
 | Parameter | |
 | :--- | :--- |
 | `a` | the app |
 | `path` | the file |
+
+### open_with
+
+```mach
+pub fun open_with(a: *App, path: str, with: str)
+```
+
+open a file a person asked for in the view of an opener, or as viewer chooses
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `path` | the file |
+| `with` | an opener's full name or openers.TEXT, or nil for the one chosen |
 
 ### open
 

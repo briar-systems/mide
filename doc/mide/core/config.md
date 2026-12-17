@@ -21,6 +21,7 @@ Source: [`src/core/config.mach`](../../../src/core/config.mach)
 | [`Slot`](#slot) | `rec` | what a setting an extension declared holds, of which the one its kind names is used |
 | [`Extra`](#extra) | `rec` | a setting an extension declared, in the table of the file named by the extension's id |
 | [`Kind`](#kind) | `def` | what a setting holds |
+| [`Offer`](#offer) | `def` | the values an entry of a map setting may be picked from, when they are not typed |
 | [`Choice`](#choice) | `rec` | one of the values a choice setting takes |
 | [`Check`](#check) | `def` | whether an entry of a list setting may stand where it is, saying why when it may not |
 | [`Category`](#category) | `def` | a category of the settings, as a person looks for one |
@@ -31,6 +32,7 @@ Source: [`src/core/config.mach`](../../../src/core/config.mach)
 
 | Functions | |
 | :--- | :--- |
+| [`choices_free`](#choices_free) | release a list of choices and what each holds |
 | [`declare`](#declare) | declare a setting for an extension, in the place of one of that name that was taken away, as its own was when it is loaded again or another extension of its id is loaded in its place |
 | [`undeclare`](#undeclare) | take away every setting an extension declared |
 | [`declared`](#declared) | a setting an extension declared, or nil when there is none of that name |
@@ -46,10 +48,13 @@ Source: [`src/core/config.mach`](../../../src/core/config.mach)
 | [`style_name`](#style_name) | append a style as a file names it |
 | [`quote`](#quote) | append text as a TOML string, quoted |
 | [`show_list`](#show_list) | append a list as a file holds it |
+| [`show_map`](#show_map) | append a map as a file holds it, on one line, each key quoted |
 | [`show`](#show) | append a setting's value as a file holds it |
 | [`template`](#template) | append a settings file that names every setting at its default, commented out |
 | [`apply`](#apply) | read TOML text over the settings |
 | [`choice_at`](#choice_at) | where a value is among a choice setting's choices |
+| [`offered`](#offered) | what a map setting's values may be picked from, each owned and released by choices_free, left empty for a value typed |
+| [`pair_ok`](#pair_ok) | whether a pair may stand at a place in a map setting |
 | [`entry_ok`](#entry_ok) | whether an entry may stand at a place in a list setting |
 | [`fits`](#fits) | whether a setting takes a value |
 | [`load`](#load) | read a settings file over the settings, a missing file changing nothing |
@@ -75,6 +80,7 @@ Source: [`src/core/config.mach`](../../../src/core/config.mach)
 | `COLOR` | `Kind` | `4` |  |
 | `STYLE` | `Kind` | `5` |  |
 | `CHOICE` | `Kind` | `6` | an owned str, one of the row's choices |
+| `MAP` | `Kind` | `7` | a Vector[Pair] of owned strs, each key once, a file's keys over another's |
 | `C_EDITOR` | `Category` | `0` |  |
 | `C_INTERFACE` | `Category` | `1` |  |
 | `C_THEME` | `Category` | `2` |  |
@@ -176,6 +182,7 @@ pub rec Config {
     views_open:      bool;
     layout:          str;
     skip:            str;
+    open_with:       Vector[Pair];
     lsp:             bool;
     semantic:        bool;
     shell:           str;
@@ -223,6 +230,7 @@ every setting
 | `views_open` | `bool` | a view opens by itself when something happens in it |
 | `layout` | `str` | the panes a folder opens with, as the layout module writes them, owned |
 | `skip` | `str` | folder names the file finder never enters, separated by spaces |
+| `open_with` | `Vector[Pair]` | what a file opens in by its name: a pattern to an opener's full name or text |
 | `lsp` | `bool` | run the language servers the languages name |
 | `semantic` | `bool` | color names by what a language server says they are |
 | `shell` | `str` | the terminal's shell, empty for $SHELL |
@@ -298,6 +306,18 @@ pub def Kind: u8
 
 what a setting holds
 
+### Offer
+
+```mach
+pub def Offer: fun(*Vector[Choice])
+```
+
+the values an entry of a map setting may be picked from, when they are not typed
+
+| Field | Type | |
+| :--- | :--- | :--- |
+| `out` |  | receives each, owned |
+
 ### Choice
 
 ```mach
@@ -360,6 +380,7 @@ pub rec Row {
     choices: *Choice;
     count:   usize;
     check:   Check;
+    offer:   Offer;
 }
 ```
 
@@ -384,6 +405,7 @@ field of Config and one row.
 | `choices` | `*Choice` | for a CHOICE, the values it takes |
 | `count` | `usize` | how many there are |
 | `check` | `Check` | for a LIST, what an entry must be, or nil for any text |
+| `offer` | `Offer` | for a MAP, what a value is picked from, or nil for a value typed |
 
 ### Source
 
@@ -430,6 +452,14 @@ pub def Rows: Vector[Row]
 ```
 
 ## Functions
+
+### choices_free
+
+```mach
+pub fun choices_free(v: *Vector[Choice])
+```
+
+release a list of choices and what each holds
 
 ### declare
 
@@ -598,6 +628,19 @@ append a list as a file holds it
 | `list` | the entries |
 | `out` | receives the value |
 
+### show_map
+
+```mach
+pub fun show_map(m: *Vector[Pair], out: *Bytes)
+```
+
+append a map as a file holds it, on one line, each key quoted
+
+| Parameter | |
+| :--- | :--- |
+| `m` | the pairs |
+| `out` | receives the value |
+
 ### show
 
 ```mach
@@ -655,6 +698,33 @@ where a value is among a choice setting's choices
 | `r` | the setting |
 | `name` | the value |
 | **returns** | its place, or the count of them when it is none of them |
+
+### offered
+
+```mach
+pub fun offered(r: *Row, out: *Vector[Choice])
+```
+
+what a map setting's values may be picked from, each owned and released by choices_free,
+left empty for a value typed
+
+### pair_ok
+
+```mach
+pub fun pair_ok(r: *Row, m: *Vector[Pair], at: usize, key: str, value: str, why: *Bytes) bool
+```
+
+whether a pair may stand at a place in a map setting
+
+| Parameter | |
+| :--- | :--- |
+| `r` | the setting, a MAP |
+| `m` | the map as it is being made |
+| `at` | the pair's place, or the map's length for one being added |
+| `key` | its key |
+| `value` | its value |
+| `why` | receives why not |
+| **returns** | whether it may |
 
 ### entry_ok
 

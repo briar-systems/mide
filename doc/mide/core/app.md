@@ -13,7 +13,7 @@ is asked for and is not on screen, and any pane takes any kind.
 
 Source: [`src/core/app.mach`](../../../src/core/app.mach)
 
-Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), [`mide.core.keymap`](keymap.md), [`mide.lang.build`](../lang/build.md), [`mide.lang.dap`](../lang/dap.md), [`mide.lang.lsp`](../lang/lsp.md), [`mide.lang.problems`](../lang/problems.md), [`mide.lang.shape`](../lang/shape.md), [`mide.sys.watch`](../sys/watch.md), [`mide.term.terminal`](../term/terminal.md), [`mide.text.doc`](../text/doc.md), [`mide.text.edit`](../text/edit.md), [`mide.ui.body.choice`](../ui/body/choice.md), [`mide.ui.body.chord`](../ui/body/chord.md), [`mide.ui.body.color`](../ui/body/color.md), [`mide.ui.body.entries`](../ui/body/entries.md), [`mide.ui.body.number`](../ui/body/number.md), [`mide.ui.body.text`](../ui/body/text.md), [`mide.ui.panes`](../ui/panes.md), [`mide.ui.popup`](../ui/popup.md), [`mide.ui.prompt`](../ui/prompt.md).
+Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), [`mide.core.keymap`](keymap.md), [`mide.lang.build`](../lang/build.md), [`mide.lang.dap`](../lang/dap.md), [`mide.lang.lsp`](../lang/lsp.md), [`mide.lang.problems`](../lang/problems.md), [`mide.lang.shape`](../lang/shape.md), [`mide.sys.watch`](../sys/watch.md), [`mide.term.terminal`](../term/terminal.md), [`mide.text.doc`](../text/doc.md), [`mide.text.edit`](../text/edit.md), [`mide.ui.body.choice`](../ui/body/choice.md), [`mide.ui.body.chord`](../ui/body/chord.md), [`mide.ui.body.color`](../ui/body/color.md), [`mide.ui.body.entries`](../ui/body/entries.md), [`mide.ui.body.number`](../ui/body/number.md), [`mide.ui.body.table`](../ui/body/table.md), [`mide.ui.body.text`](../ui/body/text.md), [`mide.ui.panes`](../ui/panes.md), [`mide.ui.popup`](../ui/popup.md), [`mide.ui.prompt`](../ui/prompt.md).
 
 | Type | | |
 | :--- | :--- | :--- |
@@ -147,6 +147,7 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | `SET_LIST` | `u8` | `4` | a list being edited |
 | `SET_COLOR` | `u8` | `5` | a color or a style being picked |
 | `SET_CHORD` | `u8` | `6` | a chord being pressed for a command |
+| `SET_MAP` | `u8` | `7` | a table of text to text being edited |
 
 ## Types
 
@@ -461,6 +462,7 @@ pub rec Settings {
     number:  mide.ui.body.number.Number;
     choice:  mide.ui.body.choice.Pick;
     entries: mide.ui.body.entries.Entries;
+    table:   mide.ui.body.table.Table;
     pick:    mide.ui.body.color.Pick;
     chord:   mide.ui.body.chord.Chord;
     base:    mide.core.config.Config;
@@ -490,6 +492,7 @@ the settings view
 | `number` | `mide.ui.body.number.Number` | the number popup's body |
 | `choice` | `mide.ui.body.choice.Pick` | the choice popup's body |
 | `entries` | `mide.ui.body.entries.Entries` | the list popup's body |
+| `table` | `mide.ui.body.table.Table` | the table popup's body |
 | `pick` | `mide.ui.body.color.Pick` | the color popup's body |
 | `chord` | `mide.ui.body.chord.Chord` | the key popup's body |
 | `base` | `mide.core.config.Config` | the settings every run starts from |

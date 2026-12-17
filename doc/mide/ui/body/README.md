@@ -9,5 +9,6 @@
 | [`color`](color.md) | a popup's body that picks a color or a style: the theme's colors, the terminal's own color and its 16 named ones, the 256 palette, and a color typed in hex |
 | [`entries`](entries.md) | a popup's body that edits a list of texts: add, edit, remove and reorder its entries |
 | [`number`](number.md) | a popup's body that takes a whole number between two bounds |
+| [`table`](table.md) | a popup's body that edits a table of text to text: add, change and remove its pairs |
 | [`text`](text.md) | a popup's body that takes a line of text, with why it is not taken under it |
 

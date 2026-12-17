@@ -100,6 +100,13 @@ Some `Ctrl+Shift` keys only reach mide in terminals that report keys in full: ki
 
 "Extensions: Show" opens the list of installed and available extensions. Pick one and press `i` to install, `u` to update, `d` to remove. `Ctrl+U` updates everything. Each extension may start only the programs its manifest names, and you're asked before it can.
 
+An extension can open files in a view of its own, as the hex extension does binary files. `[files] open_with` says which files open where, a file pattern to an opener's id or `text`, in your settings and a folder's `.mide.toml`, the folder's over yours. The longest pattern that fits a file's name is chosen first, before the extensions' own patterns and the check for binary files, however the file is opened. "File: Open With..." (also on the file tree's and a tab's right-click menu) opens a file in any opener that can take it, or as text, and can keep the choice as a pattern.
+
+```toml
+[files]
+open_with = {"*.bin" = "briar-systems/hex.bytes", "*.log" = "text"}
+```
+
 A program is given what mide offers it and mevl's std, except `std.file` and `std.console.read`: it reads files through `mide.file`, and whatever it prints is kept with it.
 
 An extension's `extension.toml` names the least mide it runs on, `mide = "0.3.0"`, and is given what that release gives: the `mide.*` modules as they were in it, and the mevl it embeds. One that names a newer mide than yours is refused at install and at load, saying both versions, and the Extensions view shows it as needing a newer mide rather than as installable. A manifest from before there was a `mide` key says `api` instead, and still loads: `api = 1` or `"1.0"` reads as mide 0.1.0, and `api = "1.1"` as 0.2.0.
