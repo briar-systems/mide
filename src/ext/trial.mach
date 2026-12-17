@@ -1,0 +1,741 @@
+# the test scripts `mide ext test` runs, and how what an extension did is set against
+# what it should have done
+#
+# a script is lines, each a word and what it takes. blank lines and lines that begin with #
+# are passed over. a word is plain, or in double quotes with \" \\ \n \t \r and \xNN
+# escapes, which is how a word with a blank in it is written.
+#
+#   program <word>...  a fixture: when the extension starts a program with exactly these
+#                      words it is not run, and writes and ends as the lines after say:
+#   out <text>         a line it writes, the rest of the line and a line's end
+#   err <text>         a line it writes to its error stream
+#   code <n>           the status it ends with, 0 when none is given
+#
+#   set <key> = <value>  a setting of the extension, as a line of its table in the settings
+#                        file. those before any other step are the file as the editor
+#                        starts, and one after is a change to it
+#   run <command>        run a command, as its key would
+#   open <path>          open a file, the lines after that begin with | its text
+#   save <path>          save a file, the lines after that begin with | its text when given
+#   close <path>         close a file
+#   choose <view> <id>   choose the row of an id in a view, as enter would
+#   hide <view>          take a view off the screen
+#   answer [<text>]      answer what the extension asked: the text typed, the id picked,
+#                        or a yes
+#   dismiss              back out of what it asked
+#   wait <seconds>       let the time pass, each timer called as it falls due
+#   change <path>        a path it watches changed on disk
+#   | <text>             a line of the text of the open or save before it
+
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.string.str_len;
+
+# what a step does
+pub def Act: u8;
+pub val SET:     Act = 0;
+pub val RUN:     Act = 1;
+pub val OPEN:    Act = 2;
+pub val SAVE:    Act = 3;
+pub val CLOSE:   Act = 4;
+pub val CHOOSE:  Act = 5;
+pub val HIDE:    Act = 6;
+pub val ANSWER:  Act = 7;
+pub val DISMISS: Act = 8;
+pub val WAIT:    Act = 9;
+pub val CHANGE:  Act = 10;
+
+val ACTS_N: usize       = 11;
+val ACTS:   [ACTS_N]str = [ACTS_N]str{"set", "run", "open", "save", "close", "choose", "hide", "answer", "dismiss", "wait", "change"};
+
+# one step of a script
+# ---
+# act:  what it does
+# line: the line it is on, from 1
+# said: the line as written, owned
+# a:    its first word, or for set and answer the rest of the line, owned, "" for none
+# b:    its second word, owned, "" for none
+# ms:   for wait, the milliseconds
+# text: for open and save, the text the | lines give
+# has:  the | lines give a text
+pub rec Step {
+    act:  Act;
+    line: usize;
+    said: str;
+    a:    str;
+    b:    str;
+    ms:   i64;
+    text: Bytes;
+    has:  bool;
+}
+
+# a program the extension may start, and what it does in place of running
+# ---
+# argv: its words, owned
+# out:  what it writes
+# errs: what it writes to its error stream
+# code: the status it ends with
+pub rec Program {
+    argv: Vector[str];
+    out:  Bytes;
+    errs: Bytes;
+    code: i64;
+}
+
+# a script
+pub rec Trial {
+    programs: Vector[Program];
+    steps:    Vector[Step];
+}
+
+# write a word so that words reads it back as it is: plain when it can be, else quoted
+pub fun quote(s: *u8, n: usize, out: *Bytes) {
+    var plain: bool  = n > 0;
+    var i:     usize = 0;
+    for (plain && i < n) {
+        val c: u8 = s[i];
+        plain = c > ' ' && c != '"' && c != '\\' && c != 0x7f;
+        i     = i + 1;
+    }
+    if (plain) {
+        mem.put(out, s, n);
+        ret;
+    }
+    mem.putc(out, '"');
+    i = 0;
+    for (i < n) {
+        val c: u8 = s[i];
+        i = i + 1;
+        if (c == '"' || c == '\\') {
+            mem.putc(out, '\\');
+            mem.putc(out, c);
+        }
+        or (c == '\n') { mem.puts(out, "\\n"); }
+        or (c == '\t') { mem.puts(out, "\\t"); }
+        or (c == '\r') { mem.puts(out, "\\r"); }
+        or (c < ' ' || c == 0x7f) {
+            mem.puts(out, "\\x");
+            mem.putc(out, "0123456789abcdef"[(c >> 4)::usize]);
+            mem.putc(out, "0123456789abcdef"[(c & 15)::usize]);
+        }
+        or { mem.putc(out, c); }
+    }
+    mem.putc(out, '"');
+}
+
+# write a text that ends at its 0 as a word
+pub fun quote_z(s: str, out: *Bytes) {
+    quote(s, str_len(s), out);
+}
+
+fun hex(c: u8) i64 {
+    if (c >= '0' && c <= '9') { ret (c - '0')::i64; }
+    if (c >= 'a' && c <= 'f') { ret (c - 'a' + 10)::i64; }
+    if (c >= 'A' && c <= 'F') { ret (c - 'A' + 10)::i64; }
+    ret -1;
+}
+
+# read the words of a line
+# ---
+# s:   the line
+# n:   its length
+# out: receives each word, owned
+# ret: whether the line is words, a quote left open or a bad escape not
+pub fun words(s: *u8, n: usize, out: *Vector[str]) bool {
+    var i: usize = 0;
+    for {
+        for (i < n && (s[i] == ' ' || s[i] == '\t')) { i = i + 1; }
+        if (i == n) { ret true; }
+        var w: Bytes = mem.list[u8]();
+        if (s[i] != '"') {
+            for (i < n && s[i] != ' ' && s[i] != '\t') {
+                mem.putc(?w, s[i]);
+                i = i + 1;
+            }
+        }
+        or {
+            i = i + 1;
+            var closed: bool = false;
+            for (i < n && !closed) {
+                val c: u8 = s[i];
+                i = i + 1;
+                if (c == '"') {
+                    closed = true;
+                    cnt;
+                }
+                if (c != '\\') {
+                    mem.putc(?w, c);
+                    cnt;
+                }
+                if (i == n) { brk; }
+                val e: u8 = s[i];
+                i = i + 1;
+                if (e == 'n')              { mem.putc(?w, '\n'); }
+                or (e == 't')              { mem.putc(?w, '\t'); }
+                or (e == 'r')              { mem.putc(?w, '\r'); }
+                or (e == '"' || e == '\\') { mem.putc(?w, e); }
+                or (e == 'x' && i + 2 <= n && hex(s[i]) >= 0 && hex(s[i + 1]) >= 0) {
+                    mem.putc(?w, (hex(s[i]) * 16 + hex(s[i + 1]))::u8);
+                    i = i + 2;
+                }
+                or {
+                    mem.drop[u8](?w);
+                    ret false;
+                }
+            }
+            if (!closed || (i < n && s[i] != ' ' && s[i] != '\t')) {
+                mem.drop[u8](?w);
+                ret false;
+            }
+        }
+        mem.push[str](out, mem.dup_n(w.data, w.len));
+        mem.drop[u8](?w);
+    }
+    ret true;
+}
+
+# let go of words
+pub fun words_free(v: *Vector[str]) {
+    var i: usize = 0;
+    for (i < v.len) {
+        mem.free(v.data[i]);
+        i = i + 1;
+    }
+    mem.drop[str](v);
+}
+
+# a script with nothing in it
+pub fun empty() Trial {
+    ret Trial{programs: mem.list[Program](), steps: mem.list[Step]()};
+}
+
+# let go of a script
+pub fun free(t: *Trial) {
+    var i: usize = 0;
+    for (i < t.programs.len) {
+        words_free(?t.programs.data[i].argv);
+        mem.drop[u8](?t.programs.data[i].out);
+        mem.drop[u8](?t.programs.data[i].errs);
+        i = i + 1;
+    }
+    mem.drop[Program](?t.programs);
+    i = 0;
+    for (i < t.steps.len) {
+        val s: *Step = ?t.steps.data[i];
+        mem.free(s.said);
+        mem.free(s.a);
+        mem.free(s.b);
+        mem.drop[u8](?s.text);
+        i = i + 1;
+    }
+    mem.drop[Step](?t.steps);
+}
+
+# say why a script is wrong at a line
+fun wrong(why: *Bytes, name: str, line: usize, what: str) bool {
+    why.len = 0;
+    mem.puts(why, name);
+    mem.putc(why, ':');
+    mem.puti(why, line::i64);
+    mem.puts(why, ": ");
+    mem.puts(why, what);
+    ret false;
+}
+
+# a number of seconds, as 2 or 0.25, in milliseconds, or -1 when it is none
+fun millis(s: str) i64 {
+    var ms:    i64   = 0;
+    var i:     usize = 0;
+    var digit: bool  = false;
+    for (s[i] >= '0' && s[i] <= '9' && i < 9) {
+        ms    = ms * 10 + (s[i] - '0')::i64;
+        digit = true;
+        i     = i + 1;
+    }
+    ms = ms * 1000;
+    if (s[i] == '.') {
+        i = i + 1;
+        var scale: i64 = 100;
+        for (s[i] >= '0' && s[i] <= '9') {
+            ms    = ms + (s[i] - '0')::i64 * scale;
+            scale = scale / 10;
+            digit = true;
+            i     = i + 1;
+        }
+    }
+    if (!digit || s[i] != 0) { ret -1; }
+    ret ms;
+}
+
+# a whole number, as -1 or 2, put in out, false when it is none
+fun integer(s: str, out: *i64) bool {
+    var i:   usize = 0;
+    var neg: bool  = false;
+    if (s[0] == '-') {
+        neg = true;
+        i   = 1;
+    }
+    var n: i64 = 0;
+    for (s[i] >= '0' && s[i] <= '9' && i < 12) {
+        n = n * 10 + (s[i] - '0')::i64;
+        i = i + 1;
+    }
+    if (i == 0 || (neg && i == 1) || s[i] != 0) { ret false; }
+    if (neg)                                    { n = 0 - n; }
+    @out = n;
+    ret true;
+}
+
+# the rest of a line after its first word and one blank, owned
+fun rest(s: *u8, n: usize) str {
+    var i: usize = 0;
+    for (i < n && s[i] != ' ' && s[i] != '\t') { i = i + 1; }
+    if (i < n) { i = i + 1; }
+    ret mem.dup_n(?s[i], n - i);
+}
+
+# read a script
+# ---
+# src:  its text
+# n:    its length
+# name: what it is called in what is said of it
+# out:  receives it, to be let go with free whether or not it was read
+# why:  receives why it is wrong
+# ret:  whether it was read
+pub fun parse(src: *u8, n: usize, name: str, out: *Trial, why: *Bytes) bool {
+    @out = empty();
+    var at:   usize = 0;
+    var line: usize = 0;
+    # where out, err, code and | lines go, or none
+    var program: bool = false;
+    var texted:  bool = false;
+    for (at < n) {
+        var end: usize = at;
+        for (end < n && src[end] != '\n') { end = end + 1; }
+        var len: usize = end - at;
+        if (len > 0 && src[at + len - 1] == '\r') { len = len - 1; }
+        val s: *u8 = ?src[at];
+        at   = end + 1;
+        line = line + 1;
+        var lead: usize = 0;
+        for (lead < len && (s[lead] == ' ' || s[lead] == '\t')) { lead = lead + 1; }
+        if (lead == len || s[lead] == '#') { cnt; }
+
+        if (s[0] == '|') {
+            if (!texted) { ret wrong(why, name, line, "a | line follows an open or a save"); }
+            val st:   *Step = ?out.steps.data[out.steps.len - 1];
+            var from: usize = 1;
+            if (len > 1 && s[1] == ' ') { from = 2; }
+            mem.put(?st.text, ?s[from], len - from);
+            mem.putc(?st.text, '\n');
+            st.has = true;
+            cnt;
+        }
+        texted = false;
+
+        var w: Vector[str] = mem.list[str]();
+        fin { words_free(?w); }
+        var first: usize = 0;
+        for (first < len && s[first] != ' ' && s[first] != '\t') { first = first + 1; }
+        val head: str = mem.dup_n(s, first);
+        fin { mem.free(head); }
+
+        if (str_equals(head, "out") || str_equals(head, "err")) {
+            if (!program) { ret wrong(why, name, line, "an out or an err line follows a program"); }
+            val p:    *Program = ?out.programs.data[out.programs.len - 1];
+            val text: str      = rest(s, len);
+            if (head[0] == 'o') {
+                mem.puts(?p.out, text);
+                mem.putc(?p.out, '\n');
+            }
+            or {
+                mem.puts(?p.errs, text);
+                mem.putc(?p.errs, '\n');
+            }
+            mem.free(text);
+            cnt;
+        }
+        # a set and an answer take the rest of their line as it is, and no words
+        val raw: bool = str_equals(head, "set") || str_equals(head, "answer");
+        if (!raw && !words(s, len, ?w)) { ret wrong(why, name, line, "a quote is left open or holds an escape there is not"); }
+        if (str_equals(head, "code")) {
+            if (!program) { ret wrong(why, name, line, "a code line follows a program"); }
+            var code: i64 = 0;
+            if (w.len != 2 || !integer(w.data[1], ?code)) { ret wrong(why, name, line, "a code is a whole number"); }
+            out.programs.data[out.programs.len - 1].code = code;
+            cnt;
+        }
+        if (str_equals(head, "program")) {
+            if (w.len < 2) { ret wrong(why, name, line, "a program has its words, the program first"); }
+            var p: Program = Program{argv: mem.list[str](), out: mem.list[u8](), errs: mem.list[u8](), code: 0};
+            var i: usize   = 1;
+            for (i < w.len) {
+                mem.push[str](?p.argv, mem.dup(w.data[i]));
+                i = i + 1;
+            }
+            mem.push[Program](?out.programs, p);
+            program = true;
+            cnt;
+        }
+        program = false;
+
+        var act: usize = 0;
+        for (act < ACTS_N && !str_equals(ACTS[act], head)) { act = act + 1; }
+        if (act == ACTS_N) {
+            var what: Bytes = mem.list[u8]();
+            mem.puts(?what, "there is no step ");
+            mem.puts(?what, head);
+            wrong(why, name, line, mem.z(?what));
+            mem.drop[u8](?what);
+            ret false;
+        }
+        var st: Step = Step{act: act::Act, line: line, said: mem.dup_n(?s[lead], len - lead), a: nil, b: nil, ms: 0, text: mem.list[u8](), has: false};
+        mem.push[Step](?out.steps, st);
+        val to: *Step = ?out.steps.data[out.steps.len - 1];
+        if (act == SET || act == ANSWER) {
+            to.a = rest(s, len);
+            if (act == SET && to.a[0] == 0) { ret wrong(why, name, line, "a set is a line of the settings file: key = value"); }
+            to.b = mem.dup("");
+            cnt;
+        }
+        # how many words each step takes after its own
+        var want: usize = 1;
+        if (act == CHOOSE)  { want = 2; }
+        if (act == DISMISS) { want = 0; }
+        if (w.len != want + 1) {
+            var what: Bytes = mem.list[u8]();
+            mem.puts(?what, head);
+            mem.puts(?what, " takes ");
+            mem.counted(?what, want, "word");
+            wrong(why, name, line, mem.z(?what));
+            mem.drop[u8](?what);
+            ret false;
+        }
+        to.a = mem.dup("");
+        to.b = mem.dup("");
+        if (want > 0) {
+            mem.free(to.a);
+            to.a = mem.dup(w.data[1]);
+        }
+        if (want > 1) {
+            mem.free(to.b);
+            to.b = mem.dup(w.data[2]);
+        }
+        if (act == WAIT) {
+            to.ms = millis(to.a);
+            if (to.ms < 0) { ret wrong(why, name, line, "a wait is a number of seconds, as 2 or 0.5"); }
+        }
+        texted = act == OPEN || act == SAVE;
+    }
+    ret true;
+}
+
+# one line of a text: where it starts and how long it is, its line's end and a \r before it left off
+rec Line {
+    at:  usize;
+    len: usize;
+}
+
+fun lines(s: *u8, n: usize) Vector[Line] {
+    var out: Vector[Line] = mem.list[Line]();
+    var at:  usize        = 0;
+    for (at < n) {
+        var end: usize = at;
+        for (end < n && s[end] != '\n') { end = end + 1; }
+        var len: usize = end - at;
+        if (len > 0 && s[at + len - 1] == '\r') { len = len - 1; }
+        mem.push[Line](?out, Line{at: at, len: len});
+        at = end + 1;
+    }
+    ret out;
+}
+
+fun same_line(a: *u8, x: Line, b: *u8, y: Line) bool {
+    if (x.len != y.len) { ret false; }
+    var i: usize = 0;
+    for (i < x.len) {
+        if (a[x.at + i] != b[y.at + i]) { ret false; }
+        i = i + 1;
+    }
+    ret true;
+}
+
+val CONTEXT: usize = 3;  # the lines that did not change shown around those that did
+
+# write one line of a diff
+fun mark(out: *Bytes, sign: u8, s: *u8, l: Line) {
+    mem.putc(out, sign);
+    mem.put(out, ?s[l.at], l.len);
+    mem.putc(out, '\n');
+}
+
+# set what an extension did against what it should have, line by line, a line's end
+# written \r\n being the same as one written \n
+# ---
+# want: what it should have done
+# wn:   its length
+# got:  what it did
+# gn:   its length
+# out:  receives where they differ, as a unified diff with no header, nothing when they
+#       are the same
+# ret:  whether they are the same
+pub fun diff(want: *u8, wn: usize, got: *u8, gn: usize, out: *Bytes) bool {
+    var a: Vector[Line] = lines(want, wn);
+    var b: Vector[Line] = lines(got, gn);
+    fin {
+        mem.drop[Line](?a);
+        mem.drop[Line](?b);
+    }
+    # the longest run the two have in common, from each pair of places to the end
+    val w:    usize       = b.len + 1;
+    var keep: Vector[u32] = mem.list[u32]();
+    fin { mem.drop[u32](?keep); }
+    var k: usize = 0;
+    for (k < (a.len + 1) * w) {
+        mem.push[u32](?keep, 0);
+        k = k + 1;
+    }
+    var i: usize = a.len;
+    for (i > 0) {
+        i = i - 1;
+        var j: usize = b.len;
+        for (j > 0) {
+            j = j - 1;
+            if (same_line(want, a.data[i], got, b.data[j]))             { keep.data[i * w + j] = keep.data[(i + 1) * w + j + 1] + 1; }
+            or (keep.data[(i + 1) * w + j] >= keep.data[i * w + j + 1]) { keep.data[i * w + j] = keep.data[(i + 1) * w + j]; }
+            or                                                          { keep.data[i * w + j] = keep.data[i * w + j + 1]; }
+        }
+    }
+    if (keep.data[0] == a.len && a.len == b.len) { ret true; }
+
+    # the edit, a sign for each line: ' ' kept, '-' only wanted, '+' only got
+    var signs: Bytes        = mem.list[u8]();
+    var from:  Vector[Line] = mem.list[Line]();
+    var src:   Vector[*u8]  = mem.list[*u8]();
+    fin {
+        mem.drop[u8](?signs);
+        mem.drop[Line](?from);
+        mem.drop[*u8](?src);
+    }
+    i = 0;
+    var j: usize = 0;
+    for (i < a.len || j < b.len) {
+        if (i < a.len && j < b.len && same_line(want, a.data[i], got, b.data[j])) {
+            mem.putc(?signs, ' ');
+            mem.push[Line](?from, a.data[i]);
+            mem.push[*u8](?src, want);
+            i = i + 1;
+            j = j + 1;
+        }
+        or (i < a.len && (j == b.len || keep.data[(i + 1) * w + j] >= keep.data[i * w + j + 1])) {
+            mem.putc(?signs, '-');
+            mem.push[Line](?from, a.data[i]);
+            mem.push[*u8](?src, want);
+            i = i + 1;
+        }
+        or {
+            mem.putc(?signs, '+');
+            mem.push[Line](?from, b.data[j]);
+            mem.push[*u8](?src, got);
+            j = j + 1;
+        }
+    }
+
+    # hunks: each change with the lines kept around it, as near ones run together
+    var e:  usize = 0;
+    var oa: usize = 0;  # the line of want at e
+    var ob: usize = 0;  # the line of got at e
+    for (e < signs.len) {
+        if (signs.data[e] == ' ') {
+            oa = oa + 1;
+            ob = ob + 1;
+            e  = e + 1;
+            cnt;
+        }
+        # a hunk starts some lines before its first change, and ends once a long enough run is kept
+        var lo:   usize = e;
+        var back: usize = 0;
+        for (lo > 0 && back < CONTEXT && signs.data[lo - 1] == ' ') {
+            lo   = lo - 1;
+            back = back + 1;
+        }
+        var hi:   usize = e;
+        var same: usize = 0;
+        for (hi < signs.len && same <= CONTEXT * 2) {
+            if (signs.data[hi] == ' ') { same = same + 1; }
+            or                         { same = 0; }
+            hi = hi + 1;
+        }
+        # the kept lines it ran past at the end, past the context, are not the hunk's
+        if (same > CONTEXT) { hi = hi - (same - CONTEXT); }
+        var na: usize = 0;
+        var nb: usize = 0;
+        var t:  usize = lo;
+        for (t < hi) {
+            if (signs.data[t] != '+') { na = na + 1; }
+            if (signs.data[t] != '-') { nb = nb + 1; }
+            t = t + 1;
+        }
+        mem.puts(out, "@@ -");
+        mem.puti(out, (oa - back + 1)::i64);
+        mem.putc(out, ',');
+        mem.puti(out, na::i64);
+        mem.puts(out, " +");
+        mem.puti(out, (ob - back + 1)::i64);
+        mem.putc(out, ',');
+        mem.puti(out, nb::i64);
+        mem.puts(out, " @@\n");
+        t = lo;
+        for (t < hi) {
+            mark(out, signs.data[t], src.data[t], from.data[t]);
+            if (t >= e) {
+                if (signs.data[t] != '+') { oa = oa + 1; }
+                if (signs.data[t] != '-') { ob = ob + 1; }
+            }
+            t = t + 1;
+        }
+        e = hi;
+    }
+    ret false;
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+
+#[testing]
+fun read(text: str, out: *Trial, why: *Bytes) bool {
+    ret parse(text, str_len(text), "t.test", out, why);
+}
+
+#[testing]
+fun said(why: *Bytes, what: str) bool {
+    ret str_equals(mem.z(why), what);
+}
+
+test parse__a_script_has_its_programs_and_its_steps_in_order {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var t:   Trial;
+    var why: Bytes = mem.list[u8]();
+    val ok:  bool  = read(
+        \\# the panel fills
+        \\set words = ["TODO"]
+        \\program grep -rn "a b" "say \"hi\"\n" .
+        \\out ./a.txt:3:TODO fix
+        \\out
+        \\err   warned
+        \\code 2
+        \\
+        \\run template.show
+        \\save a.txt
+        \\| TODO here
+        \\|
+        \\choose template.lines ./a.txt:3
+        \\wait 1.25
+        \\answer two words
+        \\dismiss
+        ,
+        ?t,
+        ?why);
+    if (!ok)                                     { ret 2; }
+    if (t.programs.len != 1 || t.steps.len != 7) { ret 3; }
+    val p: *Program = ?t.programs.data[0];
+    if (p.argv.len != 5 || !str_equals(p.argv.data[2], "a b") || !str_equals(p.argv.data[3], "say \"hi\"\n"))             { ret 4; }
+    if (!str_equals(mem.z(?p.out), "./a.txt:3:TODO fix\n\n") || !str_equals(mem.z(?p.errs), "  warned\n") || p.code != 2) { ret 5; }
+    val s: *Vector[Step] = ?t.steps;
+    if (s.data[0].act != SET || !str_equals(s.data[0].a, "words = [\"TODO\"]") || s.data[0].line != 2)                                      { ret 6; }
+    if (s.data[1].act != RUN || !str_equals(s.data[1].a, "template.show"))                                                                  { ret 7; }
+    if (s.data[2].act != SAVE || !s.data[2].has || !str_equals(mem.z(?s.data[2].text), "TODO here\n\n"))                                    { ret 8; }
+    if (s.data[3].act != CHOOSE || !str_equals(s.data[3].b, "./a.txt:3") || !str_equals(s.data[3].said, "choose template.lines ./a.txt:3")) { ret 9; }
+    if (s.data[4].act != WAIT || s.data[4].ms != 1250)                                                                                      { ret 10; }
+    if (s.data[6].act != DISMISS)                                                                                                           { ret 12; }
+    if (s.data[5].act != ANSWER || !str_equals(s.data[5].a, "two words"))                                                                   { ret 11; }
+    free(?t);
+}
+
+test parse__what_is_wrong_is_said_with_its_line {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var t:   Trial;
+    var why: Bytes = mem.list[u8]();
+    if (read("run\n", ?t, ?why) || !said(?why, "t.test:1: run takes 1 word")) { ret 2; }
+    free(?t);
+    if (read("\nout x\n", ?t, ?why) || !said(?why, "t.test:2: an out or an err line follows a program")) { ret 3; }
+    free(?t);
+    if (read("run a\n| x\n", ?t, ?why) || !said(?why, "t.test:2: a | line follows an open or a save")) { ret 4; }
+    free(?t);
+    if (read("jump a\n", ?t, ?why) || !said(?why, "t.test:1: there is no step jump")) { ret 5; }
+    free(?t);
+    if (read("program \"a\n", ?t, ?why) || !said(?why, "t.test:1: a quote is left open or holds an escape there is not")) { ret 6; }
+    free(?t);
+    if (read("wait soon\n", ?t, ?why) || !said(?why, "t.test:1: a wait is a number of seconds, as 2 or 0.5")) { ret 7; }
+    free(?t);
+    if (read("program grep\ncode x\n", ?t, ?why) || !said(?why, "t.test:2: a code is a whole number")) { ret 8; }
+    free(?t);
+    # a program's lines end at the next step, after which they are out of place
+    if (read("program grep\nrun a\ncode 1\n", ?t, ?why) || !said(?why, "t.test:3: a code line follows a program")) { ret 9; }
+    free(?t);
+}
+
+test quote__a_word_reads_back_as_it_was {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var out: Bytes       = mem.list[u8]();
+    var w:   Vector[str] = mem.list[str]();
+    quote_z("plain", ?out);
+    mem.putc(?out, ' ');
+    quote_z("two words", ?out);
+    mem.putc(?out, ' ');
+    quote_z("\"q\"\\", ?out);
+    mem.putc(?out, ' ');
+    var ctl: [_]u8 = "tab\there.\0";
+    ctl[8] = 1;
+    quote_z(?ctl[0], ?out);
+    mem.putc(?out, ' ');
+    quote(nil, 0, ?out);
+    if (!str_equals(mem.z(?out), "plain \"two words\" \"\\\"q\\\"\\\\\" \"tab\\there\\x01\" \"\"")) { ret 2; }
+    if (!words(out.data, out.len, ?w) || w.len != 5)                                                { ret 3; }
+    if (!str_equals(w.data[1], "two words") || !str_equals(w.data[2], "\"q\"\\"))                   { ret 4; }
+    if (!str_equals(w.data[3], ?ctl[0]) || w.data[4][0] != 0)                                       { ret 5; }
+    words_free(?w);
+}
+
+test diff__the_same_texts_say_nothing_and_others_say_where_they_part {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var out: Bytes = mem.list[u8]();
+    val a:   str   = "one\ntwo\nthree\n";
+    # a line's end written \r\n is the same line
+    if (!diff(a, str_len(a), "one\r\ntwo\r\nthree\r\n", 17, ?out) || out.len != 0) { ret 2; }
+    val b: str = "one\n2\nthree\nfour\n";
+    if (diff(a, str_len(a), b, str_len(b), ?out))                                     { ret 3; }
+    if (!str_equals(mem.z(?out), "@@ -1,3 +1,4 @@\n one\n-two\n+2\n three\n+four\n")) { ret 4; }
+    # changes far apart are hunks of their own, each with three lines kept about it
+    out.len = 0;
+    val c: str = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\n";
+    val d: str = "A\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nL\n";
+    if (diff(c, str_len(c), d, str_len(d), ?out))                                                               { ret 5; }
+    if (!str_equals(mem.z(?out), "@@ -1,4 +1,4 @@\n-a\n+A\n b\n c\n d\n@@ -9,4 +9,4 @@\n i\n j\n k\n-l\n+L\n")) { ret 6; }
+    # nothing wanted is all added
+    out.len = 0;
+    if (diff(nil, 0, "x\n", 2, ?out) || !str_equals(mem.z(?out), "@@ -1,0 +1,1 @@\n+x\n")) { ret 7; }
+}

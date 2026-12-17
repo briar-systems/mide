@@ -1,15 +1,11 @@
 # what a script does with views: mide.view
 use mevl.vm;
-use loom.core.ui;
 use mide.base.mem;
 use mide.base.mem.Bytes;
-use mide.core.app;
 use mide.core.panels;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.read;
-use mide.ui.panes;
-use mide.ui.views;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.size.usize;
@@ -35,8 +31,10 @@ fun panel(c: *vm.Call, x: *Ext) *panels.Panel {
     ret p;
 }
 
-fun redraw() {
-    if (host.editor != nil) { ui.redraw(host.editor.u); }
+# tell the editor a panel changed
+fun changed(p: *panels.Panel) {
+    val e: *host.Editor = host.editor;
+    if (e != nil) { e.panel(e.ctx, p); }
 }
 
 fun add(c: *vm.Call) vm.Value {
@@ -67,7 +65,7 @@ fun add(c: *vm.Call) vm.Value {
     if (title[0] == 0) { title = name; }
     panels.retitle(p, title);
     panels.hint(p, read.text(m, of, "empty"));
-    redraw();
+    changed(p);
     ret vm.NIL;
 }
 
@@ -104,7 +102,7 @@ fun rows(c: *vm.Call) vm.Value {
     }
     panels.settle(p, ?kept);
     mem.drop[u8](?kept);
-    redraw();
+    changed(p);
     ret vm.NIL;
 }
 
@@ -112,27 +110,25 @@ fun title(c: *vm.Call) vm.Value {
     val p: *panels.Panel = panel(c, vm.host(c));
     if (p == nil) { ret vm.NIL; }
     panels.retitle(p, read.arg_text(c, 1));
-    redraw();
+    changed(p);
     ret vm.NIL;
 }
 
 fun show(c: *vm.Call) vm.Value {
     val p: *panels.Panel = panel(c, vm.host(c));
-    if (p == nil || host.editor == nil) { ret vm.NIL; }
+    val e: *host.Editor  = host.editor;
+    if (p == nil || e == nil) { ret vm.NIL; }
     # only what a person asked for takes the keyboard
     val grab: bool = host.user && (vm.is_nil(vm.arg(c, 1)) || vm.as_bool(vm.arg(c, 1)));
-    views.show_panel(host.editor, p, grab);
+    e.show(e.ctx, p, grab);
     ret vm.NIL;
 }
 
 fun shown(c: *vm.Call) vm.Value {
     val p: *panels.Panel = panel(c, vm.host(c));
-    if (p == nil || host.editor == nil) { ret vm.bool(false); }
-    var tab:  usize = 0;
-    val leaf: usize = panes.find(?host.editor.lay, app.PANEL, p, ?tab);
-    if (leaf == panes.NONE) { ret vm.bool(false); }
-    val in: *panes.Node = panes.at(?host.editor.lay, leaf);
-    ret vm.bool(in.tab == tab && !in.folded);
+    val e: *host.Editor  = host.editor;
+    if (p == nil || e == nil) { ret vm.bool(false); }
+    ret vm.bool(e.shown(e.ctx, p));
 }
 
 fun picked(c: *vm.Call) vm.Value {
@@ -146,7 +142,7 @@ fun select(c: *vm.Call) vm.Value {
     val p: *panels.Panel = panel(c, vm.host(c));
     if (p == nil) { ret vm.NIL; }
     panels.select(p, read.arg_text(c, 1));
-    redraw();
+    changed(p);
     ret vm.NIL;
 }
 

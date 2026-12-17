@@ -6,14 +6,16 @@
 # all of it goes when the extension does.
 
 use mevl.vm;
+use mide.base.clock;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.paths;
-use mide.core.app.App;
 use mide.core.calls;
 use mide.core.config;
+use mide.core.panels;
 use mide.sys.watch;
 use mide.text.doc;
+use mide.text.doc.Doc;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -21,6 +23,7 @@ use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
+use std.types.view.View;
 
 # a version of the mide.* modules. a minor version adds to its major's and takes nothing
 # away, so a program written for one runs on any later minor of the same major
@@ -83,8 +86,136 @@ pub var LIMIT: f64 = 2.0;
 # the seconds a function it left may run each time it is called. the editor waits on it
 pub var CALL_LIMIT: f64 = 0.25;
 
-# the editor, set as it starts, for what a program does to it. nil in a tool that has none
-pub var editor: *App = nil;
+# what a program asks a person
+pub def Kind: u8;
+pub val LINE: Kind = 0;  # a line of text, handed to the function
+pub val PICK: Kind = 1;  # one of a list, whose id is handed to the function
+pub val YES:  Kind = 2;  # a yes or a no, the function called on a yes
+
+# one thing to pick among
+# ---
+# id:     what it is to the extension
+# label:  what it says
+# detail: said after it, dimmer, "" for nothing
+pub rec Item {
+    id:     str;
+    label:  str;
+    detail: str;
+}
+
+# a question a program asks, its texts the program's own until the call returns
+# ---
+# kind:  what is asked
+# owner: the extension that asks
+# hook:  the function the answer goes to
+# title: what the box is headed, or the question
+# start: the text a line starts as, "" for none
+# items: for PICK, what there is to pick among
+pub rec Question {
+    kind:  Kind;
+    owner: u16;
+    hook:  u32;
+    title: str;
+    start: str;
+    items: Vector[Item];
+}
+
+# a text shown in a tab that is no file's
+# ---
+# name:  its full name, beginning with the extension's account and id
+# title: what its tab says
+# like:  a file's name or ending that says its language, "" for none
+# text:  what it holds
+# focus: it takes the keyboard
+pub rec Page {
+    name:  str;
+    title: str;
+    like:  str;
+    text:  View;
+    focus: bool;
+}
+
+# a program to start, its texts the caller's
+# ---
+# argv:   its words, the program first
+# n:      how many there are
+# folder: where it runs as the program said it, "" for the folder the editor is open on
+# input:  what it is fed
+pub rec Run {
+    argv:   *str;
+    n:      usize;
+    folder: str;
+    input:  View;
+}
+
+# the editor's side of the mide.* modules: everything a program's call does past what the
+# modules keep themselves. the modules check what a program hands them and decide what it
+# means, and only then hand it here, so whatever supplies this sees each call as the
+# editor would. the editor that runs supplies one, and `mide ext test` one that records
+# what it is asked and answers from a script. every function takes ctx first
+# ---
+# ctx:     what the one that supplies it keeps
+# now:     milliseconds on a clock that only runs forward, which timers are due by
+# say:     say something on the status bar: a level of app's, who says it, and what
+# status:  what the extensions keep on the status bar changed
+# panel:   a panel's rows, cursor or title changed
+# show:    bring a panel on screen, taking the keyboard when grab is set
+# shown:   whether a panel is on screen
+# want:    run a command by its full name, as a key bound to it would, once the function
+#          that asked has given back. false when there is no such command
+# folder:  the folder the editor is open on
+# doc:     the document being worked on, or nil
+# edited:  a program changed the text of a document
+# open:    open a file by the path a program said, at a line and a column counted from 1,
+#          0 for none, taking the keyboard when grab is set
+# page:    show a page
+# asking:  whether a box is open already, so nothing more may be asked
+# ask:     ask a person something, the answer posted as a call to the question's hook
+# unask:   an extension ended, and is owed no answer
+# start:   start a program, nil when it cannot be
+# take:    take in what a program wrote since, each stream kept to a most and the rest
+#          let go, true once it has ended and all it wrote is in
+# code:    the status a program ended with
+# end:     end a program, if it runs, and let go of it
+# look:    watch a path a program said, a folder when it ends in a separator
+# changed: whether a path watched changed since this was last asked
+# unlook:  watch a path no longer
+# setting: what a setting of an extension holds, its kind set, or nil when it declared none
+pub rec Editor {
+    ctx:     ptr;
+    now:     fun(ptr) i64;
+    say:     fun(ptr, u8, str, str);
+    status:  fun(ptr);
+    panel:   fun(ptr, *panels.Panel);
+    show:    fun(ptr, *panels.Panel, bool);
+    shown:   fun(ptr, *panels.Panel) bool;
+    want:    fun(ptr, str) bool;
+    folder:  fun(ptr) str;
+    doc:     fun(ptr) *Doc;
+    edited:  fun(ptr, *Doc);
+    open:    fun(ptr, str, usize, usize, bool);
+    page:    fun(ptr, *Page);
+    asking:  fun(ptr) bool;
+    ask:     fun(ptr, *Question);
+    unask:   fun(ptr, u16);
+    start:   fun(ptr, *Run) ptr;
+    take:    fun(ptr, ptr, *Bytes, *Bytes, usize) bool;
+    code:    fun(ptr, ptr) i64;
+    end:     fun(ptr, ptr);
+    look:    fun(ptr, str) ptr;
+    changed: fun(ptr, ptr) bool;
+    unlook:  fun(ptr, ptr);
+    setting: fun(ptr, *Ext, str, *config.Kind) *config.Slot;
+}
+
+# the editor programs reach, set as it starts. nil in a tool that has none
+pub var editor: *Editor = nil;
+
+# the time by the editor's clock in milliseconds, the system's where there is no editor
+pub fun now() i64 {
+    if (editor == nil) { ret clock.now(); }
+    ret editor.now(editor.ctx);
+}
 
 # whether a person asked for what is running now, by a key or a press, so that it may
 # take the keyboard. nothing that happens by itself may

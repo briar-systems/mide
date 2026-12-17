@@ -1,0 +1,297 @@
+# the editor that runs, as the side of the mide.* modules that programs reach
+use loom.core.ui;
+use mide.base.clock;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.base.paths;
+use mide.core.app;
+use mide.core.app.App;
+use mide.core.calls;
+use mide.core.commands;
+use mide.core.config;
+use mide.core.disk;
+use mide.core.docs;
+use mide.core.panels;
+use mide.ext.host;
+use mide.ext.host.Ext;
+use mide.sys.proc;
+use mide.sys.watch;
+use tb: mide.text.buffer;
+use mide.text.buffer.Pos;
+use mide.text.doc;
+use mide.text.doc.Doc;
+use mide.ui.panes;
+use mide.ui.prompt;
+use mide.ui.views;
+use fw: std.filesystem.watch;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+
+# a path watched for a program
+# ---
+# look: the watch
+# was:  the path as it last was
+rec Eye {
+    look: *watch.Look;
+    was:  doc.Stamp;
+}
+
+var side: host.Editor;
+
+# the side of the mide.* modules an app is
+# ---
+# a:   the app
+# ret: what host.editor is set to
+pub fun editor(a: *App) *host.Editor {
+    side = host.Editor{
+        ctx:     a,
+        now:     now,
+        say:     say,
+        status:  status,
+        panel:   panel,
+        show:    show,
+        shown:   shown,
+        want:    want,
+        folder:  folder,
+        doc:     shown_doc,
+        edited:  edited,
+        open:    open,
+        page:    page,
+        asking:  asking,
+        ask:     ask,
+        unask:   unask,
+        start:   start,
+        take:    take,
+        code:    code,
+        end:     end,
+        look:    look,
+        changed: changed,
+        unlook:  unlook,
+        setting: setting
+    };
+    ret ?side;
+}
+
+fun now(ctx: ptr) i64 {
+    ret clock.now();
+}
+
+fun say(ctx: ptr, level: u8, who: str, what: str) {
+    var head: Bytes = mem.list[u8]();
+    mem.puts(?head, who);
+    mem.puts(?head, ": ");
+    app.say(ctx, level, mem.z(?head), what);
+    mem.drop[u8](?head);
+}
+
+# what every extension keeps on the status bar, as one text
+fun status(ctx: ptr) {
+    val a: *App = ctx;
+    a.status.len = 0;
+    var i: usize = 0;
+    for (i < host.all.len) {
+        val x: *Ext = host.all.data[i];
+        i = i + 1;
+        if (x.status.len == 0) { cnt; }
+        mem.put(?a.status, x.status.data, x.status.len);
+        mem.puts(?a.status, "   ");
+    }
+    ui.redraw(a.u);
+}
+
+fun panel(ctx: ptr, p: *panels.Panel) {
+    val a: *App = ctx;
+    ui.redraw(a.u);
+}
+
+fun show(ctx: ptr, p: *panels.Panel, grab: bool) {
+    views.show_panel(ctx, p, grab);
+}
+
+fun shown(ctx: ptr, p: *panels.Panel) bool {
+    val a:    *App  = ctx;
+    var tab:  usize = 0;
+    val leaf: usize = panes.find(?a.lay, app.PANEL, p, ?tab);
+    if (leaf == panes.NONE) { ret false; }
+    val in: *panes.Node = panes.at(?a.lay, leaf);
+    ret in.tab == tab && !in.folded;
+}
+
+fun want(ctx: ptr, name: str) bool {
+    ret commands.want(ctx, name);
+}
+
+fun folder(ctx: ptr) str {
+    ret app.base(ctx);
+}
+
+fun shown_doc(ctx: ptr) *Doc {
+    ret app.shown(ctx);
+}
+
+fun edited(ctx: ptr, d: *Doc) {
+    val a: *App = ctx;
+    ui.redraw(a.u);
+}
+
+fun open(ctx: ptr, said: str, line: usize, column: usize, grab: bool) {
+    val a:    *App = ctx;
+    val path: str  = paths.absolute(app.base(a), said);
+    var d:    *Doc = nil;
+    if (grab) { d = docs.open(a, path); }
+    or {
+        d = docs.hold(a, path);
+        if (d != nil) { docs.show(a, d); }
+    }
+    mem.free(path);
+    if (d != nil && line >= 1) {
+        var at: Pos = Pos{line: line - 1, col: 0};
+        at = tb.clamp(?d.buf, at);
+        val ln:   *Bytes = tb.line(?d.buf, at.line);
+        var left: usize  = column;
+        for (left > 1 && at.col < ln.len) {
+            at.col = tb.next(ln, at.col);
+            left   = left - 1;
+        }
+        docs.jump(a, d, at);
+    }
+    ui.redraw(a.u);
+}
+
+fun page(ctx: ptr, p: *host.Page) {
+    docs.page(ctx, p.name, p.title, p.like, p.text.data, p.text.len, p.focus);
+}
+
+fun asking(ctx: ptr) bool {
+    val a: *App = ctx;
+    ret a.prompt.open || a.ask;
+}
+
+fun ask(ctx: ptr, q: *host.Question) {
+    val a: *App = ctx;
+    a.asked.owner     = q.owner;
+    a.asked.then      = nil;
+    a.asked.hook      = q.hook;
+    a.asked.title.len = 0;
+    mem.puts(?a.asked.title, q.title);
+    var i: usize = 0;
+    for (i < a.asked.ids.len) {
+        mem.free(a.asked.ids.data[i]);
+        i = i + 1;
+    }
+    a.asked.ids.len = 0;
+    ui.redraw(a.u);
+    if (q.kind == host.YES) {
+        app.question(a, app.ASK_EXT, q.title, nil);
+        ret;
+    }
+    if (q.kind == host.LINE) {
+        var start: str = q.start;
+        if (start[0] == 0) { start = nil; }
+        prompt.ask(?a.prompt, app.Q_EXT, mem.z(?a.asked.title), start, true);
+        ret;
+    }
+    prompt.ask(?a.prompt, app.Q_EXT_PICK, mem.z(?a.asked.title), nil, false);
+    i = 0;
+    for (i < q.items.len) {
+        val it:     *host.Item = ?q.items.data[i];
+        var detail: str        = it.detail;
+        if (detail[0] == 0) { detail = nil; }
+        prompt.add(?a.prompt, it.label, detail, a.asked.ids.len);
+        mem.push[str](?a.asked.ids, mem.dup(it.id));
+        i = i + 1;
+    }
+}
+
+fun unask(ctx: ptr, owner: u16) {
+    val a: *App = ctx;
+    if (a.asked.owner == owner) { a.asked.hook = calls.NONE; }
+}
+
+fun start(ctx: ptr, r: *host.Run) ptr {
+    val c:   *proc.Child = mem.new[proc.Child]();
+    val cwd: str         = paths.absolute(app.base(ctx), r.folder);
+    # the words handed on end with a nil
+    var argv: [64]str;
+    var i:    usize = 0;
+    for (i < r.n && i < 63) {
+        argv[i] = r.argv[i];
+        i       = i + 1;
+    }
+    argv[i] = nil;
+    val ok: bool = proc.start(c, ?argv[0], i, nil, cwd, false);
+    mem.free(cwd);
+    if (!ok) {
+        mem.del[proc.Child](c);
+        ret nil;
+    }
+    if (r.input.len > 0) { proc.give(c, r.input.data, r.input.len); }
+    or                   { proc.hush(c); }
+    ret c;
+}
+
+# take in a stream, what is past the most that is kept let go
+fun pipe(p: *proc.Pipe, to: *Bytes, most: usize) {
+    if (to.len < most) {
+        proc.take(p, to);
+        ret;
+    }
+    var spill: Bytes = mem.list[u8]();
+    proc.take(p, ?spill);
+    mem.drop[u8](?spill);
+}
+
+fun take(ctx: ptr, h: ptr, out: *Bytes, errs: *Bytes, most: usize) bool {
+    val c: *proc.Child = h;
+    pipe(c.out, out, most);
+    pipe(c.errs, errs, most);
+    if (!proc.exited(c) || !proc.over(c.out) || !proc.over(c.errs)) { ret false; }
+    pipe(c.out, out, most);
+    pipe(c.errs, errs, most);
+    ret true;
+}
+
+fun code(ctx: ptr, h: ptr) i64 {
+    val c: *proc.Child = h;
+    ret c.code::i64;
+}
+
+fun end(ctx: ptr, h: ptr) {
+    val c: *proc.Child = h;
+    proc.stop(c);
+    mem.del[proc.Child](c);
+}
+
+fun look(ctx: ptr, said: str) ptr {
+    val path: str        = paths.absolute(app.base(ctx), said);
+    var kind: fw.Subject = fw.FILE;
+    if (paths.is_separator(said[str_len(said) - 1])) { kind = fw.ENTRIES; }
+    val e: *Eye = mem.new[Eye]();
+    e.look = watch.look(path, kind);
+    e.was  = disk.stamp(path);
+    mem.free(path);
+    ret e;
+}
+
+fun changed(ctx: ptr, h: ptr) bool {
+    val e: *Eye = h;
+    if (watch.take(e.look) == watch.NONE) { ret false; }
+    val is: doc.Stamp = disk.stamp(e.look.path);
+    if (e.look.kind == fw.FILE && disk.same(is, e.was)) { ret false; }
+    e.was = is;
+    ret true;
+}
+
+fun unlook(ctx: ptr, h: ptr) {
+    val e: *Eye = h;
+    watch.drop(e.look);
+    mem.del[Eye](e);
+}
+
+fun setting(ctx: ptr, x: *Ext, key: str, kind: *config.Kind) *config.Slot {
+    ret config.extra(x.cfg, x.id, key, kind);
+}

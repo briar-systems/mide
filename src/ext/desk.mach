@@ -1,13 +1,8 @@
 # what a script does with the editor itself: mide.editor
-use loom.core.ui;
 use mevl.vm;
 use mide.base.mem;
 use mide.base.mem.Bytes;
-use mide.base.paths;
 use mide.core.app;
-use mide.core.app.App;
-use mide.core.calls;
-use mide.core.docs;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.read;
@@ -16,7 +11,6 @@ use mide.text.buffer.Pos;
 use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.text.edit;
-use mide.ui.prompt;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
@@ -40,13 +34,10 @@ fun bytes_of(m: *vm.Vm, b: *Bytes) vm.Value {
 }
 
 fun note(c: *vm.Call, level: u8) vm.Value {
-    val x: *Ext = vm.host(c);
-    if (host.editor == nil) { ret vm.NIL; }
-    var said: Bytes = mem.list[u8]();
-    mem.puts(?said, x.id);
-    mem.puts(?said, ": ");
-    app.say(host.editor, level, mem.z(?said), read.arg_text(c, 0));
-    mem.drop[u8](?said);
+    val x: *Ext         = vm.host(c);
+    val e: *host.Editor = host.editor;
+    if (e == nil) { ret vm.NIL; }
+    e.say(e.ctx, level, x.id, read.arg_text(c, 0));
     ret vm.NIL;
 }
 
@@ -58,20 +49,6 @@ fun warn(c: *vm.Call) vm.Value {
     ret note(c, app.WARNING);
 }
 
-# what every extension keeps on the status bar, as one text
-pub fun restatus(a: *App) {
-    a.status.len = 0;
-    var i: usize = 0;
-    for (i < host.all.len) {
-        val x: *Ext = host.all.data[i];
-        i = i + 1;
-        if (x.status.len == 0) { cnt; }
-        mem.put(?a.status, x.status.data, x.status.len);
-        mem.puts(?a.status, "   ");
-    }
-    ui.redraw(a.u);
-}
-
 fun status(c: *vm.Call) vm.Value {
     val x: *Ext = vm.host(c);
     val s: View = vm.as_str(vm.arg(c, 0));
@@ -80,20 +57,23 @@ fun status(c: *vm.Call) vm.Value {
     if (n > STATUS) { n = STATUS; }
     # a text is not cut inside a character
     for (n < s.len && n > 0 && (s.data[n] & 0xc0) == 0x80) { n = n - 1; }
-    if (n > 0)              { mem.put(?x.status, s.data, n); }
-    if (host.editor != nil) { restatus(host.editor); }
+    if (n > 0) { mem.put(?x.status, s.data, n); }
+    val e: *host.Editor = host.editor;
+    if (e != nil) { e.status(e.ctx); }
     ret vm.NIL;
 }
 
 fun folder(c: *vm.Call) vm.Value {
-    if (host.editor == nil) { ret text_of(c.vm, ""); }
-    ret text_of(c.vm, app.base(host.editor));
+    val e: *host.Editor = host.editor;
+    if (e == nil) { ret text_of(c.vm, ""); }
+    ret text_of(c.vm, e.folder(e.ctx));
 }
 
 # the document being worked on, or nil
 fun shown() *Doc {
-    if (host.editor == nil) { ret nil; }
-    ret app.shown(host.editor);
+    val e: *host.Editor = host.editor;
+    if (e == nil) { ret nil; }
+    ret e.doc(e.ctx);
 }
 
 fun file(c: *vm.Call) vm.Value {
@@ -150,44 +130,29 @@ fun insert(c: *vm.Call) vm.Value {
     if (d == nil || s.len == 0) { ret vm.NIL; }
     edit.type(d, s.data, s.len);
     doc.settle(d);
-    ui.redraw(host.editor.u);
+    host.editor.edited(host.editor.ctx, d);
     ret vm.NIL;
 }
 
 fun open(c: *vm.Call) vm.Value {
-    val a: *App = host.editor;
-    if (a == nil) { ret vm.NIL; }
+    val e: *host.Editor = host.editor;
+    if (e == nil) { ret vm.NIL; }
     val said: str = read.arg_text(c, 0);
     if (said[0] == 0) { ret vm.fail(c, "there is no path to open"); }
-    val path: str  = paths.absolute(app.base(a), said);
-    var d:    *Doc = nil;
+    var line:   usize = 0;
+    var column: usize = 0;
+    val to:     f64   = vm.as_num(vm.arg(c, 1));
+    val left:   f64   = vm.as_num(vm.arg(c, 2));
+    if (to >= 1.0)               { line = to::usize; }
+    if (line > 0 && left >= 1.0) { column = left::usize; }
     # only what a person asked for takes the keyboard to the file
-    if (host.user) { d = docs.open(a, path); }
-    or {
-        d = docs.hold(a, path);
-        if (d != nil) { docs.show(a, d); }
-    }
-    mem.free(path);
-    if (d == nil) { ret vm.NIL; }
-    val to: f64 = vm.as_num(vm.arg(c, 1));
-    if (to >= 1.0) {
-        var at: Pos = Pos{line: to::usize - 1, col: 0};
-        at = tb.clamp(?d.buf, at);
-        val ln:   *Bytes = tb.line(?d.buf, at.line);
-        var left: f64    = vm.as_num(vm.arg(c, 2));
-        for (left > 1.0 && at.col < ln.len) {
-            at.col = tb.next(ln, at.col);
-            left   = left - 1.0;
-        }
-        docs.jump(a, d, at);
-    }
-    ui.redraw(a.u);
+    e.open(e.ctx, said, line, column, host.user);
     ret vm.NIL;
 }
 
 fun show(c: *vm.Call) vm.Value {
-    val a: *App = host.editor;
-    if (a == nil) { ret vm.NIL; }
+    val e: *host.Editor = host.editor;
+    if (e == nil) { ret vm.NIL; }
     val m:     *vm.Vm   = c.vm;
     val of:    vm.Value = vm.arg(c, 0);
     val wrote: str      = read.text(m, of, "name");
@@ -196,60 +161,55 @@ fun show(c: *vm.Call) vm.Value {
     if (title[0] == 0)                 { title = wrote; }
     var named: Bytes = mem.list[u8]();
     fin { mem.drop[u8](?named); }
-    val name: str  = host.full(vm.host(c), wrote, ?named);
-    val body: View = vm.as_str(vm.at(m, of, "text"));
-    docs.page(a, name, title, read.text(m, of, "like"), body.data, body.len, host.user && read.flag(m, of, "focus"));
+    var p: host.Page = host.Page{
+        name:  host.full(vm.host(c), wrote, ?named),
+        title: title,
+        like:  read.text(m, of, "like"),
+        text:  vm.as_str(vm.at(m, of, "text")),
+        focus: host.user && read.flag(m, of, "focus")
+    };
+    if (p.text.data == nil) { p.text = View{data: "", len: 0}; }
+    e.page(e.ctx, ?p);
     ret vm.NIL;
 }
 
 # whether what is running may ask a person something now, with why not said
 fun may_ask(c: *vm.Call) bool {
-    val a: *App = host.editor;
-    if (a == nil) { ret false; }
+    val e: *host.Editor = host.editor;
+    if (e == nil) { ret false; }
     if (!host.user) {
         vm.fail(c, "only what a person just asked for may ask them something");
         ret false;
     }
-    if (a.prompt.open || a.ask) {
+    if (e.asking(e.ctx)) {
         vm.fail(c, "a box is open already");
         ret false;
     }
     ret true;
 }
 
-# note who asks and what the answer goes to
-fun asking(a: *App, x: *Ext, title: str, then: vm.Value) {
-    a.asked.owner     = x.owner;
-    a.asked.then      = nil;
-    a.asked.hook      = host.hold(x, then);
-    a.asked.title.len = 0;
-    mem.puts(?a.asked.title, title);
-    var i: usize = 0;
-    for (i < a.asked.ids.len) {
-        mem.free(a.asked.ids.data[i]);
-        i = i + 1;
-    }
-    a.asked.ids.len = 0;
-    ui.redraw(a.u);
+# ask a question whose answer goes to a function the program handed over
+fun asked(c: *vm.Call, q: *host.Question, then: vm.Value) {
+    val x: *Ext         = vm.host(c);
+    val e: *host.Editor = host.editor;
+    q.owner = x.owner;
+    q.hook  = host.hold(x, then);
+    e.ask(e.ctx, q);
 }
 
 fun ask(c: *vm.Call) vm.Value {
     if (!may_ask(c)) { ret vm.NIL; }
-    val a: *App = host.editor;
-    asking(a, vm.host(c), read.arg_text(c, 0), vm.arg(c, 2));
-    var start: str = read.arg_text(c, 1);
-    if (start[0] == 0) { start = nil; }
-    prompt.ask(?a.prompt, app.Q_EXT, mem.z(?a.asked.title), start, true);
+    var q: host.Question = host.Question{kind: host.LINE, title: read.arg_text(c, 0), start: read.arg_text(c, 1)};
+    asked(c, ?q, vm.arg(c, 2));
     ret vm.NIL;
 }
 
 fun pick(c: *vm.Call) vm.Value {
     if (!may_ask(c)) { ret vm.NIL; }
-    val a:    *App     = host.editor;
-    val m:    *vm.Vm   = c.vm;
-    val list: vm.Value = vm.arg(c, 1);
-    asking(a, vm.host(c), read.arg_text(c, 0), vm.arg(c, 2));
-    prompt.ask(?a.prompt, app.Q_EXT_PICK, mem.z(?a.asked.title), nil, false);
+    val m:    *vm.Vm        = c.vm;
+    val list: vm.Value      = vm.arg(c, 1);
+    var q:    host.Question = host.Question{kind: host.PICK, title: read.arg_text(c, 0), start: "", items: mem.list[host.Item]()};
+    fin { mem.drop[host.Item](?q.items); }
     var n: usize = 0;
     if (vm.is_array(list)) { n = vm.len(list)::usize; }
     var i: usize = 0;
@@ -257,31 +217,28 @@ fun pick(c: *vm.Call) vm.Value {
         val of: vm.Value = vm.item(list, i::u64);
         i = i + 1;
         if (!vm.is_record(of)) { cnt; }
-        var label:  str = read.text(m, of, "label");
-        var detail: str = read.text(m, of, "detail");
-        if (label[0] == 0)  { label = read.text(m, of, "id"); }
-        if (detail[0] == 0) { detail = nil; }
-        prompt.add(?a.prompt, label, detail, a.asked.ids.len);
-        mem.push[str](?a.asked.ids, mem.dup(read.text(m, of, "id")));
+        var it: host.Item = host.Item{id: read.text(m, of, "id"), label: read.text(m, of, "label"), detail: read.text(m, of, "detail")};
+        if (it.label[0] == 0) { it.label = it.id; }
+        mem.push[host.Item](?q.items, it);
     }
+    asked(c, ?q, vm.arg(c, 2));
     ret vm.NIL;
 }
 
 fun confirm(c: *vm.Call) vm.Value {
     if (!may_ask(c)) { ret vm.NIL; }
-    val a: *App = host.editor;
-    asking(a, vm.host(c), "", vm.arg(c, 1));
-    app.question(a, app.ASK_EXT, read.arg_text(c, 0), nil);
+    var q: host.Question = host.Question{kind: host.YES, title: read.arg_text(c, 0), start: ""};
+    asked(c, ?q, vm.arg(c, 1));
     ret vm.NIL;
 }
 
 # an extension that ends is owed no answer, and keeps nothing on the status bar
 pub fun drop(x: *Ext) {
     x.status.len = 0;
-    val a: *App = host.editor;
-    if (a == nil)                 { ret; }
-    if (a.asked.owner == x.owner) { a.asked.hook = calls.NONE; }
-    restatus(a);
+    val e: *host.Editor = host.editor;
+    if (e == nil) { ret; }
+    e.unask(e.ctx, x.owner);
+    e.status(e.ctx);
 }
 
 # supply what mide.editor declares

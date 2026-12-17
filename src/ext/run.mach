@@ -41,10 +41,7 @@ pub fun trim(x: *Ext) {
 }
 
 # make one call, and say so on the status bar when the function failed or ran on
-# ---
-# a: the app, or nil where there is none to say it to
-# c: the call
-fun make(a: *App, c: *calls.Call) {
+fun make(c: *calls.Call) {
     val x: *Ext = host.of(c.owner);
     if (x == nil || x.vm == nil || c.hook::usize >= x.hooks.len) { ret; }
     val wait: i64 = clock.now() - c.posted;
@@ -74,14 +71,13 @@ fun make(a: *App, c: *calls.Call) {
     mem.put(?x.said, why.data, why.len);
     mem.putc(?x.said, '\n');
     trim(x);
-    if (a == nil) { ret; }
+    val e: *host.Editor = host.editor;
+    if (e == nil) { ret; }
     var first: Bytes = mem.list[u8]();
-    mem.puts(?first, x.id);
-    mem.puts(?first, ": ");
     i = 0;
     for (i < why.len && why.data[i] != '\n') { i = i + 1; }
     mem.put(?first, why.data, i);
-    app.say(a, app.ERROR, mem.z(?first), nil);
+    e.say(e.ctx, app.ERROR, x.id, mem.z(?first));
     mem.drop[u8](?first);
 }
 
@@ -92,19 +88,18 @@ pub fun frame(a: *App) {
     if (host.all.a == nil || host.all.len == 0) { ret; }
     val until: i64 = clock.now() + FRAME_MS;
     spawn.poll();
-    hear.poll(a);
-    if (dispatch(a, until)) { ui.redraw(a.u); }
+    hear.poll();
+    if (dispatch(until)) { ui.redraw(a.u); }
 }
 
 # make the calls that wait
 # ---
-# a:   the app, or nil where there is none
 # ret: whether any were made
-pub fun drain(a: *App) bool {
-    ret dispatch(a, 0);
+pub fun drain() bool {
+    ret dispatch(0);
 }
 
-fun dispatch(a: *App, until: i64) bool {
+fun dispatch(until: i64) bool {
     if (dispatching || calls.count() == 0) { ret false; }
     dispatching = true;
     fin { dispatching = false; }
@@ -113,7 +108,7 @@ fun dispatch(a: *App, until: i64) bool {
     var c:       calls.Call;
     var done:    usize = 0;
     for (calls.take(through, ?c)) {
-        make(a, ?c);
+        make(?c);
         calls.free(?c);
         done = done + 1;
 

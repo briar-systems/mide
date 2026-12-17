@@ -5,28 +5,19 @@
 # the editor is never in the middle of its own work when a program runs.
 
 use mevl.vm;
-use mide.base.clock;
 use mide.base.mem;
-use mide.base.paths;
-use mide.core.app;
-use mide.core.app.App;
 use mide.core.calls;
-use mide.core.disk;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.read;
-use mide.sys.watch;
-use mide.text.doc;
 use mide.text.doc.Doc;
 use std.collections.vector.Vector;
-use fw: std.filesystem.watch;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
-use std.types.string.str_len;
 
 # the declarations a script sees as mide.event
 #[embed("api/event.mevl")]
@@ -57,14 +48,12 @@ rec Timer {
 # a function waiting on a path on disk
 # ---
 # said: the path as the program gave it, owned
-# look: the watch on it, or nil until the first frame, when the editor knows its folder
-# was:  the path as it last was
+# look: the editor's watch on it, or nil until the first poll, when the editor knows its folder
 rec Eye {
     owner: u16;
     hook:  u32;
     said:  str;
-    look:  *watch.Look;
-    was:   doc.Stamp;
+    look:  ptr;
 }
 
 var ears:   Vector[Ear];
@@ -104,7 +93,7 @@ fun timer(c: *vm.Call, again: bool) vm.Value {
     if (again && wait < SOONEST) { wait = SOONEST; }
     begin();
     born = born + 1;
-    var t: Timer = Timer{id: born, owner: x.owner, hook: hook, due: clock.now() + wait, every: 0};
+    var t: Timer = Timer{id: born, owner: x.owner, hook: hook, due: host.now() + wait, every: 0};
     if (again) { t.every = wait; }
     mem.push[Timer](?timers, t);
     ret vm.num(born::f64);
@@ -167,21 +156,21 @@ pub fun drop(owner: u16) {
             i = i + 1;
             cnt;
         }
-        watch.drop(eyes.data[i].look);
+        if (eyes.data[i].look != nil) { host.editor.unlook(host.editor.ctx, eyes.data[i].look); }
         mem.free(eyes.data[i].said);
         mem.cut[Eye](?eyes, i, 1);
     }
 }
 
 # leave a call for everything that has come round: what happened to files, the timers
-# that are due, and the paths that changed
-# ---
-# a: the app, or nil where there is none, and so no document and no folder to watch in
-pub fun poll(a: *App) {
+# that are due, and the paths that changed. with no editor there is no document and no
+# folder to watch in
+pub fun poll() {
     if (ears.a == nil) { ret; }
+    val e: *host.Editor = host.editor;
     # the document being worked on is told of when it becomes another
     var d: *Doc = nil;
-    if (a != nil) { d = app.shown(a); }
+    if (e != nil) { d = e.doc(e.ctx); }
     if (d != nil && d.id != shown) {
         shown = d.id;
         calls.event(calls.SHOW, d.path);
@@ -204,7 +193,7 @@ pub fun poll(a: *App) {
     }
     if (calls.events.a != nil) { calls.events.len = 0; }
 
-    val at: i64 = clock.now();
+    val at: i64 = host.now();
     i = 0;
     for (i < timers.len) {
         val t: *Timer = ?timers.data[i];
@@ -224,24 +213,16 @@ pub fun poll(a: *App) {
     }
 
     i = 0;
-    for (a != nil && i < eyes.len) {
-        val e: *Eye = ?eyes.data[i];
+    for (e != nil && i < eyes.len) {
+        val eye: *Eye = ?eyes.data[i];
         i = i + 1;
-        if (e.look == nil) {
-            val path: str        = paths.absolute(app.base(a), e.said);
-            var kind: fw.Subject = fw.FILE;
-            if (paths.is_separator(e.said[str_len(e.said) - 1])) { kind = fw.ENTRIES; }
-            e.look = watch.look(path, kind);
-            e.was  = disk.stamp(path);
-            mem.free(path);
+        if (eye.look == nil) {
+            eye.look = e.look(e.ctx, eye.said);
             cnt;
         }
-        if (watch.take(e.look) == watch.NONE) { cnt; }
-        val is: doc.Stamp = disk.stamp(e.look.path);
-        if (e.look.kind == fw.FILE && disk.same(is, e.was)) { cnt; }
-        e.was = is;
-        var to: calls.Call = calls.to(e.owner, e.hook, false);
-        calls.word(?to, e.said);
+        if (!e.changed(e.ctx, eye.look)) { cnt; }
+        var to: calls.Call = calls.to(eye.owner, eye.hook, false);
+        calls.word(?to, eye.said);
         calls.post(to);
     }
 }
@@ -249,7 +230,7 @@ pub fun poll(a: *App) {
 # how long until a timer is due, in milliseconds, or -1 when none waits
 pub fun due() i64 {
     if (timers.a == nil || timers.len == 0) { ret -1; }
-    val at:   i64   = clock.now();
+    val at:   i64   = host.now();
     var soon: i64   = timers.data[0].due;
     var i:    usize = 1;
     for (i < timers.len) {
