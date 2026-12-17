@@ -1072,8 +1072,9 @@ pub fun template(out: *Bytes) {
     }
 
     mem.puts(out, "\n# a run: what Ctrl+F5 builds and starts and F5 debugs, any number of them, each named, the\n");
-    mem.puts(out, "# one started chosen with Alt+F5. program is a path in the project, or command a command\n");
-    mem.puts(out, "# line, and with neither what the build wrote. a [[test]] is the same, for the tests.\n");
+    mem.puts(out, "# one started chosen with Alt+F5. program is a path in the project, command a command\n");
+    mem.puts(out, "# line, or artifact what the build wrote of that name, and with none of them what the\n");
+    mem.puts(out, "# build wrote. a [[test]] is the same, for the tests.\n");
     mem.puts(out, "#   [[run]]\n#   name    = \"app\"\n#   program = \"out/app\"\n#   args    = []\n#   dir     = \"\"\n");
     mem.puts(out, "#   env     = {}\n#   build   = true\n#   default = false\n");
 

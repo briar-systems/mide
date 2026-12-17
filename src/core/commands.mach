@@ -585,6 +585,7 @@ pub fun reload(a: *App) {
     var problems: Bytes = mem.list[u8]();
     if (a.keys.len > 0 || a.cfg.binds.a != nil) { config.free(?a.cfg); }
     config.defaults(?a.cfg, a.depth);
+    a.runs_at = 0;
 
     # each file is read over the one before, and remembered as it is now, so a change to
     # one from outside is seen

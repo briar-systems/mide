@@ -555,6 +555,8 @@ pub rec Where {
 # along_at:   which the Output view shows: 0 for runner, else one more than its place in along
 # chose:      the name of the run the user chose, owned, or nil for the one marked default
 # chose_test: the name of the test the user chose, the same
+# runs:       every run and test, the settings' over those extensions offer, made by runs_all
+# runs_at:    the runs.offered they were made at, 0 when the settings changed since
 # servers:    every language server started, each at an address and a place it keeps
 # comp:       the completion popup
 # hover:      what the hover popup says, shown while hover_on
@@ -634,6 +636,8 @@ pub rec App {
     along_at:   usize;
     chose:      str;
     chose_test: str;
+    runs:       runs.Runs;
+    runs_at:    u64;
     servers:    Vector[*lsp.Server];
     comp:       Completion;
     hover:      Bytes;
@@ -708,6 +712,8 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.along_at     = 0;
     a.chose        = nil;
     a.chose_test   = nil;
+    a.runs         = runs.make();
+    a.runs_at      = 0;
     a.servers      = mem.list[*lsp.Server]();
     a.comp.open    = false;
     a.comp.items   = mem.list[Item]();
@@ -833,19 +839,32 @@ pub fun running(a: *App) bool {
     ret false;
 }
 
+# every run and test: the settings', over those extensions offer, made again when either
+# changed. a run given before then is left behind
+pub fun runs_all(a: *App) *runs.Runs {
+    if (a.runs_at != runs.offered) {
+        runs.free(?a.runs);
+        a.runs    = runs.all(?a.cfg.runs);
+        a.runs_at = runs.offered;
+    }
+    ret ?a.runs;
+}
+
 # the run that starts: the one chosen, else the last marked default, else nil for what the
-# build wrote. it is the settings', and a reading of them again leaves it behind
+# build wrote. a change to the settings or to what is offered leaves it behind
 pub fun run(a: *App) *runs.Run {
-    val at: usize = runs.chosen(?a.cfg.runs.runs, a.chose);
+    val all: *runs.Runs = runs_all(a);
+    val at:  usize      = runs.chosen(?all.runs, a.chose);
     if (at == runs.NONE) { ret nil; }
-    ret ?a.cfg.runs.runs.data[at];
+    ret ?all.runs.data[at];
 }
 
 # the test that runs, as run says the run, or nil for the language's test tool
 pub fun test(a: *App) *runs.Run {
-    val at: usize = runs.chosen(?a.cfg.runs.tests, a.chose_test);
+    val all: *runs.Runs = runs_all(a);
+    val at:  usize      = runs.chosen(?all.tests, a.chose_test);
     if (at == runs.NONE) { ret nil; }
-    ret ?a.cfg.runs.tests.data[at];
+    ret ?all.tests.data[at];
 }
 
 # what a view is: its kind's row, but for a panel, which says its own name, title and side

@@ -35,31 +35,37 @@ pub rec Arg {
 
 # how the lines a tool writes are read for problems
 # ---
-# lines:      patterns of a line that reports a problem, tried in order, as
-#             "{file}:{line}:{column}: {level}: {message}"
-# json:       each line is a json record, and what follows are paths into it, as
-#             "primary.file" or "spans[0].line"
-# when:       a path, =, and the text there that makes a record a problem, or nil for every record
-# help:       a list of texts said after the message, each in brackets
-# manifest:   the file a problem that names none is about, as the project's own file
-# built_when: the same for the record that says what was built
-# built:      where in that record the file it built is
+# lines:       patterns of a line that reports a problem, tried in order, as
+#              "{file}:{line}:{column}: {level}: {message}"
+# json:        each line is a json record, and what follows are paths into it, as
+#              "primary.file" or "spans[0].line"
+# when:        a path, =, and the text there that makes a record a problem, or nil for every record
+# help:        a list of texts said after the message, each in brackets
+# manifest:    the file a problem that names none is about, as the project's own file
+# built_when:  the same for the record that says what was built
+# built:       where in that record the file it built is
+# outputs:     where in that record a list of everything it built is, one item an output
+# output_name: where in an item the artifact it is is named
+# output_path: where in an item the file it is is
 pub rec Reader {
-    lines:      Vector[str];
-    json:       bool;
-    when:       str;
-    file:       str;
-    line:       str;
-    column:     str;
-    end_line:   str;
-    end_column: str;
-    level:      str;
-    message:    str;
-    code:       str;
-    help:       str;
-    manifest:   str;
-    built_when: str;
-    built:      str;
+    lines:       Vector[str];
+    json:        bool;
+    when:        str;
+    file:        str;
+    line:        str;
+    column:      str;
+    end_line:    str;
+    end_column:  str;
+    level:       str;
+    message:     str;
+    code:        str;
+    help:        str;
+    manifest:    str;
+    built_when:  str;
+    built:       str;
+    outputs:     str;
+    output_name: str;
+    output_path: str;
 }
 
 # a tool: a program run on a project
@@ -72,21 +78,24 @@ pub rec Tool {
 }
 
 pub fun reader_init(r: *Reader) {
-    r.lines      = mem.list[str]();
-    r.json       = false;
-    r.when       = nil;
-    r.file       = nil;
-    r.line       = nil;
-    r.column     = nil;
-    r.end_line   = nil;
-    r.end_column = nil;
-    r.level      = nil;
-    r.message    = nil;
-    r.code       = nil;
-    r.help       = nil;
-    r.manifest   = nil;
-    r.built_when = nil;
-    r.built      = nil;
+    r.lines       = mem.list[str]();
+    r.json        = false;
+    r.when        = nil;
+    r.file        = nil;
+    r.line        = nil;
+    r.column      = nil;
+    r.end_line    = nil;
+    r.end_column  = nil;
+    r.level       = nil;
+    r.message     = nil;
+    r.code        = nil;
+    r.help        = nil;
+    r.manifest    = nil;
+    r.built_when  = nil;
+    r.built       = nil;
+    r.outputs     = nil;
+    r.output_name = nil;
+    r.output_path = nil;
 }
 
 pub fun reader_free(r: *Reader) {
@@ -104,6 +113,9 @@ pub fun reader_free(r: *Reader) {
     set(?r.manifest, nil);
     set(?r.built_when, nil);
     set(?r.built, nil);
+    set(?r.outputs, nil);
+    set(?r.output_name, nil);
+    set(?r.output_path, nil);
 }
 
 # a reader of its own for whoever reads with it after its language may have gone
@@ -129,6 +141,9 @@ pub fun reader_copy(of: *Reader) Reader {
     set(?r.manifest, of.manifest);
     set(?r.built_when, of.built_when);
     set(?r.built, of.built);
+    set(?r.outputs, of.outputs);
+    set(?r.output_name, of.output_name);
+    set(?r.output_path, of.output_path);
     ret r;
 }
 

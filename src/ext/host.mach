@@ -55,7 +55,8 @@ pub rec Api {
 # detail, folding, file openers and mide.file, page languages and commands, copy, lines asked
 # for, a program's env, the closed event, and choice settings. 1.2: styles and the classes of
 # code on parts, text colored as a language, measured and wrapped, a view's width and its
-# resized, views beside the document, the change event and the text of a document by its path
+# resized, views beside the document, the change event, the text of a document by its path,
+# runs offered for the folder and a reader's outputs by artifact
 pub val V1_0: Api = Api{major: 1, minor: 0};
 pub val V1_1: Api = Api{major: 1, minor: 1};
 pub val V1_2: Api = Api{major: 1, minor: 2};

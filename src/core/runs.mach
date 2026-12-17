@@ -10,8 +10,9 @@
 #     with    = ["server"]
 #     default = true
 #
-# a run starts a program, a path in the project, or a command, a command line, each with
-# the holes a tool's command line has. with neither it starts what the build wrote. what is
+# a run starts a program, a path in the project, a command, a command line, each with the
+# holes a tool's command line has, or an artifact, what the build last wrote of that name. with
+# none of them it starts what the build wrote. what is
 # built first is the language's build, nothing with build = false, or a command line given as
 # build. a [[test]] has the same shape, the language's test tool where it says neither, and
 # builds nothing first unless its build says to.
@@ -22,6 +23,9 @@
 # client, and theirs before them. they start as they are, with nothing built for them.
 # which run is chosen is the project's state and not a setting: a run marked default is the
 # one chosen until the user chooses another.
+#
+# an extension can offer runs and tests for the folder, beneath every file: a run a file
+# names is that file's, and one an extension offers that no file names is the extension's.
 
 use mide.base.mem;
 use mide.base.mem.Bytes;
@@ -43,6 +47,9 @@ use toml.write;
 
 pub val NONE: usize = 0 - 1;
 
+# the from of a run an extension offered, past every config.Source
+pub val OFFERED: u8 = 255;
+
 # what is built before a run starts
 pub def Build: u8;
 
@@ -52,29 +59,33 @@ pub val BUILD_OWN:  Build = 2;  # the run's own command line
 
 # one run or test
 # ---
-# name:    what it is called, owned, never empty
-# from:    the config.Source of the file it is from
-# build:   what is built before it starts
-# builder: for BUILD_OWN, the command line, each owned
-# program: the program it starts, a path in the project, owned, or nil
-# command: the command line it starts, each owned, empty for none
-# args:    arguments given after the program or the command, each owned
-# dir:     the folder it starts in, under the project, owned, or nil for the project's
-# env:     names set in its environment, over the editor's own
-# with:    the names of runs started alongside it, each owned
-# default: chosen until the user chooses another
+# name:     what it is called, owned, never empty
+# from:     the config.Source of the file it is from, or OFFERED
+# by:       the id of the extension that offered it, owned, or nil for one a file names
+# build:    what is built before it starts
+# builder:  for BUILD_OWN, the command line, each owned
+# program:  the program it starts, a path in the project, owned, or nil
+# artifact: the artifact whose file the build last wrote it starts, owned, or nil
+# command:  the command line it starts, each owned, empty for none
+# args:     arguments given after the program or the command, each owned
+# dir:      the folder it starts in, under the project, owned, or nil for the project's
+# env:      names set in its environment, over the editor's own
+# with:     the names of runs started alongside it, each owned
+# default:  chosen until the user chooses another
 pub rec Run {
-    name:    str;
-    from:    u8;
-    build:   Build;
-    builder: Vector[str];
-    program: str;
-    command: Vector[str];
-    args:    Vector[str];
-    dir:     str;
-    env:     Vector[Pair];
-    with:    Vector[str];
-    default: bool;
+    name:     str;
+    from:     u8;
+    by:       str;
+    build:    Build;
+    builder:  Vector[str];
+    program:  str;
+    artifact: str;
+    command:  Vector[str];
+    args:     Vector[str];
+    dir:      str;
+    env:      Vector[Pair];
+    with:     Vector[str];
+    default:  bool;
 }
 
 # every run and every test, as the settings files have them
@@ -94,7 +105,9 @@ pub fun make() Runs {
 # release a run's text
 pub fun run_dnit(r: *Run) {
     mem.free(r.name);
+    mem.free(r.by);
     mem.free(r.program);
+    mem.free(r.artifact);
     mem.free(r.dir);
     strs_free(?r.builder);
     strs_free(?r.command);
@@ -140,11 +153,15 @@ fun strs_copy(v: *Vector[str]) Vector[str] {
 # a copy of a run, its own text
 pub fun copy(r: *Run) Run {
     var out: Run = @r;
-    out.name    = mem.dup(r.name);
-    out.program = nil;
-    out.dir     = nil;
-    if (r.program != nil) { out.program = mem.dup(r.program); }
-    if (r.dir != nil)     { out.dir = mem.dup(r.dir); }
+    out.name     = mem.dup(r.name);
+    out.by       = nil;
+    out.program  = nil;
+    out.artifact = nil;
+    out.dir      = nil;
+    if (r.by != nil)       { out.by = mem.dup(r.by); }
+    if (r.program != nil)  { out.program = mem.dup(r.program); }
+    if (r.artifact != nil) { out.artifact = mem.dup(r.artifact); }
+    if (r.dir != nil)      { out.dir = mem.dup(r.dir); }
     out.builder = strs_copy(?r.builder);
     out.command = strs_copy(?r.command);
     out.args    = strs_copy(?r.args);
@@ -310,6 +327,10 @@ fun one(t: *value.Table, from: u8, what: str, out: *Run, problems: *Bytes) bool 
             ok = v.tag == value.TYPE_STRING && v.data.string[0] != 0;
             if (ok) { out.program = mem.dup(v.data.string); }
         }
+        or (str_equals(n, "artifact")) {
+            ok = v.tag == value.TYPE_STRING && v.data.string[0] != 0;
+            if (ok) { out.artifact = mem.dup(v.data.string); }
+        }
         or (str_equals(n, "dir")) {
             ok = v.tag == value.TYPE_STRING;
             if (ok && v.data.string[0] != 0) { out.dir = mem.dup(v.data.string); }
@@ -356,8 +377,8 @@ fun one(t: *value.Table, from: u8, what: str, out: *Run, problems: *Bytes) bool 
         }
     }
 
-    if (good && out.program != nil && out.command.len > 0) {
-        said(problems, what, out.name, "a program or a command, not both");
+    if (good && !starts_one(out)) {
+        said(problems, what, out.name, "one of a program, a command and an artifact, not more");
         good = false;
     }
     if (!good) {
@@ -365,6 +386,15 @@ fun one(t: *value.Table, from: u8, what: str, out: *Run, problems: *Bytes) bool 
         ret false;
     }
     ret true;
+}
+
+# whether a run names no more than one of what it can start
+pub fun starts_one(r: *Run) bool {
+    var n: usize = 0;
+    if (r.program != nil)  { n = n + 1; }
+    if (r.command.len > 0) { n = n + 1; }
+    if (r.artifact != nil) { n = n + 1; }
+    ret n <= 1;
 }
 
 # read the runs or the tests of one file over those before, a name given again replacing
@@ -413,6 +443,96 @@ pub fun read(rs: *Runs, t: *value.Table, from: u8, problems: *Bytes) {
     read_list(t, "test", from, ?rs.tests, problems);
 }
 
+# the runs and tests one extension offers
+# ---
+# owner: the extension
+# runs:  what it offers, each from OFFERED and by it
+rec Offer {
+    owner: u16;
+    runs:  Runs;
+}
+
+var offers: Vector[Offer];
+
+# counts each change to what is offered, so a list made from it knows it is behind
+pub var offered: u64 = 1;
+
+fun offer_at(owner: u16) usize {
+    var i: usize = 0;
+    for (i < offers.len) {
+        if (offers.data[i].owner == owner) { ret i; }
+        i = i + 1;
+    }
+    ret NONE;
+}
+
+# take what an extension offers in place of what it offered before
+# ---
+# owner: the extension
+# rs:    its runs and tests, each from OFFERED and by it, which this takes
+pub fun offer(owner: u16, rs: Runs) {
+    if (offers.a == nil) { offers = mem.list[Offer](); }
+    val at: usize = offer_at(owner);
+    if (at != NONE) {
+        free(?offers.data[at].runs);
+        offers.data[at].runs = rs;
+    }
+    or { mem.push[Offer](?offers, Offer{owner: owner, runs: rs}); }
+    offered = offered + 1;
+}
+
+# what an extension offers, or nil when it offers nothing
+pub fun offered_by(owner: u16) *Runs {
+    val at: usize = offer_at(owner);
+    if (at == NONE) { ret nil; }
+    ret ?offers.data[at].runs;
+}
+
+# take away what an extension offered
+pub fun withdraw(owner: u16) {
+    val at: usize = offer_at(owner);
+    if (at == NONE) { ret; }
+    free(?offers.data[at].runs);
+    offers.data[at] = offers.data[offers.len - 1];
+    offers.len      = offers.len - 1;
+    offered         = offered + 1;
+}
+
+# copy into a list each offered one no name before it has, then the kept ones, so a kept one
+# marked default comes after any offered one
+fun merge_list(kept: *Vector[Run], tests: bool, out: *Vector[Run]) {
+    var i: usize = 0;
+    for (i < offers.len) {
+        var from: *Vector[Run] = ?offers.data[i].runs.runs;
+        if (tests) { from = ?offers.data[i].runs.tests; }
+        var k: usize = 0;
+        for (k < from.len) {
+            val r: *Run = ?from.data[k];
+            k = k + 1;
+            if (find(kept, r.name) != NONE || find(out, r.name) != NONE) { cnt; }
+            mem.push[Run](out, copy(r));
+        }
+        i = i + 1;
+    }
+    i = 0;
+    for (i < kept.len) {
+        mem.push[Run](out, copy(?kept.data[i]));
+        i = i + 1;
+    }
+}
+
+# every run and test there is: those the files keep, over those extensions offer, a name a
+# file gives hiding an offered one of that name, and among extensions the first to offer it
+# ---
+# kept: what the settings files have
+# ret:  a copy of each, owned
+pub fun all(kept: *Runs) Runs {
+    var out: Runs = make();
+    merge_list(?kept.runs, false, ?out.runs);
+    merge_list(?kept.tests, true, ?out.tests);
+    ret out;
+}
+
 fun quote(s: str, out: *Bytes) {
     val body: res[str, A.Error] = write.escape(mem.a, s);
     if (sel body.err) { mem.refused(); }
@@ -447,6 +567,11 @@ pub fun text(r: *Run, key: str, out: *Bytes) {
     if (r.program != nil) {
         mem.puts(out, "program = ");
         quote(r.program, out);
+        mem.putc(out, '\n');
+    }
+    if (r.artifact != nil) {
+        mem.puts(out, "artifact = ");
+        quote(r.artifact, out);
         mem.putc(out, '\n');
     }
     if (r.command.len > 0) {
@@ -496,6 +621,8 @@ use std.allocator.page;
 #[testing]
 use std.types.error.err;
 #[testing]
+use std.types.string.str_index_of;
+#[testing]
 use std.types.string.str_len;
 #[testing]
 use toml.error.TomlError;
@@ -503,6 +630,49 @@ use toml.error.TomlError;
 use toml.parse;
 #[testing]
 use toml.tree;
+
+#[testing]
+fun offered_one(name: str, default: bool) Run {
+    ret Run{name: mem.dup(name), from: OFFERED, by: mem.dup("ann.x"), builder: mem.list[str](), command: mem.list[str](), args: mem.list[str](), with: mem.list[str](), env: pairs.make(), artifact: mem.dup(name), default: default};
+}
+
+test runs__a_kept_run_hides_an_offered_one_and_its_default_wins {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var kept:     Runs  = make();
+    var problems: Bytes = mem.list[u8]();
+    if (!read_text(?kept, "[[run]]\nname = \"game\"\nprogram = \"out/game\"\ndefault = true\n", 0, ?problems)) { ret 2; }
+    var mine: Runs = make();
+    mem.push[Run](?mine.runs, offered_one("game", false));
+    mem.push[Run](?mine.runs, offered_one("tool", true));
+    val was: u64 = offered;
+    offer(7, mine);
+    if (offered == was) { ret 3; }
+
+    var every: Runs = all(?kept);
+    if (every.runs.len != 2 || !str_equals(every.runs.data[0].name, "tool") || every.runs.data[0].from != OFFERED) { ret 4; }
+    val game: usize = find(?every.runs, "game");
+    if (game == NONE || every.runs.data[game].program == nil || every.runs.data[game].by != nil) { ret 5; }
+    if (chosen(?every.runs, nil) != game)                                                        { ret 6; }
+    free(?every);
+
+    # an artifact is kept as it is offered, and taken away with its extension
+    var one: Run   = offered_one("x", false);
+    var t:   Bytes = mem.list[u8]();
+    text(?one, "run", ?t);
+    run_dnit(?one);
+    val said: opt[u64] = str_index_of(mem.z(?t), "artifact = \"x\"");
+    if (sel said.none) { ret 8; }
+    withdraw(7);
+    every = all(?kept);
+    if (every.runs.len != 1) { ret 7; }
+    free(?every);
+    free(?kept);
+    mem.drop[u8](?problems);
+    mem.drop[u8](?t);
+}
 
 # read one file's text over the runs so far
 #[testing]

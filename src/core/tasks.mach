@@ -8,6 +8,7 @@ use loom.core.ui;
 use mide.base.clock;
 use mide.base.mem;
 use mide.base.mem.Bytes;
+use mide.base.pairs;
 use mide.base.pairs.Pair;
 use mide.base.paths;
 use mide.core.app;
@@ -149,16 +150,17 @@ fun start_argv(s: *Start) Vector[str] {
     ret out;
 }
 
-# work out how a run starts: its command line, else its program under the project, else
-# the language's tool, else what the build wrote
+# work out how a run starts: its command line, else its program under the project, else the
+# file the build last wrote for its artifact, else the language's tool, else what the build wrote
 # ---
 # a:    the app
 # root: the project's folder
 # r:    the run or test, or nil for the tool or what the build wrote alone
 # tool: the language's run or test tool, or nil
 # out:  receives the start, released by the caller whatever this returns
+# why:  receives why there is nothing, when it is more than that nothing says what
 # ret:  whether there is anything to start
-fun resolve(a: *App, root: str, r: *runs.Run, tool: *language.Tool, out: *Start) bool {
+fun resolve(a: *App, root: str, r: *runs.Run, tool: *language.Tool, out: *Start, why: *Bytes) bool {
     @out = Start{head: mem.list[str](), args: mem.list[str]()};
     var f: tools.Fill = fill(a, language.at(a.tooled), root);
 
@@ -183,6 +185,16 @@ fun resolve(a: *App, root: str, r: *runs.Run, tool: *language.Tool, out: *Start)
         mem.free(p);
         mem.push[str](?out.head, mem.dup(out.program));
     }
+    or (r != nil && r.artifact != nil) {
+        val built: str = pairs.get(?a.build.outs, r.artifact);
+        if (built == nil) {
+            mem.puts(why, "the last build wrote no artifact called ");
+            mem.puts(why, r.artifact);
+            ret false;
+        }
+        out.program = mem.dup(built);
+        mem.push[str](?out.head, mem.dup(built));
+    }
     or (tool != nil && tools.has(tool)) {
         val took: bool = tools.wants(tool, "args");
         tools.command(tool, ?f, ?out.args, ?out.head);
@@ -196,6 +208,12 @@ fun resolve(a: *App, root: str, r: *runs.Run, tool: *language.Tool, out: *Start)
         mem.push[str](?out.head, mem.dup(a.build.out));
     }
     ret out.head.len > 0;
+}
+
+# say why nothing started: what resolve gave, else what is said of nothing at all
+fun nothing(a: *App, why: *Bytes, none: str) {
+    if (why.len > 0) { app.say(a, app.WARNING, mem.z(why), nil); }
+    or               { app.say(a, app.WARNING, none, nil); }
 }
 
 # the folder a run starts from when no language's project is here: the folder opened, owned,
@@ -326,24 +344,27 @@ fun along_start(a: *App, root: str, r: *runs.Run) bool {
         mem.drop[usize](?order);
         mem.drop[u8](?why);
     }
-    if (!runs.alongside(?a.cfg.runs.runs, r, ?order, ?why)) {
+    if (!runs.alongside(?app.runs_all(a).runs, r, ?order, ?why)) {
         app.say(a, app.WARNING, mem.z(?why), nil);
         ret false;
     }
     var i: usize = 0;
     for (i < order.len) {
-        val one: *runs.Run = ?a.cfg.runs.runs.data[order.data[i]];
+        val one: *runs.Run = ?app.runs_all(a).runs.data[order.data[i]];
         i = i + 1;
-        if (one.program == nil && one.command.len == 0) {
-            app.say(a, app.WARNING, "a run started alongside needs a program or a command: ", one.name);
+        if (one.program == nil && one.command.len == 0 && one.artifact == nil) {
+            app.say(a, app.WARNING, "a run started alongside needs a program, a command or an artifact: ", one.name);
             along_end(a);
             ret false;
         }
         var s:       Start;
-        val started: bool = resolve(a, root, one, nil, ?s) && along_one(a, one.name, ?s);
+        var why:     Bytes = mem.list[u8]();
+        val started: bool  = resolve(a, root, one, nil, ?s, ?why) && along_one(a, one.name, ?s);
         start_free(?s);
+        if (!started && why.len > 0) { app.say(a, app.ERROR, mem.z(?why), nil); }
+        or (!started)                { app.say(a, app.ERROR, "cannot start ", one.name); }
+        mem.drop[u8](?why);
         if (!started) {
-            app.say(a, app.ERROR, "cannot start ", one.name);
             along_end(a);
             ret false;
         }
@@ -374,10 +395,14 @@ fun run_in(a: *App, root: str) {
     val r:    *runs.Run      = app.run(a);
     var tool: *language.Tool = nil;
     if (l != nil) { tool = ?l.run; }
-    var s: Start;
-    fin { start_free(?s); }
-    if (!resolve(a, root, r, tool, ?s)) {
-        app.say(a, app.WARNING, "nothing to run: the build wrote nothing, and no run says what to start", nil);
+    var s:   Start;
+    var why: Bytes = mem.list[u8]();
+    fin {
+        start_free(?s);
+        mem.drop[u8](?why);
+    }
+    if (!resolve(a, root, r, tool, ?s, ?why)) {
+        nothing(a, ?why, "nothing to run: the build wrote nothing, and no run says what to start");
         ret;
     }
     debug.stop(a);
@@ -396,10 +421,14 @@ fun debug_in(a: *App, root: str) {
         app.say(a, app.WARNING, "a run that starts a command line is not debugged: give it a program", nil);
         ret;
     }
-    var s: Start;
-    fin { start_free(?s); }
-    if (!resolve(a, root, r, nil, ?s) || s.program == nil) {
-        app.say(a, app.WARNING, "nothing to debug: the build wrote nothing, and no run names a program", nil);
+    var s:   Start;
+    var why: Bytes = mem.list[u8]();
+    fin {
+        start_free(?s);
+        mem.drop[u8](?why);
+    }
+    if (!resolve(a, root, r, nil, ?s, ?why) || s.program == nil) {
+        nothing(a, ?why, "nothing to debug: the build wrote nothing, and no run names a program");
         ret;
     }
     debug.stop(a);
@@ -414,11 +443,15 @@ fun test_in(a: *App, root: str) {
     val l:    *Language      = language.at(a.tooled);
     var tool: *language.Tool = nil;
     if (l != nil) { tool = ?l.test; }
-    val t: *runs.Run = app.test(a);
-    var s: Start;
-    fin { start_free(?s); }
-    if (!resolve(a, root, t, tool, ?s)) {
-        app.say(a, app.WARNING, "nothing here to test: no language of this file or folder has a test tool, and no test is set", nil);
+    val t:   *runs.Run = app.test(a);
+    var s:   Start;
+    var why: Bytes     = mem.list[u8]();
+    fin {
+        start_free(?s);
+        mem.drop[u8](?why);
+    }
+    if (!resolve(a, root, t, tool, ?s, ?why)) {
+        nothing(a, ?why, "nothing here to test: no language of this file or folder has a test tool, and no test is set");
         ret;
     }
     debug.stop(a);
