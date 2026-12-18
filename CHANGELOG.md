@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A command the key bar names runs on a click, as its key does, where the keyboard is (#114).
 - The Debugger view has buttons to start, continue, pause, step over, into and out, and stop, each greyed where the debugger's state does not take it (#115).
 - The find bar has buttons for previous, next, replace, replace all, find only and close, those it has room for. Its fields narrow while replacing (#116).
+- The document and pane menus have Build, Build and Run, Run Tests, Debug and Choose What Runs, and Stop while something runs (#117).
 
 ## [0.8.0] - 2026-12-18
 
