@@ -393,7 +393,7 @@ pub fun state(a: *App, args: *js.Value, k: *Ask) {
     js.key(b, "note");
     js.str_n(b, a.note.data, a.note.len);
     js.key(b, "building");
-    js.flag(b, a.build.running);
+    js.flag(b, app.building(a));
     js.key(b, "running");
     js.flag(b, a.runner.live);
     js.key(b, "debugger");

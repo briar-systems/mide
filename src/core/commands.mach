@@ -27,8 +27,8 @@ use mide.core.filing;
 use mide.core.keymap;
 use mide.core.panels;
 use mide.core.projects;
+use mide.core.runner;
 use mide.core.setfile;
-use mide.core.tasks;
 use mide.lang.code;
 use mide.lang.debug;
 use mide.lang.lsp;
@@ -396,12 +396,12 @@ val OWN:   [OWN_N]Command = [OWN_N]Command{
     Command{name: "find.prev", title: "Find Previous", keys: "shift+f3", scope: APP, run: search.step, arg: 1},
     Command{name: "find.replace_all", title: "Replace All", keys: "alt+shift+r ctrl+shift+r", scope: APP, run: search.replace_all},
     Command{name: "goto.line", title: "Go to Line", keys: "ctrl+g", scope: APP, run: editing.goto_line},
-    Command{name: "build.build", title: "Build", keys: "f7", scope: ALWAYS, run: tasks.command, arg: 0},
-    Command{name: "build.run", title: "Build and Run", keys: "ctrl+f5", scope: ALWAYS, run: tasks.command, arg: 1},
-    Command{name: "build.test", title: "Run Tests", keys: "f6", scope: ALWAYS, run: tasks.command, arg: 2},
-    Command{name: "build.stop", title: "Stop the Build, the Debugger or the Program", keys: "shift+f5", scope: ALWAYS, run: tasks.command, arg: 3},
-    Command{name: "problems.next", title: "Problems: Go to Next", keys: "f8", scope: APP, run: tasks.step, arg: 1},
-    Command{name: "problems.prev", title: "Problems: Go to Previous", keys: "shift+f8", scope: APP, run: tasks.step, arg: -1},
+    Command{name: "build.build", title: "Build", keys: "f7", scope: ALWAYS, run: runner.command, arg: 0},
+    Command{name: "build.run", title: "Build and Run", keys: "ctrl+f5", scope: ALWAYS, run: runner.command, arg: 1},
+    Command{name: "build.test", title: "Run Tests", keys: "f6", scope: ALWAYS, run: runner.command, arg: 2},
+    Command{name: "build.stop", title: "Stop the Build, the Debugger or the Program", keys: "shift+f5", scope: ALWAYS, run: runner.command, arg: 3},
+    Command{name: "problems.next", title: "Problems: Go to Next", keys: "f8", scope: APP, run: runner.step, arg: 1},
+    Command{name: "problems.prev", title: "Problems: Go to Previous", keys: "shift+f8", scope: APP, run: runner.step, arg: -1},
     Command{name: "view.editor", title: "View: Editor", keys: "", scope: APP, run: arrange.view, arg: 0},
     Command{name: "view.files", title: "View: Files", keys: "", scope: APP, run: arrange.view, arg: 1},
     Command{name: "view.outline", title: "View: Outline", keys: "", scope: APP, run: arrange.view, arg: 2},
@@ -431,12 +431,12 @@ val OWN:   [OWN_N]Command = [OWN_N]Command{
     Command{name: "pane.add", title: "Pane: Add a View", keys: "alt+n alt+insert alt+=", scope: ALWAYS, run: pane_add},
     Command{name: "pane.close_tab", title: "Pane: Close Tab", keys: "alt+delete", scope: ALWAYS, run: arrange.close},
     Command{name: "pane.close", title: "Pane: Close", keys: "alt+shift+delete", scope: ALWAYS, run: arrange.close_pane},
-    Command{name: "debug.start", title: "Debug: Start or Continue", keys: "f5", scope: ALWAYS, run: tasks.debug_do, arg: 0},
-    Command{name: "debug.step_over", title: "Debug: Step Over", keys: "f10", scope: ALWAYS, run: tasks.debug_do, arg: 1},
-    Command{name: "debug.step_in", title: "Debug: Step Into", keys: "f11", scope: ALWAYS, run: tasks.debug_do, arg: 2},
-    Command{name: "debug.step_out", title: "Debug: Step Out", keys: "shift+f11", scope: ALWAYS, run: tasks.debug_do, arg: 3},
-    Command{name: "debug.pause", title: "Debug: Pause", keys: "", scope: ALWAYS, run: tasks.debug_do, arg: 4},
-    Command{name: "debug.breakpoint", title: "Debug: Toggle Breakpoint", keys: "f9", scope: EDITOR, run: tasks.debug_do, arg: 5},
+    Command{name: "debug.start", title: "Debug: Start or Continue", keys: "f5", scope: ALWAYS, run: runner.debug_do, arg: 0},
+    Command{name: "debug.step_over", title: "Debug: Step Over", keys: "f10", scope: ALWAYS, run: runner.debug_do, arg: 1},
+    Command{name: "debug.step_in", title: "Debug: Step Into", keys: "f11", scope: ALWAYS, run: runner.debug_do, arg: 2},
+    Command{name: "debug.step_out", title: "Debug: Step Out", keys: "shift+f11", scope: ALWAYS, run: runner.debug_do, arg: 3},
+    Command{name: "debug.pause", title: "Debug: Pause", keys: "", scope: ALWAYS, run: runner.debug_do, arg: 4},
+    Command{name: "debug.breakpoint", title: "Debug: Toggle Breakpoint", keys: "f9", scope: EDITOR, run: runner.debug_do, arg: 5},
     Command{name: "code.complete", title: "Code: Complete", keys: "ctrl+space", scope: EDITOR, run: editing.code_ask, arg: 1},
     Command{name: "code.hover", title: "Code: Describe What Is Under the Cursor", keys: "ctrl+k", scope: EDITOR, run: editing.code_ask, arg: 2},
     Command{name: "code.definition", title: "Code: Go to Definition", keys: "f12", scope: EDITOR, run: editing.code_ask, arg: 3},
@@ -585,7 +585,7 @@ pub fun reload(a: *App) {
     var problems: Bytes = mem.list[u8]();
     if (a.keys.len > 0 || a.cfg.binds.a != nil) { config.free(?a.cfg); }
     config.defaults(?a.cfg, a.depth);
-    a.runs_at = 0;
+    a.tasks_at = 0;
 
     # each file is read over the one before, and remembered as it is now, so a change to
     # one from outside is seen

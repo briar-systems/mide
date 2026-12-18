@@ -24,7 +24,7 @@ use mide.core.config;
 use mide.core.disk;
 use mide.core.openers;
 use mide.core.panels;
-use mide.core.runs;
+use mide.core.tasks;
 use mide.ext.act;
 use mide.ext.approved;
 use mide.ext.dev;
@@ -178,13 +178,17 @@ pub fun describe(x: *Ext, b: *Bytes) {
     adds(x, b, "  ");
 }
 
-# say the runs or tests an extension offers, a line for each
-fun offers(list: *Vector[runs.Run], kind: str, b: *Bytes, lead: str) {
+# say the tasks an extension offers, a line for each
+fun offers(list: *Vector[tasks.Task], b: *Bytes, lead: str) {
     var i: usize = 0;
     for (i < list.len) {
         mem.puts(b, lead);
-        mem.puts(b, kind);
+        mem.puts(b, "task      ");
         mem.puts(b, list.data[i].name);
+        if (list.data[i].group != tasks.NO_GROUP) {
+            mem.puts(b, " in ");
+            mem.puts(b, tasks.GROUP_NAMES[list.data[i].group]);
+        }
         if (list.data[i].artifact != nil) {
             mem.puts(b, " artifact ");
             mem.puts(b, list.data[i].artifact);
@@ -222,11 +226,8 @@ pub fun adds(x: *Ext, b: *Bytes, lead: str) {
             mem.putc(b, '\n');
         }
     }
-    val offered: *runs.Runs = runs.offered_by(x.owner);
-    if (offered != nil) {
-        offers(?offered.runs, "run       ", b, lead);
-        offers(?offered.tests, "test      ", b, lead);
-    }
+    val offered: *Vector[tasks.Task] = tasks.offered_by(x.owner);
+    if (offered != nil) { offers(offered, b, lead); }
     i = 0;
     for (panels.all.a != nil && i < panels.all.len) {
         val p: *panels.Panel = panels.all.data[i];

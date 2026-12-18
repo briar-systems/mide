@@ -21,6 +21,8 @@ Uses types from [`mide.core.config`](../core/config.md), [`mide.lang.problems`](
 | [`has`](#has) | whether a tool is there to run |
 | [`wants`](#wants) | whether a tool's command line has a hole of a name |
 | [`command`](#command) | a tool's command line with its holes filled |
+| [`line`](#line) | a task's command line with its holes filled, as a tool's is: {args} alone is the arguments, a list setting's hole alone its words, and a word whose hole is empty goes |
+| [`takes_args`](#takes_args) | whether a word of a command line is {args} alone, where the arguments go |
 | [`filled`](#filled) | words with their holes filled, as a run's command line and arguments are |
 | [`filled_one`](#filled_one) | one word with its holes filled, owned by the caller, or nil when a hole stood for nothing |
 | [`release`](#release) | release a command line |
@@ -108,6 +110,31 @@ a tool's command line with its holes filled
 | `args` | what the word {args} becomes, each a word of its own |
 | `out` | receives the words, owned by the caller |
 | **returns** | whether there is a command to run |
+
+### line
+
+```mach
+pub fun line(words: *Vector[str], f: *Fill, args: *Vector[str], out: *Vector[str]) bool
+```
+
+a task's command line with its holes filled, as a tool's is: {args} alone is the
+arguments, a list setting's hole alone its words, and a word whose hole is empty goes
+
+| Parameter | |
+| :--- | :--- |
+| `words` | the words, each a group of its own |
+| `f` | what fills the holes |
+| `args` | what the word {args} becomes |
+| `out` | receives the words, owned by the caller |
+| **returns** | whether there is a command to run |
+
+### takes_args
+
+```mach
+pub fun takes_args(words: *Vector[str]) bool
+```
+
+whether a word of a command line is {args} alone, where the arguments go
 
 ### filled
 

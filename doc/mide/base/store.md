@@ -17,6 +17,9 @@ Source: [`src/base/store.mach`](../../../src/base/store.mach)
 | [`get`](#get) | the value a table's live line gives a key |
 | [`drop`](#drop) | take away the live line that sets a key |
 | [`drop_valued`](#drop_valued) | take away every live line of a table that gives a value, whatever its key |
+| [`item_put`](#item_put) | set a key of an item of an array of tables, rewriting its line where it stands, or adding one at the item's end |
+| [`item_drop`](#item_drop) | take away the live line of an item of an array of tables that sets a key |
+| [`item_cut`](#item_cut) | take away an item of an array of tables whole: its lines take the blank line after them with them, and the last item the one before it |
 
 ---
 
@@ -88,4 +91,54 @@ take away every live line of a table that gives a value, whatever its key
 | `section` | the table |
 | `value` | the value as the file writes it |
 | **returns** | how many there were |
+
+### item_put
+
+```mach
+pub fun item_put(t: *Bytes, array: str, name: str, key: str, value: str) bool
+```
+
+set a key of an item of an array of tables, rewriting its line where it stands, or adding
+one at the item's end
+
+| Parameter | |
+| :--- | :--- |
+| `t` | the file's text |
+| `array` | the array, as task |
+| `name` | the item's name |
+| `key` | the key as the file writes it |
+| `value` | the value as the file writes it |
+| **returns** | whether the file has the item |
+
+### item_drop
+
+```mach
+pub fun item_drop(t: *Bytes, array: str, name: str, key: str) bool
+```
+
+take away the live line of an item of an array of tables that sets a key
+
+| Parameter | |
+| :--- | :--- |
+| `t` | the file's text |
+| `array` | the array |
+| `name` | the item's name |
+| `key` | the key |
+| **returns** | whether there was one |
+
+### item_cut
+
+```mach
+pub fun item_cut(t: *Bytes, array: str, name: str) bool
+```
+
+take away an item of an array of tables whole: its lines take the blank line after them
+with them, and the last item the one before it
+
+| Parameter | |
+| :--- | :--- |
+| `t` | the file's text |
+| `array` | the array |
+| `name` | the item's name |
+| **returns** | whether there was one |
 

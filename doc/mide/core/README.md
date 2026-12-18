@@ -19,7 +19,7 @@
 | [`openers`](openers.md) | openers: extensions that open files in views of their own, in place of a text document |
 | [`panels`](panels.md) | panels: the views extensions fill with rows |
 | [`projects`](projects.md) | the projects: folders kept with where their work was left off, named in an index |
-| [`runs`](runs.md) | the runs and the tests: what the editor starts for a project, each named, kept in settings |
+| [`runner`](runner.md) | what the editor runs: the tasks, as chains of what each needs, and the debugger |
 | [`setfile`](setfile.md) | a settings file as the editor changes it: its text read from the tab it is open in or from the disk, and put back where it came from |
-| [`tasks`](tasks.md) | what the editor runs: the compiler, the project's program, its tests and a shell |
+| [`tasks`](tasks.md) | the tasks: what the editor builds, tests and runs for a project, each named, with the tasks it needs first |
 
