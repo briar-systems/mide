@@ -67,10 +67,13 @@ pub val GROUP_NAMES: [GROUPS]str = [GROUPS]str{"", "build", "test", "run"};
 # the language's tool a task made from one starts
 pub def Tool: u8;
 
-pub val NO_TOOL:    Tool = 0;
-pub val TOOL_BUILD: Tool = 1;
-pub val TOOL_RUN:   Tool = 2;
-pub val TOOL_TEST:  Tool = 3;
+pub val NO_TOOL:    Tool  = 0;
+pub val TOOL_BUILD: Tool  = 1;
+pub val TOOL_RUN:   Tool  = 2;
+pub val TOOL_TEST:  Tool  = 3;
+pub val TOOLS:      usize = 4;
+
+pub val TOOL_NAMES: [TOOLS]str = [TOOLS]str{"", "build", "run", "test"};
 
 # one task
 # ---
@@ -81,7 +84,7 @@ pub val TOOL_TEST:  Tool = 3;
 # program:    the program it starts, a path in the project, owned, or nil
 # artifact:   the artifact whose file the build last wrote it starts, owned, or nil
 # command:    the command line it starts, each owned, empty for none
-# tool:       the tool of the language by names that it starts, for one made from a language
+# tool:       the tool of the project's language it starts, as its run tool
 # args:       arguments given after the program or the command, each owned
 # dir:        the folder it starts in, under the project, owned, or nil for the project's
 # env:        names set in its environment, over the editor's own
@@ -387,6 +390,13 @@ fun one(t: *value.Table, from: u8, out: *Task, problems: *Bytes) bool {
             ok = v.tag == value.TYPE_BOOL;
             if (ok) { out.default = v.data.boolean; }
         }
+        or (str_equals(n, "tool")) {
+            ok = v.tag == value.TYPE_STRING;
+            var w: usize = 1;
+            for (ok && w < TOOLS && !str_equals(TOOL_NAMES[w], v.data.string)) { w = w + 1; }
+            ok = ok && w < TOOLS;
+            if (ok) { out.tool = w::Tool; }
+        }
         or (str_equals(n, "group")) {
             ok = v.tag == value.TYPE_STRING;
             var g: usize = GROUPS;
@@ -421,7 +431,7 @@ fun one(t: *value.Table, from: u8, out: *Task, problems: *Bytes) bool {
     }
 
     if (good && !starts_one(out)) {
-        said(problems, out.name, "one of a program, a command and an artifact, not more");
+        said(problems, out.name, "one of a program, a command, an artifact and a tool, not more");
         good = false;
     }
     if (!good) {
@@ -639,22 +649,19 @@ fun line(out: *Bytes, key: str, v: str) {
     mem.putc(out, '\n');
 }
 
-# append a task as a settings file holds it, a table of its own. one made from a language's
-# tool is kept as the command line it starts
+# append a task as a settings file holds it, a table of its own
 # ---
-# t:       the task
-# command: for one made from a tool, its command line as it is set, or nil
-# out:     receives the text
-pub fun text(t: *Task, command: *Vector[str], out: *Bytes) {
+# t:   the task
+# out: receives the text
+pub fun text(t: *Task, out: *Bytes) {
     mem.puts(out, "[[task]]\n");
     line(out, "name", t.name);
     if (t.program != nil)  { line(out, "program", t.program); }
     if (t.artifact != nil) { line(out, "artifact", t.artifact); }
-    var cmd: *Vector[str] = ?t.command;
-    if (t.tool != NO_TOOL && command != nil) { cmd = command; }
-    if (cmd.len > 0) {
+    if (t.tool != NO_TOOL) { line(out, "tool", TOOL_NAMES[t.tool]); }
+    if (t.command.len > 0) {
         mem.puts(out, "command = ");
-        list_text(cmd, out);
+        list_text(?t.command, out);
         mem.putc(out, '\n');
     }
     if (t.args.len > 0) {
@@ -754,12 +761,22 @@ test tasks__a_later_file_replaces_a_task_whole_and_one_is_chosen_in_its_group {
 
     # a task's text reads back as the same task
     var t: Bytes = mem.list[u8]();
-    text(?list.data[1], nil, ?t);
+    text(?list.data[1], ?t);
     var back: Vector[Task] = mem.list[Task]();
     problems.len = 0;
     if (!read_text(?back, mem.z(?t), 2, ?problems) || problems.len != 0 || back.len != 1) { ret 11; }
     val b: *Task = ?back.data[0];
     if (!str_equals(b.name, "server") || b.command.len != 2 || !b.background || !str_equals(b.ready, "listening") || b.group != RUN) { ret 12; }
+
+    # and one that starts the language's tool keeps the tool, not a copy of its line
+    var tooled: Task = make("run", LANGUAGE);
+    tooled.tool = TOOL_RUN;
+    t.len       = 0;
+    text(?tooled, ?t);
+    task_dnit(?tooled);
+    free(?back);
+    back = mem.list[Task]();
+    if (!read_text(?back, mem.z(?t), 1, ?problems) || problems.len != 0 || back.len != 1 || back.data[0].tool != TOOL_RUN) { ret 13; }
 
     mem.drop[u8](?t);
     mem.drop[u8](?problems);

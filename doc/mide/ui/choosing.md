@@ -20,11 +20,12 @@ Uses types from [`mide.core.config`](../core/config.md).
 | [`declare`](#declare) | add the commands to the table, which cannot name them itself: they reach the prompt |
 | [`starts`](#starts) | append what a task starts, as a list says it |
 | [`from`](#from) | append where a task is from |
-| [`tool_line`](#tool_line) | the command line of the language's tool a task starts, as it is set, each word owned |
+| [`tool_line`](#tool_line) | the command line of the language's tool a task starts, as it is set, each word owned: the tool of the language that made it, or of the project's for one a file names |
 | [`set`](#set) | choose a task of the group by name, and keep the choice with the project |
 | [`choose_task`](#choose_task) | choose a task in its own group, as the Tasks view does |
 | [`keep`](#keep) | keep a task in a settings file: one offered or the language's in the project's own, or one from the project's own in the folder's, to share |
-| [`begin_task`](#begin_task) | begin a new task in a settings file, as the Tasks view does |
+| [`share`](#share) | move a task from the project's own settings to the folder's .mide.toml, to share it |
+| [`begin_task`](#begin_task) | begin a new task in a settings file, as the Tasks view does, leaving the file unshown |
 
 ---
 
@@ -41,7 +42,7 @@ add the commands to the table, which cannot name them itself: they reach the pro
 ### starts
 
 ```mach
-pub fun starts(t: *Task, out: *Bytes)
+pub fun starts(a: *App, t: *Task, out: *Bytes)
 ```
 
 append what a task starts, as a list says it
@@ -57,10 +58,11 @@ append where a task is from
 ### tool_line
 
 ```mach
-pub fun tool_line(t: *Task, out: *Vector[str])
+pub fun tool_line(a: *App, t: *Task, out: *Vector[str])
 ```
 
-the command line of the language's tool a task starts, as it is set, each word owned
+the command line of the language's tool a task starts, as it is set, each word owned: the
+tool of the language that made it, or of the project's for one a file names
 
 ### set
 
@@ -81,17 +83,45 @@ choose a task in its own group, as the Tasks view does
 ### keep
 
 ```mach
-pub fun keep(a: *App, t: *Task, from: mide.core.config.Source)
+pub fun keep(a: *App, t: *Task, from: mide.core.config.Source, show: bool) bool
 ```
 
 keep a task in a settings file: one offered or the language's in the project's own, or one
 from the project's own in the folder's, to share
 
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `t` | the task |
+| `from` | the file it goes in |
+| `show` | the file is shown, the cursor on the task |
+| **returns** | whether it was written |
+
+### share
+
+```mach
+pub fun share(a: *App, t: *Task, show: bool)
+```
+
+move a task from the project's own settings to the folder's .mide.toml, to share it
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `t` | the task, from the project's own settings |
+| `show` | the folder's file is shown, the cursor on the task |
+
 ### begin_task
 
 ```mach
-pub fun begin_task(a: *App, from: mide.core.config.Source)
+pub fun begin_task(a: *App, from: mide.core.config.Source) str
 ```
 
-begin a new task in a settings file, as the Tasks view does
+begin a new task in a settings file, as the Tasks view does, leaving the file unshown
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `from` | which file |
+| **returns** | its name, owned, or nil when it was not written |
 

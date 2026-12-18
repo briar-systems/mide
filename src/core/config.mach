@@ -1075,9 +1075,10 @@ pub fun template(out: *Bytes) {
     mem.puts(out, "# each named, with the tasks it needs run first. a language's own build, run and test\n");
     mem.puts(out, "# are tasks of those names, and a task of the same name here is the one there is.\n");
     mem.puts(out, "# program is a path in the project, command a command line, artifact what the build\n");
-    mem.puts(out, "# wrote of that name. a background task is needed once its output holds ready. problems\n");
-    mem.puts(out, "# names the language whose build reads its output. group is build, test or run, and the\n");
-    mem.puts(out, "# one of a group started is chosen with Alt+F5, or marked default.\n");
+    mem.puts(out, "# wrote of that name, tool the language's build, run or test. a background task is\n");
+    mem.puts(out, "# needed once its output holds ready. problems names the language whose build reads\n");
+    mem.puts(out, "# its output. group is build, test or run, and the one of a group started is chosen\n");
+    mem.puts(out, "# with Alt+F5, or marked default.\n");
     mem.puts(out, "#   [[task]]\n#   name       = \"app\"\n#   program    = \"out/app\"\n#   args       = []\n#   dir        = \"\"\n");
     mem.puts(out, "#   env        = {}\n#   needs      = [\"build\"]\n#   background = false\n#   ready      = \"\"\n");
     mem.puts(out, "#   problems   = \"\"\n#   group      = \"run\"\n#   default    = false\n");

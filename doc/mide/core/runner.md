@@ -19,6 +19,7 @@ Uses types from [`mide.core.tasks`](tasks.md).
 
 | Functions | |
 | :--- | :--- |
+| [`language_now`](#language_now) | the place of the language whose tools the tasks start now, or language.NONE |
 | [`list`](#list) | every task there is for what is shown |
 | [`chained`](#chained) | whether a chain is under way, past the background tasks it left |
 | [`begin`](#begin) | start a chain for a group's chosen task |
@@ -33,6 +34,14 @@ Uses types from [`mide.core.tasks`](tasks.md).
 ---
 
 ## Functions
+
+### language_now
+
+```mach
+pub fun language_now(a: *App) usize
+```
+
+the place of the language whose tools the tasks start now, or language.NONE
 
 ### list
 

@@ -78,6 +78,8 @@ Source: [`src/core/tasks.mach`](../../../src/core/tasks.mach)
 | `TOOL_BUILD` | `Tool` | `1` |  |
 | `TOOL_RUN` | `Tool` | `2` |  |
 | `TOOL_TEST` | `Tool` | `3` |  |
+| `TOOLS` | `usize` | `4` |  |
+| `TOOL_NAMES` | `[TOOLS]str` |  |  |
 
 ## Variables
 
@@ -136,7 +138,7 @@ one task
 | `program` | `str` | the program it starts, a path in the project, owned, or nil |
 | `artifact` | `str` | the artifact whose file the build last wrote it starts, owned, or nil |
 | `command` | `Vector[str]` | the command line it starts, each owned, empty for none |
-| `tool` | `Tool` | the tool of the language by names that it starts, for one made from a language |
+| `tool` | `Tool` | the tool of the project's language it starts, as its run tool |
 | `args` | `Vector[str]` | arguments given after the program or the command, each owned |
 | `dir` | `str` | the folder it starts in, under the project, owned, or nil for the project's |
 | `env` | `Vector[Pair]` | names set in its environment, over the editor's own |
@@ -341,15 +343,13 @@ keep, each over the ones before, among extensions the first to offer a name keep
 ### text
 
 ```mach
-pub fun text(t: *Task, command: *Vector[str], out: *Bytes)
+pub fun text(t: *Task, out: *Bytes)
 ```
 
-append a task as a settings file holds it, a table of its own. one made from a language's
-tool is kept as the command line it starts
+append a task as a settings file holds it, a table of its own
 
 | Parameter | |
 | :--- | :--- |
 | `t` | the task |
-| `command` | for one made from a tool, its command line as it is set, or nil |
 | `out` | receives the text |
 

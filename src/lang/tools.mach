@@ -172,16 +172,51 @@ pub fun wants(t: *Tool, name: str) bool {
 # out:  receives the words, owned by the caller
 # ret:  whether there is a command to run
 pub fun command(t: *Tool, f: *Fill, args: *Vector[str], out: *Vector[str]) bool {
+    ret line_of(?t.run, f, args, out);
+}
+
+# a task's command line with its holes filled, as a tool's is: {args} alone is the
+# arguments, a list setting's hole alone its words, and a word whose hole is empty goes
+# ---
+# words: the words, each a group of its own
+# f:     what fills the holes
+# args:  what the word {args} becomes
+# out:   receives the words, owned by the caller
+# ret:   whether there is a command to run
+pub fun line(words: *Vector[str], f: *Fill, args: *Vector[str], out: *Vector[str]) bool {
+    var run: Vector[language.Arg] = mem.list[language.Arg]();
+    var i:   usize                = 0;
+    for (i < words.len) {
+        mem.push[language.Arg](?run, language.Arg{text: words.data[i], group: 0});
+        i = i + 1;
+    }
+    val ok: bool = line_of(?run, f, args, out);
+    mem.drop[language.Arg](?run);
+    ret ok;
+}
+
+# whether a word of a command line is {args} alone, where the arguments go
+pub fun takes_args(words: *Vector[str]) bool {
+    var i: usize = 0;
+    for (i < words.len) {
+        if (str_equals(words.data[i], "{args}")) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# a command line's words, each in a group or a group of its own, with their holes filled
+fun line_of(run: *Vector[language.Arg], f: *Fill, args: *Vector[str], out: *Vector[str]) bool {
     var one: Bytes = mem.list[u8]();
     var i:   usize = 0;
-    for (i < t.run.len) {
-        val g:     u16   = t.run.data[i].group;
+    for (i < run.len) {
+        val g:     u16   = run.data[i].group;
         val first: usize = out.len;
         var whole: bool  = true;
         # a group's words come together or not at all
         var e: usize = i;
-        for (e < t.run.len && t.run.data[e].group == g && (g != 0 || e == i)) {
-            val text: str = t.run.data[e].text;
+        for (e < run.len && run.data[e].group == g && (g != 0 || e == i)) {
+            val text: str = run.data[e].text;
             e = e + 1;
             if (str_equals(text, "{args}")) {
                 var k: usize = 0;
@@ -622,6 +657,16 @@ test command__fills_holes_and_leaves_out_what_has_none {
     if (!str_equals(argv.data[0], "cc") || !str_equals(argv.data[1], "/p/a.c"))                               { ret 4; }
     if (!str_equals(argv.data[2], "x") || !str_equals(argv.data[3], "y") || !str_equals(argv.data[4], "a{b")) { ret 5; }
     release(?argv);
+
+    # a task's command is filled as a tool's: {args} alone is the arguments, an empty hole's word goes
+    var task: Vector[str] = mem.list[str]();
+    mem.push[str](?task, "{compiler}");
+    mem.push[str](?task, "-o{out}");
+    mem.push[str](?task, "{args}");
+    argv = mem.list[str]();
+    if (!takes_args(?task) || !line(?task, ?f, ?args, ?argv) || argv.len != 3 || !str_equals(argv.data[2], "y")) { ret 12; }
+    release(?argv);
+    mem.drop[str](?task);
 
     var kind: config.Kind;
     val slot: *config.Slot = config.extra(?cfg, "c", "target", ?kind);

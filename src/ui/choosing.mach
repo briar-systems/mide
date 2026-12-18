@@ -23,6 +23,7 @@ use mide.text.buffer.Pos;
 use mide.text.doc.Doc;
 use mide.ui.prompt;
 use std.collections.vector.Vector;
+use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
 use std.types.size.usize;
@@ -54,7 +55,7 @@ fun item(a: *App, label: str, detail: str, id: str) {
 }
 
 # append what a task starts, as a list says it
-pub fun starts(t: *Task, out: *Bytes) {
+pub fun starts(a: *App, t: *Task, out: *Bytes) {
     if (t.command.len > 0) {
         var i: usize = 0;
         for (i < t.command.len) {
@@ -70,7 +71,7 @@ pub fun starts(t: *Task, out: *Bytes) {
     }
     or (t.tool != tasks.NO_TOOL) {
         var line: Vector[str] = mem.list[str]();
-        tool_line(t, ?line);
+        tool_line(a, t, ?line);
         var i: usize = 0;
         for (i < line.len) {
             if (i > 0) { mem.putc(out, ' '); }
@@ -99,9 +100,12 @@ pub fun from(t: *Task, out: *Bytes) {
     or { mem.puts(out, FROM[t.from]); }
 }
 
-# the command line of the language's tool a task starts, as it is set, each word owned
-pub fun tool_line(t: *Task, out: *Vector[str]) {
-    val l: *language.Language = language.at(language.find(t.by));
+# the command line of the language's tool a task starts, as it is set, each word owned: the
+# tool of the language that made it, or of the project's for one a file names
+pub fun tool_line(a: *App, t: *Task, out: *Vector[str]) {
+    var at: usize = runner.language_now(a);
+    if (t.by != nil && t.from == tasks.LANGUAGE) { at = language.find(t.by); }
+    val l: *language.Language = language.at(at);
     if (l == nil) { ret; }
     var tool: *language.Tool = ?l.build;
     if (t.tool == tasks.TOOL_RUN)  { tool = ?l.run; }
@@ -144,7 +148,7 @@ fun choose(a: *App, arg: i64) {
         if (t.group != group) { cnt; }
         text.len = 0;
         if (i - 1 == now) { mem.puts(?text, "chosen: "); }
-        starts(t, ?text);
+        starts(a, t, ?text);
         mem.puts(?text, ", ");
         from(t, ?text);
         id.len = 0;
@@ -164,9 +168,9 @@ fun choose(a: *App, arg: i64) {
         item(a, "New, in This Folder's .mide.toml", "goes with the folder, to share", NEW_FOLDER);
         if (now != tasks.NONE && all.data[now].from == config.PROJECT) {
             text.len = 0;
-            mem.puts(?text, "Keep ");
+            mem.puts(?text, "Move ");
             mem.puts(?text, all.data[now].name);
-            mem.puts(?text, " in This Folder's .mide.toml");
+            mem.puts(?text, " to This Folder's .mide.toml");
             item(a, mem.z(?text), "to share it with the folder", SHARE);
         }
     }
@@ -175,8 +179,8 @@ fun choose(a: *App, arg: i64) {
 # act on what was picked
 fun picked(a: *App, id: str) {
     if (str_starts_with(id, PICK))   { set(a, ?id[5]); }
-    or (str_equals(id, NEW_PROJECT)) { begin(a, config.PROJECT, group); }
-    or (str_equals(id, NEW_FOLDER))  { begin(a, config.FOLDER, group); }
+    or (str_equals(id, NEW_PROJECT)) { mem.free(begin(a, config.PROJECT, group, true)); }
+    or (str_equals(id, NEW_FOLDER))  { mem.free(begin(a, config.FOLDER, group, true)); }
     or (str_equals(id, SHARE))       { keep_chosen(a, config.FOLDER); }
     or (str_equals(id, KEEP))        { keep_chosen(a, config.PROJECT); }
 }
@@ -220,17 +224,19 @@ fun fresh(a: *App, out: *Bytes) {
     }
 }
 
-# append to a settings file and show it, the cursor on the line given
+# append to a settings file, and show it with the cursor on the line given
 # ---
 # a:    the app
 # from: which file
 # add:  the text to append
 # line: the line of add the cursor goes to
-fun append(a: *App, from: config.Source, add: *Bytes, line: usize) {
+# show: the file is shown, where false leaves it as the settings it is read as
+# ret:  whether it was written
+fun append(a: *App, from: config.Source, add: *Bytes, line: usize, show: bool) bool {
     val path: str = commands.settings_file(a, from, true);
     if (path == nil) {
         app.say(a, app.ERROR, "no file to keep that in", nil);
-        ret;
+        ret false;
     }
     fin { mem.free(path); }
     var t: Bytes = mem.list[u8]();
@@ -245,14 +251,22 @@ fun append(a: *App, from: config.Source, add: *Bytes, line: usize) {
         i = i + 1;
     }
     mem.put(?t, add.data, add.len);
-    if (!setfile.write(a, path, d, ?t)) { ret; }
+    if (!setfile.write(a, path, d, ?t)) { ret false; }
     commands.reload(a);
+    if (!show) { ret true; }
     val shown: *Doc = docs.visit(a, path);
     if (shown != nil) { docs.jump(a, shown, Pos{line: lines + line, col: 0}); }
+    ret true;
 }
 
 # begin a new task of a group in a settings file, to be filled in there
-fun begin(a: *App, from: config.Source, of: tasks.Group) {
+# ---
+# a:    the app
+# from: which file
+# of:   its group, or tasks.NO_GROUP
+# show: the file is shown, the cursor on the task
+# ret:  its name, owned, or nil when it was not written
+fun begin(a: *App, from: config.Source, of: tasks.Group, show: bool) str {
     var name: Bytes = mem.list[u8]();
     var add:  Bytes = mem.list[u8]();
     fin {
@@ -262,31 +276,47 @@ fun begin(a: *App, from: config.Source, of: tasks.Group) {
     fresh(a, ?name);
     mem.puts(?add, "[[task]]\nname = ");
     config.quote(mem.z(?name), ?add);
-    mem.puts(?add, "\n# program    = \"a path in the project\"\n# command    = [\"a\", \"command\", \"line\"]\n# args       = []\n# dir        = \"\"\n# env        = {}\n# needs      = [\"build\"]\n# background = false\n# ready      = \"\"\n# problems   = \"\"\n");
+    mem.puts(?add, "\n# program    = \"a path in the project\"\n# command    = [\"a\", \"command\", \"line\"]\n# tool       = \"run\"\n# args       = []\n# dir        = \"\"\n# env        = {}\n# needs      = [\"build\"]\n# background = false\n# ready      = \"\"\n# problems   = \"\"\n");
     if (of != tasks.NO_GROUP) {
         mem.puts(?add, "group = \"");
         mem.puts(?add, tasks.GROUP_NAMES[of]);
         mem.puts(?add, "\"\n");
     }
     mem.puts(?add, "# default    = false\n");
-    append(a, from, ?add, 2);
+    if (!append(a, from, ?add, 2, show)) { ret nil; }
+    ret mem.dup(mem.z(?name));
 }
 
 # keep a task in a settings file: one offered or the language's in the project's own, or one
 # from the project's own in the folder's, to share
-pub fun keep(a: *App, t: *Task, from: config.Source) {
-    var add:  Bytes       = mem.list[u8]();
-    var line: Vector[str] = mem.list[str]();
-    if (t.tool != tasks.NO_TOOL) { tool_line(t, ?line); }
-    tasks.text(t, ?line, ?add);
-    append(a, from, ?add, 0);
-    var i: usize = 0;
-    for (i < line.len) {
-        mem.free(line.data[i]);
-        i = i + 1;
-    }
-    mem.drop[str](?line);
+# ---
+# a:    the app
+# t:    the task
+# from: the file it goes in
+# show: the file is shown, the cursor on the task
+# ret:  whether it was written
+pub fun keep(a: *App, t: *Task, from: config.Source, show: bool) bool {
+    var add: Bytes = mem.list[u8]();
+    tasks.text(t, ?add);
+    val ok: bool = append(a, from, ?add, 0, show);
     mem.drop[u8](?add);
+    ret ok;
+}
+
+# move a task from the project's own settings to the folder's .mide.toml, to share it
+# ---
+# a:    the app
+# t:    the task, from the project's own settings
+# show: the folder's file is shown, the cursor on the task
+pub fun share(a: *App, t: *Task, show: bool) {
+    var copy: Task = tasks.copy(t);
+    fin { tasks.task_dnit(?copy); }
+    if (!keep(a, ?copy, config.FOLDER, show)) { ret; }
+    val path: str = commands.settings_file(a, config.PROJECT, false);
+    if (path == nil) { ret; }
+    setfile.item_cut(a, path, "task", copy.name);
+    mem.free(path);
+    commands.reload(a);
 }
 
 fun keep_chosen(a: *App, from: config.Source) {
@@ -294,11 +324,16 @@ fun keep_chosen(a: *App, from: config.Source) {
     val now: usize         = tasks.chosen(all, group, app.chose_in(a, group));
     if (now == tasks.NONE) { ret; }
     var copy: Task = tasks.copy(?all.data[now]);
-    keep(a, ?copy, from);
+    if (from == config.FOLDER) { share(a, ?copy, true); }
+    or                         { keep(a, ?copy, from, true); }
     tasks.task_dnit(?copy);
 }
 
-# begin a new task in a settings file, as the Tasks view does
-pub fun begin_task(a: *App, from: config.Source) {
-    begin(a, from, tasks.NO_GROUP);
+# begin a new task in a settings file, as the Tasks view does, leaving the file unshown
+# ---
+# a:    the app
+# from: which file
+# ret:  its name, owned, or nil when it was not written
+pub fun begin_task(a: *App, from: config.Source) str {
+    ret begin(a, from, tasks.NO_GROUP, false);
 }

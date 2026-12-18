@@ -16,6 +16,8 @@ Uses types from [`mide.core.config`](config.md).
 | [`put`](#put) | set one setting in a settings file, leaving the rest of it as it is written |
 | [`own_map`](#own_map) | what a map setting holds in one settings file alone, over what it starts as |
 | [`put_pair`](#put_pair) | map one key of a map setting in a settings file, the map's other keys as the file has them |
+| [`item_put`](#item_put) | set or take away a key of one item of an array of tables in a settings file, as a key of one [[task]], the rest of the file as it is written |
+| [`item_cut`](#item_cut) | take away one item of an array of tables in a settings file, whole |
 
 ---
 
@@ -108,4 +110,39 @@ map one key of a map setting in a settings file, the map's other keys as the fil
 | `k` | the key of the map |
 | `v` | what it maps to |
 | **returns** | whether it was written |
+
+### item_put
+
+```mach
+pub fun item_put(a: *App, path: str, array: str, name: str, key: str, value: str) bool
+```
+
+set or take away a key of one item of an array of tables in a settings file, as a key of
+one [[task]], the rest of the file as it is written
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `path` | the file |
+| `array` | the array, as task |
+| `name` | the item's name |
+| `key` | the key |
+| `value` | its value as the file writes it, or nil to take the key away |
+| **returns** | whether the file has the item and was written |
+
+### item_cut
+
+```mach
+pub fun item_cut(a: *App, path: str, array: str, name: str) bool
+```
+
+take away one item of an array of tables in a settings file, whole
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `path` | the file |
+| `array` | the array |
+| `name` | the item's name |
+| **returns** | whether the file had it and was written |
 

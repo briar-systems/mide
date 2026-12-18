@@ -167,3 +167,39 @@ pub fun put_pair(a: *App, path: str, from: config.Source, section: str, key: str
     pairs.free(?m);
     ret ok;
 }
+
+# set or take away a key of one item of an array of tables in a settings file, as a key of
+# one [[task]], the rest of the file as it is written
+# ---
+# a:     the app
+# path:  the file
+# array: the array, as task
+# name:  the item's name
+# key:   the key
+# value: its value as the file writes it, or nil to take the key away
+# ret:   whether the file has the item and was written
+pub fun item_put(a: *App, path: str, array: str, name: str, key: str, value: str) bool {
+    var t: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?t); }
+    val d: *Doc = read(a, path, ?t);
+    if (value != nil) {
+        if (!store.item_put(?t, array, name, key, value)) { ret false; }
+    }
+    or { store.item_drop(?t, array, name, key); }
+    ret write(a, path, d, ?t);
+}
+
+# take away one item of an array of tables in a settings file, whole
+# ---
+# a:     the app
+# path:  the file
+# array: the array
+# name:  the item's name
+# ret:   whether the file had it and was written
+pub fun item_cut(a: *App, path: str, array: str, name: str) bool {
+    var t: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?t); }
+    val d: *Doc = read(a, path, ?t);
+    if (!store.item_cut(?t, array, name)) { ret false; }
+    ret write(a, path, d, ?t);
+}

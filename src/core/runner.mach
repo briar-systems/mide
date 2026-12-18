@@ -100,6 +100,14 @@ fun project(a: *App, root: *str) usize {
     ret language.NONE;
 }
 
+# the place of the language whose tools the tasks start now, or language.NONE
+pub fun language_now(a: *App) usize {
+    var root: str   = nil;
+    val lang: usize = project(a, ?root);
+    mem.free(root);
+    ret lang;
+}
+
 # every task there is for what is shown
 pub fun list(a: *App) *Vector[Task] {
     var root: str   = nil;
@@ -193,7 +201,17 @@ fun resolve(a: *App, j: *Job, out: *Start, why: *Bytes) bool {
     or { out.dir = mem.dup(j.root); }
     tools.filled(?f, ?t.args, ?out.args);
 
-    if (t.command.len > 0) { tools.filled(?f, ?t.command, ?out.head); }
+    if (t.command.len > 0) {
+        if (!tools.line(?t.command, ?f, ?out.args, ?out.head)) {
+            mem.puts(why, "its command's first word has a hole that is empty now");
+            ret false;
+        }
+        # a command that takes {args} takes them where it says, and none follow it
+        if (tools.takes_args(?t.command)) {
+            tools.release(?out.args);
+            out.args = mem.list[str]();
+        }
+    }
     or (t.program != nil) {
         val p: str = tools.filled_one(?f, t.program);
         if (p == nil) {
@@ -217,7 +235,7 @@ fun resolve(a: *App, j: *Job, out: *Start, why: *Bytes) bool {
     or {
         val tool: *language.Tool = tool_of(j);
         if (tool == nil) {
-            mem.puts(why, "its language is gone");
+            mem.puts(why, "no language here has that tool");
             ret false;
         }
         # a tool that takes {args} takes them where it says, and none follow it

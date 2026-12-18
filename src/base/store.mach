@@ -220,6 +220,11 @@ fun find(t: *Bytes, section: str, key: str, out: *Line) bool {
     var from: usize = 0;
     var to:   usize = 0;
     if (!span(t, section, ?from, ?to)) { ret false; }
+    ret find_in(t, from, to, key, out);
+}
+
+# the line between two offsets that sets a key: the live one, else the first commented out
+fun find_in(t: *Bytes, from: usize, to: usize, key: str, out: *Line) bool {
     var found: bool  = false;
     var at:    usize = from;
     for (at < to) {
@@ -237,12 +242,95 @@ fun find(t: *Bytes, section: str, key: str, out: *Line) bool {
     ret found;
 }
 
+# whether the line at an offset opens an item of an array of tables, as [[task]]
+fun opens_item(t: *Bytes, at: usize, array: str) bool {
+    val end: usize = line_end(t, at);
+    var i:   usize = at;
+    for (i < end && blank(t.data[i])) { i = i + 1; }
+    if (i + 1 >= end || t.data[i] != '[' || t.data[i + 1] != '[') { ret false; }
+    var e: usize = i + 2;
+    for (e < end && t.data[e] != ']') { e = e + 1; }
+    ret e + 1 < end && t.data[e + 1] == ']' && same(t, i + 2, e - i - 2, array);
+}
+
+# whether a value as written is a string of the text given, in either quotes
+fun says(t: *Bytes, at: usize, n: usize, s: str) bool {
+    if (n < 2 || t.data[at] != t.data[at + n - 1] || (t.data[at] != '"' && t.data[at] != '\'')) { ret false; }
+    val literal: bool  = t.data[at] == '\'';
+    var i:       usize = at + 1;
+    var k:       usize = 0;
+    for (i < at + n - 1) {
+        var c: u8 = t.data[i];
+        if (!literal && c == '\\' && i + 1 < at + n - 1) {
+            i = i + 1;
+            c = t.data[i];
+            if (c == 'n') { c = '\n'; }
+            if (c == 't') { c = '\t'; }
+        }
+        if (s[k] != c) { ret false; }
+        i = i + 1;
+        k = k + 1;
+    }
+    ret s[k] == 0;
+}
+
+# where an item of an array of tables is: the one whose key name is the text given
+# ---
+# t:     the file's text
+# array: the array's name, as task for [[task]]
+# name:  what the item's name key says
+# head:  receives where its header line starts
+# from:  receives where its lines start, after the header
+# to:    receives where they end, at the next header or the end
+# ret:   whether there is one
+fun item_span(t: *Bytes, array: str, name: str, head: *usize, from: *usize, to: *usize) bool {
+    var at: usize = 0;
+    for (at < t.len) {
+        if (opens_item(t, at, array)) {
+            val start: usize = least(line_end(t, at) + 1, t.len);
+            var end:   usize = start;
+            var named: bool  = false;
+            for (end < t.len && !opens(t, end, "", ?named)) { end = line_end(t, end) + 1; }
+            end = least(end, t.len);
+            var l: Line;
+            if (find_in(t, start, end, "name", ?l) && l.live && says(t, l.val, l.val_n, name)) {
+                @head = at;
+                @from = start;
+                @to   = end;
+                ret true;
+            }
+            at = end;
+            cnt;
+        }
+        at = line_end(t, at) + 1;
+    }
+    ret false;
+}
+
 # append a line that sets a key
 fun line(out: *Bytes, key: str, value: str, live: bool) {
     if (!live) { mem.puts(out, "# "); }
     mem.puts(out, key);
     mem.puts(out, " = ");
     mem.puts(out, value);
+}
+
+# put a line in place of one that sets a key, what follows its value kept, as a comment
+fun rewrite(t: *Bytes, l: *Line, text: *Bytes) {
+    mem.put(text, ?t.data[l.val + l.val_n], l.to - l.val - l.val_n);
+    mem.cut[u8](t, l.from, l.to - l.from);
+    mem.splice(t, l.from, text.data, text.len);
+}
+
+# put lines at the end of a table's lines, above the blank lines that part it from the next
+fun at_end(t: *Bytes, from: usize, to: usize, text: *Bytes) {
+    var end: usize = to;
+    for (end > from && end >= 2 && t.data[end - 1] == '\n' && t.data[end - 2] == '\n') { end = end - 1; }
+    if (end > 0 && t.data[end - 1] != '\n') {
+        mem.splice(t, end, "\n", 1);
+        end = end + 1;
+    }
+    mem.splice(t, end, text.data, text.len);
 }
 
 # set a key of a table
@@ -262,10 +350,7 @@ pub fun put(t: *Bytes, section: str, key: str, value: str, live: bool) {
     line(?text, key, value, live);
     var l: Line;
     if (find(t, section, key, ?l)) {
-        # what follows the value on its line, as a comment, is the person's and stays
-        mem.put(?text, ?t.data[l.val + l.val_n], l.to - l.val - l.val_n);
-        mem.cut[u8](t, l.from, l.to - l.from);
-        mem.splice(t, l.from, text.data, text.len);
+        rewrite(t, ?l, ?text);
         mem.drop[u8](?text);
         ret;
     }
@@ -276,15 +361,7 @@ pub fun put(t: *Bytes, section: str, key: str, value: str, live: bool) {
     mem.putc(?text, '\n');
     var from: usize = 0;
     var to:   usize = 0;
-    if (span(t, section, ?from, ?to)) {
-        # above the blank lines that part the table from the next
-        for (to > from && to >= 2 && t.data[to - 1] == '\n' && t.data[to - 2] == '\n') { to = to - 1; }
-        if (to > 0 && t.data[to - 1] != '\n') {
-            mem.splice(t, to, "\n", 1);
-            to = to + 1;
-        }
-        mem.splice(t, to, text.data, text.len);
-    }
+    if (span(t, section, ?from, ?to)) { at_end(t, from, to, ?text); }
     or {
         if (t.len > 0 && t.data[t.len - 1] != '\n') { mem.putc(t, '\n'); }
         if (t.len > 0)                              { mem.putc(t, '\n'); }
@@ -359,6 +436,69 @@ pub fun drop_valued(t: *Bytes, section: str, value: str) usize {
     ret n;
 }
 
+# set a key of an item of an array of tables, rewriting its line where it stands, or adding
+# one at the item's end
+# ---
+# t:     the file's text
+# array: the array, as task
+# name:  the item's name
+# key:   the key as the file writes it
+# value: the value as the file writes it
+# ret:   whether the file has the item
+pub fun item_put(t: *Bytes, array: str, name: str, key: str, value: str) bool {
+    var head: usize = 0;
+    var from: usize = 0;
+    var to:   usize = 0;
+    if (!item_span(t, array, name, ?head, ?from, ?to)) { ret false; }
+    var text: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?text); }
+    line(?text, key, value, true);
+    var l: Line;
+    if (find_in(t, from, to, key, ?l)) {
+        rewrite(t, ?l, ?text);
+        ret true;
+    }
+    mem.putc(?text, '\n');
+    at_end(t, from, to, ?text);
+    ret true;
+}
+
+# take away the live line of an item of an array of tables that sets a key
+# ---
+# t:     the file's text
+# array: the array
+# name:  the item's name
+# key:   the key
+# ret:   whether there was one
+pub fun item_drop(t: *Bytes, array: str, name: str, key: str) bool {
+    var head: usize = 0;
+    var from: usize = 0;
+    var to:   usize = 0;
+    var l:    Line;
+    if (!item_span(t, array, name, ?head, ?from, ?to) || !find_in(t, from, to, key, ?l) || !l.live) { ret false; }
+    var n: usize = l.to - l.from;
+    if (l.to < t.len) { n = n + 1; }
+    mem.cut[u8](t, l.from, n);
+    ret true;
+}
+
+# take away an item of an array of tables whole: its lines take the blank line after them
+# with them, and the last item the one before it
+# ---
+# t:     the file's text
+# array: the array
+# name:  the item's name
+# ret:   whether there was one
+pub fun item_cut(t: *Bytes, array: str, name: str) bool {
+    var head: usize = 0;
+    var from: usize = 0;
+    var to:   usize = 0;
+    if (!item_span(t, array, name, ?head, ?from, ?to))                                    { ret false; }
+    if (to == t.len && head >= 2 && t.data[head - 1] == '\n' && t.data[head - 2] == '\n') { head = head - 1; }
+    mem.cut[u8](t, head, to - head);
+    ret true;
+}
+
 #[testing]
 fun is(t: *Bytes, want: str) bool {
     ret same(t, 0, t.len, want);
@@ -418,4 +558,25 @@ test put__rewrites_a_line_in_place_and_adds_what_is_missing {
     put(?t, "ann/lua", "server", "[]", true);
     put(?t, "ann/lua", "lua", "\"luajit\"", true);
     if (!is(?t, "[ui]\n\n[\"ann/lua\"]\nserver = []\nlua = \"luajit\"\n")) { ret 10; }
+}
+
+test item_put__changes_one_item_of_an_array_by_its_name {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var t: Bytes = mem.list[u8]();
+    mem.puts(?t, "[editor]\nx = 1\n\n[[task]]\nname = \"build\"\n\n[[task]]\nname = 'serve'  # mine\nargs = [\n  \"a\",\n]\n\n[ui]\ny = 2\n");
+
+    # a key is rewritten in the item named, and one it lacks goes at its end
+    if (!item_put(?t, "task", "serve", "args", "[\"b\"]"))                                                                                                { ret 2; }
+    if (!item_put(?t, "task", "serve", "background", "true"))                                                                                             { ret 3; }
+    if (item_put(?t, "task", "none", "args", "[]"))                                                                                                       { ret 4; }
+    if (!is(?t, "[editor]\nx = 1\n\n[[task]]\nname = \"build\"\n\n[[task]]\nname = 'serve'  # mine\nargs = [\"b\"]\nbackground = true\n\n[ui]\ny = 2\n")) { ret 5; }
+
+    # a rename is the name key set, and the item is found by its new name after
+    if (!item_put(?t, "task", "build", "name", "\"make\"") || !item_drop(?t, "task", "serve", "args"))      { ret 6; }
+    if (!item_cut(?t, "task", "make"))                                                                      { ret 7; }
+    if (!is(?t, "[editor]\nx = 1\n\n[[task]]\nname = 'serve'  # mine\nbackground = true\n\n[ui]\ny = 2\n")) { ret 8; }
 }
