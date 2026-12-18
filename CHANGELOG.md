@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-18
+
 ### Added
 
 - The Extensions view has a button for each of its own commands, Update All, Read Indexes, Add Repository and Add Dev Extension, so the mouse reaches them as the keys do (#110).
@@ -169,7 +171,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/briar-systems/mide/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/briar-systems/mide/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/briar-systems/mide/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/briar-systems/mide/compare/v0.5.0...v0.6.0
