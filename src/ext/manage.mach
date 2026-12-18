@@ -130,6 +130,12 @@ pub rec Item {
     busy:    bool;
 }
 
+# an install or update asked for while the indexes are read, which goes by the pins they hold
+rec Deferred {
+    aim: Aim;  # INSTALL or UPDATE
+    id:  str;  # the extension's id, owned, or nil to update every one
+}
+
 pub var items:   Vector[Item];   # what the view lists, made again as anything in it changes
 pub var indexes: Vector[Index];  # the indexes the settings name, as each was last read
 pub var rev:     u64 = 0;        # counts every change to items and indexes
@@ -139,6 +145,7 @@ var pins:     Vector[Entry];           # the lock
 var getting:  Vector[Getting];         # the sources being fetched
 var held:     Vector[Getting];         # sources fetched by url, waiting on a person's yes
 var owed:     Vector[str];             # the ids whose newer pin starts more, asked about together
+var deferred: Vector[Deferred];        # what was asked for as the indexes were read, done once they are in
 var strays:   Vector[str];             # folders in the extensions folder itself, which loads none
 var grants:   Vector[approved.Grant];  # what a person on this machine agreed extensions may start
 var unasked:  Vector[str];             # the ids of the lock's pins no one here agreed to, asked about together
@@ -1378,13 +1385,14 @@ pub fun picked_id() str {
 # install the extension the view is on
 fun install_this(a: *App, arg: i64) {
     val id: str = mem.dup(mem.z(?picked));
-    install_ask(a, id);
+    if (!defer(a, INSTALL, id)) { install_ask(a, id); }
     mem.free(id);
 }
 
 # bring the extension the view is on to its index's newer pin
 fun update_this(a: *App, arg: i64) {
-    val x:   *Ext  = host.find(mem.z(?picked));
+    val x: *Ext = host.find(mem.z(?picked));
+    if (x != nil && x.dev == nil && defer(a, UPDATE, x.id)) { ret; }
     var why: Bytes = mem.list[u8]();
     if (updatable(x, ?why)) {
         val one: str = mem.dup(x.id);
@@ -1396,7 +1404,53 @@ fun update_this(a: *App, arg: i64) {
 }
 
 fun update_all(a: *App, arg: i64) {
-    update(a, nil);
+    if (!defer(a, UPDATE, nil)) { update(a, nil); }
+}
+
+# hold an install or update while the indexes are read, saying so
+# ---
+# a:   the app
+# aim: INSTALL or UPDATE
+# id:  the extension's id, copied, or nil for every one
+# ret: whether it was held, to be done once the indexes are in
+fun defer(a: *App, aim: Aim, id: str) bool {
+    if (!hold(aim, id)) { ret false; }
+    app.say(a, app.INFO, "the indexes are being read, and it is done once they are in", nil);
+    ret true;
+}
+
+# keep an install or update for once the indexes are in, as their old copies may pin less
+# ---
+# aim: INSTALL or UPDATE
+# id:  the extension's id, copied, or nil for every one
+# ret: whether it was kept, which is only while an index is being read
+fun hold(aim: Aim, id: str) bool {
+    if (!reading()) { ret false; }
+    var own: str = nil;
+    if (id != nil) { own = mem.dup(id); }
+    mem.push[Deferred](?deferred, Deferred{aim: aim, id: own});
+    ret true;
+}
+
+# do what was held while the indexes were read, in the order it was asked for
+fun undefer(a: *App) {
+    var held_now: Vector[Deferred] = deferred;
+    deferred = mem.list[Deferred]();
+    var i: usize = 0;
+    for (i < held_now.len) {
+        val d: *Deferred = ?held_now.data[i];
+        i = i + 1;
+        if (d.aim == INSTALL) { install_ask(a, d.id); }
+        or (d.id == nil)      { update(a, nil); }
+        or {
+            var why: Bytes = mem.list[u8]();
+            if (updatable(host.find(d.id), ?why)) { update(a, d.id); }
+            or                                    { app.say(a, app.INFO, "not brought up to date: ", mem.z(?why)); }
+            mem.drop[u8](?why);
+        }
+        if (d.id != nil) { mem.free(d.id); }
+    }
+    mem.drop[Deferred](?held_now);
 }
 
 fun read_ask(a: *App, arg: i64) {
@@ -1604,6 +1658,7 @@ pub fun declare() {
     getting  = mem.list[Getting]();
     held     = mem.list[Getting]();
     owed     = mem.list[str]();
+    deferred = mem.list[Deferred]();
     unasked  = mem.list[str]();
     grants   = mem.list[approved.Grant]();
     arranged = mem.list[str]();
@@ -1705,6 +1760,7 @@ pub fun tick(a: *App) {
     if (changed && !reading()) {
         survey(a);
         relist(a);
+        undefer(a);
     }
 
     # each source whose fetch is over lands, and what came of them is said once all are in
@@ -1868,6 +1924,21 @@ test installable__refuses_an_entry_that_needs_a_newer_mide_naming_both {
     mem.puts(?want, ", and this is mide ");
     host.version_write(host.MIDE, ?want);
     if (!str_equals(mem.z(?why), mem.z(?want))) { ret 4; }
+}
+
+test hold__keeps_an_update_only_while_an_index_is_read {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 9; }
+    mem.a    = ?al;
+    indexes  = mem.list[Index]();
+    deferred = mem.list[Deferred]();
+    if (hold(UPDATE, "ann/c") || deferred.len != 0) { ret 2; }
+    var job: fetch.Job;
+    mem.push[Index](?indexes, Index{url: mem.dup("https://x/i"), job: ?job, at: 0, why: mem.list[u8]()});
+    if (!hold(UPDATE, "ann/c") || !hold(INSTALL, "ann/go") || !hold(UPDATE, nil)) { ret 3; }
+    if (deferred.len != 3 || !str_equals(deferred.data[0].id, "ann/c"))           { ret 4; }
+    if (deferred.data[1].aim != INSTALL || deferred.data[2].id != nil)            { ret 5; }
 }
 
 test index_name__is_the_last_part_of_the_url {
