@@ -44,6 +44,7 @@ use mide.ui.body.entries;
 use mide.ui.body.number;
 use tables: mide.ui.body.table;
 use typed:  mide.ui.body.text;
+use mide.ui.buttons;
 use mide.ui.popup;
 use mide.ui.views;
 use std.collections.vector.Vector;
@@ -943,6 +944,44 @@ pub fun declare() {
     commands.add(commands.Command{name: "settings.language", title: "Settings: This Language's", keys: "", scope: commands.APP, run: show_language});
 }
 
+# whether a row holds something of its own that delete takes away: a value a file sets, or
+# a key bound anew
+fun has_own(a: *App, e: app.Entry, now: *config.Rows, l: *Layers) bool {
+    if (e.what == app.ROW_SET) { ret source(?now.data[e.i], l, e.i) != nil; }
+    if (e.what != app.ROW_KEY) { ret false; }
+    var text: Bytes = mem.list[u8]();
+    val same: bool  = keys_of(a, e.i, ?text);
+    mem.drop[u8](?text);
+    ret !same;
+}
+
+# the Reset button, which delete is the key of
+fun undo_button() buttons.Button {
+    ret buttons.Button{label: "Reset", key: "Delete", ok: true};
+}
+
+# where a row's Reset button goes, at its end
+fun undo_box(a: *App, line: geom.Rect) geom.Rect {
+    var b: buttons.Button = undo_button();
+    val w: i32            = buttons.width(a, ?b);
+    ret geom.rect(line.x + line.w - w, line.y, w, 1);
+}
+
+# draw a row's Reset button when it has one, its press taken before the row's own
+# ---
+# a:     the app
+# shown: the row is picked and holds something of its own
+# line:  the row
+# ret:   where the row's text must end, before the button
+fun undoer(a: *App, shown: bool, line: geom.Rect) i32 {
+    if (!shown) { ret line.x + line.w; }
+    var b:   buttons.Button = undo_button();
+    val box: geom.Rect      = undo_box(a, line);
+    var y:   i32            = line.y;
+    buttons.line(a, box, ?y, ?b, 1);
+    ret box.x - 1;
+}
+
 # the settings view
 # ---
 # a:    the app
@@ -1001,7 +1040,17 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     or                    { x = ui.print_in(u, geom.rect(x, top.y, geom.max(top.x + top.w - x, 0), 1), "type to narrow the list", th.muted(?u.theme)); }
     if (s.group > 0 && s.group < s.groups.len) {
         x = ui.print_in(u, geom.rect(x, top.y, geom.max(top.x + top.w - x, 0), 1), " in ", th.muted(?u.theme));
-        ui.print_in(u, geom.rect(x, top.y, geom.max(top.x + top.w - x, 0), 1), s.groups.data[s.group].name, th.text(?u.theme));
+        x = ui.print_in(u, geom.rect(x, top.y, geom.max(top.x + top.w - x, 0), 1), s.groups.data[s.group].name, th.text(?u.theme));
+    }
+    # what is typed clears by a click as by esc
+    if (s.filter.len > 0) {
+        var clear: buttons.Button = buttons.Button{label: "Clear", key: "Esc", ok: true};
+        var cy:    i32            = top.y;
+        if (buttons.line(a, geom.rect(x + 2, top.y, geom.max(top.x + top.w - x - 2, 0), 1), ?cy, ?clear, 1) != buttons.NONE) {
+            s.filter.len = 0;
+            ui.focus(u, id);
+            ui.redraw(u);
+        }
     }
 
     val name_w: i32   = geom.clamp(area.w * 3 / 10, 16, 30);
@@ -1040,6 +1089,9 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
             go    = rw.index;
             ui.focus(u, id);
         }
+        # the picked row's Reset takes its press before the row does
+        val own: bool = rw.index == s.row && has_own(a, e, ?now, ?l);
+        if (own && ui.pressed(u, undo_box(a, line), io.BUTTON_LEFT) != nil) { reset = true; }
         val rs: ui.Response = rows.select(u, ?rw, ?s.row);
         if (rs.activated) { go = rw.index; }
         val st:   cell.Style = rows.style(u, ?rw, s.row);
@@ -1065,7 +1117,8 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
             if (same)  { ui.print_in(u, box, mem.z(?text), dim); }
             or         { ui.print_in(u, box, mem.z(?text), st); }
             if (!same) { ui.print_in(u, geom.rect(tx, line.y, geom.max(end - tx, 0), 1), "changed", dim); }
-            ui.print_in(u, geom.rect(tx + 9, line.y, geom.max(end - tx - 9, 0), 1), commands.all.data[e.i].name, dim);
+            val keep: i32 = undoer(a, own, line);
+            ui.print_in(u, geom.rect(tx + 9, line.y, geom.max(keep - tx - 9, 0), 1), commands.all.data[e.i].name, dim);
             cnt;
         }
 
@@ -1076,10 +1129,11 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
         if (from == nil) { value_of(a, row, box, dim); }
         or               { value_of(a, row, box, st); }
         ui.print_in(u, geom.rect(tx, line.y, geom.max(end - tx, 0), 1), from, dim);
+        val keep: i32 = undoer(a, own, line);
         text.len = 0;
         if (row.about != nil) { mem.puts(?text, row.about); }
         if (row.late)         { mem.puts(?text, ", from the next start"); }
-        ui.print_in(u, geom.rect(tx + 9, line.y, geom.max(end - tx - 9, 0), 1), mem.z(?text), dim);
+        ui.print_in(u, geom.rect(tx + 9, line.y, geom.max(keep - tx - 9, 0), 1), mem.z(?text), dim);
     }
     rows.end(u, ?rw);
     layout.pop(u);
