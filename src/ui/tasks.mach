@@ -26,6 +26,19 @@ use mide.core.config;
 use mide.core.runner;
 use mide.core.setfile;
 use mide.core.tasks;
+use mide.core.tasks.ARGS;
+use mide.core.tasks.ARTIFACT;
+use mide.core.tasks.BACKGROUND;
+use mide.core.tasks.COMMAND;
+use mide.core.tasks.DEFAULT;
+use mide.core.tasks.DIR;
+use mide.core.tasks.ENV;
+use mide.core.tasks.NAME;
+use mide.core.tasks.NEEDS;
+use mide.core.tasks.PROBLEMS;
+use mide.core.tasks.PROGRAM;
+use mide.core.tasks.READY;
+use mide.core.tasks.TOOL;
 use mide.core.tasks.Task;
 use mide.ui.aside;
 use choose: mide.ui.body.choice;
@@ -45,37 +58,18 @@ use std.types.string.str;
 use std.types.string.str_equals;
 use std.types.string.str_len;
 
-# one key of a task, as the view shows and changes it
+# how the view shows and changes a key of a task, of tasks.KEYS
 # ---
-# key:     its name in a [[task]]
 # kind:    the popup it is changed in, a config kind
 # about:   what it does
 # choices: what a choice is picked from, the first taking the key away, or nil
 # count:   how many there are
-pub rec Key {
-    key:     str;
+rec Shown {
     kind:    config.Kind;
     about:   str;
     choices: *config.Choice;
     count:   usize;
 }
-
-val NAME:       usize = 0;
-val PROGRAM:    usize = 1;
-val COMMAND:    usize = 2;
-val ARTIFACT:   usize = 3;
-val TOOL:       usize = 4;
-val ARGS:       usize = 5;
-val DIR:        usize = 6;
-val ENV:        usize = 7;
-val NEEDS:      usize = 8;
-val BACKGROUND: usize = 9;
-val READY:      usize = 10;
-val PROBLEMS:   usize = 11;
-val GROUP:      usize = 12;
-val DEFAULT:    usize = 13;
-
-pub val KEYS_N: usize = 14;
 
 val GROUPS: [tasks.GROUPS]config.Choice = [tasks.GROUPS]config.Choice{
     config.Choice{name: "none", about: "under no key, started by what needs it or from this view"},
@@ -91,22 +85,22 @@ val TOOLS: [tasks.TOOLS]config.Choice = [tasks.TOOLS]config.Choice{
     config.Choice{name: "test", about: "the language's test, as it is set"}
 };
 
-# the keys in the order a [[task]] is written, the four that say what it starts together
-pub val KEYS: [KEYS_N]Key = [KEYS_N]Key{
-    Key{key: "name", kind: config.TEXT, about: "what it is called, and what needs and a choice name it by"},
-    Key{key: "program", kind: config.TEXT, about: "a program it starts, a path in the project"},
-    Key{key: "command", kind: config.LIST, about: "a command line it starts, a word an entry, {args} where the args go"},
-    Key{key: "artifact", kind: config.TEXT, about: "it starts what the last build wrote of the artifact of this name"},
-    Key{key: "tool", kind: config.CHOICE, about: "it starts the project's language's tool of this name", choices: ?TOOLS[0], count: tasks.TOOLS},
-    Key{key: "args", kind: config.LIST, about: "what the program is given"},
-    Key{key: "dir", kind: config.TEXT, about: "the folder it starts in, the project's when it is empty"},
-    Key{key: "env", kind: config.MAP, about: "what its environment has added"},
-    Key{key: "needs", kind: config.LIST, about: "the tasks that run first, each once"},
-    Key{key: "background", kind: config.BOOL, about: "it runs on, and what needs it waits until it is ready"},
-    Key{key: "ready", kind: config.TEXT, about: "the text its output holds once it is ready"},
-    Key{key: "problems", kind: config.TEXT, about: "the language whose build reads its output for problems"},
-    Key{key: "group", kind: config.CHOICE, about: "the key it is under: F7 build, F6 test, Ctrl+F5 and F5 run", choices: ?GROUPS[0], count: tasks.GROUPS},
-    Key{key: "default", kind: config.BOOL, about: "chosen in its group until another is"}
+# each of tasks.KEYS as the view shows it, in their order
+val SHOWN: [tasks.KEYS_N]Shown = [tasks.KEYS_N]Shown{
+    Shown{kind: config.TEXT, about: "what it is called, and what needs and a choice name it by"},
+    Shown{kind: config.TEXT, about: "a program it starts, a path in the project"},
+    Shown{kind: config.LIST, about: "a command line it starts, a word an entry, {args} where the args go"},
+    Shown{kind: config.TEXT, about: "it starts what the last build wrote of the artifact of this name"},
+    Shown{kind: config.CHOICE, about: "it starts the project's language's tool of this name", choices: ?TOOLS[0], count: tasks.TOOLS},
+    Shown{kind: config.LIST, about: "what the program is given"},
+    Shown{kind: config.TEXT, about: "the folder it starts in, the project's when it is empty"},
+    Shown{kind: config.MAP, about: "what its environment has added"},
+    Shown{kind: config.LIST, about: "the tasks that run first, each once"},
+    Shown{kind: config.BOOL, about: "it runs on, and what needs it waits until it is ready"},
+    Shown{kind: config.TEXT, about: "the text its output holds once it is ready"},
+    Shown{kind: config.TEXT, about: "the language whose build reads its output for problems"},
+    Shown{kind: config.CHOICE, about: "the key it is under: F7 build, F6 test, Ctrl+F5 and F5 run", choices: ?GROUPS[0], count: tasks.GROUPS},
+    Shown{kind: config.BOOL, about: "chosen in its group until another is"}
 };
 
 # whether a key says what a task starts, so one set takes the others away
@@ -167,8 +161,11 @@ fun new_task(a: *App, arg: i64) {
     if (name == nil) { ret; }
     pick(a, name);
     mem.free(name);
-    a.tview.field = NAME;
+    a.tview.field   = NAME;
+    a.tview.to_keys = true;
     app.say(a, app.INFO, "begun in this project's settings: ", a.tview.picked);
+    # a new task is named first, its made-up name selected to type over, then its keys are set
+    change(a, NAME);
 }
 
 # keep a task in the project's own settings, where it is changed from then on
@@ -257,10 +254,10 @@ pub fun value(t: *Task, k: usize, out: *Bytes) bool {
         mem.puts(out, "true");
         ret true;
     }
-    if (KEYS[k].kind == config.CHOICE) {
+    if (SHOWN[k].kind == config.CHOICE) {
         val at: usize = chosen(t, k);
         if (at == 0) { ret false; }
-        config.quote(KEYS[k].choices[at].name, out);
+        config.quote(SHOWN[k].choices[at].name, out);
         ret true;
     }
     val now: str = text_of(t, k);
@@ -310,14 +307,14 @@ fun put(a: *App, t: *Task, k: usize, to: str) {
     fin { mem.free(path); }
     val name: str = mem.dup(t.name);
     fin { mem.free(name); }
-    if (!setfile.item_put(a, path, ARRAY, name, KEYS[k].key, to)) {
+    if (!setfile.item_put(a, path, ARRAY, name, tasks.KEYS[k].key, to)) {
         app.say(a, app.ERROR, "the file holds no task of that name as it is written: ", name);
         ret;
     }
     if (to != nil && starter(k)) {
         var other: usize = 0;
-        for (other < KEYS_N) {
-            if (other != k && starter(other)) { setfile.item_put(a, path, ARRAY, name, KEYS[other].key, nil); }
+        for (other < tasks.KEYS_N) {
+            if (other != k && starter(other)) { setfile.item_put(a, path, ARRAY, name, tasks.KEYS[other].key, nil); }
             other = other + 1;
         }
     }
@@ -326,7 +323,7 @@ fun put(a: *App, t: *Task, k: usize, to: str) {
 
 # the row a setting's popup checks entries with, made for a key of a task
 fun row_of(k: usize) config.Row {
-    ret config.Row{section: ARRAY, key: KEYS[k].key, kind: KEYS[k].kind, about: KEYS[k].about};
+    ret config.Row{section: ARRAY, key: tasks.KEYS[k].key, kind: SHOWN[k].kind, about: SHOWN[k].about};
 }
 
 # begin changing a key of the picked task: a truth flips, the rest open a popup
@@ -339,7 +336,7 @@ fun change(a: *App, k: usize) {
         if (t == nil) { ret; }
     }
     val v:    *app.TasksView = ?a.tview;
-    val kind: config.Kind    = KEYS[k].kind;
+    val kind: config.Kind    = SHOWN[k].kind;
     v.key = k;
     if (kind == config.BOOL) {
         var now: Bytes = mem.list[u8]();
@@ -399,14 +396,24 @@ fun popped(a: *App, t: *Task) {
     val k:    usize          = v.key;
     var row:  config.Row     = row_of(k);
     var from: Bytes          = mem.list[u8]();
-    fin { mem.drop[u8](?from); }
-    choosing.from(t, ?from);
+    var now:  Bytes          = mem.list[u8]();
+    fin {
+        mem.drop[u8](?from);
+        mem.drop[u8](?now);
+    }
+    # where the value is from, and a reset taking it away, only when the task sets it
+    val set:   bool = value(t, k, ?now);
+    var where: str  = nil;
+    if (set) {
+        choosing.from(t, ?from);
+        where = mem.z(?from);
+    }
     var h: popup.Head = popup.Head{
         key:   "tasks.popup",
-        title: KEYS[k].key,
-        about: KEYS[k].about,
-        from:  mem.z(?from),
-        reset: k != NAME,
+        title: tasks.KEYS[k].key,
+        about: SHOWN[k].about,
+        from:  where,
+        reset: k != NAME && set,
         chord: true,
         enter: "Save",
         esc:   "Cancel",
@@ -420,7 +427,7 @@ fun popped(a: *App, t: *Task) {
     or (v.mode == app.SET_CHOICE) {
         choose.keys(?h.keys);
         h.w = 64;
-        h.h = choose.height(KEYS[k].count);
+        h.h = choose.height(SHOWN[k].count);
     }
     or (v.mode == app.SET_LIST) {
         entries.keys(?v.entries, ?h.keys);
@@ -456,10 +463,10 @@ fun popped(a: *App, t: *Task) {
         config.quote(v.text.text.data, ?text);
     }
     or (v.mode == app.SET_CHOICE) {
-        choose.body(u, ?p, ?v.choice, KEYS[k].choices, KEYS[k].count, chosen(t, k));
-        ok    = v.choice.row < KEYS[k].count;
+        choose.body(u, ?p, ?v.choice, SHOWN[k].choices, SHOWN[k].count, chosen(t, k));
+        ok    = v.choice.row < SHOWN[k].count;
         empty = v.choice.row == 0;
-        if (ok) { config.quote(KEYS[k].choices[v.choice.row].name, ?text); }
+        if (ok) { config.quote(SHOWN[k].choices[v.choice.row].name, ?text); }
     }
     or (v.mode == app.SET_LIST) {
         entries.body(u, ?p, ?v.entries, ?row);
@@ -623,9 +630,9 @@ fun detail(a: *App, leaf: usize, t: *Task, r: geom.Rect) {
     }
     val id: u64   = ui.id(u, "tasks.keys");
     val kw: i32   = 12;
-    var go: usize = KEYS_N;
+    var go: usize = tasks.KEYS_N;
     layout.push(u, area, ui.Axis.column{}, 0);
-    var rw: rows.Rows = rows.begin_id(u, id, KEYS_N, layout.fill());
+    var rw: rows.Rows = rows.begin_id(u, id, tasks.KEYS_N, layout.fill());
     if (rw.focused) { app.holding(a, leaf, app.LIST); }
     for (rows.next(u, ?rw)) {
         val line: geom.Rect   = rw.rect;
@@ -633,11 +640,11 @@ fun detail(a: *App, leaf: usize, t: *Task, r: geom.Rect) {
         val rst:  cell.Style  = rows.style(u, ?rw, v.field);
         var dim:  cell.Style  = rst;
         if (!(rw.index == v.field && rw.focused)) { dim.fg = u.theme.muted; }
-        ui.print_in(u, geom.rect(line.x + 1, line.y, kw, 1), KEYS[rw.index].key, rst);
+        ui.print_in(u, geom.rect(line.x + 1, line.y, kw, 1), tasks.KEYS[rw.index].key, rst);
         text.len = 0;
         val vx: i32 = line.x + 1 + kw;
         if (value(t, rw.index, ?text)) { ui.print_in(u, geom.rect(vx, line.y, geom.max(line.x + line.w - vx, 0), 1), mem.z(?text), rst); }
-        or                             { ui.print_in(u, geom.rect(vx, line.y, geom.max(line.x + line.w - vx, 0), 1), KEYS[rw.index].about, dim); }
+        or                             { ui.print_in(u, geom.rect(vx, line.y, geom.max(line.x + line.w - vx, 0), 1), SHOWN[rw.index].about, dim); }
         if (rs.activated)              { go = rw.index; }
         if (rs.clicked)                { ui.focus(u, id); }
     }
@@ -649,7 +656,7 @@ fun detail(a: *App, leaf: usize, t: *Task, r: geom.Rect) {
             if (now != nil) { put(a, now, v.field, nil); }
         }
     }
-    if (go < KEYS_N) {
+    if (go < tasks.KEYS_N) {
         change(a, go);
         ui.redraw(u);
     }
@@ -677,6 +684,11 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     # tab goes between the list and the keys
     val list: u64 = app.widget(a, leaf);
     val keys: u64 = ui.id(u, "tasks.keys");
+    # once the popup that named a new task has closed, which gives the keyboard back as it was
+    if (v.to_keys && v.mode == app.SET_NONE) {
+        ui.focus(u, keys);
+        v.to_keys = false;
+    }
     if (v.mode == app.SET_NONE && ui.active(u)) {
         if (ui.focused(u, list) && all.len > 0 && (ui.take(u, io.KEY_TAB) || ui.take(u, io.KEY_RIGHT) || ui.take(u, io.KEY_ENTER))) { ui.focus(u, keys); }
         or (ui.focused(u, keys) && (ui.take(u, io.KEY_TAB) || ui.take(u, io.KEY_LEFT) || ui.take(u, io.KEY_ESCAPE)))                { ui.focus(u, list); }
