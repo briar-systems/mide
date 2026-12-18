@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-18
+
 ### Fixed
 
 - An idle editor showing the empty pane no longer uses a whole core: loom 0.2.1's `rows.reveal` asks for a frame only when the list scrolled (#132).
@@ -190,7 +192,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/briar-systems/mide/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/briar-systems/mide/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/briar-systems/mide/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/briar-systems/mide/compare/v0.6.1...v0.7.0
