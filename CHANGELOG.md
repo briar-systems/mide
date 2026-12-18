@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Debugger view has buttons to start, continue, pause, step over, into and out, and stop, each greyed where the debugger's state does not take it (#115).
 - The find bar has buttons for previous, next, replace, replace all, find only and close, those it has room for. Its fields narrow while replacing (#116).
 - The document and pane menus have Build, Build and Run, Run Tests, Debug and Choose What Runs, and Stop while something runs (#117).
+- The status bar's items do what they name on a click: the problem counts open Problems, Ln and Col go to a line, the language opens its extension's settings, the indentation the indentation settings, the agents line follows or stops, and what runs shows its output or the debugger (#118).
+- `Settings: Indentation` and `Settings: This Language's` open the settings view on those settings (#118).
 - The Output view with nothing run has Build, Build and Run and Run Tests buttons, and the Tasks view with no task picked has a New button (#119).
 
 ## [0.8.0] - 2026-12-18

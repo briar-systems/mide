@@ -35,6 +35,7 @@ use mide.ui.choosing;
 use mide.ui.layout;
 use mide.ui.opening;
 use mide.ui.resume;
+use mide.ui.settings;
 use mide.ui.shell;
 use taskview: mide.ui.tasks;
 use mide.ui.views;
@@ -316,6 +317,7 @@ fun main(argc: i64, argv: **u8) i64 {
     opening.declare();
     choosing.declare();
     taskview.declare();
+    settings.declare();
     host.settings = ?a.cfg;
     host.attach(running.editor(?a));
     val home: str = config.extensions_path();
