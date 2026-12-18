@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A command the key bar names runs on a click, as its key does, where the keyboard is (#114).
+
 ## [0.8.0] - 2026-12-18
 
 ### Added
