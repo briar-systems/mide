@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-18
+
 ### Fixed
 
 - A terminal takes the editor's keys only while its program runs: the Output view with nothing run, or after its program ended, and a Terminal whose shell exited leave Ctrl+P and the rest to the editor, and their key bar names them (#135).
@@ -197,7 +199,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/briar-systems/mide/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/briar-systems/mide/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/briar-systems/mide/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/briar-systems/mide/compare/v0.7.0...v0.8.0
