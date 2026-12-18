@@ -52,6 +52,7 @@ pub rec Terminal {
     code: i32;
     back: usize;
     dir:  str;
+    tap:  *Bytes;
 }
 ```
 
@@ -67,6 +68,7 @@ one terminal
 | `code` | `i32` | the program's exit code once it has ended |
 | `back` | `usize` | lines scrolled back from the bottom |
 | `dir` | `str` | the folder its program started in, owned, or nil |
+| `tap` | `*Bytes` | receives a copy of what the program writes, or nil |
 
 ## Functions
 

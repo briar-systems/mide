@@ -71,27 +71,36 @@ With a language's extension installed:
 
 Click the gutter to set a breakpoint. `gdb` is the debugger unless a language names another.
 
-### Runs
+### Tasks
 
-What `Ctrl+F5` and `F5` start is a run, and a project can have any number. Each is a `[[run]]` table in any of the three settings files below:
+What `F7` builds, `F6` tests, `Ctrl+F5` runs and `F5` debugs is a task, and a project can have any number. A language's extension makes three of its own from its tools: `build`, `run`, which needs `build`, and `test`. So a project in a standard form, as a Go module, a Cargo crate, a Python file or a Mach project, builds, runs and tests with no settings at all. Any task you write is a `[[task]]` table in any of the three settings files below:
 
 ```toml
-[[run]]
-name    = "game"
+[[task]]
+name       = "server"
+artifact   = "game-server"     # what the last build wrote of this name
+args       = ["--port", "8080"]
+dir        = ""                # the folder it starts in, the project's by default
+env        = { LOG = "debug" }
+needs      = ["build"]         # tasks that run first
+background = true              # it runs on, and what needs it waits until it is ready
+ready      = "listening"       # the text its output holds once it is ready
+
+[[task]]
+name    = "play"
 program = "out/linux-x86_64/debug/bin/game"  # a path in the project
-args    = ["--windowed"]
-dir     = "assets"                           # the folder it starts in, the project's by default
-env     = { LOG = "debug" }
-build   = true                               # the language's build first, false for none, or a command line
-with    = ["server"]                         # runs started before it, each in a terminal of its own
-default = true                               # chosen until you choose another
+needs   = ["build", "server"]
+group   = "run"                              # build, test or run: the key it is under
+default = true                               # chosen in its group until you choose another
 ```
 
-A run starts its `program`, its `command`, a command line, or its `artifact`, the file the last build wrote for the artifact of that name, as `artifact = "game"` where the build makes a shader and a game both. With none of them it starts the language's own run or what the build wrote. Words can hold `{root}`, `{file}` and `{out}`, as a language's tools do. A run with a `command` isn't debugged, since the debugger needs a program. The runs a run names in `with` start before it, theirs before them, each once, with nothing built for them. Each has a tab of its own in the Output view, and `Shift+F5` stops them all. A name that's no run, or names that lead back around, start nothing. `[[test]]` has the same shape and is what `F6` runs, the language's test tool where it names neither, and it builds nothing first unless its `build` says to.
+A task starts its `program`, its `command`, a command line, or its `artifact`, the file the last build wrote for the artifact of that name. With none of them it only runs what it needs. Words can hold `{root}`, `{file}` and `{out}`, as a language's tools do.
 
-An extension for a language can offer runs for the folder, as one for a build tool offers one for each program the project builds. Offered runs sit beneath the settings files: a run of the same name in any of them is the one there is.
+Starting a task starts everything it `needs` first, each once, in an order that runs each after what it needs, and those with no order between them side by side. A task that fails stops the rest from starting. A `background` task is needed once its output holds its `ready` text, or as soon as it starts when it has none, and it runs on after the chain is done, for the next chain that needs it, until `Shift+F5` stops everything. `problems` names a language, as `problems = "go"`, whose build reads the task's output into the Problems view. A task whose output is records, as a build with a json report writes, runs quietly, and every other has a tab of its own in the Output view, the chosen one in the first. `F5` debugs the chosen run task when it starts a program, and runs one that starts a command line. A name that's no task, or names that lead back around, start nothing.
 
-"Run: Choose What Runs" (`Alt+F5`) lists every run with where it's from, or the extension that offered it, and the choice is kept with the project. It also begins a new run in this project's settings or this folder's `.mide.toml`, keeps an offered run in this project's settings to change it, and copies a run from this project's settings into `.mide.toml` to share it. A run in a later file replaces one of the same name whole. "Test: Choose the Tests" does the same for tests.
+Tasks come from the language's tools, then what extensions offer, then each settings file in turn, and a task of a name given again replaces the one before whole. An extension for a build tool offers more, as the Mach one offers one for each program the project builds.
+
+"Run: Choose What Runs" (`Alt+F5`) lists the run group's tasks with where each is from, and the choice is kept with the project. It also begins a new task in this project's settings or this folder's `.mide.toml`, keeps an offered task or the language's in this project's settings to change it, and copies one from this project's settings into `.mide.toml` to share it. "Test: Choose the Tests" does the same for the test group.
 
 ## Settings
 
@@ -135,7 +144,7 @@ open_with = {"*.bin" = "briar-systems/hex.bytes", "*.log" = "text"}
 
 A program is given what mide offers it and mevl's std, except `std.file` and `std.console.read`: it reads files through `mide.file`, and whatever it prints is kept with it.
 
-An extension can also show text laid out as a page is, as the Markdown preview does, from mide 0.5.0 (api 1.2). Its view's parts are bold, italic, underlined, struck or dim, and colored as code is by class. It is told its view's width as it changes, and lays its text out there itself: `view.measure` counts the cells a text takes, `view.wrap` sets styled text in lines behind a lead such as a bullet or a quote's bar, and `view.color` colors a text as any installed language is. A view can open `beside` the document, and the `change` event with `editor.text(path)` follows a document as it is edited. A language's extension can offer runs for the folder with `language.offer`, each shaped as a `[[run]]` is, and its build's reader names each output by its artifact with `outputs`, `output_name` and `output_path`, so a run can start `artifact = "name"`. An offered command line starts a program the manifest's `runs` lists, as its tools do.
+An extension can also show text laid out as a page is, as the Markdown preview does, from mide 0.5.0 (api 1.2). Its view's parts are bold, italic, underlined, struck or dim, and colored as code is by class. It is told its view's width as it changes, and lays its text out there itself: `view.measure` counts the cells a text takes, `view.wrap` sets styled text in lines behind a lead such as a bullet or a quote's bar, and `view.color` colors a text as any installed language is. A view can open `beside` the document, and the `change` event with `editor.text(path)` follows a document as it is edited. Its build's reader names each output by its artifact with `outputs`, `output_name` and `output_path`, so a task can start `artifact = "name"`. From mide 0.7.0 (api 1.3) a language's extension offers tasks for the folder with `language.offer`, each shaped as a `[[task]]` is. An offered command line starts a program the manifest's `runs` lists, as its tools do.
 
 An extension's `extension.toml` names the least mide it runs on, `mide = "0.3.0"`, and is given what that release gives: the `mide.*` modules as they were in it, and the mevl it embeds. One that names a newer mide than yours is refused at install and at load, saying both versions, and the Extensions view shows it as needing a newer mide rather than as installable. A manifest from before there was a `mide` key says `api` instead, and still loads: `api = 1` or `"1.0"` reads as mide 0.1.0, and `api = "1.1"` as 0.2.0.
 

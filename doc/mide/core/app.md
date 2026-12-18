@@ -13,7 +13,7 @@ is asked for and is not on screen, and any pane takes any kind.
 
 Source: [`src/core/app.mach`](../../../src/core/app.mach)
 
-Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), [`mide.core.keymap`](keymap.md), [`mide.core.runs`](runs.md), [`mide.lang.build`](../lang/build.md), [`mide.lang.dap`](../lang/dap.md), [`mide.lang.lsp`](../lang/lsp.md), [`mide.lang.problems`](../lang/problems.md), [`mide.lang.shape`](../lang/shape.md), [`mide.sys.watch`](../sys/watch.md), [`mide.term.terminal`](../term/terminal.md), [`mide.text.doc`](../text/doc.md), [`mide.text.edit`](../text/edit.md), [`mide.ui.body.choice`](../ui/body/choice.md), [`mide.ui.body.chord`](../ui/body/chord.md), [`mide.ui.body.color`](../ui/body/color.md), [`mide.ui.body.entries`](../ui/body/entries.md), [`mide.ui.body.number`](../ui/body/number.md), [`mide.ui.body.table`](../ui/body/table.md), [`mide.ui.body.text`](../ui/body/text.md), [`mide.ui.panes`](../ui/panes.md), [`mide.ui.popup`](../ui/popup.md), [`mide.ui.prompt`](../ui/prompt.md).
+Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), [`mide.core.keymap`](keymap.md), [`mide.core.tasks`](tasks.md), [`mide.lang.build`](../lang/build.md), [`mide.lang.dap`](../lang/dap.md), [`mide.lang.language`](../lang/language.md), [`mide.lang.lsp`](../lang/lsp.md), [`mide.lang.problems`](../lang/problems.md), [`mide.lang.shape`](../lang/shape.md), [`mide.sys.watch`](../sys/watch.md), [`mide.term.terminal`](../term/terminal.md), [`mide.text.doc`](../text/doc.md), [`mide.text.edit`](../text/edit.md), [`mide.ui.body.choice`](../ui/body/choice.md), [`mide.ui.body.chord`](../ui/body/chord.md), [`mide.ui.body.color`](../ui/body/color.md), [`mide.ui.body.entries`](../ui/body/entries.md), [`mide.ui.body.number`](../ui/body/number.md), [`mide.ui.body.table`](../ui/body/table.md), [`mide.ui.body.text`](../ui/body/text.md), [`mide.ui.panes`](../ui/panes.md), [`mide.ui.popup`](../ui/popup.md), [`mide.ui.prompt`](../ui/prompt.md).
 
 | Type | | |
 | :--- | :--- | :--- |
@@ -26,7 +26,7 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | [`Break`](#break) | `rec` | a line the debugger is to stop at |
 | [`Row`](#row) | `rec` | a row of the debugger's variables: a scope, a variable, or a part of one |
 | [`Debug`](#debug) | `rec` | the debugger |
-| [`Along`](#along) | `rec` | a run started alongside the one in the run terminal |
+| [`Job`](#job) | `rec` | a task of the chain under way, or a background one kept from the chain before |
 | [`Symbol`](#symbol) | `rec` | what a yes to the open question does one symbol of the outline |
 | [`Outline`](#outline) | `rec` | the outline view: the symbols of the document being worked on |
 | [`Find`](#find) | `rec` | the find bar |
@@ -50,10 +50,11 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | [`say`](#say) | show a message in the status bar |
 | [`base`](#base) | the folder tools run in: the project, else the folder opened, else the working directory |
 | [`based`](#based) | whether the root is a place to work in, a folder that was opened or a project, and not just whatever folder a lone file happens to lie in |
-| [`running`](#running) | whether a program the editor ran is going: the run terminal's, or one started alongside |
-| [`runs_all`](#runs_all) | every run and test: the settings', over those extensions offer, made again when either changed |
-| [`run`](#run) | the run that starts: the one chosen, else the last marked default, else nil for what the build wrote |
-| [`test`](#test) | the test that runs, as run says the run, or nil for the language's test tool |
+| [`running`](#running) | whether a program the editor ran is going: the run terminal's, or a task's in its own |
+| [`busy`](#busy) | whether anything the editor ran is under way: the run terminal's program, or a task of a chain, past background tasks that are ready and run on until they are stopped |
+| [`building`](#building) | whether a task runs quietly, as a build that reads its records does |
+| [`tasks_all`](#tasks_all) | every task: the language's own, those extensions offer and the settings', made again when any of them changed |
+| [`chose_in`](#chose_in) | the name the user chose in a group, or nil |
 | [`info_of`](#info_of) | what a view is: its kind's row, but for a panel, which says its own name, title and side |
 | [`info`](#info-1) | what a tab's view is |
 | [`widget`](#widget) | the id of the widget that takes a pane's keyboard |
@@ -133,6 +134,12 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | `DEBUG_LOADING` | `u8` | `2` | it has them and is loading the program |
 | `DEBUG_RUNNING` | `u8` | `3` |  |
 | `DEBUG_STOPPED` | `u8` | `4` |  |
+| `JOB_WAITING` | `u8` | `0` | where a task of a chain is |
+| `JOB_RUNNING` | `u8` | `1` |  |
+| `JOB_READY` | `u8` | `2` | a background task, running and ready for what needs it |
+| `JOB_DONE` | `u8` | `3` | ended well |
+| `JOB_FAILED` | `u8` | `4` | ended badly, or could not start |
+| `JOB_SKIPPED` | `u8` | `5` | not started, as what it needs failed or the chain was stopped |
 | `ASK_CLOSE` | `u8` | `0` |  |
 | `ASK_QUIT` | `u8` | `1` |  |
 | `ASK_PANE` | `u8` | `2` |  |
@@ -347,21 +354,41 @@ the debugger
 | `args` | `Vector[str]` | its arguments, each owned |
 | `env` | `Vector[Pair]` | names set in its environment |
 
-### Along
+### Job
 
 ```mach
-pub rec Along {
-    name: str;
-    term: *mide.term.terminal.Terminal;
+pub rec Job {
+    task:   mide.core.tasks.Task;
+    state:  u8;
+    main:   bool;
+    quiet:  bool;
+    build:  *mide.lang.build.Build;
+    term:   *mide.term.terminal.Terminal;
+    own:    bool;
+    tap:    *Bytes;
+    reader: mide.lang.language.Reader;
+    reads:  bool;
+    lang:   usize;
+    root:   str;
 }
 ```
 
-a run started alongside the one in the run terminal
+a task of the chain under way, or a background one kept from the chain before
 
 | Field | Type | |
 | :--- | :--- | :--- |
-| `name` | `str` | the run's name, owned |
-| `term` | `*mide.term.terminal.Terminal` | its terminal, owned |
+| `task` | `mide.core.tasks.Task` | the task, a copy the job owns |
+| `state` | `u8` | a JOB_ value |
+| `main` | `bool` | the task the chain was started for |
+| `quiet` | `bool` | it runs with no terminal, what it writes read only for problems |
+| `build` | `*mide.lang.build.Build` | for a quiet one, the child and what reads it, owned, or nil |
+| `term` | `*mide.term.terminal.Terminal` | its terminal: the run terminal for the main task, else its own, or nil for a quiet one |
+| `own` | `bool` | term is the job's own |
+| `tap` | `*Bytes` | what its terminal wrote and is not yet read as lines |
+| `reader` | `mide.lang.language.Reader` | how its lines are read for problems, when reads |
+| `reads` | `bool` | its lines are read for problems |
+| `lang` | `usize` | the place of the language whose settings fill its holes, or language.NONE |
+| `root` | `str` | the project's folder it runs for, owned |
 
 ### Symbol
 
@@ -695,19 +722,21 @@ pub rec App {
     page:       usize;
     problems:   mide.lang.problems.List;
     problem:    usize;
-    build:      mide.lang.build.Build;
+    jobs:       Vector[Job];
+    out:        str;
+    outs:       Vector[Pair];
     shaper:     mide.lang.shape.Shaper;
     then:       u8;
     tooled:     usize;
     speaks:     usize;
     runner:     mide.term.terminal.Terminal;
-    ran:        str;
-    along:      Vector[Along];
-    along_at:   usize;
+    job_shown:  usize;
     chose:      str;
     chose_test: str;
-    runs:       mide.core.runs.Runs;
-    runs_at:    u64;
+    tasks:      Vector[mide.core.tasks.Task];
+    tasks_at:   u64;
+    tasks_of:   usize;
+    tasks_era:  usize;
     servers:    Vector[*mide.lang.lsp.Server];
     comp:       Completion;
     hover:      Bytes;
@@ -784,18 +813,20 @@ everything the editor is
 | `page` | `usize` | lines the editor shows, which a page motion moves by |
 | `problems` | `mide.lang.problems.List` | what the compiler and the language server found |
 | `problem` | `usize` | the problem selected in the panel |
-| `build` | `mide.lang.build.Build` | the compiler, when it runs |
-| `then` | `u8` | what follows the build under way, a THEN_ value |
-| `tooled` | `usize` | the place of the language whose tools the build under way and what follows it are |
+| `jobs` | `Vector[Job]` | the tasks of the chain under way, and background ones kept from chains before |
+| `out` | `str` | the program the last good build wrote, absolute, owned, or nil |
+| `outs` | `Vector[Pair]` | each output the last good build named by its artifact, to its absolute path |
+| `then` | `u8` | what the chain under way is for, a THEN_ value |
+| `tooled` | `usize` | the place of the language whose tools the chain under way uses |
 | `speaks` | `usize` | the place of the language the folder's project is in |
 | `runner` | `mide.term.terminal.Terminal` | the terminal the project's program and its tests run in |
-| `ran` | `str` | what runner runs is called, owned, or nil |
-| `along` | `Vector[Along]` | the runs started alongside it, each in a terminal of its own |
-| `along_at` | `usize` | which the Output view shows: 0 for runner, else one more than its place in along |
-| `chose` | `str` | the name of the run the user chose, owned, or nil for the one marked default |
-| `chose_test` | `str` | the name of the test the user chose, the same |
-| `runs` | `mide.core.runs.Runs` | every run and test, the settings' over those extensions offer, made by runs_all |
-| `runs_at` | `u64` | the runs.offered they were made at, 0 when the settings changed since |
+| `job_shown` | `usize` | the job whose terminal the Output view shows, or tasks.NONE for the run terminal |
+| `chose` | `str` | the name of the run task the user chose, owned, or nil for its group's default |
+| `chose_test` | `str` | the name of the test task the user chose, the same |
+| `tasks` | `Vector[mide.core.tasks.Task]` | every task, made by tasks_all |
+| `tasks_at` | `u64` | the tasks.offered they were made at, 0 when the settings changed since |
+| `tasks_of` | `usize` | the place of the language they were made for |
+| `tasks_era` | `usize` | the language.epoch they were made at |
 | `servers` | `Vector[*mide.lang.lsp.Server]` | every language server started, each at an address and a place it keeps |
 | `comp` | `Completion` | the completion popup |
 | `hover` | `Bytes` | what the hover popup says, shown while hover_on |
@@ -895,33 +926,46 @@ just whatever folder a lone file happens to lie in
 pub fun running(a: *App) bool
 ```
 
-whether a program the editor ran is going: the run terminal's, or one started alongside
+whether a program the editor ran is going: the run terminal's, or a task's in its own
 
-### runs_all
-
-```mach
-pub fun runs_all(a: *App) *mide.core.runs.Runs
-```
-
-every run and test: the settings', over those extensions offer, made again when either
-changed. a run given before then is left behind
-
-### run
+### busy
 
 ```mach
-pub fun run(a: *App) *mide.core.runs.Run
+pub fun busy(a: *App) bool
 ```
 
-the run that starts: the one chosen, else the last marked default, else nil for what the
-build wrote. a change to the settings or to what is offered leaves it behind
+whether anything the editor ran is under way: the run terminal's program, or a task of a
+chain, past background tasks that are ready and run on until they are stopped
 
-### test
+### building
 
 ```mach
-pub fun test(a: *App) *mide.core.runs.Run
+pub fun building(a: *App) bool
 ```
 
-the test that runs, as run says the run, or nil for the language's test tool
+whether a task runs quietly, as a build that reads its records does
+
+### tasks_all
+
+```mach
+pub fun tasks_all(a: *App, lang: usize) *Vector[mide.core.tasks.Task]
+```
+
+every task: the language's own, those extensions offer and the settings', made again when
+any of them changed
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `lang` | the place of the language whose tools make tasks, or language.NONE |
+
+### chose_in
+
+```mach
+pub fun chose_in(a: *App, group: mide.core.tasks.Group) str
+```
+
+the name the user chose in a group, or nil
 
 ### info_of
 

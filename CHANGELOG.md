@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Tasks: build, test and run are named tasks, each with the tasks it `needs` run first, each once, side by side where they can be, and a failure stops the rest. A `background` task is needed once its output holds its `ready` text and runs on until stopped, for any chain that needs it. Any task's output can be read for problems with `problems = "<language>"`. `group` puts a task under `F7`, `F6` or `Ctrl+F5` and `F5`. A language's build, run and test tools are its own tasks, so a project in a standard form builds, runs and tests with no settings (#104).
+- Extensions offer tasks with `language.offer`, at api 1.3 (#105).
+
+### Removed
+
+- `[[run]]` and `[[test]]`, which `[[task]]` replaces: a settings file that still has them says so. `with` is `needs` on a background task, and `build = true` is `needs = ["build"]` (#104).
+- `language.offer(runs, tests)` from api 1.2, which `language.offer(tasks)` replaces (#105).
+
 ## [0.6.1] - 2026-12-17
 
 ### Fixed

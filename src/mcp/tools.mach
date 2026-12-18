@@ -90,8 +90,8 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
     },
     Tool{
         name:  "wait",
-        about: "Wait for the screen to show some text, or to stop showing it, or with idle for the build or the program that is running to end. Answers as soon as it does, or when the time is up, saying which.",
-        props: "\"text\":{\"type\":\"string\",\"description\":\"Text to wait for the screen to show.\"},\"gone\":{\"type\":\"string\",\"description\":\"Text to wait for the screen to lose.\"},\"idle\":{\"type\":\"boolean\",\"description\":\"Wait until nothing is building or running.\"},\"ms\":{\"type\":\"integer\",\"description\":\"The longest to wait, in milliseconds. Default 5000, at most 60000.\"}",
+        about: "Wait for the screen to show some text, or to stop showing it, or with idle for the tasks and the program that are running to end, past background tasks that are ready and run on. Answers as soon as it does, or when the time is up, saying which.",
+        props: "\"text\":{\"type\":\"string\",\"description\":\"Text to wait for the screen to show.\"},\"gone\":{\"type\":\"string\",\"description\":\"Text to wait for the screen to lose.\"},\"idle\":{\"type\":\"boolean\",\"description\":\"Wait until no task or program is running, but background tasks that are ready.\"},\"ms\":{\"type\":\"integer\",\"description\":\"The longest to wait, in milliseconds. Default 5000, at most 60000.\"}",
         needs: "",
         shows: ask.SHOWN,
         run:   hands.wait

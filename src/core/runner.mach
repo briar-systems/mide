@@ -1,0 +1,895 @@
+# what the editor runs: the tasks, as chains of what each needs, and the debugger
+#
+# a chain is started for a group's chosen task: every task it needs first, each once, in an
+# order that runs each after what it needs, those with no order between them side by side.
+# tick moves each along once a frame: it starts a task once all it needs are done, or ready
+# for a background one, reads what each wrote for problems and for its ready text, and stops
+# starting more when one fails. a task whose problems are json records runs quietly, as a
+# build does, and every other in a terminal the Output view shows, the chosen task in the
+# run terminal. background tasks a chain left ready run on until they are stopped, for any
+# chain after that needs them.
+
+use loom.core.ui;
+use mide.base.clock;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.base.pairs;
+use mide.base.pairs.Pair;
+use mide.base.paths;
+use mide.core.app;
+use mide.core.app.App;
+use mide.core.app.Job;
+use mide.core.disk;
+use mide.core.docs;
+use mide.core.files;
+use mide.core.tasks;
+use mide.core.tasks.Task;
+use mide.lang.build;
+use mide.lang.dap;
+use mide.lang.debug;
+use mide.lang.language;
+use mide.lang.language.Language;
+use mide.lang.problems;
+use mide.lang.servers;
+use mide.lang.tools;
+use looks: mide.sys.watch;
+use mide.term.terminal;
+use mide.text.buffer.Pos;
+use mide.text.doc;
+use mide.text.doc.Doc;
+use mide.ui.panes;
+use mide.ui.views;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+
+# take in what changed on disk under the open documents
+#
+# a document with nothing unsaved is read again. one with changes of its own is left as it
+# is and marked, so saving it asks first, and it is said once.
+fun watch(a: *App) {
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        val d: *Doc = a.docs.data[i];
+        i = i + 1;
+        if (d.path == nil) { cnt; }
+        # one whose own changes were undone has only the file's left to take
+        if (d.stale && !doc.dirty(d) && disk.reload(d)) { ui.redraw(a.u); }
+        if (looks.take(d.look) == looks.NONE)           { cnt; }
+        val now: doc.Stamp = disk.stamp(d.path);
+        if (disk.same(now, d.disk)) { cnt; }
+        d.disk = now;
+        if (!now.there) { cnt; }
+        if (doc.dirty(d)) {
+            d.stale = true;
+            app.say(a, app.WARNING, "changed on disk, and here too: ", app.name(a, d.path));
+        }
+        or {
+            val was: u64 = d.rev;
+            if (disk.reload(d) && d.rev != was) { app.say(a, app.INFO, "read again, it changed on disk: ", app.name(a, d.path)); }
+        }
+        ui.redraw(a.u);
+    }
+}
+
+# the project the tasks run for, and the language whose tools make tasks: the shown
+# document's, when its language has tools, else the folder's
+# ---
+# a:    the app
+# root: receives the project's folder, owned by the caller, or nil when there is none
+# ret:  the place of the language, or language.NONE
+fun project(a: *App, root: *str) usize {
+    @root = nil;
+    val d: *Doc = app.shown(a);
+    if (d != nil && d.path != nil) {
+        val l: *Language = language.at(d.lang);
+        if (l != nil && (tools.has(?l.build) || tools.has(?l.run) || tools.has(?l.test))) {
+            @root = servers.root_of(a, l, d.path);
+            ret d.lang;
+        }
+    }
+    if (a.project != nil && language.at(a.speaks) != nil) {
+        @root = mem.dup(a.project);
+        ret a.speaks;
+    }
+    if (app.based(a)) { @root = mem.dup(app.base(a)); }
+    ret language.NONE;
+}
+
+# every task there is for what is shown
+pub fun list(a: *App) *Vector[Task] {
+    var root: str   = nil;
+    val lang: usize = project(a, ?root);
+    mem.free(root);
+    ret app.tasks_all(a, lang);
+}
+
+# what fills the holes of a command line now
+# ---
+# lang: the place of the language whose settings fill a tool's own holes, or language.NONE
+# root: the project's folder
+fun fill(a: *App, lang: usize, root: str) tools.Fill {
+    var f: tools.Fill = tools.Fill{cfg: ?a.cfg, root: root, out: a.out};
+    val l: *Language  = language.at(lang);
+    if (l != nil) { f.home = l.home; }
+    val d: *Doc = app.shown(a);
+    if (d != nil) { f.file = d.path; }
+    ret f;
+}
+
+# a task as it starts, its holes filled
+# ---
+# program: the program, absolute, owned, or nil when it starts a command line
+# head:    the program or the command line, each word owned
+# args:    the arguments after it, each owned
+# dir:     the folder it starts in, absolute, owned
+# env:     names set in its environment, the task's own
+rec Start {
+    program: str;
+    head:    Vector[str];
+    args:    Vector[str];
+    dir:     str;
+    env:     *Vector[Pair];
+}
+
+fun start_free(s: *Start) {
+    mem.free(s.program);
+    mem.free(s.dir);
+    tools.release(?s.head);
+    tools.release(?s.args);
+}
+
+# the whole command line of a start, owned by the caller
+fun start_argv(s: *Start) Vector[str] {
+    var out: Vector[str] = mem.list[str]();
+    var i:   usize       = 0;
+    for (i < s.head.len) {
+        mem.push[str](?out, mem.dup(s.head.data[i]));
+        i = i + 1;
+    }
+    i = 0;
+    for (i < s.args.len) {
+        mem.push[str](?out, mem.dup(s.args.data[i]));
+        i = i + 1;
+    }
+    ret out;
+}
+
+# the language's tool a task made from one starts, or nil
+fun tool_of(j: *Job) *language.Tool {
+    val l: *Language = language.at(j.lang);
+    if (l == nil || j.task.tool == tasks.NO_TOOL) { ret nil; }
+    if (j.task.tool == tasks.TOOL_BUILD)          { ret ?l.build; }
+    if (j.task.tool == tasks.TOOL_RUN)            { ret ?l.run; }
+    ret ?l.test;
+}
+
+# work out how a task starts: its command line, its program under the project, the file the
+# build last wrote for its artifact, or its language's tool
+# ---
+# a:   the app
+# j:   the job
+# out: receives the start, released by the caller whatever this returns
+# why: receives why it cannot start
+# ret: whether it can
+fun resolve(a: *App, j: *Job, out: *Start, why: *Bytes) bool {
+    @out = Start{head: mem.list[str](), args: mem.list[str](), env: ?j.task.env};
+    val t: *Task      = ?j.task;
+    var f: tools.Fill = fill(a, j.lang, j.root);
+
+    if (t.dir != nil) {
+        val dir: str = tools.filled_one(?f, t.dir);
+        if (dir == nil) {
+            mem.puts(why, "its dir has a hole that is empty now");
+            ret false;
+        }
+        out.dir = paths.absolute(j.root, dir);
+        mem.free(dir);
+    }
+    or { out.dir = mem.dup(j.root); }
+    tools.filled(?f, ?t.args, ?out.args);
+
+    if (t.command.len > 0) { tools.filled(?f, ?t.command, ?out.head); }
+    or (t.program != nil) {
+        val p: str = tools.filled_one(?f, t.program);
+        if (p == nil) {
+            mem.puts(why, "its program has a hole that is empty now, as {out} is before anything is built");
+            ret false;
+        }
+        out.program = paths.absolute(j.root, p);
+        mem.free(p);
+        mem.push[str](?out.head, mem.dup(out.program));
+    }
+    or (t.artifact != nil) {
+        val built: str = pairs.get(?a.outs, t.artifact);
+        if (built == nil) {
+            mem.puts(why, "the last build wrote no artifact called ");
+            mem.puts(why, t.artifact);
+            ret false;
+        }
+        out.program = mem.dup(built);
+        mem.push[str](?out.head, mem.dup(built));
+    }
+    or {
+        val tool: *language.Tool = tool_of(j);
+        if (tool == nil) {
+            mem.puts(why, "its language is gone");
+            ret false;
+        }
+        # a tool that takes {args} takes them where it says, and none follow it
+        val took: bool = tools.wants(tool, "args");
+        if (!tools.command(tool, ?f, ?out.args, ?out.head)) {
+            mem.puts(why, "its language's tool has no program set");
+            ret false;
+        }
+        if (took) {
+            tools.release(?out.args);
+            out.args = mem.list[str]();
+        }
+    }
+    if (out.head.len == 0) {
+        mem.puts(why, "its command line came out empty");
+        ret false;
+    }
+    ret true;
+}
+
+# a job for a task of a chain, waiting
+# ---
+# t:    the task, copied
+# main: the task the chain is for
+# lang: the place of the language whose tools and settings it uses
+# root: the project's folder, copied
+fun job_make(t: *Task, main: bool, lang: usize, root: str) Job {
+    var j: Job = Job{task: tasks.copy(t), state: app.JOB_WAITING, main: main, lang: lang, root: mem.dup(root)};
+    language.reader_init(?j.reader);
+
+    # the language's tool reads with its own reader, and any other with the build reader of
+    # the language its problems name
+    val tool: *language.Tool = tool_of(?j);
+    if (tool != nil) {
+        language.reader_free(?j.reader);
+        j.reader = language.reader_copy(?tool.reader);
+    }
+    or (t.problems != nil) {
+        val l: *Language = language.at(language.find(t.problems));
+        if (l != nil) {
+            language.reader_free(?j.reader);
+            j.reader = language.reader_copy(?l.build.reader);
+        }
+    }
+    j.reads = j.reader.json || j.reader.lines.len > 0;
+    j.quiet = j.reader.json;
+    ret j;
+}
+
+# let go of a job: its child ended, its terminal closed and gone
+fun job_free(j: *Job) {
+    if (j.build != nil) {
+        build.stop(j.build);
+        language.reader_free(?j.build.reader);
+        mem.drop[u8](?j.build.raw);
+        mem.free(j.build.root);
+        mem.free(j.build.out);
+        pairs.free(?j.build.outs);
+        mem.del[build.Build](j.build);
+    }
+    if (j.term != nil) { j.term.tap = nil; }
+    if (j.own && j.term != nil) {
+        terminal.close(j.term);
+        mem.del[terminal.Terminal](j.term);
+    }
+    if (j.tap != nil) {
+        mem.drop[u8](j.tap);
+        mem.del[Bytes](j.tap);
+    }
+    tasks.task_dnit(?j.task);
+    language.reader_free(?j.reader);
+    mem.free(j.root);
+}
+
+# the job of a task's name, or nil
+fun job_named(a: *App, name: str) *Job {
+    var i: usize = 0;
+    for (i < a.jobs.len) {
+        if (str_equals(a.jobs.data[i].task.name, name)) { ret ?a.jobs.data[i]; }
+        i = i + 1;
+    }
+    ret nil;
+}
+
+# whether a job goes on: a task running, or one waiting its turn
+fun going(j: *Job) bool {
+    if (j.state == app.JOB_WAITING) { ret true; }
+    if (j.state == app.JOB_RUNNING) { ret true; }
+    ret j.state == app.JOB_READY && !j.task.background;
+}
+
+# whether a chain is under way, past the background tasks it left
+pub fun chained(a: *App) bool {
+    var i: usize = 0;
+    for (i < a.jobs.len) {
+        if (going(?a.jobs.data[i])) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# write every changed document that has a file, as a task reads the disk
+fun save_all(a: *App) {
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        val d: *Doc = a.docs.data[i];
+        if (d.path != nil && doc.dirty(d)) { docs.save(a, d); }
+        i = i + 1;
+    }
+}
+
+# what is said when a group has no task
+fun none_in(group: tasks.Group) str {
+    if (group == tasks.BUILD) { ret "nothing here to build: no task is in the build group, and no language of this file or folder has a build tool"; }
+    if (group == tasks.TEST)  { ret "nothing here to test: no task is in the test group, and no language of this file or folder has a test tool"; }
+    ret "nothing here to run: no task is in the run group, and no language of this file or folder has a run tool";
+}
+
+# start a chain for a group's chosen task
+# ---
+# a:     the app
+# group: the group
+# then:  what the chain is for, a THEN_ value: THEN_DEBUG starts the chosen task under the
+#        debugger
+pub fun begin(a: *App, group: tasks.Group, then: u8) {
+    var root: str   = nil;
+    val lang: usize = project(a, ?root);
+    fin { mem.free(root); }
+    val all: *Vector[Task] = app.tasks_all(a, lang);
+    val at:  usize         = tasks.chosen(all, group, app.chose_in(a, group));
+    if (at == tasks.NONE) {
+        app.say(a, app.WARNING, none_in(group), nil);
+        ret;
+    }
+    chain(a, all, at, lang, root, then);
+}
+
+# start a chain for a task by name, as the Tasks view does
+pub fun begin_named(a: *App, name: str) {
+    var root: str   = nil;
+    val lang: usize = project(a, ?root);
+    fin { mem.free(root); }
+    val all: *Vector[Task] = app.tasks_all(a, lang);
+    val at:  usize         = tasks.find(all, name);
+    if (at == tasks.NONE) {
+        app.say(a, app.WARNING, "there is no task called ", name);
+        ret;
+    }
+    chain(a, all, at, lang, root, app.THEN_NOTHING);
+}
+
+# start a chain: the task and everything it needs
+fun chain(a: *App, all: *Vector[Task], at: usize, lang: usize, root: str, then: u8) {
+    if (chained(a)) {
+        app.say(a, app.INFO, "a task is running: Shift+F5 stops it", nil);
+        ret;
+    }
+    if (root == nil) {
+        app.say(a, app.WARNING, "no folder is open to run tasks in", nil);
+        ret;
+    }
+    var order: Vector[usize] = mem.list[usize]();
+    var why:   Bytes         = mem.list[u8]();
+    fin {
+        mem.drop[usize](?order);
+        mem.drop[u8](?why);
+    }
+    if (!tasks.plan(all, at, ?order, ?why)) {
+        app.say(a, app.WARNING, mem.z(?why), nil);
+        ret;
+    }
+    save_all(a);
+    debug.stop(a);
+    a.tooled = lang;
+    a.then   = then;
+    problems.clear(?a.problems, problems.BUILD, nil);
+    a.problem = 0;
+
+    # a background task left ready runs on until it is stopped, for this chain to use when it
+    # needs it, and anything else ends
+    var next: Vector[Job] = mem.list[Job]();
+    var i:    usize       = 0;
+    for (i < a.jobs.len) {
+        val j: *Job = ?a.jobs.data[i];
+        i = i + 1;
+        if (j.task.background && j.state == app.JOB_READY && j.own) {
+            j.main = false;
+            mem.push[Job](?next, @j);
+        }
+        or { job_free(j); }
+    }
+    mem.drop[Job](?a.jobs);
+    a.jobs      = next;
+    a.job_shown = tasks.NONE;
+    i           = 0;
+    for (i < order.len) {
+        val t: *Task = ?all.data[order.data[i]];
+        i = i + 1;
+        if (job_named(a, t.name) != nil) { cnt; }
+        mem.push[Job](?a.jobs, job_make(t, order.data[i - 1] == at, lang, root));
+    }
+    advance(a);
+}
+
+# start each waiting task whose needs are met, and skip each whose needs failed, until no
+# more can start this frame
+fun advance(a: *App) {
+    var moved: bool = true;
+    for (moved) {
+        moved = false;
+        var i: usize = 0;
+        for (i < a.jobs.len) {
+            val j: *Job = ?a.jobs.data[i];
+            i = i + 1;
+            if (j.state != app.JOB_WAITING) { cnt; }
+            var met:    bool  = true;
+            var failed: bool  = false;
+            var k:      usize = 0;
+            for (k < j.task.needs.len) {
+                val n: *Job = job_named(a, j.task.needs.data[k]);
+                k = k + 1;
+                if (n == nil || n.state == app.JOB_FAILED || n.state == app.JOB_SKIPPED) { failed = true; }
+                or (n.state != app.JOB_DONE && n.state != app.JOB_READY)                 { met = false; }
+            }
+            if (failed) {
+                j.state = app.JOB_SKIPPED;
+                moved   = true;
+            }
+            or (met) {
+                start(a, j);
+                moved = true;
+            }
+        }
+    }
+}
+
+# start one task
+fun start(a: *App, j: *Job) {
+    if (!tasks.starts(?j.task)) {
+        j.state = app.JOB_DONE;
+        finished(a, j);
+        ret;
+    }
+    var s:   Start;
+    var why: Bytes = mem.list[u8]();
+    fin {
+        start_free(?s);
+        mem.drop[u8](?why);
+    }
+    if (!resolve(a, j, ?s, ?why)) {
+        j.state = app.JOB_FAILED;
+        var said: Bytes = mem.list[u8]();
+        mem.puts(?said, j.task.name);
+        mem.puts(?said, " cannot start: ");
+        mem.put(?said, why.data, why.len);
+        app.say(a, app.WARNING, mem.z(?said), nil);
+        mem.drop[u8](?said);
+        finished(a, j);
+        ret;
+    }
+
+    # the chosen task under the debugger, when it starts a program
+    if (j.main && a.then == app.THEN_DEBUG && s.program != nil) {
+        j.term  = ?a.runner;
+        j.state = app.JOB_DONE;
+        debug.launch(a, s.program, s.dir, ?s.args, s.env);
+        finished(a, j);
+        ret;
+    }
+    if (j.main && a.then == app.THEN_DEBUG) { app.say(a, app.INFO, "a task that starts a command line runs, and is not debugged: give it a program to debug it", nil); }
+
+    var argv: Vector[str] = start_argv(?s);
+    fin { tools.release(?argv); }
+    var ok: bool = false;
+    if (j.quiet) {
+        j.build = mem.new[build.Build]();
+        build.init(j.build);
+        ok = build.start(j.build, ?argv, s.dir, ?j.reader);
+        if (ok) { app.say(a, app.INFO, "building...", nil); }
+    }
+    or {
+        j.tap  = mem.new[Bytes]();
+        @j.tap = mem.list[u8]();
+        if (j.main) { j.term = ?a.runner; }
+        or {
+            j.term = mem.new[terminal.Terminal]();
+            terminal.init(j.term);
+            j.own = true;
+        }
+        j.term.tap = j.tap;
+        # the view sizes the terminal once it is drawn
+        ok = terminal.start(j.term, argv.data, argv.len, s.dir, s.env, a.cfg.panel_height::i32 - 1, a.u.screen.w);
+        if (ok) {
+            if (j.main) { a.job_shown = tasks.NONE; }
+            views.raise(a, app.OUTPUT, j.main);
+            app.say(a, app.INFO, "running ", j.task.name);
+        }
+    }
+    if (!ok) {
+        j.state = app.JOB_FAILED;
+        app.say(a, app.ERROR, "cannot start ", argv.data[0]);
+        finished(a, j);
+        ret;
+    }
+    j.state = app.JOB_RUNNING;
+    if (j.task.background && j.task.ready == nil) { j.state = app.JOB_READY; }
+}
+
+# what a job's end means: a failure stops the chain starting more, and the chosen task's end
+# is said
+fun finished(a: *App, j: *Job) {
+    if (j.state == app.JOB_FAILED) {
+        var i: usize = 0;
+        for (i < a.jobs.len) {
+            if (a.jobs.data[i].state == app.JOB_WAITING) { a.jobs.data[i].state = app.JOB_SKIPPED; }
+            i = i + 1;
+        }
+    }
+    if (j.quiet)                          { built(a, j); }
+    or (j.term != nil && !debugged(a, j)) { said_end(a, j); }
+    if (j.reads && problems_now(a))       { views.raise(a, app.PROBLEMS, false); }
+}
+
+# whether a job is the program the debugger has
+fun debugged(a: *App, j: *Job) bool {
+    ret j.main && a.then == app.THEN_DEBUG && j.term == ?a.runner && debug.on(a);
+}
+
+# whether a build found problems
+fun problems_now(a: *App) bool {
+    var i: usize = 0;
+    for (i < a.problems.len) {
+        if (a.problems.data[i].source == problems.BUILD && a.problems.data[i].level == problems.ERROR) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# say how a quiet task ended, and take what it built
+fun built(a: *App, j: *Job) {
+    val b:    *build.Build = j.build;
+    var note: Bytes        = mem.list[u8]();
+    fin { mem.drop[u8](?note); }
+    if (b == nil) { ret; }
+    if (j.state == app.JOB_DONE) {
+        if (b.out != nil) {
+            mem.free(a.out);
+            a.out = mem.dup(b.out);
+        }
+        if (b.outs.len > 0) {
+            pairs.free(?a.outs);
+            a.outs = pairs.copy(?b.outs);
+        }
+        mem.puts(?note, "built");
+        if (!j.main) {
+            mem.puts(?note, " ");
+            mem.puts(?note, j.task.name);
+        }
+        if (b.warnings > 0) {
+            mem.puts(?note, ", ");
+            mem.counted(?note, b.warnings, "warning");
+        }
+        app.say(a, app.INFO, mem.z(?note), nil);
+        ret;
+    }
+    mem.puts(?note, j.task.name);
+    mem.puts(?note, " failed: ");
+    mem.counted(?note, b.errors, "error");
+    app.say(a, app.ERROR, mem.z(?note), nil);
+    views.raise(a, app.PROBLEMS, false);
+}
+
+# take a terminal's text out of what it wrote: escape sequences and carriage returns dropped
+fun plain(p: *u8, n: usize, out: *Bytes) {
+    var i: usize = 0;
+    for (i < n) {
+        val c: u8 = p[i];
+        if (c == 0x1b && i + 1 < n && p[i + 1] == '[') {
+            i = i + 2;
+            for (i < n && (p[i] < 0x40 || p[i] > 0x7e)) { i = i + 1; }
+            i = i + 1;
+            cnt;
+        }
+        if (c == 0x1b && i + 1 < n && p[i + 1] == ']') {
+            i = i + 2;
+            for (i < n && p[i] != 0x07 && !(p[i] == 0x1b && i + 1 < n && p[i + 1] == '\\')) { i = i + 1; }
+            if (i < n && p[i] == 0x1b) { i = i + 1; }
+            i = i + 1;
+            cnt;
+        }
+        if (c == 0x1b) {
+            i = i + 2;
+            cnt;
+        }
+        if (c != '\r') { mem.putc(out, c); }
+        i = i + 1;
+    }
+}
+
+# whether a text holds another
+fun holds(p: *u8, n: usize, what: str) bool {
+    var w: usize = 0;
+    for (what[w] != 0) { w = w + 1; }
+    if (w == 0) { ret true; }
+    var i: usize = 0;
+    for (i + w <= n) {
+        var k: usize = 0;
+        for (k < w && p[i + k] == what[k]) { k = k + 1; }
+        if (k == w) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# read the lines a task's terminal wrote: each for problems, and for its ready text
+# ---
+# ret: whether the task became ready just now
+fun lines(a: *App, j: *Job) bool {
+    if (j.tap == nil || j.tap.len == 0) { ret false; }
+    # a line is read once whole, and what is left waits for its end
+    var last: usize = j.tap.len;
+    for (last > 0 && j.tap.data[last - 1] != '\n') { last = last - 1; }
+    var text: Bytes = mem.list[u8]();
+    plain(j.tap.data, j.tap.len, ?text);
+    fin { mem.drop[u8](?text); }
+
+    # ready text may come with no line's end, as a prompt does
+    var ready: bool = false;
+    if (j.state == app.JOB_RUNNING && j.task.background && j.task.ready != nil && holds(text.data, text.len, j.task.ready)) {
+        j.state = app.JOB_READY;
+        ready   = true;
+        app.say(a, app.INFO, "ready: ", j.task.name);
+    }
+    if (!j.reads || last == 0) {
+        if (!j.reads) { mem.cut[u8](j.tap, 0, last); }
+        ret ready;
+    }
+    var whole: Bytes = mem.list[u8]();
+    plain(j.tap.data, last, ?whole);
+    mem.cut[u8](j.tap, 0, last);
+    var from: usize = 0;
+    var i:    usize = 0;
+    for (i < whole.len) {
+        if (whole.data[i] == '\n') {
+            tools.read(?j.reader, j.root, ?whole.data[from], i - from, ?a.problems, ?a.out, ?a.outs);
+            from = i + 1;
+        }
+        i = i + 1;
+    }
+    mem.drop[u8](?whole);
+    ret ready;
+}
+
+# whether a task of the chain runs in the run terminal
+fun in_runner(a: *App) bool {
+    var i: usize = 0;
+    for (i < a.jobs.len) {
+        val j: *Job = ?a.jobs.data[i];
+        if (j.term == ?a.runner && j.state == app.JOB_RUNNING) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# say how a task ended in a terminal: a build as built or failed with its errors, and any
+# other with its code
+fun said_end(a: *App, j: *Job) {
+    var note: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?note); }
+    val builds: bool = j.task.group == tasks.BUILD || j.task.tool == tasks.TOOL_BUILD;
+    if (builds && j.state == app.JOB_DONE) {
+        mem.puts(?note, "built");
+        if (!j.main) {
+            mem.putc(?note, ' ');
+            mem.puts(?note, j.task.name);
+        }
+        app.say(a, app.INFO, mem.z(?note), nil);
+        ret;
+    }
+    if (j.state == app.JOB_DONE && !j.main) { ret; }
+    mem.puts(?note, j.task.name);
+    if (j.state == app.JOB_FAILED) { mem.puts(?note, " failed"); }
+    or                             { mem.puts(?note, " exited"); }
+    if (j.term.open && !j.term.live) {
+        mem.puts(?note, " with code ");
+        mem.puti(?note, j.term.code::i64);
+    }
+    if (j.state == app.JOB_FAILED) { app.say(a, app.ERROR, mem.z(?note), nil); }
+    or                             { app.say(a, app.INFO, mem.z(?note), nil); }
+}
+
+# move each running task along, and start what then can
+fun jobs_tick(a: *App) {
+    var any: bool  = false;
+    var i:   usize = 0;
+    for (i < a.jobs.len) {
+        val j: *Job = ?a.jobs.data[i];
+        i = i + 1;
+        if (j.state != app.JOB_RUNNING && j.state != app.JOB_READY) { cnt; }
+        if (j.build != nil) {
+            if (!build.poll(j.build, ?a.problems)) { cnt; }
+            j.state = app.JOB_FAILED;
+            if (j.build.ok) { j.state = app.JOB_DONE; }
+            finished(a, j);
+            any = true;
+            cnt;
+        }
+        if (j.term == nil) { cnt; }
+        # the run terminal is polled with the debugger's, and any other here
+        if (j.own) {
+            val was: bool = j.term.live;
+            terminal.poll(j.term);
+            if (was && !j.term.live) { terminal.note(j.term, "[exited with code ", j.term.code::i64, "]"); }
+        }
+        if (lines(a, j))                                   { any = true; }
+        if (j.term.live)                                   { cnt; }
+        if (j.task.background && j.state == app.JOB_READY) { j.state = app.JOB_DONE; }
+        or (!j.task.background && j.term.code == 0)        { j.state = app.JOB_DONE; }
+        or                                                 { j.state = app.JOB_FAILED; }
+        finished(a, j);
+        any = true;
+    }
+    if (any) {
+        advance(a);
+        ui.redraw(a.u);
+    }
+}
+
+# build, then run the chosen task under the debugger, or run on when it has stopped
+pub fun debug_run(a: *App) {
+    if (a.dbg.state == app.DEBUG_STOPPED) { debug.step(a, dap.CONTINUE); }
+    or (debug.on(a))                      { app.say(a, app.INFO, "the program is running", nil); }
+    or                                    { begin(a, tasks.RUN, app.THEN_DEBUG); }
+}
+
+# end whatever runs: every task, then the debugger, then the program
+pub fun stop(a: *App) {
+    var any: bool  = false;
+    var i:   usize = 0;
+    for (i < a.jobs.len) {
+        val j: *Job = ?a.jobs.data[i];
+        i = i + 1;
+        if (j.state == app.JOB_WAITING)                             { j.state = app.JOB_SKIPPED; }
+        if (j.state != app.JOB_RUNNING && j.state != app.JOB_READY) { cnt; }
+        any     = true;
+        j.state = app.JOB_SKIPPED;
+        if (j.build != nil) { build.stop(j.build); }
+        if (j.term != nil)  { stopped(j.term); }
+    }
+    if (debug.on(a) || a.runner.live) {
+        any = true;
+        debug.stop(a);
+        stopped(?a.runner);
+    }
+    if (any) { app.say(a, app.INFO, "stopped", nil); }
+}
+
+# end a terminal's program, saying so
+fun stopped(t: *terminal.Terminal) {
+    if (!t.live) { ret; }
+    terminal.stop(t);
+    terminal.note(t, "[stopped]", -1, "");
+}
+
+# move along everything that runs, once a frame
+# ---
+# a: the app
+pub fun tick(a: *App) {
+    # nothing on disk is looked at until the system says to, or its turn comes round
+    val owed: bool = looks.pump(clock.now());
+    watch(a);
+    if (owed && files.tend(?a.tree)) { ui.redraw(a.u); }
+
+    # what a tab of its own kind took in, and one that is over, as a shell that ended, takes
+    # its tab with it
+    var i: usize = 0;
+    for (i < a.lay.nodes.len) {
+        var k: usize = 0;
+        for (panes.leaf(?a.lay, i) && k < panes.at(?a.lay, i).tabs.len) {
+            val t: panes.Tab = panes.at(?a.lay, i).tabs.data[k];
+            k = k + 1;
+            if (views.OWN[t.kind].tick == nil) { cnt; }
+            if (!views.OWN[t.kind].tick(t.item)) {
+                views.close_tab(a, i, k - 1);
+                k = 0;
+            }
+        }
+        i = i + 1;
+    }
+
+    # a task in the run terminal says how it ended as the chain reads it, and a program under
+    # the debugger here
+    val ran: bool = a.runner.live;
+    terminal.poll(?a.runner);
+    if (ran && !a.runner.live) {
+        terminal.note(?a.runner, "[exited with code ", a.runner.code::i64, "]");
+        if (!in_runner(a)) { debug.ended(a, a.runner.code::i64); }
+    }
+    jobs_tick(a);
+    debug.tick(a);
+}
+
+# end every child, as the editor closes
+pub fun close(a: *App) {
+    debug.stop(a);
+    var j: usize = 0;
+    for (j < a.jobs.len) {
+        job_free(?a.jobs.data[j]);
+        j = j + 1;
+    }
+    a.jobs.len = 0;
+    terminal.close(?a.runner);
+    var i: usize = 0;
+    for (i < a.lay.nodes.len) {
+        var k: usize = 0;
+        for (panes.leaf(?a.lay, i) && k < panes.at(?a.lay, i).tabs.len) {
+            val t: *panes.Tab = ?panes.at(?a.lay, i).tabs.data[k];
+            if (views.OWN[t.kind].end != nil) {
+                views.OWN[t.kind].end(t.item);
+                t.item = nil;
+            }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+}
+
+# the place a problem is at, shown: its file opened and the cursor on it
+pub fun visit(a: *App, at: usize) {
+    if (at >= a.problems.len) { ret; }
+    a.problem = at;
+    val p:    *problems.Problem = ?a.problems.data[at];
+    val path: str               = mem.dup(p.path);
+    val from: Pos               = p.from;
+    val d:    *Doc              = docs.visit(a, path);
+    if (d != nil) { docs.jump(a, d, from); }
+    mem.free(path);
+}
+
+pub fun command(a: *App, arg: i64) {
+    if (arg == 0) { begin(a, tasks.BUILD, app.THEN_NOTHING); }
+    or (arg == 1) { begin(a, tasks.RUN, app.THEN_RUN); }
+    or (arg == 2) { begin(a, tasks.TEST, app.THEN_TEST); }
+    or            { stop(a); }
+}
+
+pub fun step(a: *App, arg: i64) {
+    val n: usize = a.problems.len;
+    if (n == 0) {
+        app.say(a, app.INFO, "no problems", nil);
+        ret;
+    }
+    # the first step lands on the selected problem when the cursor is not on it yet
+    var at: usize = a.problem;
+    val d:  *Doc  = app.shown(a);
+    var on: bool  = false;
+    if (at < n && d != nil && d.path != nil) {
+        val now: *problems.Problem = ?a.problems.data[at];
+        on = str_equals(now.path, d.path) && now.from.line == doc.primary(d).head.line;
+    }
+    if (on || at >= n) { at = ((at + n)::i64 + arg)::usize % n; }
+    visit(a, at);
+    val p: *problems.Problem = ?a.problems.data[at];
+    app.say(a, p.level, p.text, nil);
+}
+
+pub fun debug_do(a: *App, arg: i64) {
+    val d: *Doc = app.shown(a);
+    if (arg == 0) { debug_run(a); }
+    or (arg == 1) { debug.step(a, dap.NEXT); }
+    or (arg == 2) { debug.step(a, dap.STEP_IN); }
+    or (arg == 3) { debug.step(a, dap.STEP_OUT); }
+    or (arg == 4) { debug.pause(a); }
+    or (d != nil) { debug.toggle(a, d, doc.primary(d).head.line); }
+}

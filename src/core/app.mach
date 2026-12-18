@@ -24,7 +24,7 @@ use mide.core.config;
 use mide.core.files;
 use mide.core.keymap;
 use mide.core.panels;
-use mide.core.runs;
+use mide.core.tasks;
 use mide.lang.build;
 use mide.lang.dap;
 use mide.lang.language;
@@ -258,13 +258,41 @@ pub rec Debug {
     env:    Vector[Pair];
 }
 
-# a run started alongside the one in the run terminal
+# where a task of a chain is
+pub val JOB_WAITING: u8 = 0;  # for what it needs
+pub val JOB_RUNNING: u8 = 1;
+pub val JOB_READY:   u8 = 2;  # a background task, running and ready for what needs it
+pub val JOB_DONE:    u8 = 3;  # ended well
+pub val JOB_FAILED:  u8 = 4;  # ended badly, or could not start
+pub val JOB_SKIPPED: u8 = 5;  # not started, as what it needs failed or the chain was stopped
+
+# a task of the chain under way, or a background one kept from the chain before
 # ---
-# name: the run's name, owned
-# term: its terminal, owned
-pub rec Along {
-    name: str;
-    term: *terminal.Terminal;
+# task:   the task, a copy the job owns
+# state:  a JOB_ value
+# main:   the task the chain was started for
+# quiet:  it runs with no terminal, what it writes read only for problems
+# build:  for a quiet one, the child and what reads it, owned, or nil
+# term:   its terminal: the run terminal for the main task, else its own, or nil for a quiet one
+# own:    term is the job's own
+# tap:    what its terminal wrote and is not yet read as lines
+# reader: how its lines are read for problems, when reads
+# reads:  its lines are read for problems
+# lang:   the place of the language whose settings fill its holes, or language.NONE
+# root:   the project's folder it runs for, owned
+pub rec Job {
+    task:   tasks.Task;
+    state:  u8;
+    main:   bool;
+    quiet:  bool;
+    build:  *build.Build;
+    term:   *terminal.Terminal;
+    own:    bool;
+    tap:    *Bytes;
+    reader: language.Reader;
+    reads:  bool;
+    lang:   usize;
+    root:   str;
 }
 
 # what a yes to the open question does
@@ -545,18 +573,20 @@ pub rec Where {
 # page:       lines the editor shows, which a page motion moves by
 # problems:   what the compiler and the language server found
 # problem:    the problem selected in the panel
-# build:      the compiler, when it runs
-# then:       what follows the build under way, a THEN_ value
-# tooled:     the place of the language whose tools the build under way and what follows it are
+# jobs:       the tasks of the chain under way, and background ones kept from chains before
+# out:        the program the last good build wrote, absolute, owned, or nil
+# outs:       each output the last good build named by its artifact, to its absolute path
+# then:       what the chain under way is for, a THEN_ value
+# tooled:     the place of the language whose tools the chain under way uses
 # speaks:     the place of the language the folder's project is in
 # runner:     the terminal the project's program and its tests run in
-# ran:        what runner runs is called, owned, or nil
-# along:      the runs started alongside it, each in a terminal of its own
-# along_at:   which the Output view shows: 0 for runner, else one more than its place in along
-# chose:      the name of the run the user chose, owned, or nil for the one marked default
-# chose_test: the name of the test the user chose, the same
-# runs:       every run and test, the settings' over those extensions offer, made by runs_all
-# runs_at:    the runs.offered they were made at, 0 when the settings changed since
+# job_shown:  the job whose terminal the Output view shows, or tasks.NONE for the run terminal
+# chose:      the name of the run task the user chose, owned, or nil for its group's default
+# chose_test: the name of the test task the user chose, the same
+# tasks:      every task, made by tasks_all
+# tasks_at:   the tasks.offered they were made at, 0 when the settings changed since
+# tasks_of:   the place of the language they were made for
+# tasks_era:  the language.epoch they were made at
 # servers:    every language server started, each at an address and a place it keeps
 # comp:       the completion popup
 # hover:      what the hover popup says, shown while hover_on
@@ -625,19 +655,21 @@ pub rec App {
     page:       usize;
     problems:   problems.List;
     problem:    usize;
-    build:      build.Build;
+    jobs:       Vector[Job];
+    out:        str;
+    outs:       Vector[Pair];
     shaper:     shape.Shaper;
     then:       u8;
     tooled:     usize;
     speaks:     usize;
     runner:     terminal.Terminal;
-    ran:        str;
-    along:      Vector[Along];
-    along_at:   usize;
+    job_shown:  usize;
     chose:      str;
     chose_test: str;
-    runs:       runs.Runs;
-    runs_at:    u64;
+    tasks:      Vector[tasks.Task];
+    tasks_at:   u64;
+    tasks_of:   usize;
+    tasks_era:  usize;
     servers:    Vector[*lsp.Server];
     comp:       Completion;
     hover:      Bytes;
@@ -704,16 +736,18 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.then     = THEN_NOTHING;
     a.tooled   = 0 - 1;
     a.speaks   = 0 - 1;
-    build.init(?a.build);
+    a.jobs     = mem.list[Job]();
+    a.out      = nil;
+    a.outs     = pairs.make();
     shape.init(?a.shaper);
     terminal.init(?a.runner);
-    a.ran          = nil;
-    a.along        = mem.list[Along]();
-    a.along_at     = 0;
+    a.job_shown    = tasks.NONE;
     a.chose        = nil;
     a.chose_test   = nil;
-    a.runs         = runs.make();
-    a.runs_at      = 0;
+    a.tasks        = mem.list[tasks.Task]();
+    a.tasks_at     = 0;
+    a.tasks_of     = language.NONE;
+    a.tasks_era    = 0;
     a.servers      = mem.list[*lsp.Server]();
     a.comp.open    = false;
     a.comp.items   = mem.list[Item]();
@@ -828,43 +862,63 @@ pub fun based(a: *App) bool {
 # projects sets it, as it reaches the views and the core cannot name it
 pub var adopt: fun(*App) bool = nil;
 
-# whether a program the editor ran is going: the run terminal's, or one started alongside
+# whether a program the editor ran is going: the run terminal's, or a task's in its own
 pub fun running(a: *App) bool {
     if (a.runner.live) { ret true; }
     var i: usize = 0;
-    for (i < a.along.len) {
-        if (a.along.data[i].term.live) { ret true; }
+    for (i < a.jobs.len) {
+        val j: *Job = ?a.jobs.data[i];
+        if (j.term != nil && j.term.live) { ret true; }
         i = i + 1;
     }
     ret false;
 }
 
-# every run and test: the settings', over those extensions offer, made again when either
-# changed. a run given before then is left behind
-pub fun runs_all(a: *App) *runs.Runs {
-    if (a.runs_at != runs.offered) {
-        runs.free(?a.runs);
-        a.runs    = runs.all(?a.cfg.runs);
-        a.runs_at = runs.offered;
+# whether anything the editor ran is under way: the run terminal's program, or a task of a
+# chain, past background tasks that are ready and run on until they are stopped
+pub fun busy(a: *App) bool {
+    if (a.runner.live) { ret true; }
+    var i: usize = 0;
+    for (i < a.jobs.len) {
+        val j: *Job = ?a.jobs.data[i];
+        if (j.state == JOB_WAITING || j.state == JOB_RUNNING) { ret true; }
+        i = i + 1;
     }
-    ret ?a.runs;
+    ret false;
 }
 
-# the run that starts: the one chosen, else the last marked default, else nil for what the
-# build wrote. a change to the settings or to what is offered leaves it behind
-pub fun run(a: *App) *runs.Run {
-    val all: *runs.Runs = runs_all(a);
-    val at:  usize      = runs.chosen(?all.runs, a.chose);
-    if (at == runs.NONE) { ret nil; }
-    ret ?all.runs.data[at];
+# whether a task runs quietly, as a build that reads its records does
+pub fun building(a: *App) bool {
+    var i: usize = 0;
+    for (i < a.jobs.len) {
+        val j: *Job = ?a.jobs.data[i];
+        if (j.build != nil && j.build.running) { ret true; }
+        i = i + 1;
+    }
+    ret false;
 }
 
-# the test that runs, as run says the run, or nil for the language's test tool
-pub fun test(a: *App) *runs.Run {
-    val all: *runs.Runs = runs_all(a);
-    val at:  usize      = runs.chosen(?all.tests, a.chose_test);
-    if (at == runs.NONE) { ret nil; }
-    ret ?all.tests.data[at];
+# every task: the language's own, those extensions offer and the settings', made again when
+# any of them changed
+# ---
+# a:    the app
+# lang: the place of the language whose tools make tasks, or language.NONE
+pub fun tasks_all(a: *App, lang: usize) *Vector[tasks.Task] {
+    if (a.tasks_at != tasks.offered || a.tasks_of != lang || a.tasks_era != language.epoch) {
+        tasks.free(?a.tasks);
+        a.tasks     = tasks.all(language.at(lang), ?a.cfg.tasks);
+        a.tasks_at  = tasks.offered;
+        a.tasks_of  = lang;
+        a.tasks_era = language.epoch;
+    }
+    ret ?a.tasks;
+}
+
+# the name the user chose in a group, or nil
+pub fun chose_in(a: *App, group: tasks.Group) str {
+    if (group == tasks.RUN)  { ret a.chose; }
+    if (group == tasks.TEST) { ret a.chose_test; }
+    ret nil;
 }
 
 # what a view is: its kind's row, but for a panel, which says its own name, title and side

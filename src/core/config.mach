@@ -20,7 +20,7 @@ use mide.base.pairs;
 use mide.base.pairs.Pair;
 use mide.base.paths;
 use mide.core.openers;
-use mide.core.runs;
+use mide.core.tasks;
 use mide.text.syntax;
 use A: std.allocator;
 #[testing]
@@ -90,7 +90,7 @@ pub val REGISTRY: str = "https://github.com/briar-systems/mide-ext";
 # registries:      the indexes extensions are installed from, each a git repository
 # dev:             the folders extensions are loaded from as they are written, each a path or account=path
 # debugger:        the debug adapter's command line, {tty} in it standing for the terminal the program is put on
-# runs:            the [[run]] and [[test]] tables, each file's over those before
+# tasks:           the [[task]] tables, each file's over those before
 # syntax:          the style of each syntax class
 # theme:           the colors of the interface
 # part:            the look of each part of the interface, as the theme gives it or a file set it
@@ -130,7 +130,7 @@ pub rec Config {
     registries:      Vector[str];
     dev:             Vector[str];
     debugger:        Vector[str];
-    runs:            runs.Runs;
+    tasks:           Vector[tasks.Task];
     syntax:          [syntax.CLASSES]cell.Style;
     theme:           th.Theme;
     part:            [PARTS]cell.Style;
@@ -761,7 +761,7 @@ pub fun defaults(c: *Config, depth: color.Depth) {
     mem.push[str](?c.debugger, mem.dup("dap"));
     mem.push[str](?c.debugger, mem.dup("-iex"));
     mem.push[str](?c.debugger, mem.dup("set inferior-tty {tty}"));
-    c.runs  = runs.make();
+    c.tasks = mem.list[tasks.Task]();
     c.binds = mem.list[Bind]();
 
     # a dark look. every gray is one of the six named above, the one accent is mach's magenta,
@@ -808,7 +808,7 @@ pub fun defaults(c: *Config, depth: color.Depth) {
 
 # release everything the record owns
 pub fun free(c: *Config) {
-    runs.free(?c.runs);
+    tasks.free(?c.tasks);
     mem.free(c.skip);
     pairs.free(?c.open_with);
     mem.free(c.layout);
@@ -1071,12 +1071,16 @@ pub fun template(out: *Bytes) {
         i = i + 1;
     }
 
-    mem.puts(out, "\n# a run: what Ctrl+F5 builds and starts and F5 debugs, any number of them, each named, the\n");
-    mem.puts(out, "# one started chosen with Alt+F5. program is a path in the project, command a command\n");
-    mem.puts(out, "# line, or artifact what the build wrote of that name, and with none of them what the\n");
-    mem.puts(out, "# build wrote. a [[test]] is the same, for the tests.\n");
-    mem.puts(out, "#   [[run]]\n#   name    = \"app\"\n#   program = \"out/app\"\n#   args    = []\n#   dir     = \"\"\n");
-    mem.puts(out, "#   env     = {}\n#   build   = true\n#   default = false\n");
+    mem.puts(out, "\n# a task: what F7 builds, F6 tests, Ctrl+F5 runs and F5 debugs, any number of them,\n");
+    mem.puts(out, "# each named, with the tasks it needs run first. a language's own build, run and test\n");
+    mem.puts(out, "# are tasks of those names, and a task of the same name here is the one there is.\n");
+    mem.puts(out, "# program is a path in the project, command a command line, artifact what the build\n");
+    mem.puts(out, "# wrote of that name. a background task is needed once its output holds ready. problems\n");
+    mem.puts(out, "# names the language whose build reads its output. group is build, test or run, and the\n");
+    mem.puts(out, "# one of a group started is chosen with Alt+F5, or marked default.\n");
+    mem.puts(out, "#   [[task]]\n#   name       = \"app\"\n#   program    = \"out/app\"\n#   args       = []\n#   dir        = \"\"\n");
+    mem.puts(out, "#   env        = {}\n#   needs      = [\"build\"]\n#   background = false\n#   ready      = \"\"\n");
+    mem.puts(out, "#   problems   = \"\"\n#   group      = \"run\"\n#   default    = false\n");
 
     mem.puts(out, "\n# a key chord to a command by name, as the command palette lists them.\n");
     mem.puts(out, "# an empty name unbinds the chord.\n");
@@ -1280,7 +1284,7 @@ pub fun apply(c: *Config, src: *u8, n: usize, from: Source, problems: *Bytes) bo
         if (sel held.none)    { cnt; }
         val name: str          = section.some;
         val in:   *value.Value = held.some;
-        if (str_equals(name, "keys") || str_equals(name, "run") || str_equals(name, "test")) { cnt; }
+        if (str_equals(name, "keys") || str_equals(name, "task") || str_equals(name, "run") || str_equals(name, "test")) { cnt; }
         if (in.tag != value.TYPE_TABLE) {
             unknown(problems, name, nil);
             cnt;
@@ -1300,7 +1304,7 @@ pub fun apply(c: *Config, src: *u8, n: usize, from: Source, problems: *Bytes) bo
         }
     }
 
-    runs.read(?c.runs, t, from, problems);
+    tasks.read(?c.tasks, t, from, problems);
 
     # [keys], kept as written
     val keys: opt[*value.Table] = lookup.get_table(t, "keys");
@@ -1657,9 +1661,9 @@ test apply__layers_settings_styles_and_keys {
     if (kw.attrs != cell.BOLD || !sel kw.fg.rgb || !sel kw.bg.ansi) { ret 4; }
 
     # the project's file sets only what it names, and a wrong shape is reported, not taken
-    val project: str = "[editor]\ntab_width = \"wide\"\n[[run]]\nname = \"app\"\nprogram = \"out/app\"\n[theme]\nprimary = \"teal\"\n";
+    val project: str = "[editor]\ntab_width = \"wide\"\n[[task]]\nname = \"app\"\nprogram = \"out/app\"\n[theme]\nprimary = \"teal\"\n";
     apply(?c, project, str_len(project), FOLDER, ?problems);
-    if (c.tab != 2 || c.runs.runs.len != 1 || !str_equals(c.runs.runs.data[0].program, "out/app") || problems.len == 0) { ret 5; }
+    if (c.tab != 2 || c.tasks.len != 1 || !str_equals(c.tasks.data[0].program, "out/app") || problems.len == 0) { ret 5; }
 
     # what is the user's alone to set is not taken from a folder's file, and is from theirs
     val door: str = "[mcp]\nenabled = true\n";

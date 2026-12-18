@@ -1,652 +1,847 @@
-# what the editor runs: the compiler, the project's program, its tests and a shell
+# the tasks: what the editor builds, tests and runs for a project, each named, with the tasks
+# it needs first
 #
-# each of these is started here and watched by tick, which runs once a frame and moves
-# what the children wrote to where it is shown: the compiler's records into the problems,
-# a terminal's bytes onto its screen. what follows a child's end is decided here too.
+#     [[task]]
+#     name       = "server"
+#     artifact   = "game-server"
+#     args       = ["--port", "8080"]
+#     dir        = ""
+#     env        = { LOG = "debug" }
+#     needs      = ["build"]
+#     background = true
+#     ready      = "listening"
+#     group      = "run"
+#     default    = false
+#
+# a task starts a program, a path in the project, a command, a command line, each with the
+# holes a tool's command line has, or an artifact, what the build last wrote of that name, or
+# nothing, to run only what it needs. needs names the tasks that run first, each once, and
+# a background task goes on running and is needed once its output holds its ready text, or
+# once it starts when it has none. problems names the language whose build reader reads its
+# output for problems. group puts it under a key: build under F7, test under F6, and run
+# under Ctrl+F5 and F5, and the one of a group marked default is chosen until the user
+# chooses another.
+#
+# tasks come from four places, each over the ones before: the language's own, made from its
+# build, run and test tools, those extensions offer, then each settings file in turn. a task
+# of a name given again replaces the one before whole, never field by field.
 
-use loom.core.ui;
-use mide.base.clock;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.pairs;
 use mide.base.pairs.Pair;
-use mide.base.paths;
-use mide.core.app;
-use mide.core.app.App;
-use mide.core.disk;
-use mide.core.docs;
-use mide.core.files;
-use mide.core.runs;
-use mide.lang.build;
-use mide.lang.dap;
-use mide.lang.debug;
 use mide.lang.language;
 use mide.lang.language.Language;
-use mide.lang.problems;
-use mide.lang.servers;
-use mide.lang.tools;
-use looks: mide.sys.watch;
-use mide.term.terminal;
-use mide.text.buffer.Pos;
-use mide.text.doc;
-use mide.text.doc.Doc;
-use mide.ui.panes;
-use mide.ui.views;
+use A: std.allocator;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
+use std.types.option.opt;
+use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
+use toml.lookup;
+use toml.value;
+use toml.write;
 
-# take in what changed on disk under the open documents
-#
-# a document with nothing unsaved is read again. one with changes of its own is left as it
-# is and marked, so saving it asks first, and it is said once.
-fun watch(a: *App) {
+pub val NONE: usize = 0 - 1;
+
+# the from of a task an extension offered, past every config.Source
+pub val OFFERED: u8 = 254;
+# the from of a task made from a language's tool, beneath every other
+pub val LANGUAGE: u8 = 255;
+
+# the key a task is under
+pub def Group: u8;
+
+pub val NO_GROUP: Group = 0;  # under no key, run as another needs it or from the Tasks view
+pub val BUILD:    Group = 1;  # F7
+pub val TEST:     Group = 2;  # F6
+pub val RUN:      Group = 3;  # Ctrl+F5, and F5 under the debugger
+pub val GROUPS:   usize = 4;
+
+pub val GROUP_NAMES: [GROUPS]str = [GROUPS]str{"", "build", "test", "run"};
+
+# the language's tool a task made from one starts
+pub def Tool: u8;
+
+pub val NO_TOOL:    Tool = 0;
+pub val TOOL_BUILD: Tool = 1;
+pub val TOOL_RUN:   Tool = 2;
+pub val TOOL_TEST:  Tool = 3;
+
+# one task
+# ---
+# name:       what it is called, owned, never empty
+# from:       the config.Source of the file it is from, OFFERED or LANGUAGE
+# by:         the id of the extension that offered it or of the language it is made from,
+#             owned, or nil for one a file names
+# program:    the program it starts, a path in the project, owned, or nil
+# artifact:   the artifact whose file the build last wrote it starts, owned, or nil
+# command:    the command line it starts, each owned, empty for none
+# tool:       the tool of the language by names that it starts, for one made from a language
+# args:       arguments given after the program or the command, each owned
+# dir:        the folder it starts in, under the project, owned, or nil for the project's
+# env:        names set in its environment, over the editor's own
+# needs:      the names of the tasks that run before it, each owned
+# background: it goes on running, and is needed once it is ready
+# ready:      the text its output holds once a background task is ready, owned, or nil for
+#             ready as it starts
+# problems:   the id of the language whose build reader reads its output, owned, or nil
+# group:      the key it is under
+# default:    chosen in its group until the user chooses another
+pub rec Task {
+    name:       str;
+    from:       u8;
+    by:         str;
+    program:    str;
+    artifact:   str;
+    command:    Vector[str];
+    tool:       Tool;
+    args:       Vector[str];
+    dir:        str;
+    env:        Vector[Pair];
+    needs:      Vector[str];
+    background: bool;
+    ready:      str;
+    problems:   str;
+    group:      Group;
+    default:    bool;
+}
+
+# a task of a name with nothing else said, from a place
+# ---
+# name: what it is called, copied
+# from: where it is from
+pub fun make(name: str, from: u8) Task {
+    ret Task{name: mem.dup(name), from: from, command: mem.list[str](), args: mem.list[str](), env: pairs.make(), needs: mem.list[str]()};
+}
+
+# release a task's text
+pub fun task_dnit(t: *Task) {
+    mem.free(t.name);
+    mem.free(t.by);
+    mem.free(t.program);
+    mem.free(t.artifact);
+    mem.free(t.dir);
+    mem.free(t.ready);
+    mem.free(t.problems);
+    strs_free(?t.command);
+    strs_free(?t.args);
+    strs_free(?t.needs);
+    pairs.free(?t.env);
+}
+
+# release every task of a list, and the list
+pub fun free(list: *Vector[Task]) {
     var i: usize = 0;
-    for (i < a.docs.len) {
-        val d: *Doc = a.docs.data[i];
+    for (i < list.len) {
+        task_dnit(?list.data[i]);
         i = i + 1;
-        if (d.path == nil) { cnt; }
-        # one whose own changes were undone has only the file's left to take
-        if (d.stale && !doc.dirty(d) && disk.reload(d)) { ui.redraw(a.u); }
-        if (looks.take(d.look) == looks.NONE)           { cnt; }
-        val now: doc.Stamp = disk.stamp(d.path);
-        if (disk.same(now, d.disk)) { cnt; }
-        d.disk = now;
-        if (!now.there) { cnt; }
-        if (doc.dirty(d)) {
-            d.stale = true;
-            app.say(a, app.WARNING, "changed on disk, and here too: ", app.name(a, d.path));
-        }
-        or {
-            val was: u64 = d.rev;
-            if (disk.reload(d) && d.rev != was) { app.say(a, app.INFO, "read again, it changed on disk: ", app.name(a, d.path)); }
-        }
-        ui.redraw(a.u);
     }
+    mem.drop[Task](list);
 }
 
-# write every changed document that has a file, as a build reads the disk
-fun save_all(a: *App) {
+fun strs_free(v: *Vector[str]) {
     var i: usize = 0;
-    for (i < a.docs.len) {
-        val d: *Doc = a.docs.data[i];
-        if (d.path != nil && doc.dirty(d)) { docs.save(a, d); }
+    for (i < v.len) {
+        mem.free(v.data[i]);
         i = i + 1;
     }
+    mem.drop[str](v);
 }
 
-# the project the tools run on, and the language whose tools they are: the shown
-# document's, when its language has tools, else the folder's
-# ---
-# a:    the app
-# root: receives the project's folder, owned by the caller, when there is a language
-# ret:  the language, or nil when nothing here has tools
-fun project(a: *App, root: *str) *Language {
-    val d: *Doc = app.shown(a);
-    if (d != nil && d.path != nil) {
-        val l: *Language = language.at(d.lang);
-        if (l != nil && (tools.has(?l.build) || tools.has(?l.run) || tools.has(?l.test))) {
-            @root = servers.root_of(a, l, d.path);
-            ret l;
-        }
-    }
-    val l: *Language = language.at(a.speaks);
-    if (a.project == nil || l == nil) { ret nil; }
-    @root = mem.dup(a.project);
-    ret l;
-}
-
-# what fills the holes of a command line now
-# ---
-# l:    the language whose settings fill a tool's own holes, or nil
-# root: the project's folder
-fun fill(a: *App, l: *Language, root: str) tools.Fill {
-    var f: tools.Fill = tools.Fill{cfg: ?a.cfg, root: root, out: a.build.out};
-    if (l != nil) { f.home = l.home; }
-    val d: *Doc = app.shown(a);
-    if (d != nil) { f.file = d.path; }
-    ret f;
-}
-
-# a run as it starts, its holes filled
-# ---
-# program: the program, absolute, owned, or nil when it starts a command line
-# head:    the program or the command line, each word owned
-# args:    the arguments after it, each owned
-# dir:     the folder it starts in, absolute, owned
-# env:     names set in its environment, the run's own, or nil
-rec Start {
-    program: str;
-    head:    Vector[str];
-    args:    Vector[str];
-    dir:     str;
-    env:     *Vector[Pair];
-}
-
-fun start_free(s: *Start) {
-    mem.free(s.program);
-    mem.free(s.dir);
-    tools.release(?s.head);
-    tools.release(?s.args);
-}
-
-# the whole command line of a start, owned by the caller
-fun start_argv(s: *Start) Vector[str] {
+fun strs_copy(v: *Vector[str]) Vector[str] {
     var out: Vector[str] = mem.list[str]();
     var i:   usize       = 0;
-    for (i < s.head.len) {
-        mem.push[str](?out, mem.dup(s.head.data[i]));
-        i = i + 1;
-    }
-    i = 0;
-    for (i < s.args.len) {
-        mem.push[str](?out, mem.dup(s.args.data[i]));
+    for (i < v.len) {
+        mem.push[str](?out, mem.dup(v.data[i]));
         i = i + 1;
     }
     ret out;
 }
 
-# work out how a run starts: its command line, else its program under the project, else the
-# file the build last wrote for its artifact, else the language's tool, else what the build wrote
-# ---
-# a:    the app
-# root: the project's folder
-# r:    the run or test, or nil for the tool or what the build wrote alone
-# tool: the language's run or test tool, or nil
-# out:  receives the start, released by the caller whatever this returns
-# why:  receives why there is nothing, when it is more than that nothing says what
-# ret:  whether there is anything to start
-fun resolve(a: *App, root: str, r: *runs.Run, tool: *language.Tool, out: *Start, why: *Bytes) bool {
-    @out = Start{head: mem.list[str](), args: mem.list[str]()};
-    var f: tools.Fill = fill(a, language.at(a.tooled), root);
-
-    # the folder, and the arguments a tool's {args} takes or that follow the program
-    if (r != nil && r.dir != nil) {
-        val dir: str = tools.filled_one(?f, r.dir);
-        if (dir == nil) { ret false; }
-        out.dir = paths.absolute(root, dir);
-        mem.free(dir);
-    }
-    or { out.dir = mem.dup(root); }
-    if (r != nil) {
-        out.env = ?r.env;
-        tools.filled(?f, ?r.args, ?out.args);
-    }
-
-    if (r != nil && r.command.len > 0) { tools.filled(?f, ?r.command, ?out.head); }
-    or (r != nil && r.program != nil) {
-        val p: str = tools.filled_one(?f, r.program);
-        if (p == nil) { ret false; }
-        out.program = paths.absolute(root, p);
-        mem.free(p);
-        mem.push[str](?out.head, mem.dup(out.program));
-    }
-    or (r != nil && r.artifact != nil) {
-        val built: str = pairs.get(?a.build.outs, r.artifact);
-        if (built == nil) {
-            mem.puts(why, "the last build wrote no artifact called ");
-            mem.puts(why, r.artifact);
-            ret false;
-        }
-        out.program = mem.dup(built);
-        mem.push[str](?out.head, mem.dup(built));
-    }
-    or (tool != nil && tools.has(tool)) {
-        val took: bool = tools.wants(tool, "args");
-        tools.command(tool, ?f, ?out.args, ?out.head);
-        if (took) {
-            tools.release(?out.args);
-            out.args = mem.list[str]();
-        }
-    }
-    or (a.build.out != nil) {
-        out.program = mem.dup(a.build.out);
-        mem.push[str](?out.head, mem.dup(a.build.out));
-    }
-    ret out.head.len > 0;
+fun dup_or_nil(s: str) str {
+    if (s == nil) { ret nil; }
+    ret mem.dup(s);
 }
 
-# say why nothing started: what resolve gave, else what is said of nothing at all
-fun nothing(a: *App, why: *Bytes, none: str) {
-    if (why.len > 0) { app.say(a, app.WARNING, mem.z(why), nil); }
-    or               { app.say(a, app.WARNING, none, nil); }
+# a copy of a task, its own text
+pub fun copy(t: *Task) Task {
+    var out: Task = @t;
+    out.name     = mem.dup(t.name);
+    out.by       = dup_or_nil(t.by);
+    out.program  = dup_or_nil(t.program);
+    out.artifact = dup_or_nil(t.artifact);
+    out.dir      = dup_or_nil(t.dir);
+    out.ready    = dup_or_nil(t.ready);
+    out.problems = dup_or_nil(t.problems);
+    out.command  = strs_copy(?t.command);
+    out.args     = strs_copy(?t.args);
+    out.needs    = strs_copy(?t.needs);
+    out.env      = pairs.copy(?t.env);
+    ret out;
 }
 
-# the folder a run starts from when no language's project is here: the folder opened, owned,
-# or nil when there is none
-fun folder(a: *App) str {
-    if (!app.based(a)) { ret nil; }
-    ret mem.dup(app.base(a));
-}
-
-# build what a run or the tests need first, then start them, or build alone
-#
-# a run builds with the language's build unless it says to build nothing or names a build of
-# its own, and a language with no build goes straight to what follows.
-# ---
-# a:    the app
-# then: what follows when it succeeds, a THEN_ value
-pub fun compile(a: *App, then: u8) {
-    if (a.build.running) {
-        app.say(a, app.INFO, "a build is already running", nil);
-        ret;
-    }
-    var r: *runs.Run = nil;
-    if (then == app.THEN_RUN || then == app.THEN_DEBUG) { r = app.run(a); }
-    or (then == app.THEN_TEST)                          { r = app.test(a); }
-    var how: runs.Build = runs.BUILD_TOOL;
-    if (r != nil) { how = r.build; }
-
-    var root: str       = nil;
-    val l:    *Language = project(a, ?root);
-    if (l == nil) { root = folder(a); }
-    if (root == nil || l == nil && r == nil) {
-        mem.free(root);
-        app.say(a, app.WARNING, "nothing here to build: no language of this file or folder has tools, and no run is set", nil);
-        ret;
-    }
-    fin { mem.free(root); }
-    save_all(a);
-    a.tooled = language.NONE;
-    if (l != nil) { a.tooled = language.find(l.id); }
-
-    # the command line of the build, and how its lines are read for problems
-    var f:      tools.Fill  = fill(a, l, root);
-    var argv:   Vector[str] = mem.list[str]();
-    var reader: language.Reader;
-    language.reader_init(?reader);
-    fin {
-        tools.release(?argv);
-        language.reader_free(?reader);
-    }
-    if (how == runs.BUILD_OWN) {
-        tools.filled(?f, ?r.builder, ?argv);
-        if (l != nil) {
-            language.reader_free(?reader);
-            reader = language.reader_copy(?l.build.reader);
-        }
-    }
-    or (how == runs.BUILD_TOOL && l != nil && tools.has(?l.build)) {
-        if (!tools.command(?l.build, ?f, nil, ?argv)) {
-            app.say(a, app.WARNING, "the build tool's program is not set", nil);
-            ret;
-        }
-        language.reader_free(?reader);
-        reader = language.reader_copy(?l.build.reader);
-    }
-    if (argv.len == 0) {
-        if (then == app.THEN_NOTHING) { app.say(a, app.INFO, "there is nothing to build for ", l.name); }
-        or                            { follow(a, then, root); }
-        ret;
-    }
-
-    problems.clear(?a.problems, problems.BUILD, nil);
-    a.problem = 0;
-    a.then    = then;
-    if (!build.start(?a.build, ?argv, root, ?reader)) { app.say(a, app.ERROR, "cannot run ", argv.data[0]); }
-    or                                                { app.say(a, app.INFO, "building...", nil); }
-}
-
-# start what follows a build
-fun follow(a: *App, then: u8, root: str) {
-    if (then == app.THEN_RUN)   { run_in(a, root); }
-    or (then == app.THEN_DEBUG) { debug_in(a, root); }
-    or (then == app.THEN_TEST)  { test_in(a, root); }
-}
-
-# run a command line in the run terminal
-# ---
-# a:    the app
-# argv: the command line
-# cwd:  the folder it runs in
-# env:  names set in its environment, or nil
-# what: what it is called while it runs
-fun launch(a: *App, argv: *Vector[str], cwd: str, env: *Vector[Pair], what: str) {
-    debug.stop(a);
-    # the view sizes the terminal once it is drawn
-    if (!terminal.start(?a.runner, argv.data, argv.len, cwd, env, a.cfg.panel_height::i32 - 1, a.u.screen.w)) {
-        app.say(a, app.ERROR, "cannot start ", argv.data[0]);
-        ret;
-    }
-    views.raise(a, app.OUTPUT, true);
-    app.say(a, app.INFO, "running ", what);
-}
-
-# end the runs started alongside, their terminals gone
-fun along_end(a: *App) {
+# the place of the task of a name, or NONE
+pub fun find(list: *Vector[Task], name: str) usize {
     var i: usize = 0;
-    for (i < a.along.len) {
-        terminal.close(a.along.data[i].term);
-        mem.del[terminal.Terminal](a.along.data[i].term);
-        mem.free(a.along.data[i].name);
+    for (name != nil && i < list.len) {
+        if (str_equals(list.data[i].name, name)) { ret i; }
         i = i + 1;
     }
-    a.along.len = 0;
-    a.along_at  = 0;
+    ret NONE;
 }
 
-# start the runs a run or a test names alongside it, each in a terminal of its own, before it
+# whether a task names no more than one of what it can start
+pub fun starts_one(t: *Task) bool {
+    var n: usize = 0;
+    if (t.program != nil)  { n = n + 1; }
+    if (t.command.len > 0) { n = n + 1; }
+    if (t.artifact != nil) { n = n + 1; }
+    if (t.tool != NO_TOOL) { n = n + 1; }
+    ret n <= 1;
+}
+
+# whether a task starts anything of its own, and is not only what it needs
+pub fun starts(t: *Task) bool {
+    ret t.program != nil || t.command.len > 0 || t.artifact != nil || t.tool != NO_TOOL;
+}
+
+# how much a task's place counts when two of one group are marked default: a language's
+# least, then an extension's, then each settings file over the ones before
+fun rank(from: u8) usize {
+    if (from == LANGUAGE) { ret 0; }
+    if (from == OFFERED)  { ret 1; }
+    ret from::usize + 2;
+}
+
+# the task chosen in a group: the one of the name chosen, else the default from the place
+# that counts most, else the group's first, else none
 # ---
-# a:    the app
-# root: the project's folder
-# r:    the run or test, or nil for none
-# ret:  whether they all started, else said, with what did start ended
-fun along_start(a: *App, root: str, r: *runs.Run) bool {
-    along_end(a);
-    if (r == nil || r.with.len == 0) { ret true; }
-    var order: Vector[usize] = mem.list[usize]();
-    var why:   Bytes         = mem.list[u8]();
-    fin {
-        mem.drop[usize](?order);
-        mem.drop[u8](?why);
-    }
-    if (!runs.alongside(?app.runs_all(a).runs, r, ?order, ?why)) {
-        app.say(a, app.WARNING, mem.z(?why), nil);
-        ret false;
-    }
-    var i: usize = 0;
-    for (i < order.len) {
-        val one: *runs.Run = ?app.runs_all(a).runs.data[order.data[i]];
+# list:   the tasks
+# group:  the group
+# chosen: the name the user chose, or nil when they have not
+# ret:    its place, or NONE
+pub fun chosen(list: *Vector[Task], group: Group, chosen: str) usize {
+    val named: usize = find(list, chosen);
+    if (named != NONE && list.data[named].group == group) { ret named; }
+    var out:   usize = NONE;
+    var first: usize = NONE;
+    var i:     usize = 0;
+    for (i < list.len) {
+        val t: *Task = ?list.data[i];
+        if (t.group == group && first == NONE)                                                           { first = i; }
+        if (t.group == group && t.default && (out == NONE || rank(t.from) >= rank(list.data[out].from))) { out = i; }
         i = i + 1;
-        if (one.program == nil && one.command.len == 0 && one.artifact == nil) {
-            app.say(a, app.WARNING, "a run started alongside needs a program, a command or an artifact: ", one.name);
-            along_end(a);
+    }
+    if (out != NONE) { ret out; }
+    ret first;
+}
+
+# the tasks a task needs and the task itself, in an order that runs each after what it needs,
+# each once
+# ---
+# list: the tasks the names are of
+# at:   the task's place in list
+# out:  receives the places in list, the task's own last
+# why:  receives why there is no order, when a name is no task or names lead back to one
+# ret:  whether there is an order
+pub fun plan(list: *Vector[Task], at: usize, out: *Vector[usize], why: *Bytes) bool {
+    var path: Vector[usize] = mem.list[usize]();
+    val ok:   bool          = follow(list, at, ?path, out, why);
+    mem.drop[usize](?path);
+    ret ok;
+}
+
+# put what a task needs, then the task, once each
+# ---
+# path: the tasks being followed, to find a loop
+fun follow(list: *Vector[Task], at: usize, path: *Vector[usize], out: *Vector[usize], why: *Bytes) bool {
+    var i: usize = 0;
+    for (i < path.len) {
+        if (path.data[i] == at) {
+            mem.puts(why, "the tasks ");
+            mem.puts(why, list.data[at].name);
+            mem.puts(why, " needs lead back to it");
             ret false;
         }
-        var s:       Start;
-        var why:     Bytes = mem.list[u8]();
-        val started: bool  = resolve(a, root, one, nil, ?s, ?why) && along_one(a, one.name, ?s);
-        start_free(?s);
-        if (!started && why.len > 0) { app.say(a, app.ERROR, mem.z(?why), nil); }
-        or (!started)                { app.say(a, app.ERROR, "cannot start ", one.name); }
-        mem.drop[u8](?why);
-        if (!started) {
-            along_end(a);
+        i = i + 1;
+    }
+    i = 0;
+    for (i < out.len) {
+        if (out.data[i] == at) { ret true; }
+        i = i + 1;
+    }
+    mem.push[usize](path, at);
+    val t: *Task = ?list.data[at];
+    i = 0;
+    for (i < t.needs.len) {
+        val next: usize = find(list, t.needs.data[i]);
+        if (next == NONE) {
+            mem.puts(why, t.name);
+            mem.puts(why, " needs ");
+            mem.puts(why, t.needs.data[i]);
+            mem.puts(why, ", and there is no such task");
             ret false;
         }
+        if (!follow(list, next, path, out, why)) { ret false; }
+        i = i + 1;
+    }
+    path.len = path.len - 1;
+    mem.push[usize](out, at);
+    ret true;
+}
+
+# say a problem in a file's tasks
+fun said(problems: *Bytes, name: str, why: str) {
+    if (problems.len > 0) { mem.puts(problems, ", "); }
+    mem.puts(problems, "task");
+    if (name != nil) {
+        mem.puts(problems, " ");
+        mem.puts(problems, name);
+    }
+    mem.puts(problems, ": ");
+    mem.puts(problems, why);
+}
+
+# a list of text, or nothing when the value is not one
+fun strings(v: *value.Value, out: *Vector[str]) bool {
+    if (v.tag != value.TYPE_ARRAY) { ret false; }
+    var i: usize = 0;
+    for (i < lookup.array_len(?v.data.array)) {
+        val e: opt[*value.Value] = lookup.array_get(?v.data.array, i);
+        i = i + 1;
+        if (sel e.none) { ret false; }
+        val item: *value.Value = e.some;
+        if (item.tag != value.TYPE_STRING) { ret false; }
+        mem.push[str](out, mem.dup(item.data.string));
     }
     ret true;
 }
 
-# start one run alongside in a terminal of its own
-fun along_one(a: *App, name: str, s: *Start) bool {
-    var argv: Vector[str]        = start_argv(s);
-    val t:    *terminal.Terminal = mem.new[terminal.Terminal]();
-    terminal.init(t);
-    val started: bool = terminal.start(t, argv.data, argv.len, s.dir, s.env, a.cfg.panel_height::i32 - 1, a.u.screen.w);
-    mem.push[app.Along](?a.along, app.Along{name: mem.dup(name), term: t});
-    tools.release(?argv);
-    ret started;
-}
-
-# name what the run terminal runs, for the Output view's tabs
-fun ran(a: *App, name: str) {
-    mem.free(a.ran);
-    a.ran = mem.dup(name);
-}
-
-# start the run chosen, once what it needed is built
-fun run_in(a: *App, root: str) {
-    val l:    *Language      = language.at(a.tooled);
-    val r:    *runs.Run      = app.run(a);
-    var tool: *language.Tool = nil;
-    if (l != nil) { tool = ?l.run; }
-    var s:   Start;
-    var why: Bytes = mem.list[u8]();
-    fin {
-        start_free(?s);
-        mem.drop[u8](?why);
+# the group of a name, or GROUPS when it is none
+pub fun group_of(name: str) usize {
+    var g: usize = 0;
+    for (g < GROUPS) {
+        if (str_equals(GROUP_NAMES[g], name)) { ret g; }
+        g = g + 1;
     }
-    if (!resolve(a, root, r, tool, ?s, ?why)) {
-        nothing(a, ?why, "nothing to run: the build wrote nothing, and no run says what to start");
+    ret GROUPS;
+}
+
+# a text that is set, copied, or false when it is empty or not text
+fun text_of(v: *value.Value, out: *str) bool {
+    if (v.tag != value.TYPE_STRING || v.data.string[0] == 0) { ret false; }
+    @out = mem.dup(v.data.string);
+    ret true;
+}
+
+# read one [[task]] table
+# ---
+# t:        the table
+# from:     the config.Source of its file
+# out:      receives the task, owned, when it is one
+# problems: receives what is wrong with it
+# ret:      whether it is a task
+fun one(t: *value.Table, from: u8, out: *Task, problems: *Bytes) bool {
+    val name:  opt[str] = lookup.get_str(t, "name");
+    var named: str      = "";
+    if (sel name.some) { named = name.some; }
+    if (named[0] == 0) {
+        said(problems, nil, "a name is needed");
+        ret false;
+    }
+    @out = make(named, from);
+
+    var good: bool  = true;
+    var k:    usize = 0;
+    for (k < lookup.table_len(t)) {
+        val key:  opt[str]          = lookup.table_key(t, k);
+        val held: opt[*value.Value] = lookup.table_value(t, k);
+        k = k + 1;
+        if (sel key.none)  { cnt; }
+        if (sel held.none) { cnt; }
+        val v:  *value.Value = held.some;
+        val n:  str          = key.some;
+        var ok: bool         = true;
+        if (str_equals(n, "name"))     { cnt; }
+        or (str_equals(n, "program"))  { ok = text_of(v, ?out.program); }
+        or (str_equals(n, "artifact")) { ok = text_of(v, ?out.artifact); }
+        or (str_equals(n, "ready"))    { ok = text_of(v, ?out.ready); }
+        or (str_equals(n, "problems")) { ok = text_of(v, ?out.problems); }
+        or (str_equals(n, "command"))  { ok = strings(v, ?out.command) && out.command.len > 0; }
+        or (str_equals(n, "args"))     { ok = strings(v, ?out.args); }
+        or (str_equals(n, "needs"))    { ok = strings(v, ?out.needs); }
+        or (str_equals(n, "dir")) {
+            ok = v.tag == value.TYPE_STRING;
+            if (ok && v.data.string[0] != 0) { out.dir = mem.dup(v.data.string); }
+        }
+        or (str_equals(n, "background")) {
+            ok = v.tag == value.TYPE_BOOL;
+            if (ok) { out.background = v.data.boolean; }
+        }
+        or (str_equals(n, "default")) {
+            ok = v.tag == value.TYPE_BOOL;
+            if (ok) { out.default = v.data.boolean; }
+        }
+        or (str_equals(n, "group")) {
+            ok = v.tag == value.TYPE_STRING;
+            var g: usize = GROUPS;
+            if (ok) { g = group_of(v.data.string); }
+            ok = g < GROUPS;
+            if (ok) { out.group = g::Group; }
+        }
+        or (str_equals(n, "env")) {
+            ok = v.tag == value.TYPE_TABLE;
+            var e: usize = 0;
+            for (ok && e < lookup.table_len(?v.data.table)) {
+                val ek: opt[str]          = lookup.table_key(?v.data.table, e);
+                val ev: opt[*value.Value] = lookup.table_value(?v.data.table, e);
+                e = e + 1;
+                if (sel ek.none) { cnt; }
+                if (sel ev.none) { cnt; }
+                val item: *value.Value = ev.some;
+                ok = item.tag == value.TYPE_STRING && ek.some[0] != 0;
+                if (ok) { pairs.put(?out.env, ek.some, item.data.string); }
+            }
+        }
+        or {
+            said(problems, out.name, "no such key as ");
+            mem.puts(problems, n);
+            cnt;
+        }
+        if (!ok) {
+            said(problems, out.name, "a wrong value for ");
+            mem.puts(problems, n);
+            good = false;
+        }
+    }
+
+    if (good && !starts_one(out)) {
+        said(problems, out.name, "one of a program, a command and an artifact, not more");
+        good = false;
+    }
+    if (!good) {
+        task_dnit(out);
+        ret false;
+    }
+    ret true;
+}
+
+# read a settings file's tasks over those of the files before it, a name given again
+# replacing its task whole
+# ---
+# list:     the tasks so far
+# t:        the file, parsed
+# from:     its config.Source
+# problems: receives what is wrong in them
+pub fun read(list: *Vector[Task], t: *value.Table, from: u8, problems: *Bytes) {
+    # the tables a task replaced are named, so a file that still has them says what they are now
+    val run:  opt[*value.Value] = lookup.get(t, "run");
+    val test: opt[*value.Value] = lookup.get(t, "test");
+    if (sel run.some)  { said(problems, nil, "[[run]] is no more: a run is a [[task]] with group = \"run\""); }
+    if (sel test.some) { said(problems, nil, "[[test]] is no more: a test is a [[task]] with group = \"test\""); }
+
+    val got: opt[*value.Value] = lookup.get(t, "task");
+    if (sel got.none) { ret; }
+    val v: *value.Value = got.some;
+    if (v.tag != value.TYPE_ARRAY) {
+        said(problems, nil, "each is a table of its own, in double brackets");
         ret;
     }
-    debug.stop(a);
-    if (!along_start(a, root, r)) { ret; }
-    var argv: Vector[str] = start_argv(?s);
-    if (r != nil) { ran(a, r.name); }
-    or            { ran(a, paths.leaf(argv.data[0])); }
-    launch(a, ?argv, s.dir, s.env, app.name(a, argv.data[0]));
-    tools.release(?argv);
+    var i: usize = 0;
+    for (i < lookup.array_len(?v.data.array)) {
+        val e: opt[*value.Value] = lookup.array_get(?v.data.array, i);
+        i = i + 1;
+        if (sel e.none) { cnt; }
+        val item: *value.Value = e.some;
+        if (item.tag != value.TYPE_TABLE) {
+            said(problems, nil, "each is a table of its own, in double brackets");
+            cnt;
+        }
+        var one_task: Task;
+        if (!one(?item.data.table, from, ?one_task, problems)) { cnt; }
+        put(list, one_task);
+    }
 }
 
-# start the run chosen under the debugger, once what it needed is built
-fun debug_in(a: *App, root: str) {
-    val r: *runs.Run = app.run(a);
-    if (r != nil && r.command.len > 0) {
-        app.say(a, app.WARNING, "a run that starts a command line is not debugged: give it a program", nil);
-        ret;
+# put a task in a list, in the place of one of its name, which it replaces whole
+# ---
+# list: the list
+# t:    the task, which this takes
+pub fun put(list: *Vector[Task], t: Task) {
+    val had: usize = find(list, t.name);
+    if (had != NONE) {
+        task_dnit(?list.data[had]);
+        list.data[had] = t;
     }
-    var s:   Start;
-    var why: Bytes = mem.list[u8]();
-    fin {
-        start_free(?s);
-        mem.drop[u8](?why);
-    }
-    if (!resolve(a, root, r, nil, ?s, ?why) || s.program == nil) {
-        nothing(a, ?why, "nothing to debug: the build wrote nothing, and no run names a program");
-        ret;
-    }
-    debug.stop(a);
-    if (!along_start(a, root, r)) { ret; }
-    if (r != nil)                 { ran(a, r.name); }
-    or                            { ran(a, paths.leaf(s.program)); }
-    debug.launch(a, s.program, s.dir, ?s.args, s.env);
+    or { mem.push[Task](list, t); }
 }
 
-# start the test chosen, or the language's test tool
-fun test_in(a: *App, root: str) {
-    val l:    *Language      = language.at(a.tooled);
-    var tool: *language.Tool = nil;
-    if (l != nil) { tool = ?l.test; }
-    val t:   *runs.Run = app.test(a);
-    var s:   Start;
-    var why: Bytes     = mem.list[u8]();
-    fin {
-        start_free(?s);
-        mem.drop[u8](?why);
+# the tasks a language's tools make: build from its build tool, run from its run tool, else
+# from the program its build writes, and test from its test tool, each its group's default
+# ---
+# l:   the language
+# out: receives the tasks, each from LANGUAGE and by the language's id
+pub fun of_language(l: *Language, out: *Vector[Task]) {
+    val builds: bool = l.build.run.len > 0;
+    if (builds) {
+        var b: Task = made(l, "build", TOOL_BUILD, BUILD);
+        put(out, b);
     }
-    if (!resolve(a, root, t, tool, ?s, ?why)) {
-        nothing(a, ?why, "nothing here to test: no language of this file or folder has a test tool, and no test is set");
-        ret;
+    var r: Task;
+    if (l.run.run.len > 0) { r = made(l, "run", TOOL_RUN, RUN); }
+    or (builds && l.build.reader.built != nil) {
+        r         = made(l, "run", NO_TOOL, RUN);
+        r.program = mem.dup("{out}");
     }
-    debug.stop(a);
-    if (!along_start(a, root, t)) { ret; }
-    ran(a, "tests");
-    var argv: Vector[str] = start_argv(?s);
-    launch(a, ?argv, s.dir, s.env, "the tests");
-    tools.release(?argv);
+    or { r.name = nil; }
+    if (r.name != nil) {
+        if (builds) { mem.push[str](?r.needs, mem.dup("build")); }
+        put(out, r);
+    }
+    if (l.test.run.len > 0) {
+        var t: Task = made(l, "test", TOOL_TEST, TEST);
+        put(out, t);
+    }
 }
 
-# run the project's tests, building first when the test chosen says to
-pub fun test(a: *App) {
-    val r: *runs.Run = app.test(a);
-    if (r != nil && r.build != runs.BUILD_NONE) {
-        compile(a, app.THEN_TEST);
-        ret;
-    }
-    var root: str       = nil;
-    val l:    *Language = project(a, ?root);
-    if (l == nil) { root = folder(a); }
-    if (root == nil) {
-        app.say(a, app.WARNING, "nothing here to test: no folder is open", nil);
-        ret;
-    }
-    save_all(a);
-    a.tooled = language.NONE;
-    if (l != nil) { a.tooled = language.find(l.id); }
-    test_in(a, root);
-    mem.free(root);
+# one task of a language's own
+fun made(l: *Language, name: str, tool: Tool, group: Group) Task {
+    var t: Task = make(name, LANGUAGE);
+    t.by      = mem.dup(l.id);
+    t.tool    = tool;
+    t.group   = group;
+    t.default = true;
+    ret t;
 }
 
-# build, then run what was built under the debugger, or run on when it has stopped
-pub fun debug_run(a: *App) {
-    if (a.dbg.state == app.DEBUG_STOPPED) { debug.step(a, dap.CONTINUE); }
-    or (debug.on(a))                      { app.say(a, app.INFO, "the program is running", nil); }
-    or                                    { compile(a, app.THEN_DEBUG); }
+# the tasks one extension offers
+# ---
+# owner: the extension
+# tasks: what it offers, each from OFFERED and by it
+rec Offer {
+    owner: u16;
+    tasks: Vector[Task];
 }
 
-# end whatever runs: the build, then the debugger, then the program
-pub fun stop(a: *App) {
-    if (a.build.running) {
-        build.stop(?a.build);
-        app.say(a, app.INFO, "build stopped", nil);
+var offers: Vector[Offer];
+
+# counts each change to what is offered, so a list made from it knows it is behind
+pub var offered: u64 = 1;
+
+fun offer_at(owner: u16) usize {
+    var i: usize = 0;
+    for (i < offers.len) {
+        if (offers.data[i].owner == owner) { ret i; }
+        i = i + 1;
     }
-    or (debug.on(a) || app.running(a)) {
-        debug.stop(a);
-        stopped(?a.runner);
+    ret NONE;
+}
+
+# take what an extension offers in place of what it offered before
+# ---
+# owner: the extension
+# list:  its tasks, each from OFFERED and by it, which this takes
+pub fun offer(owner: u16, list: Vector[Task]) {
+    if (offers.a == nil) { offers = mem.list[Offer](); }
+    val at: usize = offer_at(owner);
+    if (at != NONE) {
+        free(?offers.data[at].tasks);
+        offers.data[at].tasks = list;
+    }
+    or { mem.push[Offer](?offers, Offer{owner: owner, tasks: list}); }
+    offered = offered + 1;
+}
+
+# what an extension offers, or nil when it offers nothing
+pub fun offered_by(owner: u16) *Vector[Task] {
+    val at: usize = offer_at(owner);
+    if (at == NONE) { ret nil; }
+    ret ?offers.data[at].tasks;
+}
+
+# take away what an extension offered
+pub fun withdraw(owner: u16) {
+    val at: usize = offer_at(owner);
+    if (at == NONE) { ret; }
+    free(?offers.data[at].tasks);
+    offers.data[at] = offers.data[offers.len - 1];
+    offers.len      = offers.len - 1;
+    offered         = offered + 1;
+}
+
+# every task there is: the language's own, then those extensions offer, then those the files
+# keep, each over the ones before, among extensions the first to offer a name keeping it
+# ---
+# l:    the language whose tools make tasks, or nil
+# kept: what the settings files have
+# ret:  a copy of each, owned
+pub fun all(l: *Language, kept: *Vector[Task]) Vector[Task] {
+    var out: Vector[Task] = mem.list[Task]();
+    if (l != nil) { of_language(l, ?out); }
+    var shown: Vector[str] = mem.list[str]();
+    var i:     usize       = 0;
+    for (i < offers.len) {
+        val from: *Vector[Task] = ?offers.data[i].tasks;
+        i = i + 1;
+        var k: usize = 0;
+        for (k < from.len) {
+            val t: *Task = ?from.data[k];
+            k = k + 1;
+            var seen: bool  = false;
+            var s:    usize = 0;
+            for (s < shown.len && !seen) {
+                seen = str_equals(shown.data[s], t.name);
+                s    = s + 1;
+            }
+            if (seen) { cnt; }
+            mem.push[str](?shown, t.name);
+            put(?out, copy(t));
+        }
+    }
+    mem.drop[str](?shown);
+    i = 0;
+    for (i < kept.len) {
+        put(?out, copy(?kept.data[i]));
+        i = i + 1;
+    }
+    ret out;
+}
+
+fun quote(s: str, out: *Bytes) {
+    val body: res[str, A.Error] = write.escape(mem.a, s);
+    if (sel body.err) { mem.refused(); }
+    mem.putc(out, '"');
+    mem.puts(out, body.ok);
+    mem.putc(out, '"');
+    mem.free(body.ok);
+}
+
+fun list_text(v: *Vector[str], out: *Bytes) {
+    mem.putc(out, '[');
+    var i: usize = 0;
+    for (i < v.len) {
+        if (i > 0) { mem.puts(out, ", "); }
+        quote(v.data[i], out);
+        i = i + 1;
+    }
+    mem.putc(out, ']');
+}
+
+fun line(out: *Bytes, key: str, v: str) {
+    mem.puts(out, key);
+    mem.puts(out, " = ");
+    quote(v, out);
+    mem.putc(out, '\n');
+}
+
+# append a task as a settings file holds it, a table of its own. one made from a language's
+# tool is kept as the command line it starts
+# ---
+# t:       the task
+# command: for one made from a tool, its command line as it is set, or nil
+# out:     receives the text
+pub fun text(t: *Task, command: *Vector[str], out: *Bytes) {
+    mem.puts(out, "[[task]]\n");
+    line(out, "name", t.name);
+    if (t.program != nil)  { line(out, "program", t.program); }
+    if (t.artifact != nil) { line(out, "artifact", t.artifact); }
+    var cmd: *Vector[str] = ?t.command;
+    if (t.tool != NO_TOOL && command != nil) { cmd = command; }
+    if (cmd.len > 0) {
+        mem.puts(out, "command = ");
+        list_text(cmd, out);
+        mem.putc(out, '\n');
+    }
+    if (t.args.len > 0) {
+        mem.puts(out, "args = ");
+        list_text(?t.args, out);
+        mem.putc(out, '\n');
+    }
+    if (t.dir != nil) { line(out, "dir", t.dir); }
+    if (t.env.len > 0) {
+        mem.puts(out, "env = {");
         var i: usize = 0;
-        for (i < a.along.len) {
-            stopped(a.along.data[i].term);
+        for (i < t.env.len) {
+            if (i > 0) { mem.puts(out, ","); }
+            mem.putc(out, ' ');
+            quote(t.env.data[i].key, out);
+            mem.puts(out, " = ");
+            quote(t.env.data[i].value, out);
             i = i + 1;
         }
+        mem.puts(out, " }\n");
     }
+    if (t.needs.len > 0) {
+        mem.puts(out, "needs = ");
+        list_text(?t.needs, out);
+        mem.putc(out, '\n');
+    }
+    if (t.background)        { mem.puts(out, "background = true\n"); }
+    if (t.ready != nil)      { line(out, "ready", t.ready); }
+    if (t.problems != nil)   { line(out, "problems", t.problems); }
+    if (t.group != NO_GROUP) { line(out, "group", GROUP_NAMES[t.group]); }
+    if (t.default)           { mem.puts(out, "default = true\n"); }
 }
 
-# end a terminal's program, saying so
-fun stopped(t: *terminal.Terminal) {
-    if (!t.live) { ret; }
-    terminal.stop(t);
-    terminal.note(t, "[stopped]", -1, "");
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+#[testing]
+use std.types.string.str_index_of;
+#[testing]
+use std.types.string.str_len;
+#[testing]
+use toml.error.TomlError;
+#[testing]
+use toml.parse;
+#[testing]
+use toml.tree;
+
+# read one file's text over the tasks so far
+#[testing]
+fun read_text(list: *Vector[Task], text: str, from: u8, problems: *Bytes) bool {
+    var parsed: res[value.Table, TomlError] = parse.parse_bytes(mem.a, text, str_len(text));
+    if (sel parsed.err) { ret false; }
+    read(list, ?parsed.ok, from, problems);
+    tree.dnit(mem.a, ?parsed.ok);
+    ret true;
 }
 
-# act on the build's end
-fun built(a: *App) {
-    var note: Bytes = mem.list[u8]();
-    if (a.build.ok) {
-        mem.puts(?note, "built");
-        if (a.build.warnings > 0) {
-            mem.puts(?note, ", ");
-            mem.counted(?note, a.build.warnings, "warning");
-        }
-        app.say(a, app.INFO, mem.z(?note), nil);
-        follow(a, a.then, a.build.root);
-    }
-    or {
-        mem.puts(?note, "build failed: ");
-        mem.counted(?note, a.build.errors, "error");
-        app.say(a, app.ERROR, mem.z(?note), nil);
-        views.raise(a, app.PROBLEMS, false);
-    }
-    mem.drop[u8](?note);
-    a.then = app.THEN_NOTHING;
+#[testing]
+fun offered_one(name: str, group: Group, default: bool) Task {
+    var t: Task = make(name, OFFERED);
+    t.by       = mem.dup("ann.x");
+    t.artifact = mem.dup(name);
+    t.group    = group;
+    t.default  = default;
+    ret t;
 }
 
-# move along everything that runs, once a frame
-# ---
-# a: the app
-pub fun tick(a: *App) {
-    if (build.poll(?a.build, ?a.problems)) { built(a); }
-    # nothing on disk is looked at until the system says to, or its turn comes round
-    val owed: bool = looks.pump(clock.now());
-    watch(a);
-    if (owed && files.tend(?a.tree)) { ui.redraw(a.u); }
+test tasks__a_later_file_replaces_a_task_whole_and_one_is_chosen_in_its_group {
+    var al:      A.Allocator;
+    val made_al: err[A.Error] = page.make(?al);
+    if (sel made_al.err) { ret 1; }
+    mem.a = ?al;
 
-    # what a tab of its own kind took in, and one that is over, as a shell that ended, takes
-    # its tab with it
-    var i: usize = 0;
-    for (i < a.lay.nodes.len) {
-        var k: usize = 0;
-        for (panes.leaf(?a.lay, i) && k < panes.at(?a.lay, i).tabs.len) {
-            val t: panes.Tab = panes.at(?a.lay, i).tabs.data[k];
-            k = k + 1;
-            if (views.OWN[t.kind].tick == nil) { cnt; }
-            if (!views.OWN[t.kind].tick(t.item)) {
-                views.close_tab(a, i, k - 1);
-                k = 0;
-            }
-        }
-        i = i + 1;
-    }
+    var list:     Vector[Task] = mem.list[Task]();
+    var problems: Bytes        = mem.list[u8]();
+    val project:  str          = "[[task]]\nname = \"game\"\nprogram = \"out/game\"\nargs = [\"--fast\"]\nenv = { LOG = \"debug\" }\nneeds = [\"build\"]\ngroup = \"run\"\n[[task]]\nname = \"server\"\ncommand = [\"make\", \"serve\"]\nbackground = true\nready = \"listening\"\ngroup = \"run\"\n[[task]]\nname = \"unit\"\ngroup = \"test\"\nneeds = [\"build\"]\n";
+    if (!read_text(?list, project, 1, ?problems) || problems.len != 0)                                    { ret 2; }
+    if (list.len != 3 || list.data[1].background != true || !str_equals(list.data[1].ready, "listening")) { ret 3; }
+    if (list.data[2].group != TEST || starts(?list.data[2]))                                              { ret 4; }
 
-    val ran: bool = a.runner.live;
-    terminal.poll(?a.runner);
-    if (ran && !a.runner.live) {
-        terminal.note(?a.runner, "[exited with code ", a.runner.code::i64, "]");
-        debug.ended(a, a.runner.code::i64);
-    }
-    i = 0;
-    for (i < a.along.len) {
-        val t:    *terminal.Terminal = a.along.data[i].term;
-        val went: bool               = t.live;
-        terminal.poll(t);
-        if (went && !t.live) { terminal.note(t, "[exited with code ", t.code::i64, "]"); }
-        i = i + 1;
-    }
+    # the folder's task of the same name is all of it: the arguments and environment go
+    val folder: str = "[[task]]\nname = \"game\"\nprogram = \"bin/game\"\ndefault = true\ngroup = \"run\"\n";
+    if (!read_text(?list, folder, 2, ?problems) || problems.len != 0) { ret 5; }
+    val g: *Task = ?list.data[0];
+    if (list.len != 3 || !str_equals(g.program, "bin/game") || g.args.len != 0 || g.env.len != 0 || g.needs.len != 0 || g.from != 2) { ret 6; }
 
-    debug.tick(a);
+    # the one chosen by name in its group, else the default, else the group's first
+    if (chosen(?list, RUN, "server") != 1 || chosen(?list, RUN, nil) != 0 || chosen(?list, RUN, "unit") != 0) { ret 7; }
+    if (chosen(?list, TEST, nil) != 2 || chosen(?list, BUILD, nil) != NONE)                                   { ret 8; }
+
+    # one with no name, two things to start, a wrong group, and the tables tasks replaced are said
+    val bad: str = "[[task]]\nprogram = \"x\"\n[[task]]\nname = \"both\"\nprogram = \"x\"\ncommand = [\"y\"]\n[[task]]\nname = \"odd\"\ngroup = \"deploy\"\n[[run]]\nname = \"old\"\n";
+    if (!read_text(?list, bad, 0, ?problems) || list.len != 3) { ret 9; }
+    val old: opt[u64] = str_index_of(mem.z(?problems), "[[run]] is no more");
+    if (sel old.none) { ret 10; }
+
+    # a task's text reads back as the same task
+    var t: Bytes = mem.list[u8]();
+    text(?list.data[1], nil, ?t);
+    var back: Vector[Task] = mem.list[Task]();
+    problems.len = 0;
+    if (!read_text(?back, mem.z(?t), 2, ?problems) || problems.len != 0 || back.len != 1) { ret 11; }
+    val b: *Task = ?back.data[0];
+    if (!str_equals(b.name, "server") || b.command.len != 2 || !b.background || !str_equals(b.ready, "listening") || b.group != RUN) { ret 12; }
+
+    mem.drop[u8](?t);
+    mem.drop[u8](?problems);
+    free(?back);
+    free(?list);
 }
 
-# end every child, as the editor closes
-pub fun close(a: *App) {
-    build.stop(?a.build);
-    debug.stop(a);
-    terminal.close(?a.runner);
-    along_end(a);
-    var i: usize = 0;
-    for (i < a.lay.nodes.len) {
-        var k: usize = 0;
-        for (panes.leaf(?a.lay, i) && k < panes.at(?a.lay, i).tabs.len) {
-            val t: *panes.Tab = ?panes.at(?a.lay, i).tabs.data[k];
-            if (views.OWN[t.kind].end != nil) {
-                views.OWN[t.kind].end(t.item);
-                t.item = nil;
-            }
-            k = k + 1;
-        }
-        i = i + 1;
-    }
+test tasks__a_plan_runs_what_each_needs_first_once_and_a_loop_is_said {
+    var al:      A.Allocator;
+    val made_al: err[A.Error] = page.make(?al);
+    if (sel made_al.err) { ret 1; }
+    mem.a = ?al;
+
+    var list:     Vector[Task] = mem.list[Task]();
+    var problems: Bytes        = mem.list[u8]();
+    val text_in:  str          = "[[task]]\nname = \"client\"\nprogram = \"c\"\nneeds = [\"server\", \"db\"]\n[[task]]\nname = \"server\"\nprogram = \"s\"\nneeds = [\"db\"]\n[[task]]\nname = \"db\"\ncommand = [\"d\"]\n";
+    if (!read_text(?list, text_in, 1, ?problems) || problems.len != 0 || list.len != 3) { ret 2; }
+
+    # the database before the server that needs it, then the client
+    var out: Vector[usize] = mem.list[usize]();
+    var why: Bytes         = mem.list[u8]();
+    if (!plan(?list, 0, ?out, ?why) || out.len != 3 || out.data[0] != 2 || out.data[1] != 1 || out.data[2] != 0) { ret 3; }
+    out.len = 0;
+    if (!plan(?list, 2, ?out, ?why) || out.len != 1) { ret 4; }
+
+    # a name that is no task, and names that lead back, have no order
+    mem.push[str](?list.data[2].needs, mem.dup("client"));
+    out.len = 0;
+    if (plan(?list, 0, ?out, ?why) || why.len == 0) { ret 5; }
+    mem.free(list.data[2].needs.data[0]);
+    list.data[2].needs.data[0] = mem.dup("gone");
+    why.len                    = 0;
+    out.len                    = 0;
+    if (plan(?list, 1, ?out, ?why) || why.len == 0) { ret 6; }
+
+    mem.drop[usize](?out);
+    mem.drop[u8](?why);
+    mem.drop[u8](?problems);
+    free(?list);
 }
 
-# the place a problem is at, shown: its file opened and the cursor on it
-pub fun visit(a: *App, at: usize) {
-    if (at >= a.problems.len) { ret; }
-    a.problem = at;
-    val p:    *problems.Problem = ?a.problems.data[at];
-    val path: str               = mem.dup(p.path);
-    val from: Pos               = p.from;
-    val d:    *Doc              = docs.visit(a, path);
-    if (d != nil) { docs.jump(a, d, from); }
-    mem.free(path);
-}
+test tasks__a_file_hides_an_offered_task_which_hides_the_languages_and_the_file_default_wins {
+    var al:      A.Allocator;
+    val made_al: err[A.Error] = page.make(?al);
+    if (sel made_al.err) { ret 1; }
+    mem.a = ?al;
 
-pub fun command(a: *App, arg: i64) {
-    if (arg == 0) { compile(a, app.THEN_NOTHING); }
-    or (arg == 1) { compile(a, app.THEN_RUN); }
-    or (arg == 2) { test(a); }
-    or            { stop(a); }
-}
+    # a language with a build and a run tool makes build, and run needing it
+    var l: Language;
+    l.id = "go";
+    language.tool_init(?l.build);
+    language.tool_init(?l.run);
+    language.tool_init(?l.test);
+    mem.push[language.Arg](?l.build.run, language.Arg{text: "go", group: 0});
+    mem.push[language.Arg](?l.run.run, language.Arg{text: "go", group: 0});
 
-pub fun step(a: *App, arg: i64) {
-    val n: usize = a.problems.len;
-    if (n == 0) {
-        app.say(a, app.INFO, "no problems", nil);
-        ret;
-    }
-    # the first step lands on the selected problem when the cursor is not on it yet
-    var at: usize = a.problem;
-    val d:  *Doc  = app.shown(a);
-    var on: bool  = false;
-    if (at < n && d != nil && d.path != nil) {
-        val now: *problems.Problem = ?a.problems.data[at];
-        on = str_equals(now.path, d.path) && now.from.line == doc.primary(d).head.line;
-    }
-    if (on || at >= n) { at = ((at + n)::i64 + arg)::usize % n; }
-    visit(a, at);
-    val p: *problems.Problem = ?a.problems.data[at];
-    app.say(a, p.level, p.text, nil);
-}
+    var kept:     Vector[Task] = mem.list[Task]();
+    var problems: Bytes        = mem.list[u8]();
+    if (!read_text(?kept, "[[task]]\nname = \"game\"\nprogram = \"out/game\"\ngroup = \"run\"\ndefault = true\n", 1, ?problems)) { ret 2; }
+    var mine: Vector[Task] = mem.list[Task]();
+    mem.push[Task](?mine, offered_one("game", RUN, false));
+    mem.push[Task](?mine, offered_one("tool", RUN, true));
+    mem.push[Task](?mine, offered_one("build", BUILD, true));
+    val was: u64 = offered;
+    offer(7, mine);
+    if (offered == was) { ret 3; }
 
-pub fun debug_do(a: *App, arg: i64) {
-    val d: *Doc = app.shown(a);
-    if (arg == 0) { debug_run(a); }
-    or (arg == 1) { debug.step(a, dap.NEXT); }
-    or (arg == 2) { debug.step(a, dap.STEP_IN); }
-    or (arg == 3) { debug.step(a, dap.STEP_OUT); }
-    or (arg == 4) { debug.pause(a); }
-    or (d != nil) { debug.toggle(a, d, doc.primary(d).head.line); }
+    var every: Vector[Task] = all(?l, ?kept);
+    val b:     usize        = find(?every, "build");
+    val r:     usize        = find(?every, "run");
+    if (b == NONE || every.data[b].from != OFFERED)                                                       { ret 4; }
+    if (r == NONE || every.data[r].tool != TOOL_RUN || !str_equals(every.data[r].needs.data[0], "build")) { ret 5; }
+    val game: usize = find(?every, "game");
+    if (game == NONE || every.data[game].program == nil || every.data[game].by != nil) { ret 6; }
+    if (chosen(?every, RUN, nil) != game)                                              { ret 7; }
+    free(?every);
+
+    # what was offered goes with its extension
+    withdraw(7);
+    every = all(?l, ?kept);
+    if (find(?every, "tool") != NONE || every.data[find(?every, "build")].from != LANGUAGE) { ret 8; }
+    free(?every);
+    free(?kept);
+    mem.drop[u8](?problems);
 }

@@ -39,6 +39,7 @@ val WHEEL: usize = 3;  # lines one step of the wheel scrolls
 # code: the program's exit code once it has ended
 # back: lines scrolled back from the bottom
 # dir:  the folder its program started in, owned, or nil
+# tap:  receives a copy of what the program writes, or nil
 pub rec Terminal {
     vt:   vt.Vt;
     pty:  pty.Pty;
@@ -48,6 +49,7 @@ pub rec Terminal {
     code: i32;
     back: usize;
     dir:  str;
+    tap:  *Bytes;
 }
 
 # set up with no screen
@@ -57,6 +59,7 @@ pub fun init(t: *Terminal) {
     t.pipe = nil;
     t.back = 0;
     t.dir  = nil;
+    t.tap  = nil;
 }
 
 # whether the program has ended, its code kept once it has
@@ -228,6 +231,7 @@ pub fun poll(t: *Terminal) bool {
     val any: bool  = proc.take(t.pipe, ?got);
     if (any) {
         vt.feed(?t.vt, got.data, got.len);
+        if (t.tap != nil) { mem.put(t.tap, got.data, got.len); }
         if (t.vt.reply.len > 0) {
             send(t, t.vt.reply.data, t.vt.reply.len);
             t.vt.reply.len = 0;

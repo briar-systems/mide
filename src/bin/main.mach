@@ -15,7 +15,7 @@ use mide.core.config;
 use mide.core.docs;
 use mide.core.files;
 use mide.core.projects;
-use mide.core.tasks;
+use mide.core.runner;
 use mide.ext.dev;
 use mide.ext.host;
 use mide.ext.index;
@@ -384,7 +384,7 @@ fun main(argc: i64, argv: **u8) i64 {
         manage.end();
         agent.end(?a);
         servers.stop(?a);
-        tasks.close(?a);
+        runner.close(?a);
     }
 
     var wait: i64 = 0;

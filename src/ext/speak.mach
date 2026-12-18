@@ -4,7 +4,8 @@ use mevl.vm;
 use mide.base.mem;
 use mide.base.pairs;
 use mide.core.config;
-use mide.core.runs;
+use mide.core.tasks;
+use mide.core.tasks.Task;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.read;
@@ -361,12 +362,12 @@ fun add(c: *vm.Call) vm.Value {
     ret vm.NIL;
 }
 
-# a list of text a run gives, each item text, false with the call failed when one is not
-fun run_texts(c: *vm.Call, of: vm.Value, key: str, out: *Vector[str]) bool {
+# a list of text a task gives, each item text, false with the call failed when one is not
+fun task_texts(c: *vm.Call, of: vm.Value, key: str, out: *Vector[str]) bool {
     val list: vm.Value = vm.at(c.vm, of, key);
     if (vm.is_nil(list)) { ret true; }
     if (!vm.is_array(list)) {
-        vm.fail(c, "a run's command, args, with and build are lists of text");
+        vm.fail(c, "a task's command, args and needs are lists of text");
         ret false;
     }
     var i: u64 = 0;
@@ -374,7 +375,7 @@ fun run_texts(c: *vm.Call, of: vm.Value, key: str, out: *Vector[str]) bool {
         val one: vm.Value = vm.item(list, i);
         i = i + 1;
         if (!vm.is_str(one)) {
-            vm.fail(c, "a run's command, args, with and build are lists of text");
+            vm.fail(c, "a task's command, args and needs are lists of text");
             ret false;
         }
         mem.push[str](out, mem.dup(read.value_text(one)));
@@ -384,7 +385,7 @@ fun run_texts(c: *vm.Call, of: vm.Value, key: str, out: *Vector[str]) bool {
 
 # whether an extension may offer a command line: its program one it may start, its holes ones
 # that fill
-fun run_line(c: *vm.Call, x: *Ext, line: *Vector[str]) bool {
+fun task_line(c: *vm.Call, x: *Ext, line: *Vector[str]) bool {
     if (line.len == 0)                     { ret true; }
     if (!program(c, x, line.data[0], RUN)) { ret false; }
     var i: usize = 1;
@@ -395,56 +396,51 @@ fun run_line(c: *vm.Call, x: *Ext, line: *Vector[str]) bool {
     ret true;
 }
 
-# read one run an extension offers
+# a text a task gives, copied, or nil when it is empty
+fun task_text(m: *vm.Vm, of: vm.Value, key: str) str {
+    val t: str = read.text(m, of, key);
+    if (t[0] == 0) { ret nil; }
+    ret mem.dup(t);
+}
+
+# read one task an extension offers
 # ---
-# of:   the run, as the program gave it
-# test: whether it is a test, which builds nothing first unless it says to
-# out:  receives the run, owned, when it is one
-# ret:  false with the call failed when it is not
-fun offered_run(c: *vm.Call, x: *Ext, of: vm.Value, test: bool, out: *runs.Run) bool {
-    val m:     *vm.Vm     = c.vm;
-    var first: runs.Build = runs.BUILD_TOOL;
-    if (test) { first = runs.BUILD_NONE; }
-    @out = runs.Run{from: runs.OFFERED, by: mem.dup(x.id), build: first, builder: mem.list[str](), command: mem.list[str](), args: mem.list[str](), with: mem.list[str](), env: pairs.make()};
+# of:  the task, as the program gave it
+# out: receives the task, owned, when it is one
+# ret: false with the call failed when it is not
+fun offered_task(c: *vm.Call, x: *Ext, of: vm.Value, out: *Task) bool {
+    val m:    *vm.Vm = c.vm;
+    val name: str    = read.text(m, of, "name");
+    if (name[0] == 0) {
+        vm.fail(c, "a task needs a name");
+        ret false;
+    }
+    @out   = tasks.make(name, tasks.OFFERED);
+    out.by = mem.dup(x.id);
     var good: bool = false;
     fin {
-        if (!good) { runs.run_dnit(out); }
+        if (!good) { tasks.task_dnit(out); }
     }
-    val name: str = read.text(m, of, "name");
-    if (name[0] == 0) {
-        vm.fail(c, "a run needs a name");
+    out.program    = task_text(m, of, "program");
+    out.artifact   = task_text(m, of, "artifact");
+    out.dir        = task_text(m, of, "dir");
+    out.ready      = task_text(m, of, "ready");
+    out.problems   = task_text(m, of, "problems");
+    out.background = read.flag(m, of, "background");
+    out.default    = read.flag(m, of, "default");
+    if (!task_texts(c, of, "command", ?out.command) || !task_texts(c, of, "args", ?out.args) || !task_texts(c, of, "needs", ?out.needs)) { ret false; }
+    if (!tasks.starts_one(out)) {
+        vm.fail(c, "a task starts one of a program, a command and an artifact, not more");
         ret false;
     }
-    out.name = mem.dup(name);
-    val program: str = read.text(m, of, "program");
-    if (program[0] != 0) { out.program = mem.dup(program); }
-    val artifact: str = read.text(m, of, "artifact");
-    if (artifact[0] != 0) { out.artifact = mem.dup(artifact); }
-    val dir: str = read.text(m, of, "dir");
-    if (dir[0] != 0) { out.dir = mem.dup(dir); }
-    out.default = read.flag(m, of, "default");
-    if (!run_texts(c, of, "command", ?out.command) || !run_texts(c, of, "args", ?out.args) || !run_texts(c, of, "with", ?out.with)) { ret false; }
-    if (!runs.starts_one(out)) {
-        vm.fail(c, "a run starts one of a program, a command and an artifact, not more");
+    if (!task_line(c, x, ?out.command)) { ret false; }
+    val group: str   = read.text(m, of, "group");
+    val g:     usize = tasks.group_of(group);
+    if (g >= tasks.GROUPS) {
+        vm.fail(c, "a task's group is build, test, run or none");
         ret false;
     }
-    if (!run_line(c, x, ?out.command)) { ret false; }
-
-    # true is the language's build, false nothing, and a list a command line of its own
-    val build: vm.Value = vm.at(m, of, "build");
-    if (vm.is_bool(build) && vm.as_bool(build)) { out.build = runs.BUILD_TOOL; }
-    or (vm.is_bool(build))                      { out.build = runs.BUILD_NONE; }
-    or (vm.is_array(build)) {
-        if (!run_texts(c, of, "build", ?out.builder) || out.builder.len == 0 || !run_line(c, x, ?out.builder)) {
-            if (out.builder.len == 0) { vm.fail(c, "a run's build is true, false or a command line"); }
-            ret false;
-        }
-        out.build = runs.BUILD_OWN;
-    }
-    or (!vm.is_nil(build)) {
-        vm.fail(c, "a run's build is true, false or a command line");
-        ret false;
-    }
+    out.group = g::tasks.Group;
 
     var place: u64      = 0;
     var key:   vm.Value;
@@ -452,7 +448,7 @@ fun offered_run(c: *vm.Call, x: *Ext, of: vm.Value, test: bool, out: *runs.Run) 
     val env:   vm.Value = vm.at(m, of, "env");
     for (!vm.is_nil(env) && vm.next(m, env, ?place, ?key, ?value)) {
         if (!vm.is_str(key) || !vm.is_str(value) || vm.as_str(key).len == 0) {
-            vm.fail(c, "a run's env names each variable by a text and gives it a text");
+            vm.fail(c, "a task's env names each variable by a text and gives it a text");
             ret false;
         }
         pairs.put(?out.env, read.value_text(key), read.value_text(value));
@@ -461,37 +457,32 @@ fun offered_run(c: *vm.Call, x: *Ext, of: vm.Value, test: bool, out: *runs.Run) 
     ret true;
 }
 
-# read the runs or the tests an extension offers, each name once
-fun offered_list(c: *vm.Call, x: *Ext, list: vm.Value, test: bool, out: *Vector[runs.Run]) bool {
-    if (vm.is_nil(list)) { ret true; }
-    if (!vm.is_array(list)) {
-        vm.fail(c, "runs and tests are offered as lists");
-        ret false;
-    }
-    var i: u64 = 0;
-    for (i < vm.len(list)) {
-        var r: runs.Run;
-        if (!offered_run(c, x, vm.item(list, i), test, ?r)) { ret false; }
-        i = i + 1;
-        if (runs.find(out, r.name) != runs.NONE) {
-            runs.run_dnit(?r);
-            vm.fail(c, "two runs offered have one name");
-            ret false;
-        }
-        mem.push[runs.Run](out, r);
-    }
-    ret true;
-}
-
 fun offer(c: *vm.Call) vm.Value {
     val x: *Ext = vm.host(c);
-    if (!host.needs(c, x, host.V1_2, "offering runs")) { ret vm.NIL; }
-    var rs: runs.Runs = runs.make();
-    if (!offered_list(c, x, vm.arg(c, 0), false, ?rs.runs) || !offered_list(c, x, vm.arg(c, 1), true, ?rs.tests)) {
-        runs.free(?rs);
+    if (!host.needs(c, x, host.V1_3, "offering tasks")) { ret vm.NIL; }
+    var list: Vector[Task] = mem.list[Task]();
+    val of:   vm.Value     = vm.arg(c, 0);
+    if (!vm.is_array(of)) {
+        vm.fail(c, "tasks are offered as a list");
         ret vm.NIL;
     }
-    runs.offer(x.owner, rs);
+    var i: u64 = 0;
+    for (i < vm.len(of)) {
+        var t: Task;
+        if (!offered_task(c, x, vm.item(of, i), ?t)) {
+            tasks.free(?list);
+            ret vm.NIL;
+        }
+        i = i + 1;
+        if (tasks.find(?list, t.name) != tasks.NONE) {
+            tasks.task_dnit(?t);
+            tasks.free(?list);
+            vm.fail(c, "two tasks offered have one name");
+            ret vm.NIL;
+        }
+        mem.push[Task](?list, t);
+    }
+    tasks.offer(x.owner, list);
     ret vm.NIL;
 }
 

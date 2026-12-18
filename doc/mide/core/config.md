@@ -16,7 +16,7 @@ the projects module names it. a folder's is .mide.toml at its root, and goes wit
 
 Source: [`src/core/config.mach`](../../../src/core/config.mach)
 
-Uses types from [`mide.core.runs`](runs.md).
+Uses types from [`mide.core.tasks`](tasks.md).
 
 | Type | | |
 | :--- | :--- | :--- |
@@ -195,7 +195,7 @@ pub rec Config {
     registries:      Vector[str];
     dev:             Vector[str];
     debugger:        Vector[str];
-    runs:            mide.core.runs.Runs;
+    tasks:           Vector[mide.core.tasks.Task];
     syntax:          [syntax.CLASSES]loom.core.cell.Style;
     theme:           loom.core.theme.Theme;
     part:            [PARTS]loom.core.cell.Style;
@@ -242,7 +242,7 @@ every setting
 | `registries` | `Vector[str]` | the indexes extensions are installed from, each a git repository |
 | `dev` | `Vector[str]` | the folders extensions are loaded from as they are written, each a path or account=path |
 | `debugger` | `Vector[str]` | the debug adapter's command line, {tty} in it standing for the terminal the program is put on |
-| `runs` | `mide.core.runs.Runs` | the [[run]] and [[test]] tables, each file's over those before |
+| `tasks` | `Vector[mide.core.tasks.Task]` | the [[task]] tables, each file's over those before |
 | `syntax` | `[syntax.CLASSES]loom.core.cell.Style` | the style of each syntax class |
 | `theme` | `loom.core.theme.Theme` | the colors of the interface |
 | `part` | `[PARTS]loom.core.cell.Style` | the look of each part of the interface, as the theme gives it or a file set it |

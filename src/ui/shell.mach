@@ -34,6 +34,7 @@ use mide.core.files;
 use mide.core.filing;
 use mide.core.keymap;
 use mide.core.panels;
+use mide.core.runner;
 use mide.core.tasks;
 use mide.ext.manage;
 use mide.ext.run;
@@ -472,7 +473,7 @@ fun status(a: *App, r: geom.Rect) {
     # what is running has a place of its own, which no message covers
     var doing: str        = nil;
     var tone:  cell.Style = a.cfg.part[config.P_STATUS_BUSY];
-    if (a.build.running)                  { doing = " building "; }
+    if (app.building(a))                  { doing = " building "; }
     or (a.dbg.state == app.DEBUG_STOPPED) { doing = " paused "; }
     or (a.dbg.state == app.DEBUG_RUNNING) { doing = " debugging "; }
     or (debug.on(a))                      { doing = " starting "; }
@@ -556,7 +557,7 @@ fun problems_view(a: *App, leaf: usize, r: geom.Rect) {
     }
     rows.end(u, ?list);
     layout.pop(u);
-    if (go < a.problems.len) { tasks.visit(a, go); }
+    if (go < a.problems.len) { runner.visit(a, go); }
 }
 
 # a shell's terminal
@@ -580,47 +581,66 @@ fun runs_view(a: *App, leaf: usize, r: geom.Rect) {
     if (rs.focused) { app.holding(a, leaf, app.DRAWN); }
 }
 
-# the terminal the project's program and its tests run in, and with runs started alongside
-# it a row of their names over it, one to a terminal, a press showing that one
+# the terminal the chosen task runs in, and with other tasks of its chain running in terminals
+# of their own a row of their names over it, one to a terminal, a press showing that one
 fun output_view(a: *App, leaf: usize, r: geom.Rect) {
-    if (!a.runner.open) {
+    var own: usize = 0;
+    var i:   usize = 0;
+    for (i < a.jobs.len) {
+        if (a.jobs.data[i].own) { own = own + 1; }
+        i = i + 1;
+    }
+    if (!a.runner.open && own == 0) {
         hint(a, leaf, r, "nothing has run yet", app.TERM);
         ret;
     }
-    if (a.along_at > a.along.len) { a.along_at = 0; }
-    var body: geom.Rect          = r;
-    var t:    *terminal.Terminal = ?a.runner;
-    if (a.along.len > 0 && r.h > 2) {
+    if (a.job_shown != tasks.NONE && (a.job_shown >= a.jobs.len || !a.jobs.data[a.job_shown].own)) { a.job_shown = tasks.NONE; }
+    i = 0;
+    for (!a.runner.open && a.job_shown == tasks.NONE && i < a.jobs.len) {
+        if (a.jobs.data[i].own) { a.job_shown = i; }
+        i = i + 1;
+    }
+    var body: geom.Rect = r;
+    if (own > 0 && r.h > 2) {
         output_tabs(a, geom.rect(r.x, r.y, r.w, 1));
         body = geom.rect(r.x, r.y + 1, r.w, r.h - 1);
-        if (a.along_at > 0) { t = a.along.data[a.along_at - 1].term; }
     }
+    var t: *terminal.Terminal = ?a.runner;
+    if (a.job_shown != tasks.NONE) { t = a.jobs.data[a.job_shown].term; }
     val rs: ui.Response = terminal.view(a.u, app.widget(a, leaf), body, t);
     if (rs.focused) { app.holding(a, leaf, app.TERM); }
 }
 
-# the row of the Output view's terminals: the run's, then each started alongside it
+# one name in the row of the Output view's terminals
+fun output_tab(a: *App, r: geom.Rect, x: *i32, name: str, t: *terminal.Terminal, at: usize) {
+    val u:    *ui.Ui     = a.u;
+    var look: cell.Style = a.cfg.part[config.P_TAB];
+    if (at == a.job_shown) { look = a.cfg.part[config.P_TAB_ACTIVE]; }
+    if (!t.live)           { look.attrs = look.attrs | cell.DIM; }
+    val w:   i32       = ui.text_width(name) + 2;
+    val box: geom.Rect = geom.rect(@x, r.y, geom.min(w, r.x + r.w - @x), 1);
+    ui.print_in(u, geom.rect(@x + 1, r.y, geom.max(box.w - 1, 0), 1), name, look);
+    if (ui.pressed(u, box, io.BUTTON_LEFT) != nil) { a.job_shown = at; }
+    @x = @x + w;
+}
+
+# the row of the Output view's terminals: the chosen task's, then each other task's
 fun output_tabs(a: *App, r: geom.Rect) {
-    val u: *ui.Ui = a.u;
-    ui.fill(u, r, a.cfg.part[config.P_TAB]);
-    var x: i32   = r.x;
-    var i: usize = 0;
-    for (i <= a.along.len && x < r.x + r.w) {
-        var name: str                = a.ran;
-        var t:    *terminal.Terminal = ?a.runner;
-        if (i > 0) {
-            name = a.along.data[i - 1].name;
-            t    = a.along.data[i - 1].term;
+    ui.fill(a.u, r, a.cfg.part[config.P_TAB]);
+    var x: i32 = r.x;
+    if (a.runner.open) {
+        var name: str   = "run";
+        var i:    usize = 0;
+        for (i < a.jobs.len) {
+            if (a.jobs.data[i].main && a.jobs.data[i].term == ?a.runner) { name = a.jobs.data[i].task.name; }
+            i = i + 1;
         }
-        if (name == nil) { name = "run"; }
-        var look: cell.Style = a.cfg.part[config.P_TAB];
-        if (i == a.along_at) { look = a.cfg.part[config.P_TAB_ACTIVE]; }
-        if (!t.live)         { look.attrs = look.attrs | cell.DIM; }
-        val w:   i32       = ui.text_width(name) + 2;
-        val box: geom.Rect = geom.rect(x, r.y, geom.min(w, r.x + r.w - x), 1);
-        ui.print_in(u, geom.rect(x + 1, r.y, geom.max(box.w - 1, 0), 1), name, look);
-        if (ui.pressed(u, box, io.BUTTON_LEFT) != nil) { a.along_at = i; }
-        x = x + w;
+        output_tab(a, r, ?x, name, ?a.runner, tasks.NONE);
+    }
+    var i: usize = 0;
+    for (i < a.jobs.len && x < r.x + r.w) {
+        val j: *app.Job = ?a.jobs.data[i];
+        if (j.own) { output_tab(a, r, ?x, j.task.name, j.term, i); }
         i = i + 1;
     }
 }
@@ -1055,7 +1075,7 @@ fun keybar(a: *App, r: geom.Rect) {
         ret;
     }
     if (a.dbg.state == app.DEBUG_STOPPED)                 { x = named(a, hints.AT_PAUSED, r, x); }
-    or (debug.on(a) || app.running(a) || a.build.running) { x = named(a, hints.AT_RUNNING, r, x); }
+    or (debug.on(a) || app.running(a) || app.building(a)) { x = named(a, hints.AT_RUNNING, r, x); }
     var at: u8 = hints.AT_EDITOR;
     if (a.zone == app.IDLE)                        { at = hints.AT_FOLDED; }
     or (a.zone == app.FIND)                        { at = hints.AT_FIND; }
@@ -1261,7 +1281,7 @@ pub fun frame(a: *App) {
     val u: *ui.Ui = a.u;
     if (commands.stale || config.stale) { commands.reload(a); }
     docs.respeak(a);
-    tasks.tick(a);
+    runner.tick(a);
     code.tick(a);
     run.frame(a);
     manage.tick(a);
