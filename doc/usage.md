@@ -1,6 +1,6 @@
 # Using mide
 
-mide works the way desktop editors do. If you're unsure what something does, press `Ctrl+P` and type: every command is there with its key, and the key bar at the bottom shows the keys that matter where you are.
+mide works the way desktop editors do. If you're unsure what something does, press `Ctrl+P` and type: every command is there with its key, and the key bar at the bottom shows the keys that matter where you are. Click a command on it to run it.
 
 ## Panes
 

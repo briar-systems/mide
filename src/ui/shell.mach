@@ -1050,6 +1050,7 @@ fun named(a: *App, at: u8, r: geom.Rect, from: i32) i32 {
         if (h.at != at || !hints.key(a, h, ?name)) { cnt; }
         val kw: i32 = ui.text_width(mem.z(?name));
         if (x + kw + ui.text_width(h.label) + 3 > r.x + r.w) { brk; }
+        clicked(a, geom.rect(x, r.y, kw + 1 + ui.text_width(h.label), 1), h.command);
         ui.print_in(u, geom.rect(x, r.y, kw, 1), mem.z(?name), a.cfg.part[config.P_KEY]);
         x = x + kw + 1;
         ui.print_in(u, geom.rect(x, r.y, r.x + r.w - x, 1), h.label, a.cfg.part[config.P_KEY_LABEL]);
@@ -1057,6 +1058,16 @@ fun named(a: *App, at: u8, r: geom.Rect, from: i32) i32 {
     }
     mem.drop[u8](?name);
     ret x;
+}
+
+# run an entry's command when the entry is clicked, as its key would, where the keyboard is
+# ---
+# a:       the app
+# box:     the entry, its key and what it does
+# command: the command it names, or nil or empty for a key a widget reads itself
+fun clicked(a: *App, box: geom.Rect, command: str) {
+    if (command == nil || command[0] == 0) { ret; }
+    if (ui.pressed(a.u, box, io.BUTTON_LEFT) != nil) { commands.want(a, command); }
 }
 
 # the key bar: the keys that matter where the keyboard is, and for what is going on
@@ -1122,6 +1133,7 @@ fun hinted(a: *App, panel: bool, r: geom.Rect, from: i32) i32 {
         keymap.pretty(?name, 0);
         val kw: i32 = ui.text_width(mem.z(?name));
         if (x + kw + ui.text_width(c.hint) + 3 > r.x + r.w) { brk; }
+        clicked(a, geom.rect(x, r.y, kw + 1 + ui.text_width(c.hint), 1), c.name);
         ui.print_in(u, geom.rect(x, r.y, kw, 1), mem.z(?name), a.cfg.part[config.P_KEY]);
         x = x + kw + 1;
         ui.print_in(u, geom.rect(x, r.y, r.x + r.w - x, 1), c.hint, a.cfg.part[config.P_KEY_LABEL]);
