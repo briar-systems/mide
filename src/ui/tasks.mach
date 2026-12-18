@@ -689,8 +689,25 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     listed(a, leaf, all, lr);
     if (v.row < all.len) { pick(a, all.data[v.row].name); }
     or                   { pick(a, nil); }
-    val t: *Task = picked(a);
-    if (t != nil) { detail(a, leaf, t, geom.pad(dr, geom.Edges{top: 0, right: 0, bottom: 0, left: 1})); }
+    val t:    *Task     = picked(a);
+    val side: geom.Rect = geom.pad(dr, geom.Edges{top: 0, right: 0, bottom: 0, left: 1});
+    if (t != nil) { detail(a, leaf, t, side); }
+    or            { begin_one(a, leaf, side); }
+}
+
+# with no task picked, a button to begin one
+# ---
+# a:    the app
+# leaf: the pane it is in
+# r:    where it goes
+fun begin_one(a: *App, leaf: usize, r: geom.Rect) {
+    var y:   i32            = r.y;
+    var new: buttons.Button = buttons.Button{label: "New", command: "tasks.new", ok: a.folder, why: "no folder is open"};
+    if (buttons.draw(a, r, ?y, ?new, 1) != buttons.NONE) {
+        ui.focus(a.u, app.widget(a, leaf));
+        app.holding(a, leaf, app.LIST);
+        commands.want(a, new.command);
+    }
 }
 
 # the list as text, a line for each task: its name, its group, what it starts and where it

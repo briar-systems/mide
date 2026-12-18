@@ -627,6 +627,20 @@ fun runs_view(a: *App, leaf: usize, r: geom.Rect) {
     if (rs.focused) { app.holding(a, leaf, app.DRAWN); }
 }
 
+# what starts the output: a button each for build, build and run, and test
+# ---
+# a: the app
+# r: where they may go
+fun starters(a: *App, r: geom.Rect) {
+    var bs: [3]buttons.Button;
+    bs[0] = buttons.Button{label: "Build", command: "build.build", ok: true};
+    bs[1] = buttons.Button{label: "Build and Run", command: "build.run", ok: true};
+    bs[2] = buttons.Button{label: "Run Tests", command: "build.test", ok: true};
+    var y:   i32   = r.y;
+    val hit: usize = buttons.line(a, r, ?y, ?bs[0], 3);
+    if (hit != buttons.NONE) { commands.want(a, bs[hit].command); }
+}
+
 # the terminal the chosen task runs in, and with other tasks of its chain running in terminals
 # of their own a row of their names over it, one to a terminal, a press showing that one
 fun output_view(a: *App, leaf: usize, r: geom.Rect) {
@@ -638,6 +652,7 @@ fun output_view(a: *App, leaf: usize, r: geom.Rect) {
     }
     if (!a.runner.open && own == 0) {
         hint(a, leaf, r, "nothing has run yet", app.TERM);
+        starters(a, geom.rect(r.x + 1, r.y + 2, geom.max(r.w - 2, 0), geom.max(r.h - 2, 0)));
         ret;
     }
     if (a.job_shown != tasks.NONE && (a.job_shown >= a.jobs.len || !a.jobs.data[a.job_shown].own)) { a.job_shown = tasks.NONE; }
