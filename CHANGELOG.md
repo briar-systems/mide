@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- An idle editor showing the empty pane no longer uses a whole core: loom 0.2.1's `rows.reveal` asks for a frame only when the list scrolled (#132).
+
 ## [0.9.0] - 2026-12-18
 
 ### Added

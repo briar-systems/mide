@@ -67,8 +67,8 @@ pin = "72add30933391e6b4392577661c3c698781e8e21"
 
 [dep.loom]
 git = "https://github.com/briar-systems/loom"
-version = "^0.2.0"
-pin = "8ec4948dcbb266f5ea871966014b683040fb371e"
+version = "^0.2.1"
+pin = "d0465cced475a6165397b866f91c2fee2e6c771b"
 
 [dep.mevl]
 git = "https://github.com/briar-systems/mevl"
