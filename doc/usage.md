@@ -135,7 +135,7 @@ Some `Ctrl+Shift` keys only reach mide in terminals that report keys in full: ki
 
 ## Extensions
 
-"Extensions: Show" opens the list of installed and available extensions. Pick one and press `i` to install, `u` to update, `d` to remove. `Ctrl+U` updates everything. Each extension may start only the programs its manifest names, and you're asked before it can.
+"Extensions: Show" opens the list of installed and available extensions. Pick one and press `i` to install, `u` to update, `d` to remove. `Ctrl+U` updates everything, and `r` reads the indexes again for what is new. The view's own commands are buttons over its list too. Each extension may start only the programs its manifest names, and you're asked before it can.
 
 An extension can open files in a view of its own, as the hex extension does binary files. `[files] open_with` says which files open where, a file pattern to an opener's id or `text`, in any of the three settings files, each over the one before. The longest pattern that fits a file's name is chosen first, before the extensions' own patterns and the check for binary files, however the file is opened. "File: Open With..." (also on the file tree's and a tab's right-click menu) opens a file in any opener that can take it, or as text, and can keep the choice as a pattern.
 

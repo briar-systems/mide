@@ -292,8 +292,14 @@ fun at() *Item {
     ret ?manage.items.data[shown.data[row]];
 }
 
-# the filters, each with its count, and the search under them
-fun header(a: *App, leaf: usize, r: geom.Rect) {
+# the filters, each with its count, the search and the indexes under them, and a button for
+# each of the view's own commands
+# ---
+# a:    the app
+# leaf: the pane it is in
+# r:    where it may go
+# y:    the line it starts on, moved past it
+fun header(a: *App, leaf: usize, r: geom.Rect, y: *i32) {
     val u: *ui.Ui = a.u;
     # the key that moves between them first, so a narrow view still shows it
     var x:    i32   = ui.print_in(u, geom.rect(r.x + 1, r.y, geom.max(r.w - 1, 0), 1), "Tab", a.cfg.part[config.P_KEY]) + 1;
@@ -340,6 +346,20 @@ fun header(a: *App, leaf: usize, r: geom.Rect) {
     x = ui.print_in(u, ix, "Indexes ", th.muted(?u.theme));
     ui.print_in(u, geom.rect(x, ix.y, geom.max(ix.x + ix.w - x, 0), 1), mem.z(?said), th.muted(?u.theme));
     mem.drop[u8](?said);
+
+    # what the view does as a whole, as the key bar names it, for the mouse too
+    @y = r.y + 3;
+    var bs: [4]buttons.Button;
+    bs[0] = buttons.Button{label: "Update All", command: "extensions.update_all", ok: true};
+    bs[1] = buttons.Button{label: "Read Indexes", command: "extensions.read", ok: !manage.reading()};
+    bs[2] = buttons.Button{label: "Add Repository", command: "extensions.add_repository", ok: true};
+    bs[3] = buttons.Button{label: "Add Dev Extension", command: "extensions.add_dev", ok: true};
+    val hit: usize = buttons.line(a, geom.rect(r.x + 1, r.y, geom.max(r.w - 2, 0), r.h), y, ?bs[0], 4);
+    if (hit != buttons.NONE) {
+        ui.focus(u, app.widget(a, leaf));
+        app.holding(a, leaf, app.LIST);
+        commands.want(a, bs[hit].command);
+    }
 }
 
 # the widest of a column's texts, kept within bounds
@@ -669,10 +689,10 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
         }
     }
 
+    var y: i32 = r.y;
+    header(a, leaf, r, ?y);
     var body: geom.Rect = r;
-    val top:  geom.Rect = geom.cut_top(?body, 3);
-    geom.cut_top(?body, 1);
-    header(a, leaf, top);
+    geom.cut_top(?body, geom.min(y + 1 - r.y, r.h));
     relist();
     var lr: geom.Rect;
     var dr: geom.Rect;
