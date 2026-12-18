@@ -34,6 +34,8 @@ use mide.core.commands;
 use mide.core.config;
 use mide.core.keymap;
 use mide.core.setfile;
+use mide.ext.host;
+use mide.lang.language;
 use mide.text.doc.Doc;
 use choose: mide.ui.body.choice;
 use chords: mide.ui.body.chord;
@@ -43,6 +45,7 @@ use mide.ui.body.number;
 use tables: mide.ui.body.table;
 use typed:  mide.ui.body.text;
 use mide.ui.popup;
+use mide.ui.views;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -901,6 +904,43 @@ fun sidebar(a: *App, leaf: usize, r: geom.Rect) {
         g = g + 1;
     }
     mem.drop[u8](?text);
+}
+
+# open the settings view on what a search for a text finds, across every category
+# ---
+# a:    the app
+# text: what to search for
+pub fun show(a: *App, text: str) {
+    a.set.filter.len = 0;
+    mem.puts(?a.set.filter, text);
+    a.set.group = 0;
+    a.set.row   = 2;
+    views.show(a, app.SETTINGS, true);
+}
+
+# the settings that set how a document indents
+fun show_indent(a: *App, arg: i64) {
+    show(a, "indent");
+}
+
+# the settings of the extension the shown document's language is from
+fun show_language(a: *App, arg: i64) {
+    val d: *Doc               = app.shown(a);
+    var l: *language.Language = nil;
+    if (d != nil) { l = language.at(d.lang); }
+    var x: *host.Ext = nil;
+    if (l != nil) { x = host.of(l.owner); }
+    if (x == nil) {
+        app.say(a, app.INFO, "no extension's language is shown, so there are no settings of its own", nil);
+        ret;
+    }
+    show(a, x.id);
+}
+
+# add the commands that open the view on a part of it
+pub fun declare() {
+    commands.add(commands.Command{name: "settings.indent", title: "Settings: Indentation", keys: "", scope: commands.APP, run: show_indent});
+    commands.add(commands.Command{name: "settings.language", title: "Settings: This Language's", keys: "", scope: commands.APP, run: show_language});
 }
 
 # the settings view

@@ -466,6 +466,48 @@ fun doc_view(a: *App, leaf: usize, r: geom.Rect) {
     }
 }
 
+# a part of the status bar's right side that a click acts on
+# ---
+# from:    where its text starts in the side's text
+# to:      where it ends
+# command: what a click on it runs
+rec Part {
+    from:    usize;
+    to:      usize;
+    command: str;
+}
+
+# mark a part of the status bar's text as one a click runs a command for
+fun part(parts: *Vector[Part], from: usize, to: usize, command: str) {
+    mem.push[Part](parts, Part{from: from, to: to, command: command});
+}
+
+# run the command of the part a click landed on
+# ---
+# a:     the app
+# text:  the right side's text, as drawn
+# parts: its parts
+# x:     the column it starts at
+# y:     its row
+fun pressed_part(a: *App, text: *Bytes, parts: *Vector[Part], x: i32, y: i32) {
+    var cut: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?cut); }
+    var i: usize = 0;
+    for (i < parts.len) {
+        val p: *Part = ?parts.data[i];
+        i = i + 1;
+
+        # a part's columns are the cells of the text before it and of its own
+        cut.len = 0;
+        mem.put(?cut, text.data, p.from);
+        val at: i32 = x + ui.text_width(mem.z(?cut));
+        cut.len = 0;
+        mem.put(?cut, ?text.data[p.from], p.to - p.from);
+        val box: geom.Rect = geom.rect(at, y, ui.text_width(mem.z(?cut)), 1);
+        if (ui.pressed(a.u, box, io.BUTTON_LEFT) != nil) { commands.want(a, p.command); }
+    }
+}
+
 # the foot of the screen: the note or the file, and where the cursor is
 fun status(a: *App, r: geom.Rect) {
     val u:   *ui.Ui     = a.u;
@@ -473,11 +515,18 @@ fun status(a: *App, r: geom.Rect) {
     ui.fill(u, r, bar);
     val d: *Doc = app.shown(a);
 
-    var right: Bytes = mem.list[u8]();
+    var right: Bytes        = mem.list[u8]();
+    var parts: Vector[Part] = mem.list[Part]();
+    fin {
+        mem.drop[u8](?right);
+        mem.drop[Part](?parts);
+    }
     # who else has hands on this editor, or could have
     if (agent.count() > 0) {
+        val from: usize = right.len;
         if (a.follow) { mem.puts(?right, "following "); }
         mem.counted(?right, agent.count(), "agent");
+        part(?parts, from, right.len, "agent.follow");
         mem.puts(?right, "   ");
     }
     or (agent.on())       { mem.puts(?right, "mcp on   "); }
@@ -485,11 +534,15 @@ fun status(a: *App, r: geom.Rect) {
     val errors:   usize = problems.count(?a.problems, problems.ERROR);
     val warnings: usize = problems.count(?a.problems, problems.WARNING);
     if (errors > 0) {
+        val from: usize = right.len;
         mem.counted(?right, errors, "error");
+        part(?parts, from, right.len, "view.problems");
         mem.puts(?right, "   ");
     }
     if (warnings > 0) {
+        val from: usize = right.len;
         mem.counted(?right, warnings, "warning");
+        part(?parts, from, right.len, "view.problems");
         mem.puts(?right, "   ");
     }
     if (d != nil) {
@@ -498,23 +551,33 @@ fun status(a: *App, r: geom.Rect) {
             mem.puti(?right, d.v.sels.len::i64);
             mem.puts(?right, " cursors   ");
         }
+        var from: usize = right.len;
         mem.puts(?right, "Ln ");
         mem.puti(?right, (s.head.line + 1)::i64);
         mem.puts(?right, ", Col ");
         mem.puti(?right, (s.head.col + 1)::i64);
+        part(?parts, from, right.len, "goto.line");
         mem.puts(?right, "   ");
+
+        from = right.len;
         val l: *language.Language = language.at(d.lang);
         if (l != nil) { mem.puts(?right, l.name); }
         or            { mem.puts(?right, "text"); }
+        part(?parts, from, right.len, "settings.language");
+        mem.puts(?right, "   ");
+
+        from = right.len;
         val o: edit.Opts = app.opts(a, d);
-        if (o.spaces) { mem.puts(?right, "   spaces "); }
-        or            { mem.puts(?right, "   tabs "); }
+        if (o.spaces) { mem.puts(?right, "spaces "); }
+        or            { mem.puts(?right, "tabs "); }
         mem.puti(?right, o.tab::i64);
+        part(?parts, from, right.len, "settings.indent");
         if (d.buf.crlf) { mem.puts(?right, "   crlf"); }
     }
     val rw: i32 = ui.text_width(mem.z(?right));
-    ui.print_in(u, geom.rect(r.x + r.w - rw - 1, r.y, rw + 1, 1), mem.z(?right), bar);
-    mem.drop[u8](?right);
+    val rx: i32 = r.x + r.w - rw - 1;
+    ui.print_in(u, geom.rect(rx, r.y, rw + 1, 1), mem.z(?right), bar);
+    pressed_part(a, ?right, ?parts, rx, r.y);
 
     # what is running has a place of its own, which no message covers
     var doing: str        = nil;
@@ -528,7 +591,12 @@ fun status(a: *App, r: geom.Rect) {
     var lx: i32 = r.x;
     if (doing != nil) {
         lx = lx + ui.text_width(doing);
-        ui.print_in(u, geom.rect(r.x, r.y, geom.min(lx - r.x, r.w), 1), doing, tone);
+        val box: geom.Rect = geom.rect(r.x, r.y, geom.min(lx - r.x, r.w), 1);
+        ui.print_in(u, box, doing, tone);
+        # what runs shows its output, or the debugger what it holds
+        var shows: str = "view.output";
+        if (debug.on(a))                               { shows = "view.debug"; }
+        if (ui.pressed(u, box, io.BUTTON_LEFT) != nil) { commands.want(a, shows); }
     }
 
     val left: geom.Rect = geom.rect(lx + 1, r.y, geom.max(r.w - rw - 4 - (lx - r.x), 0), 1);
