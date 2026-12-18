@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A command the key bar names runs on a click, as its key does, where the keyboard is (#114).
+- The Debugger view has buttons to start, continue, pause, step over, into and out, and stop, each greyed where the debugger's state does not take it (#115).
 
 ## [0.8.0] - 2026-12-18
 

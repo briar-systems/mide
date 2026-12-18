@@ -53,6 +53,7 @@ use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.text.edit;
 use mide.ui.arrange;
+use mide.ui.buttons;
 use mide.ui.canvas;
 use mide.ui.editor;
 use mide.ui.extensions;
@@ -646,10 +647,36 @@ fun output_tabs(a: *App, r: geom.Rect) {
     }
 }
 
-# the debugger: the stack, and under it the picked frame's variables
-fun debug_view(a: *App, leaf: usize, r: geom.Rect) {
-    val u: *ui.Ui = a.u;
-    val n: usize  = debug.count(a);
+# the debugger's own commands, a button each, those its state does not take greyed
+# ---
+# a: the app
+# r: where they may go
+# y: the line they start on, moved past them
+fun debug_buttons(a: *App, r: geom.Rect, y: *i32) {
+    val s:       u8   = a.dbg.state;
+    val stopped: bool = s == app.DEBUG_STOPPED;
+    var go:      str  = "Start";
+    if (stopped) { go = "Continue"; }
+    var bs: [6]buttons.Button;
+    bs[0] = buttons.Button{label: go, command: "debug.start", ok: s == app.DEBUG_OFF || stopped};
+    bs[1] = buttons.Button{label: "Pause", command: "debug.pause", ok: s == app.DEBUG_RUNNING};
+    bs[2] = buttons.Button{label: "Step Over", command: "debug.step_over", ok: stopped};
+    bs[3] = buttons.Button{label: "Into", command: "debug.step_in", ok: stopped};
+    bs[4] = buttons.Button{label: "Out", command: "debug.step_out", ok: stopped};
+    bs[5] = buttons.Button{label: "Stop", command: "build.stop", ok: s != app.DEBUG_OFF};
+    val hit: usize = buttons.line(a, r, y, ?bs[0], 6);
+    if (hit != buttons.NONE) { commands.want(a, bs[hit].command); }
+}
+
+# the debugger: a button for each of its commands, the stack, and under it the picked
+# frame's variables
+fun debug_view(a: *App, leaf: usize, whole: geom.Rect) {
+    val u: *ui.Ui    = a.u;
+    var y: i32       = whole.y;
+    var r: geom.Rect = whole;
+    debug_buttons(a, geom.rect(whole.x + 1, whole.y, geom.max(whole.w - 2, 0), whole.h), ?y);
+    geom.cut_top(?r, geom.min(y + 1 - whole.y, whole.h));
+    val n: usize = debug.count(a);
     if (n == 0) {
         var text: str = "f5 builds the project and runs it under the debugger";
         if (a.dbg.state == app.DEBUG_STARTING || a.dbg.state == app.DEBUG_LOADING) { text = "starting..."; }
