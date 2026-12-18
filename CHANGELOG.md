@@ -7,12 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-18
+
 ### Added
 
 - Tasks: build, test and run are named tasks, each with the tasks it `needs` run first, each once, side by side where they can be, and a failure stops the rest. A `background` task is needed once its output holds its `ready` text and runs on until stopped, for any chain that needs it. Any task's output can be read for problems with `problems = "<language>"`. `group` puts a task under `F7`, `F6` or `Ctrl+F5` and `F5`. A language's build, run and test tools are its own tasks, so a project in a standard form builds, runs and tests with no settings (#104).
 - Extensions offer tasks with `language.offer`, at api 1.3 (#105).
 - The Tasks view lists every task and changes each key of one in a popup, writing that key alone to the file the task is from. A task offered or the language's is kept in the project's settings first (#106).
 - `tool = "build"`, `"run"` or `"test"` starts the project's language's tool, which is how a kept language task is written. A task's command fills its holes as a tool's does: `{args}` alone is where the args go, and a word whose hole is empty is left out (#104).
+
+### Changed
+
+- Moving a task to the folder's `.mide.toml` to share it takes it out of the project's own settings, where a copy left there was hidden by it (#106).
 
 ### Removed
 
@@ -159,7 +165,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/briar-systems/mide/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/briar-systems/mide/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/briar-systems/mide/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/briar-systems/mide/compare/v0.4.0...v0.5.0
