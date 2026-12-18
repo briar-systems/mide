@@ -29,6 +29,7 @@ use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
+use std.types.string.str_len;
 use std.types.string.str_starts_with;
 
 val PICK:        str = "pick:";  # an id that picks the task named after it
@@ -259,6 +260,25 @@ fun append(a: *App, from: config.Source, add: *Bytes, line: usize, show: bool) b
     ret true;
 }
 
+# a key of a task commented out, its name padded to the longest so the examples line up
+fun example(out: *Bytes, k: *tasks.Key) {
+    var widest: usize = 0;
+    var i:      usize = 0;
+    for (i < tasks.KEYS_N) {
+        if (str_len(tasks.KEYS[i].key) > widest) { widest = str_len(tasks.KEYS[i].key); }
+        i = i + 1;
+    }
+    mem.puts(out, "# ");
+    mem.puts(out, k.key);
+    var n: usize = str_len(k.key);
+    for (n < widest) {
+        mem.putc(out, ' ');
+        n = n + 1;
+    }
+    mem.puts(out, " = ");
+    mem.puts(out, k.example);
+}
+
 # begin a new task of a group in a settings file, to be filled in there
 # ---
 # a:    the app
@@ -276,13 +296,18 @@ fun begin(a: *App, from: config.Source, of: tasks.Group, show: bool) str {
     fresh(a, ?name);
     mem.puts(?add, "[[task]]\nname = ");
     config.quote(mem.z(?name), ?add);
-    mem.puts(?add, "\n# program    = \"a path in the project\"\n# command    = [\"a\", \"command\", \"line\"]\n# tool       = \"run\"\n# args       = []\n# dir        = \"\"\n# env        = {}\n# needs      = [\"build\"]\n# background = false\n# ready      = \"\"\n# problems   = \"\"\n");
-    if (of != tasks.NO_GROUP) {
-        mem.puts(?add, "group = \"");
-        mem.puts(?add, tasks.GROUP_NAMES[of]);
-        mem.puts(?add, "\"\n");
+    mem.putc(?add, '\n');
+    # every other key commented out in its place, so one set later takes its line
+    var k: usize = tasks.NAME + 1;
+    for (k < tasks.KEYS_N) {
+        if (k == tasks.GROUP && of != tasks.NO_GROUP) {
+            mem.puts(?add, "group = ");
+            config.quote(tasks.GROUP_NAMES[of], ?add);
+        }
+        or { example(?add, ?tasks.KEYS[k]); }
+        mem.putc(?add, '\n');
+        k = k + 1;
     }
-    mem.puts(?add, "# default    = false\n");
     if (!append(a, from, ?add, 2, show)) { ret nil; }
     ret mem.dup(mem.z(?name));
 }

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A terminal takes the editor's keys only while its program runs: the Output view with nothing run, or after its program ended, and a Terminal whose shell exited leave Ctrl+P and the rest to the editor, and their key bar names them (#135).
+- In the Tasks view, New asks for the new task's name and then leaves the keyboard on its keys, a key's popup says where its value is from and offers Reset only when the task sets it, and a new task's commented example lists every key in the view's order, so each key set takes its own line (#136).
 
 ## [0.9.1] - 2026-12-18
 

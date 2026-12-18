@@ -417,6 +417,7 @@ pub val SET_MAP:    u8 = 7;  # a table of text to text being edited
 # entries: the list popup's body
 # table:   the table popup's body
 # drawn:   the view was drawn this frame
+# to_keys: the list of keys takes the keyboard on the next frame, as after New
 pub rec TasksView {
     row:     usize;
     field:   usize;
@@ -430,6 +431,7 @@ pub rec TasksView {
     entries: entries.Entries;
     table:   tables.Table;
     drawn:   bool;
+    to_keys: bool;
 }
 
 # the settings view

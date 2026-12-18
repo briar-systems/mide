@@ -64,6 +64,50 @@ pub val GROUPS:   usize = 4;
 
 pub val GROUP_NAMES: [GROUPS]str = [GROUPS]str{"", "build", "test", "run"};
 
+# the keys of a [[task]], in the order the Tasks view lists them and a file writes them, the
+# four that say what it starts together
+pub val NAME:       usize = 0;
+pub val PROGRAM:    usize = 1;
+pub val COMMAND:    usize = 2;
+pub val ARTIFACT:   usize = 3;
+pub val TOOL:       usize = 4;
+pub val ARGS:       usize = 5;
+pub val DIR:        usize = 6;
+pub val ENV:        usize = 7;
+pub val NEEDS:      usize = 8;
+pub val BACKGROUND: usize = 9;
+pub val READY:      usize = 10;
+pub val PROBLEMS:   usize = 11;
+pub val GROUP:      usize = 12;
+pub val DEFAULT:    usize = 13;
+pub val KEYS_N:     usize = 14;
+
+# one key of a [[task]]
+# ---
+# key:     its name in the file
+# example: a value as a file writes it, shown commented out in a task begun in one
+pub rec Key {
+    key:     str;
+    example: str;
+}
+
+pub val KEYS: [KEYS_N]Key = [KEYS_N]Key{
+    Key{key: "name", example: "\"app\""},
+    Key{key: "program", example: "\"a path in the project\""},
+    Key{key: "command", example: "[\"a\", \"command\", \"line\"]"},
+    Key{key: "artifact", example: "\"an artifact the build writes\""},
+    Key{key: "tool", example: "\"run\""},
+    Key{key: "args", example: "[]"},
+    Key{key: "dir", example: "\"\""},
+    Key{key: "env", example: "{}"},
+    Key{key: "needs", example: "[\"build\"]"},
+    Key{key: "background", example: "false"},
+    Key{key: "ready", example: "\"\""},
+    Key{key: "problems", example: "\"\""},
+    Key{key: "group", example: "\"run\""},
+    Key{key: "default", example: "false"}
+};
+
 # the language's tool a task made from one starts
 pub def Tool: u8;
 
@@ -656,14 +700,14 @@ fun line(out: *Bytes, key: str, v: str) {
 pub fun text(t: *Task, out: *Bytes) {
     mem.puts(out, "[[task]]\n");
     line(out, "name", t.name);
-    if (t.program != nil)  { line(out, "program", t.program); }
-    if (t.artifact != nil) { line(out, "artifact", t.artifact); }
-    if (t.tool != NO_TOOL) { line(out, "tool", TOOL_NAMES[t.tool]); }
+    if (t.program != nil) { line(out, "program", t.program); }
     if (t.command.len > 0) {
         mem.puts(out, "command = ");
         list_text(?t.command, out);
         mem.putc(out, '\n');
     }
+    if (t.artifact != nil) { line(out, "artifact", t.artifact); }
+    if (t.tool != NO_TOOL) { line(out, "tool", TOOL_NAMES[t.tool]); }
     if (t.args.len > 0) {
         mem.puts(out, "args = ");
         list_text(?t.args, out);
