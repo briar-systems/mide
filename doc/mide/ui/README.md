@@ -26,6 +26,7 @@
 | [`search`](search.md) | find and replace in the document being worked on |
 | [`settings`](settings.md) | the settings view: every setting and every command's keys, in categories, each changed in a popup made for its kind |
 | [`shell`](shell.md) | the shell: one frame of the whole interface |
+| [`tasks`](tasks.md) | the tasks view: every task there is for the folder beside the keys of the one picked, each changed in a popup made for its kind |
 | [`views`](views.md) | the views on screen: which pane a view or a document opens in, and tabs added, taken and closed |
 
 | Directory | |

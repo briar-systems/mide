@@ -79,10 +79,11 @@ pub val DEBUG:      Kind  = 6;
 pub val SETTINGS:   Kind  = 7;
 pub val EXTENSIONS: Kind  = 8;
 pub val PANEL:      Kind  = 9;  # a list an extension fills, which one its item says
-pub val CANVAS:     Kind  = 10;
-pub val RUNS:       Kind  = 11;
-pub val KINDS:      usize = 12;
-pub val OPENED:     usize = 10;  # the kinds a user opens and an arrangement names: the rest are an agent's
+pub val TASKS:      Kind  = 10;
+pub val CANVAS:     Kind  = 11;
+pub val RUNS:       Kind  = 12;
+pub val KINDS:      usize = 13;
+pub val OPENED:     usize = 11;  # the kinds a user opens and an arrangement names: the rest are an agent's
 
 pub val CHOOSE_CAP: usize = 128;  # bytes of an empty pane's search
 
@@ -136,6 +137,7 @@ pub val VIEWS: [KINDS]Info = [KINDS]Info{
     Info{name: "settings", title: "Settings", widget: "settings", zone: LIST, dock: DOCK_NONE, group: 0, about: "every setting, to read and change", shows: "view.settings"},
     Info{name: "extensions", title: "Extensions", widget: "extensions", zone: LIST, dock: DOCK_NONE, group: 0, about: "what is installed and what can be", shows: "extensions.show"},
     Info{name: "panel", title: "Panel", zone: LIST, dock: DOCK_LEFT, group: 1},
+    Info{name: "tasks", title: "Tasks", widget: "tasks", zone: LIST, dock: DOCK_NONE, group: 0, about: "what builds, runs and tests, to read and change", shows: "view.tasks"},
     Info{name: "canvas", title: "Canvas", zone: DRAWN, dock: DOCK_BOTTOM, group: 3},
     Info{name: "runs", title: "Runs", zone: DRAWN, dock: DOCK_BOTTOM, group: 3, about: "the commands agents ran"}
 };
@@ -400,6 +402,35 @@ pub val SET_COLOR:  u8 = 5;  # a color or a style being picked
 pub val SET_CHORD:  u8 = 6;  # a chord being pressed for a command
 pub val SET_MAP:    u8 = 7;  # a table of text to text being edited
 
+# the tasks view
+# ---
+# row:     the row of the list of tasks
+# field:   the row of the list of the picked task's keys
+# picked:  the name of the task the list is on, owned, or nil
+# area:    where the view was drawn, which a popup is put over
+# mode:    which popup is open, a SET_ value
+# key:     the key the popup changes, of the view's keys
+# keys:    every key the open popup takes, for the key bar
+# text:    the text popup's body
+# choice:  the choice popup's body
+# entries: the list popup's body
+# table:   the table popup's body
+# drawn:   the view was drawn this frame
+pub rec TasksView {
+    row:     usize;
+    field:   usize;
+    picked:  str;
+    area:    geom.Rect;
+    mode:    u8;
+    key:     usize;
+    keys:    popup.Keys;
+    text:    typed.Text;
+    choice:  choose.Pick;
+    entries: entries.Entries;
+    table:   tables.Table;
+    drawn:   bool;
+}
+
 # the settings view
 # ---
 # row:     the row picked
@@ -605,6 +636,7 @@ pub rec Where {
 # was:        where the user was before the frame's keys and pointer were acted on
 # acted:      how many frames the user has moved or changed something in, for what waits on them
 # set:        the settings view
+# tview:      the tasks view
 # filing:     what the tree's file commands are asking about
 # menu:       the menu a press of the right button opened
 # loaded:     how many times the settings have been read
@@ -690,6 +722,7 @@ pub rec App {
     was:        Where;
     acted:      u64;
     set:        Settings;
+    tview:      TasksView;
     filing:     Filing;
     menu:       Menu;
     loaded:     u64;
@@ -875,6 +908,11 @@ pub fun running(a: *App) bool {
 }
 
 # whether anything the editor ran is under way: the run terminal's program, or a task of a
+# whether a popup is open over a view, which has the keys
+pub fun boxed(a: *App) bool {
+    ret a.set.mode != SET_NONE || a.tview.mode != SET_NONE;
+}
+
 # chain, past background tasks that are ready and run on until they are stopped
 pub fun busy(a: *App) bool {
     if (a.runner.live) { ret true; }

@@ -36,6 +36,7 @@ use mide.ui.layout;
 use mide.ui.opening;
 use mide.ui.resume;
 use mide.ui.shell;
+use taskview: mide.ui.tasks;
 use mide.ui.views;
 use A: std.allocator;
 use std.allocator.heap;
@@ -314,6 +315,7 @@ fun main(argc: i64, argv: **u8) i64 {
     resume.declare();
     opening.declare();
     choosing.declare();
+    taskview.declare();
     host.settings = ?a.cfg;
     host.attach(running.editor(?a));
     val home: str = config.extensions_path();

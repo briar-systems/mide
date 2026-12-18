@@ -100,7 +100,9 @@ Starting a task starts everything it `needs` first, each once, in an order that 
 
 Tasks come from the language's tools, then what extensions offer, then each settings file in turn, and a task of a name given again replaces the one before whole. An extension for a build tool offers more, as the Mach one offers one for each program the project builds.
 
-"Run: Choose What Runs" (`Alt+F5`) lists the run group's tasks with where each is from, and the choice is kept with the project. It also begins a new task in this project's settings or this folder's `.mide.toml`, keeps an offered task or the language's in this project's settings to change it, and copies one from this project's settings into `.mide.toml` to share it. "Test: Choose the Tests" does the same for the test group.
+"View: Tasks" lists every task with its group and where it is from, beside the keys of the one the list is on. `Tab` goes between the list and the keys, and `Enter` changes a key in a popup made for its kind, as the Settings view does: a truth flips, a group or a tool is picked, a list or the environment is edited entry by entry. The change is one key of the `[[task]]` in the file the task is from, the rest of the file as you wrote it. A task an extension offers or the language's own is kept in this project's settings first and changed there. `R` runs the task and what it needs, `C` chooses it in its group, `N` begins one in this project's settings, `K` keeps one there, `S` moves one from there to `.mide.toml` to share it, and `D` removes one from its file, where any task it hid shows again.
+
+"Run: Choose What Runs" (`Alt+F5`) lists the run group's tasks with where each is from, and the choice is kept with the project. It also begins a new task in this project's settings or this folder's `.mide.toml`, keeps an offered task or the language's in this project's settings to change it, and moves one from this project's settings to `.mide.toml` to share it. "Test: Choose the Tests" does the same for the test group.
 
 ## Settings
 

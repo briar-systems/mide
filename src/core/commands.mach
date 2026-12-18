@@ -128,7 +128,7 @@ pub fun offered(a: *App, at: usize) bool {
 # why: receives why not
 # ret: whether it can
 pub fun applies(a: *App, at: usize, why: *Bytes) bool {
-    if (!ui.active(a.u) || a.prompt.open || a.ask || a.set.mode != app.SET_NONE) {
+    if (!ui.active(a.u) || a.prompt.open || a.ask || app.boxed(a)) {
         mem.puts(why, "a box is open and has the keyboard: answer it or close it with esc first");
         ret false;
     }
@@ -360,7 +360,7 @@ pub fun drop(owner: u16) {
     }
 }
 
-val OWN_N: usize          = 141;
+val OWN_N: usize          = 142;
 val OWN:   [OWN_N]Command = [OWN_N]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.save", title: "File: Save", keys: "ctrl+s", scope: APP, run: file_save},
@@ -410,6 +410,7 @@ val OWN:   [OWN_N]Command = [OWN_N]Command{
     Command{name: "view.output", title: "View: Program Output", keys: "", scope: APP, run: arrange.view, arg: 5},
     Command{name: "view.debug", title: "View: Debugger", keys: "", scope: APP, run: arrange.view, arg: 6},
     Command{name: "view.settings", title: "View: Settings", keys: "", scope: APP, run: arrange.view, arg: 7},
+    Command{name: "view.tasks", title: "View: Tasks", keys: "", scope: APP, run: arrange.view, arg: 10},
     Command{name: "pane.left", title: "Pane: Go Left", keys: "alt+left", scope: ALWAYS, run: arrange.go, arg: 0},
     Command{name: "pane.right", title: "Pane: Go Right", keys: "alt+right", scope: ALWAYS, run: arrange.go, arg: 1},
     Command{name: "pane.up", title: "Pane: Go Up", keys: "alt+up", scope: ALWAYS, run: arrange.go, arg: 2},
@@ -743,7 +744,7 @@ fun hold(a: *App, from: usize) {
 pub fun dispatch(a: *App) {
     val u: *ui.Ui = a.u;
     # a box that is up has the keys. one asked for and not up yet has them kept for it
-    val boxed: bool = a.prompt.open || a.ask || a.set.mode != app.SET_NONE;
+    val boxed: bool = a.prompt.open || a.ask || app.boxed(a);
     if (!ui.active(u)) {
         # one that went last frame is over the screen until this frame is drawn, so nothing
         # under it takes a key yet: what came since waits the one frame, and no more than one

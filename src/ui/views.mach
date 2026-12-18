@@ -333,6 +333,7 @@ pub val OWN: [app.KINDS]Own = [app.KINDS]Own{
     Own{},
     Own{},
     Own{},
+    Own{},
     Own{end: canvas_end},
     Own{end: tape_end}
 };

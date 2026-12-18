@@ -40,6 +40,7 @@ use mide.ui.canvas;
 use mide.ui.extensions;
 use mide.ui.panes;
 use mide.ui.prompt;
+use taskview: mide.ui.tasks;
 use std.collections.vector.Vector;
 use fs:       std.filesystem;
 use io_error: std.io.error;
@@ -299,9 +300,10 @@ pub fun waiting(a: *App, b: *Bytes) {
         ret;
     }
     var kind: str = nil;
-    if (a.menu.open)                { kind = "menu"; }
-    or (a.set.mode != app.SET_NONE) { kind = "setting"; }
-    or (a.comp.open)                { kind = "completion"; }
+    if (a.menu.open)                  { kind = "menu"; }
+    or (a.set.mode != app.SET_NONE)   { kind = "setting"; }
+    or (a.tview.mode != app.SET_NONE) { kind = "task"; }
+    or (a.comp.open)                  { kind = "completion"; }
     if (kind == nil) {
         js.raw(b, "null");
         ret;
@@ -613,6 +615,10 @@ fun extensions_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) 
     extensions.text(out);
 }
 
+fun tasks_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
+    taskview.text(a, out);
+}
+
 # what a tab holds as text, by its kind, nil for a kind that is read from the screen
 val TEXT: [app.KINDS]fun(*App, *panes.Tab, i64, i64, *Bytes) = [app.KINDS]fun(*App, *panes.Tab, i64, i64, *Bytes){
     doc_text,
@@ -625,6 +631,7 @@ val TEXT: [app.KINDS]fun(*App, *panes.Tab, i64, i64, *Bytes) = [app.KINDS]fun(*A
     nil,
     extensions_text,
     panel_text,
+    tasks_text,
     canvas_text,
     runs_text
 };

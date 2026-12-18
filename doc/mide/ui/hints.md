@@ -38,7 +38,8 @@ Source: [`src/ui/hints.mach`](../../../src/ui/hints.mach)
 | `AT_FILES` | `u8` | `11` | the file tree |
 | `AT_EXT` | `u8` | `12` | the extensions view |
 | `AT_SEARCH` | `u8` | `13` | the extensions view's search |
-| `COUNT` | `usize` | `80` |  |
+| `AT_TASKS` | `u8` | `14` | the tasks view |
+| `COUNT` | `usize` | `85` |  |
 | `TABLE` | `[COUNT]Hint` |  |  |
 
 ## Types
