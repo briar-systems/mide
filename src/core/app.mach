@@ -62,10 +62,11 @@ pub def Zone: u8;
 pub val EDITOR: Zone = 0;  # a document
 pub val LIST:   Zone = 1;  # a list or a tree
 pub val FIND:   Zone = 2;  # the find bar
-pub val TERM:   Zone = 3;  # a terminal, which takes nearly every key
+pub val TERM:   Zone = 3;  # a terminal whose program is running, which takes nearly every key
 pub val IDLE:   Zone = 4;  # a folded pane, which takes none
 pub val DRAWN:  Zone = 5;  # a canvas, which takes every key no command is bound to
 pub val TYPE:   Zone = 6;  # a field in a view, which takes the keys that type
+pub val VIEW:   Zone = 7;  # a view with nothing to type into, as a terminal whose program ended, which takes none
 
 # what a tab shows
 pub def Kind: u8;

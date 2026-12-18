@@ -299,9 +299,10 @@ pub fun view(u: *ui.Ui, id: u64, r: geom.Rect, t: *Terminal) ui.Response {
     }
     ui.pressed(u, r, io.BUTTON_LEFT);
 
-    if (rs.focused && ui.active(u)) {
+    # only a program that is running takes the keys, so one that ended leaves them to the editor
+    if (rs.focused && ui.active(u) && t.live) {
         ui.typing(u);
-        if (t.live) { type(u, t); }
+        type(u, t);
     }
     paint(u, r, t, turn);
 

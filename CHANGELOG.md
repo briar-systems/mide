@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A terminal takes the editor's keys only while its program runs: the Output view with nothing run, or after its program ended, and a Terminal whose shell exited leave Ctrl+P and the rest to the editor, and their key bar names them (#135).
+
 ## [0.9.1] - 2026-12-18
 
 ### Fixed
