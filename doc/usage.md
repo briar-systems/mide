@@ -51,7 +51,7 @@ layout = "files:28 | (file / problems,terminal:12)"
 | Delete a line, duplicate it | `Alt+Shift+K`, `Alt+Shift+D` |
 | Word wrap | `Alt+Z` |
 
-The mouse does what you expect: click to place the cursor, drag to select, double click a word, triple click a line, `Alt+click` for another cursor, and the wheel scrolls whatever it's over. Right click opens a menu for what's under the pointer.
+The mouse does what you expect: click to place the cursor, drag to select, double click a word, triple click a line, `Alt+click` for another cursor, and the wheel scrolls whatever it's over. Right click opens a menu for what's under the pointer. The find bar has buttons for its keys, those it has room for.
 
 In the file tree, `Ctrl+N` makes a file (a name ending in `/` makes a folder), `F2` renames or moves, and `Delete` deletes after asking.
 

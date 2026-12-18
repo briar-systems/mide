@@ -321,10 +321,13 @@ fun find(a: *App, r: geom.Rect) {
     ui.fill(u, r, th.overlay(?u.theme));
     layout.push(u, geom.pad(r, geom.Edges{top: 0, right: 1, bottom: 0, left: 1}), ui.Axis.row{}, 1);
 
-    var at: bool = false;
+    # the fields leave the buttons room, the more so with two of them
+    var at:   bool = false;
+    var wide: i32  = geom.clamp(r.w / 3, 10, 40);
+    if (a.find.replacing) { wide = geom.clamp(r.w / 5, 10, 30); }
     layout.width(u, layout.cells(5));
     ui.print_in(u, layout.next(u, layout.cells(5), layout.cells(1)), "Find", th.muted(?u.theme));
-    layout.width(u, layout.cells(geom.clamp(r.w / 3, 10, 40)));
+    layout.width(u, layout.cells(wide));
     val f: ui.Response = field.field(u, "find", ?a.find.needle, nil, nil);
     if (f.focused)               { at = true; }
     if (f.changed && d != nil)   { search.seek(a, doc.lo(doc.primary(d)), false); }
@@ -332,16 +335,57 @@ fun find(a: *App, r: geom.Rect) {
 
     if (a.find.replacing) {
         ui.print_in(u, layout.next(u, layout.cells(7), layout.cells(1)), "Replace", th.muted(?u.theme));
-        layout.width(u, layout.cells(geom.clamp(r.w / 3, 10, 40)));
+        layout.width(u, layout.cells(wide));
         val w: ui.Response = field.field(u, "replace", ?a.find.with, nil, nil);
         if (w.focused)   { at = true; }
         if (w.activated) { search.replace_one(a); }
     }
+    val rest: geom.Rect = layout.next(u, layout.fill(), layout.cells(1));
     layout.pop(u);
     if (at) {
         a.zone      = app.FIND;
         a.lay.focus = a.editor;
     }
+    find_buttons(a, rest);
+}
+
+# the find bar's buttons: previous and next, replacing, and closing it, those a narrow bar
+# has no room for left to their keys
+# ---
+# a: the app
+# r: what the fields leave of the bar
+fun find_buttons(a: *App, r: geom.Rect) {
+    var bs: [5]buttons.Button;
+    var n:  usize = 0;
+    bs[0] = buttons.Button{label: "Previous", command: "find.prev", ok: true};
+    bs[1] = buttons.Button{label: "Next", command: "find.next", ok: true};
+    if (a.find.replacing) {
+        bs[2] = buttons.Button{label: "Replace", key: "", ok: true};
+        bs[3] = buttons.Button{label: "Replace All", command: "find.replace_all", ok: true};
+        bs[4] = buttons.Button{label: "Find Only", command: "find.open", ok: true};
+        n     = 5;
+    }
+    or {
+        bs[2] = buttons.Button{label: "Replace", command: "find.replace", ok: true};
+        n     = 3;
+    }
+
+    # close keeps the bar's right end, and the rest take what is left of it
+    var esc:  buttons.Button = buttons.Button{label: "Close", key: "Esc", ok: true};
+    val ew:   i32            = buttons.width(a, ?esc);
+    var y:    i32            = r.y;
+    val shut: usize          = buttons.line(a, geom.rect(r.x + r.w - ew, r.y, geom.min(ew, r.w), 1), ?y, ?esc, 1);
+    y = r.y;
+    val hit: usize = buttons.line(a, geom.rect(r.x + 1, r.y, geom.max(r.w - ew - 3, 0), 1), ?y, ?bs[0], n);
+
+    # replacing one and closing are no command of their own
+    if (shut != buttons.NONE) {
+        a.find.open = false;
+        views.focus_doc(a);
+    }
+    or (hit == buttons.NONE)    { ret; }
+    or (bs[hit].command != nil) { commands.want(a, bs[hit].command); }
+    or                          { search.replace_one(a); }
 }
 
 # a document, the find bar under the one being worked on

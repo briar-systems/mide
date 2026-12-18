@@ -50,6 +50,22 @@ pub fun key_name(a: *App, b: *Button, out: *Bytes) {
     keymap.pretty(out, from);
 }
 
+# the cells a button's face takes: its key, a blank when it has one, and what it does, with
+# a blank either side
+# ---
+# a:   the app
+# b:   the button
+# ret: its width
+pub fun width(a: *App, b: *Button) i32 {
+    var key: Bytes = mem.list[u8]();
+    key_name(a, b, ?key);
+    var gap: i32 = 0;
+    if (key.len > 0) { gap = 1; }
+    val w: i32 = ui.text_width(mem.z(?key)) + gap + ui.text_width(b.label) + 2;
+    mem.drop[u8](?key);
+    ret w;
+}
+
 # draw buttons in rows from a line down, each its key and what it does, a row of them and
 # the line under it for why one cannot be pressed
 # ---
@@ -110,7 +126,8 @@ fun lay(a: *App, r: geom.Rect, y: *i32, bs: *Button, n: usize, says: bool) usize
         val face: i32 = ui.text_width(mem.z(?key)) + gap + ui.text_width(b.label) + 2;
         var w:    i32 = face;
         if (says && !b.ok) { w = geom.max(w, ui.text_width(b.why)); }
-        if (x > r.x && x + w > r.x + r.w) {
+        # a row that has no room for it goes on to the next, and a line form never cuts one
+        if (x + w > r.x + r.w && (x > r.x || !says)) {
             x  = r.x;
             @y = @y + step;
         }
