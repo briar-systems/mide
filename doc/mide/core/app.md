@@ -32,6 +32,7 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | [`Find`](#find) | `rec` | the find bar |
 | [`Entry`](#entry) | `rec` | one row of the settings view |
 | [`Group`](#group) | `rec` | a category of the settings view, and how many of its rows the search leaves |
+| [`TasksView`](#tasksview) | `rec` | the tasks view |
 | [`Settings`](#settings) | `rec` | the settings view |
 | [`Place`](#place) | `def` | what a press of the right button landed on, which says whose menu opens |
 | [`Asked`](#asked) | `rec` | what an extension asked a person, whose answer goes to a function it left |
@@ -51,7 +52,8 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | [`base`](#base) | the folder tools run in: the project, else the folder opened, else the working directory |
 | [`based`](#based) | whether the root is a place to work in, a folder that was opened or a project, and not just whatever folder a lone file happens to lie in |
 | [`running`](#running) | whether a program the editor ran is going: the run terminal's, or a task's in its own |
-| [`busy`](#busy) | whether anything the editor ran is under way: the run terminal's program, or a task of a chain, past background tasks that are ready and run on until they are stopped |
+| [`boxed`](#boxed) | whether anything the editor ran is under way: the run terminal's program, or a task of a whether a popup is open over a view, which has the keys |
+| [`busy`](#busy) | chain, past background tasks that are ready and run on until they are stopped |
 | [`building`](#building) | whether a task runs quietly, as a build that reads its records does |
 | [`tasks_all`](#tasks_all) | every task: the language's own, those extensions offer and the settings', made again when any of them changed |
 | [`chose_in`](#chose_in) | the name the user chose in a group, or nil |
@@ -100,10 +102,11 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | `SETTINGS` | `Kind` | `7` |  |
 | `EXTENSIONS` | `Kind` | `8` |  |
 | `PANEL` | `Kind` | `9` | a list an extension fills, which one its item says |
-| `CANVAS` | `Kind` | `10` |  |
-| `RUNS` | `Kind` | `11` |  |
-| `KINDS` | `usize` | `12` |  |
-| `OPENED` | `usize` | `10` | the kinds a user opens and an arrangement names: the rest are an agent's |
+| `TASKS` | `Kind` | `10` |  |
+| `CANVAS` | `Kind` | `11` |  |
+| `RUNS` | `Kind` | `12` |  |
+| `KINDS` | `usize` | `13` |  |
+| `OPENED` | `usize` | `11` | the kinds a user opens and an arrangement names: the rest are an agent's |
 | `CHOOSE_CAP` | `usize` | `128` | bytes of an empty pane's search |
 | `DOCK_NONE` | `u8` | `0` | the side of the screen a kind opens at |
 | `DOCK_LEFT` | `u8` | `1` |  |
@@ -501,6 +504,42 @@ a category of the settings view, and how many of its rows the search leaves
 | `name` | `str` | its name, an extension's id for one of an extension's, borrowed from the table |
 | `count` | `usize` | how many of its rows the search leaves |
 
+### TasksView
+
+```mach
+pub rec TasksView {
+    row:     usize;
+    field:   usize;
+    picked:  str;
+    area:    loom.core.geom.Rect;
+    mode:    u8;
+    key:     usize;
+    keys:    mide.ui.popup.Keys;
+    text:    mide.ui.body.text.Text;
+    choice:  mide.ui.body.choice.Pick;
+    entries: mide.ui.body.entries.Entries;
+    table:   mide.ui.body.table.Table;
+    drawn:   bool;
+}
+```
+
+the tasks view
+
+| Field | Type | |
+| :--- | :--- | :--- |
+| `row` | `usize` | the row of the list of tasks |
+| `field` | `usize` | the row of the list of the picked task's keys |
+| `picked` | `str` | the name of the task the list is on, owned, or nil |
+| `area` | `loom.core.geom.Rect` | where the view was drawn, which a popup is put over |
+| `mode` | `u8` | which popup is open, a SET_ value |
+| `key` | `usize` | the key the popup changes, of the view's keys |
+| `keys` | `mide.ui.popup.Keys` | every key the open popup takes, for the key bar |
+| `text` | `mide.ui.body.text.Text` | the text popup's body |
+| `choice` | `mide.ui.body.choice.Pick` | the choice popup's body |
+| `entries` | `mide.ui.body.entries.Entries` | the list popup's body |
+| `table` | `mide.ui.body.table.Table` | the table popup's body |
+| `drawn` | `bool` | the view was drawn this frame |
+
 ### Settings
 
 ```mach
@@ -757,6 +796,7 @@ pub rec App {
     was:        Where;
     acted:      u64;
     set:        Settings;
+    tview:      TasksView;
     filing:     Filing;
     menu:       Menu;
     loaded:     u64;
@@ -845,6 +885,7 @@ everything the editor is
 | `was` | `Where` | where the user was before the frame's keys and pointer were acted on |
 | `acted` | `u64` | how many frames the user has moved or changed something in, for what waits on them |
 | `set` | `Settings` | the settings view |
+| `tview` | `TasksView` | the tasks view |
 | `filing` | `Filing` | what the tree's file commands are asking about |
 | `menu` | `Menu` | the menu a press of the right button opened |
 | `loaded` | `u64` | how many times the settings have been read |
@@ -928,13 +969,21 @@ pub fun running(a: *App) bool
 
 whether a program the editor ran is going: the run terminal's, or a task's in its own
 
+### boxed
+
+```mach
+pub fun boxed(a: *App) bool
+```
+
+whether anything the editor ran is under way: the run terminal's program, or a task of a
+whether a popup is open over a view, which has the keys
+
 ### busy
 
 ```mach
 pub fun busy(a: *App) bool
 ```
 
-whether anything the editor ran is under way: the run terminal's program, or a task of a
 chain, past background tasks that are ready and run on until they are stopped
 
 ### building

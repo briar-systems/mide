@@ -64,6 +64,7 @@ use mide.ui.panes;
 use mide.ui.prompt;
 use mide.ui.search;
 use mide.ui.settings;
+use taskview: mide.ui.tasks;
 use mide.ui.views;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
@@ -857,7 +858,7 @@ fun chooser(a: *App, leaf: usize, r: geom.Rect) {
 
 # what draws each kind of view, in the order of the app's kinds
 val DRAW: [app.KINDS]fun(*App, usize, geom.Rect) = [app.KINDS]fun(*App, usize, geom.Rect){
-    doc_view, files_view, outline_view, problems_view, terminal_view, output_view, debug_view, settings.view, extensions.view, panel.view, canvas_view, runs_view
+    doc_view, files_view, outline_view, problems_view, terminal_view, output_view, debug_view, settings.view, extensions.view, panel.view, taskview.view, canvas_view, runs_view
 };
 
 # a node of the panes: a leaf's tabs and view, or a split's two sides
@@ -1074,6 +1075,10 @@ fun keybar(a: *App, r: geom.Rect) {
         settings.bar(a, geom.rect(x, r.y, geom.max(r.x + r.w - x, 0), 1));
         ret;
     }
+    if (a.tview.mode != app.SET_NONE) {
+        taskview.bar(a, geom.rect(x, r.y, geom.max(r.x + r.w - x, 0), 1));
+        ret;
+    }
     if (a.dbg.state == app.DEBUG_STOPPED)                 { x = named(a, hints.AT_PAUSED, r, x); }
     or (debug.on(a) || app.running(a) || app.building(a)) { x = named(a, hints.AT_RUNNING, r, x); }
     var at: u8 = hints.AT_EDITOR;
@@ -1084,6 +1089,7 @@ fun keybar(a: *App, r: geom.Rect) {
     or (a.zone == app.TERM || a.zone == app.DRAWN) { at = hints.AT_TERM; }
     or (app.holds_shown(a, app.SETTINGS))          { at = hints.AT_SET; }
     or (app.holds_shown(a, app.EXTENSIONS))        { at = hints.AT_EXT; }
+    or (app.holds_shown(a, app.TASKS))             { at = hints.AT_TASKS; }
     or (app.holds_shown(a, app.FILES))             { at = hints.AT_FILES; }
     or (a.zone == app.LIST)                        { at = hints.AT_LIST; }
     x = hinted(a, true, r, x);
@@ -1328,6 +1334,7 @@ pub fun frame(a: *App) {
 
     # what lies over the panes is drawn after all of them
     settings.over(a);
+    taskview.over(a);
     menu.view(a);
 
     commands.answer(a, prompt.view(u, ?a.prompt));

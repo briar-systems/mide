@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Tasks: build, test and run are named tasks, each with the tasks it `needs` run first, each once, side by side where they can be, and a failure stops the rest. A `background` task is needed once its output holds its `ready` text and runs on until stopped, for any chain that needs it. Any task's output can be read for problems with `problems = "<language>"`. `group` puts a task under `F7`, `F6` or `Ctrl+F5` and `F5`. A language's build, run and test tools are its own tasks, so a project in a standard form builds, runs and tests with no settings (#104).
 - Extensions offer tasks with `language.offer`, at api 1.3 (#105).
+- The Tasks view lists every task and changes each key of one in a popup, writing that key alone to the file the task is from. A task offered or the language's is kept in the project's settings first (#106).
+- `tool = "build"`, `"run"` or `"test"` starts the project's language's tool, which is how a kept language task is written. A task's command fills its holes as a tool's does: `{args}` alone is where the args go, and a word whose hole is empty is left out (#104).
 
 ### Removed
 

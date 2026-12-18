@@ -1078,7 +1078,7 @@ pub fun template(out: *Bytes) {
     mem.puts(out, "# wrote of that name, tool the language's build, run or test. a background task is\n");
     mem.puts(out, "# needed once its output holds ready. problems names the language whose build reads\n");
     mem.puts(out, "# its output. group is build, test or run, and the one of a group started is chosen\n");
-    mem.puts(out, "# with Alt+F5, or marked default.\n");
+    mem.puts(out, "# with Alt+F5, or marked default. View: Tasks changes them here.\n");
     mem.puts(out, "#   [[task]]\n#   name       = \"app\"\n#   program    = \"out/app\"\n#   args       = []\n#   dir        = \"\"\n");
     mem.puts(out, "#   env        = {}\n#   needs      = [\"build\"]\n#   background = false\n#   ready      = \"\"\n");
     mem.puts(out, "#   problems   = \"\"\n#   group      = \"run\"\n#   default    = false\n");
