@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Settings: Indentation` and `Settings: This Language's` open the settings view on those settings (#118).
 - The Output view with nothing run has Build, Build and Run and Run Tests buttons, and the Tasks view with no task picked has a New button (#119).
 - In the Settings view, the picked row has a Reset button when it holds a value of a file's or a key bound anew, and the search has a Clear button (#120).
+- A menu lists the commands of what was pressed first, as a panel's own, then those that apply anywhere (#129).
 
 ## [0.8.0] - 2026-12-18
 

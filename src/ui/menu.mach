@@ -148,6 +148,24 @@ val OWN:   [OWN_N]Row = [OWN_N]Row{
     Row{at: PANE, command: "app.palette_anywhere", label: "Every Command"}
 };
 
+# whether the open menu offers a row: one of its place, whose command applies where the
+# keyboard is, and a busy one only while something runs
+# ---
+# a:   the app
+# r:   the row
+# at:  its command's index in the table
+# ret: whether it is offered
+fun offers(a: *App, r: *Row, at: usize) bool {
+    if (r.at != a.menu.at || at >= commands.all.len || !commands.offered(a, at)) { ret false; }
+    ret !r.busy || debug.on(a) || app.running(a) || app.building(a);
+}
+
+# whether a command applies anywhere, rather than to one kind of place
+fun general(at: usize) bool {
+    val s: commands.Scope = commands.all.data[at].scope;
+    ret s == commands.APP || s == commands.ALWAYS;
+}
+
 # open the menu of a place where the right button was pressed this frame
 # ---
 # a:  the app, what was pressed already shown, selected or holding the cursor
@@ -192,18 +210,22 @@ pub fun view(a: *App) {
     var wide: i32   = 0;
     var keys: i32   = 0;
     var name: Bytes = mem.list[u8]();
-    var i:    usize = 0;
-    for (i < all.len) {
-        val at:   usize = commands.find(all.data[i].command);
-        val busy: bool  = !all.data[i].busy || debug.on(a) || app.running(a) || app.building(a);
-        if (all.data[i].at == a.menu.at && at < commands.all.len && commands.offered(a, at) && busy) {
-            mem.push[usize](?which, i);
+    # the commands of what was pressed first, then those that apply anywhere, each in its order
+    var pass: usize = 0;
+    for (pass < 2) {
+        var i: usize = 0;
+        for (i < all.len) {
+            val r:  *Row  = ?all.data[i];
+            val at: usize = commands.find(r.command);
+            i = i + 1;
+            if (!offers(a, r, at) || general(at) != (pass == 1)) { cnt; }
+            mem.push[usize](?which, i - 1);
             n = n + 1;
             key_name(a, at, ?name);
-            wide = geom.max(wide, ui.text_width(all.data[i].label));
+            wide = geom.max(wide, ui.text_width(r.label));
             keys = geom.max(keys, ui.text_width(mem.z(?name)));
         }
-        i = i + 1;
+        pass = pass + 1;
     }
     if (n == 0) {
         a.menu.open = false;
