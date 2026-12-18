@@ -59,7 +59,7 @@ val ROOM:     usize = 262144;  # the bytes of text one answer holds at most
 val CODE_MS:  i64   = 10000;   # how long the language server is given to answer
 val SELECTED: usize = 4096;    # the bytes of what the user has selected that are said
 
-val ZONES:  [7]str = [7]str{"document", "list", "find", "terminal", "nothing", "canvas", "field"};
+val ZONES:  [8]str = [8]str{"document", "list", "find", "terminal", "nothing", "canvas", "field", "view"};
 val DEBUGS: [5]str = [5]str{"off", "starting", "loading", "running", "stopped"};
 val LEVELS: [4]str = [4]str{"info", "error", "warning", "note"};
 

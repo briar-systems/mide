@@ -678,7 +678,7 @@ fun problems_view(a: *App, leaf: usize, r: geom.Rect) {
 fun terminal_view(a: *App, leaf: usize, r: geom.Rect) {
     val sh: *terminal.Terminal = panes.shown(?a.lay, leaf).item;
     val rs: ui.Response        = terminal.view(a.u, app.widget(a, leaf), r, sh);
-    if (rs.focused) { app.holding(a, leaf, app.TERM); }
+    if (rs.focused) { app.holding(a, leaf, typed_into(sh)); }
 }
 
 # a pane an agent draws in
@@ -719,7 +719,7 @@ fun output_view(a: *App, leaf: usize, r: geom.Rect) {
         i = i + 1;
     }
     if (!a.runner.open && own == 0) {
-        hint(a, leaf, r, "nothing has run yet", app.TERM);
+        hint(a, leaf, r, "nothing has run yet", app.VIEW);
         starters(a, geom.rect(r.x + 1, r.y + 2, geom.max(r.w - 2, 0), geom.max(r.h - 2, 0)));
         ret;
     }
@@ -737,7 +737,13 @@ fun output_view(a: *App, leaf: usize, r: geom.Rect) {
     var t: *terminal.Terminal = ?a.runner;
     if (a.job_shown != tasks.NONE) { t = a.jobs.data[a.job_shown].term; }
     val rs: ui.Response = terminal.view(a.u, app.widget(a, leaf), body, t);
-    if (rs.focused) { app.holding(a, leaf, app.TERM); }
+    if (rs.focused) { app.holding(a, leaf, typed_into(t)); }
+}
+
+# what holds the keyboard in a terminal: its program while it runs, and nothing once it ended
+fun typed_into(t: *terminal.Terminal) app.Zone {
+    if (t.live) { ret app.TERM; }
+    ret app.VIEW;
 }
 
 # one name in the row of the Output view's terminals
@@ -1254,6 +1260,7 @@ fun keybar(a: *App, r: geom.Rect) {
     or (panes.shown(?a.lay, a.lay.focus) == nil)   { at = hints.AT_EMPTY; }
     or (a.zone == app.TYPE)                        { at = hints.AT_SEARCH; }
     or (a.zone == app.TERM || a.zone == app.DRAWN) { at = hints.AT_TERM; }
+    or (a.zone == app.VIEW)                        { at = hints.AT_VIEW; }
     or (app.holds_shown(a, app.SETTINGS))          { at = hints.AT_SET; }
     or (app.holds_shown(a, app.EXTENSIONS))        { at = hints.AT_EXT; }
     or (app.holds_shown(a, app.TASKS))             { at = hints.AT_TASKS; }

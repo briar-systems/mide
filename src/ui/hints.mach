@@ -32,6 +32,7 @@ pub val AT_FILES:   u8 = 11;  # the file tree
 pub val AT_EXT:     u8 = 12;  # the extensions view
 pub val AT_SEARCH:  u8 = 13;  # the extensions view's search
 pub val AT_TASKS:   u8 = 14;  # the tasks view
+pub val AT_VIEW:    u8 = 15;  # a view with nothing to type into, as a terminal whose program ended
 
 # one hint on the key bar
 # ---
@@ -46,7 +47,7 @@ pub rec Hint {
     label:   str;
 }
 
-pub val COUNT: usize       = 85;
+pub val COUNT: usize       = 91;
 pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_ASK, key: "Y", label: "Yes"},
     Hint{at: AT_ASK, key: "N", label: "No"},
@@ -132,7 +133,13 @@ pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_FOLDED, command: "pane.fold", label: "Open"},
     Hint{at: AT_FOLDED, command: "pane.left", label: "Panes"},
     Hint{at: AT_FOLDED, command: "pane.close", label: "Close Pane"},
-    Hint{at: AT_FOLDED, command: "app.palette", label: "Palette"}
+    Hint{at: AT_FOLDED, command: "app.palette", label: "Palette"},
+    Hint{at: AT_VIEW, command: "pane.left", label: "Panes"},
+    Hint{at: AT_VIEW, command: "pane.split_right", label: "Split"},
+    Hint{at: AT_VIEW, command: "pane.fold", label: "Fold"},
+    Hint{at: AT_VIEW, command: "pane.zoom", label: "Full"},
+    Hint{at: AT_VIEW, command: "pane.close_tab", label: "Close"},
+    Hint{at: AT_VIEW, command: "app.palette", label: "Palette"}
 };
 
 # append the name of a hint's key as it is read on the bar
