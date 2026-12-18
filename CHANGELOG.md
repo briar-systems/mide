@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The Extensions view has a button for each of its own commands, Update All, Read Indexes, Add Repository and Add Dev Extension, so the mouse reaches them as the keys do (#110).
+
 ## [0.7.0] - 2026-12-18
 
 ### Added

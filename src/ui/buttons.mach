@@ -15,6 +15,8 @@ use mide.core.commands;
 use mide.core.config;
 use mide.core.keymap;
 use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
 
@@ -58,11 +60,45 @@ pub fun key_name(a: *App, b: *Button, out: *Bytes) {
 # n:   how many there are
 # ret: the one pressed, or NONE
 pub fun draw(a: *App, r: geom.Rect, y: *i32, bs: *Button, n: usize) usize {
-    val u:   *ui.Ui = a.u;
-    var x:   i32    = r.x;
-    var key: Bytes  = mem.list[u8]();
-    var hit: usize  = NONE;
-    var i:   usize  = 0;
+    ret lay(a, r, y, bs, n, true);
+}
+
+# draw buttons in lines from a line down, with no line under them, for those whose why need
+# not be said: one that cannot be pressed is greyed, and its why is not shown
+# ---
+# a:   the app
+# r:   where they may go
+# y:   the line they start on, moved past them
+# bs:  the buttons
+# n:   how many there are
+# ret: the one pressed, or NONE
+pub fun line(a: *App, r: geom.Rect, y: *i32, bs: *Button, n: usize) usize {
+    ret lay(a, r, y, bs, n, false);
+}
+
+# draw buttons in rows, each row a line of them and, when why is said, the line under it
+# and a blank line after
+# ---
+# a:    the app
+# r:    where they may go
+# y:    the line they start on, moved past them
+# bs:   the buttons
+# n:    how many there are
+# says: why one cannot be pressed is said under it
+# ret:  the one pressed, or NONE
+fun lay(a: *App, r: geom.Rect, y: *i32, bs: *Button, n: usize, says: bool) usize {
+    val u: *ui.Ui = a.u;
+    # the lines a button needs below its own, and the lines a row takes
+    var under: i32 = 0;
+    var step:  i32 = 1;
+    if (says) {
+        under = 1;
+        step  = 3;
+    }
+    var x:   i32   = r.x;
+    var key: Bytes = mem.list[u8]();
+    var hit: usize = NONE;
+    var i:   usize = 0;
     for (i < n) {
         val b: *Button = ?bs[i];
         i       = i + 1;
@@ -73,12 +109,12 @@ pub fun draw(a: *App, r: geom.Rect, y: *i32, bs: *Button, n: usize) usize {
         if (key.len > 0) { gap = 1; }
         val face: i32 = ui.text_width(mem.z(?key)) + gap + ui.text_width(b.label) + 2;
         var w:    i32 = face;
-        if (!b.ok) { w = geom.max(w, ui.text_width(b.why)); }
+        if (says && !b.ok) { w = geom.max(w, ui.text_width(b.why)); }
         if (x > r.x && x + w > r.x + r.w) {
             x  = r.x;
-            @y = @y + 3;
+            @y = @y + step;
         }
-        if (@y + 1 >= r.y + r.h) { brk; }
+        if (@y + under >= r.y + r.h) { brk; }
         val box: geom.Rect = geom.rect(x, @y, geom.min(face, geom.max(r.x + r.w - x, 0)), 1);
         if (b.ok) {
             ui.fill(u, box, th.bar(?u.theme));
@@ -89,11 +125,11 @@ pub fun draw(a: *App, r: geom.Rect, y: *i32, bs: *Button, n: usize) usize {
         or {
             val kx: i32 = ui.print_in(u, geom.rect(box.x + 1, box.y, box.w, 1), mem.z(?key), th.muted(?u.theme)) + gap;
             ui.print_in(u, geom.rect(kx, box.y, geom.max(box.x + box.w - kx, 0), 1), b.label, th.muted(?u.theme));
-            ui.print_in(u, geom.rect(x, @y + 1, geom.min(w, geom.max(r.x + r.w - x, 0)), 1), b.why, th.muted(?u.theme));
+            if (says) { ui.print_in(u, geom.rect(x, @y + 1, geom.min(w, geom.max(r.x + r.w - x, 0)), 1), b.why, th.muted(?u.theme)); }
         }
         x = x + w + 2;
     }
-    if (n > 0) { @y = @y + 3; }
+    if (n > 0) { @y = @y + step; }
     mem.drop[u8](?key);
     ret hit;
 }
