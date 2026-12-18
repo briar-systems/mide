@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- An install or update asked for while the indexes are being read waits for them, so it goes by the pins they hold and not their old copies' (#100).
+
 ## [0.6.0] - 2026-12-17
 
 ### Changed
