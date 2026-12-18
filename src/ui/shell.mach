@@ -1066,7 +1066,7 @@ fun named(a: *App, at: u8, r: geom.Rect, from: i32) i32 {
 # box:     the entry, its key and what it does
 # command: the command it names, or nil or empty for a key a widget reads itself
 fun clicked(a: *App, box: geom.Rect, command: str) {
-    if (command == nil || command[0] == 0) { ret; }
+    if (command == nil || command[0] == 0)           { ret; }
     if (ui.pressed(a.u, box, io.BUTTON_LEFT) != nil) { commands.want(a, command); }
 }
 
