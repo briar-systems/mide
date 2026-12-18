@@ -476,11 +476,21 @@ fun popped(a: *App, t: *Task) {
     if (sel out.confirm && !ok) { ret; }
     close(a);
 
-    # a new name is the one the list stays on
-    if (sel out.confirm && k == NAME) { pick(a, v.text.text.data); }
-    if (sel out.reset)                { put(a, t, k, nil); }
-    or (sel out.confirm && empty)     { put(a, t, k, nil); }
-    or (sel out.confirm)              { put(a, t, k, mem.z(?text)); }
+    # a new name is the one the list stays on, and the one chosen when the old one was
+    if (sel out.confirm && k == NAME) {
+        pick(a, v.text.text.data);
+        if (a.chose != nil && str_equals(a.chose, t.name)) {
+            mem.free(a.chose);
+            a.chose = mem.dup(v.text.text.data);
+        }
+        if (a.chose_test != nil && str_equals(a.chose_test, t.name)) {
+            mem.free(a.chose_test);
+            a.chose_test = mem.dup(v.text.text.data);
+        }
+    }
+    if (sel out.reset)            { put(a, t, k, nil); }
+    or (sel out.confirm && empty) { put(a, t, k, nil); }
+    or (sel out.confirm)          { put(a, t, k, mem.z(?text)); }
 }
 
 # draw the popup open over the view, once every pane is drawn so it lies over all of them.
