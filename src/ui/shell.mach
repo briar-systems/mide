@@ -933,6 +933,7 @@ fun chooser(a: *App, leaf: usize, r: geom.Rect) {
     choices.gather(a, ?list);
     choices.listing(?list, text.data, text.len, ?lines);
     if (row >= lines.len || lines.data[row].choice == choices.NONE) { row = choices.first(?lines, 0); }
+    val was: usize = row;
 
     # the list's keys before the field's, so the field never sees them
     var go:      usize = lines.len;
@@ -962,7 +963,8 @@ fun chooser(a: *App, leaf: usize, r: geom.Rect) {
     var keys: Bytes = mem.list[u8]();
     layout.push(u, area, ui.Axis.column{}, 0);
     var rw: rows.Rows = rows.begin(u, "list", lines.len, layout.cells(geom.min(lines.len::i32, area.h)));
-    if (row < lines.len) { rows.reveal(u, ?rw, row); }
+    # only a row the keys or a search moved to is brought into view, so the wheel scrolls freely
+    if (row < lines.len && (row != was || rs.changed || cleared)) { rows.reveal(u, ?rw, row); }
     for (rows.next(u, ?rw)) {
         val ln: choices.Line = lines.data[rw.index];
         val at: geom.Rect    = geom.rect(rw.rect.x + 1, rw.rect.y, rw.rect.w - 2, 1);
