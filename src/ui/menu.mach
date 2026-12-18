@@ -19,6 +19,7 @@ use mide.core.app;
 use mide.core.app.App;
 use mide.core.commands;
 use mide.core.keymap;
+use mide.lang.debug;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -37,11 +38,13 @@ pub val PANE:  app.Place = 3;  # anything else a pane shows
 # command: the command's name
 # label:   what the row says
 # owner:   who added it: 0 for the editor itself, else the extension, which owns its text
+# busy:    offered only while a build, a program or the debugger runs
 pub rec Row {
     at:      app.Place;
     command: str;
     label:   str;
     owner:   u16;
+    busy:    bool;
 }
 
 # every row of every menu: the editor's own, then what extensions added
@@ -81,7 +84,7 @@ pub fun drop(owner: u16) {
     }
 }
 
-val OWN_N: usize      = 48;
+val OWN_N: usize      = 60;
 val OWN:   [OWN_N]Row = [OWN_N]Row{
     Row{at: TAB, command: "file.close", label: "Close Tab"},
     Row{at: TAB, command: "file.save", label: "Save"},
@@ -118,6 +121,12 @@ val OWN:   [OWN_N]Row = [OWN_N]Row{
     Row{at: DOC, command: "code.format", label: "Format File"},
     Row{at: DOC, command: "edit.comment", label: "Toggle Comment"},
     Row{at: DOC, command: "debug.breakpoint", label: "Toggle Breakpoint"},
+    Row{at: DOC, command: "build.build", label: "Build"},
+    Row{at: DOC, command: "build.run", label: "Build and Run"},
+    Row{at: DOC, command: "build.test", label: "Run Tests"},
+    Row{at: DOC, command: "debug.start", label: "Debug, or Continue"},
+    Row{at: DOC, command: "build.choose", label: "Choose What Runs"},
+    Row{at: DOC, command: "build.stop", label: "Stop", busy: true},
     Row{at: DOC, command: "find.open", label: "Find"},
     Row{at: DOC, command: "file.save", label: "Save"},
     Row{at: DOC, command: "file.reload", label: "Read Again From Disk"},
@@ -130,6 +139,12 @@ val OWN:   [OWN_N]Row = [OWN_N]Row{
     Row{at: PANE, command: "pane.zoom", label: "Fill the Screen, or Put Back"},
     Row{at: PANE, command: "pane.fold", label: "Fold Away, or Open"},
     Row{at: PANE, command: "pane.close", label: "Close Pane"},
+    Row{at: PANE, command: "build.build", label: "Build"},
+    Row{at: PANE, command: "build.run", label: "Build and Run"},
+    Row{at: PANE, command: "build.test", label: "Run Tests"},
+    Row{at: PANE, command: "debug.start", label: "Debug, or Continue"},
+    Row{at: PANE, command: "build.choose", label: "Choose What Runs"},
+    Row{at: PANE, command: "build.stop", label: "Stop", busy: true},
     Row{at: PANE, command: "app.palette_anywhere", label: "Every Command"}
 };
 
@@ -179,8 +194,9 @@ pub fun view(a: *App) {
     var name: Bytes = mem.list[u8]();
     var i:    usize = 0;
     for (i < all.len) {
-        val at: usize = commands.find(all.data[i].command);
-        if (all.data[i].at == a.menu.at && at < commands.all.len && commands.offered(a, at)) {
+        val at:   usize = commands.find(all.data[i].command);
+        val busy: bool  = !all.data[i].busy || debug.on(a) || app.running(a) || app.building(a);
+        if (all.data[i].at == a.menu.at && at < commands.all.len && commands.offered(a, at) && busy) {
             mem.push[usize](?which, i);
             n = n + 1;
             key_name(a, at, ?name);

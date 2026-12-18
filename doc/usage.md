@@ -69,6 +69,8 @@ With a language's extension installed:
 | Debug or continue, breakpoint | `F5`, `F9` |
 | Step over, into, out | `F10`, `F11`, `Shift+F11` |
 
+Right click a document or a pane for build, run, test, debug and Choose What Runs, and Stop while something runs.
+
 Click the gutter to set a breakpoint. `gdb` is the debugger unless a language names another. The Debugger view has a button for each of these and for Pause.
 
 ### Tasks
