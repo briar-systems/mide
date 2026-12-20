@@ -96,14 +96,6 @@ fun label(a: *App, t: *panes.Tab, out: *Bytes) {
             ret;
         }
     }
-    # a terminal is what its program named it
-    if (t.kind == app.TERMINAL) {
-        val named: *Bytes = terminal.title(t.item);
-        if (named.len > 0) {
-            mem.put(out, named.data, named.len);
-            ret;
-        }
-    }
     mem.puts(out, app.info(t).title);
     if (t.kind == app.PROBLEMS && a.problems.len > 0) {
         mem.putc(out, ' ');
