@@ -1,21 +1,20 @@
-# the pty of a system that has none here yet: every open is refused
+# the pty of a system that has none: every open is refused
 
 use mide.base.mem.Bytes;
 use mide.base.pairs.Pair;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
+use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
 
-# a pseudo terminal and the child on it
-# ---
-# master: the handle the child's output is read from and its input written to
-# pid:    the child's process id, which is also its process group
+pub val SHELL:     str = "/bin/sh";  # the shell a terminal runs where none is named
+pub val SHELL_VAR: str = "SHELL";    # the variable that names the user's
+
+# a pseudo terminal, which this system never opens
 pub rec Pty {
-    master: usize;
-    pid:    i64;
-    slave:  usize;
+    open: bool;
 }
 
 # whether this system has a pty
@@ -39,7 +38,28 @@ pub fun lend(p: *Pty, rows: u16, cols: u16, name: *Bytes) bool {
 # give back the end kept open for a terminal lent out
 pub fun release(p: *Pty) {}
 
-# append the folder the child is in now, which no child here has
-pub fun folder(p: *Pty, out: *Bytes) bool {
-    ret false;
+# whether the terminal was lent out
+pub fun lent(p: *Pty) bool {
+    ret true;
 }
+
+# the handle the child's output is read from
+pub fun output(p: *Pty) usize {
+    ret 0;
+}
+
+# write the child's input
+pub fun write(p: *Pty, s: *u8, n: usize) i64 {
+    ret -1;
+}
+
+# whether the child has ended
+pub fun ended(p: *Pty, code: *i32) bool {
+    ret true;
+}
+
+# end the child
+pub fun stop(p: *Pty) {}
+
+# let go of what the pty holds
+pub fun close(p: *Pty) {}

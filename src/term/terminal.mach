@@ -16,14 +16,10 @@ use mide.sys.proc;
 use mide.sys.pty;
 use mide.term.vt;
 use std.collections.vector.Vector;
-use std.process.exec;
 use std.system.os;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
-use std.types.error.err;
-use std.types.option.opt;
-use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
 
@@ -38,7 +34,6 @@ val WHEEL: usize = 3;  # lines one step of the wheel scrolls
 # live: its program runs
 # code: the program's exit code once it has ended
 # back: lines scrolled back from the bottom
-# dir:  the folder its program started in, owned, or nil
 # tap:  receives a copy of what the program writes, or nil
 pub rec Terminal {
     vt:   vt.Vt;
@@ -48,7 +43,6 @@ pub rec Terminal {
     live: bool;
     code: i32;
     back: usize;
-    dir:  str;
     tap:  *Bytes;
 }
 
@@ -58,38 +52,29 @@ pub fun init(t: *Terminal) {
     t.live = false;
     t.pipe = nil;
     t.back = 0;
-    t.dir  = nil;
     t.tap  = nil;
 }
 
 # whether the program has ended, its code kept once it has
 fun reaped(t: *Terminal) bool {
     # a terminal lent out has no program of its own to wait for
-    if (t.pty.pid == 0) {
+    if (pty.lent(?t.pty)) {
         pty.release(?t.pty);
         t.live = false;
         ret true;
     }
-    val st: res[opt[exec.ExitStatus], exec.Error] = exec.try_wait(exec.Child{pid: t.pty.pid, pgid: 0});
-    if (sel st.err) {
-        t.live = false;
-        ret true;
-    }
-    if (sel st.ok.none) { ret false; }
-    t.code = exec.code(st.ok.some)::i32;
-    if (exec.signaled(st.ok.some)) { t.code = 128 + exec.signal(st.ok.some); }
+    if (!pty.ended(?t.pty, ?t.code)) { ret false; }
     t.live = false;
     ret true;
 }
 
 # end the program, the screen staying for reading
 pub fun stop(t: *Terminal) {
-    if (!t.live)        { ret; }
-    if (t.pty.pid == 0) { pty.release(?t.pty); }
+    if (!t.live)          { ret; }
+    if (pty.lent(?t.pty)) { pty.release(?t.pty); }
     or {
-        val group:  exec.Child      = exec.Child{pid: t.pty.pid, pgid: t.pty.pid};
-        val killed: err[exec.Error] = exec.kill_group(group);
-        var tries:  usize           = 0;
+        pty.stop(?t.pty);
+        var tries: usize = 0;
         for (t.live && tries < 200) {
             if (reaped(t)) { brk; }
             os.sleep(1000000);
@@ -99,6 +84,7 @@ pub fun stop(t: *Terminal) {
     t.live = false;
     proc.hang_up(t.pipe);
     t.pipe = nil;
+    pty.close(?t.pty);
 }
 
 # end the program and drop the screen
@@ -106,33 +92,6 @@ pub fun close(t: *Terminal) {
     stop(t);
     if (t.open) { vt.free(?t.vt); }
     t.open = false;
-    mem.free(t.dir);
-    t.dir = nil;
-}
-
-# append the folder a terminal's program is in: where the system says it is now, else where
-# it started
-# ---
-# t:   the terminal
-# out: receives the folder
-# ret: whether one is known
-pub fun folder(t: *Terminal, out: *Bytes) bool {
-    if (t.live && pty.folder(?t.pty, out)) { ret true; }
-    if (t.dir == nil)                      { ret false; }
-    mem.puts(out, t.dir);
-    ret true;
-}
-
-# what a terminal's program named it, empty for nothing
-pub fun title(t: *Terminal) *Bytes {
-    ret ?t.vt.title;
-}
-
-# name a terminal until its program names it itself
-pub fun name(t: *Terminal, s: str) {
-    if (!t.open) { ret; }
-    t.vt.title.len = 0;
-    mem.puts(?t.vt.title, s);
 }
 
 # start a program on a fresh screen
@@ -150,9 +109,8 @@ pub fun start(t: *Terminal, argv: *str, n: usize, cwd: str, env: *Vector[Pair], 
     vt.init(?t.vt, geom.max(rows, 2), geom.max(cols, 10));
     t.open = true;
     t.back = 0;
-    if (cwd != nil)                                                           { t.dir = mem.dup(cwd); }
     if (!pty.open(?t.pty, argv, n, cwd, env, t.vt.rows::u16, t.vt.cols::u16)) { ret false; }
-    t.pipe = proc.listen(t.pty.master);
+    t.pipe = proc.listen(pty.output(?t.pty));
     t.live = t.pipe != nil;
     ret t.live;
 }
@@ -170,7 +128,7 @@ pub fun lend(t: *Terminal, rows: i32, cols: i32, name: *Bytes) bool {
     t.open = true;
     t.back = 0;
     if (!pty.lend(?t.pty, t.vt.rows::u16, t.vt.cols::u16, name)) { ret false; }
-    t.pipe = proc.listen(t.pty.master);
+    t.pipe = proc.listen(pty.output(?t.pty));
     t.live = t.pipe != nil;
     ret t.live;
 }
@@ -215,7 +173,7 @@ pub fun note(t: *Terminal, a: str, n: i64, b: str) {
 pub fun send(t: *Terminal, p: *u8, n: usize) {
     var at: usize = 0;
     for (t.live && at < n) {
-        val w: i64 = os.write(t.pty.master, ?p[at], n - at);
+        val w: i64 = pty.write(?t.pty, ?p[at], n - at);
         if (w <= 0) { brk; }
         at = at + w::usize;
     }
@@ -244,6 +202,7 @@ pub fun poll(t: *Terminal) bool {
     if (!reaped(t)) { ret any; }
     proc.hang_up(t.pipe);
     t.pipe = nil;
+    pty.close(?t.pty);
     ret true;
 }
 
@@ -352,4 +311,102 @@ pub fun paint(u: *ui.Ui, r: geom.Rect, t: *Terminal, turn: i32) {
         y = y + 1;
     }
     ui.pop_clip(u);
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.format.FormatError;
+#[testing]
+use sp: std.print;
+#[testing]
+use std.types.error.err;
+#[testing]
+use std.types.result.res;
+
+$if ($mach.build.sys == $mach.sys.windows) {
+    #[testing]
+    val SAY: [3]str = [3]str{"cmd.exe", "/c", "echo mide-pty-ok&& exit 3"};
+}
+$or {
+    #[testing]
+    val SAY: [3]str = [3]str{"/bin/sh", "-c", "echo mide-pty-ok; exit 3"};
+}
+
+# whether bytes hold a text
+#[testing]
+fun holds(b: *Bytes, s: str) bool {
+    var i: usize = 0;
+    for (i < b.len) {
+        var k: usize = 0;
+        for (s[k] != 0 && i + k < b.len && b.data[i + k] == s[k]) { k = k + 1; }
+        if (s[k] == 0) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+test start__runs_a_program_on_a_pty_to_its_end {
+    if (!pty.supported()) { ret 77; }
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 9; }
+    mem.a = ?al;
+
+    var t:    Terminal;
+    var seen: Bytes = mem.list[u8]();
+    init(?t);
+    t.tap = ?seen;
+    var argv: [3]str = SAY;
+    if (!start(?t, ?argv[0], 3, nil, nil, 24, 80)) { ret 1; }
+    var tries: usize = 0;
+    for (t.live && tries < 10000) {
+        poll(?t);
+        os.sleep(1000000);
+        tries = tries + 1;
+    }
+    if (t.live) { ret 2; }
+    if (!holds(?seen, "mide-pty-ok")) {
+        # what came instead, escaped, for the log
+        var shown: Bytes = mem.list[u8]();
+        var i:     usize = 0;
+        for (i < seen.len) {
+            val c: u8 = seen.data[i];
+            if (c >= 32 && c < 127) { mem.putc(?shown, c); }
+            or {
+                mem.puts(?shown, "\\x");
+                mem.puti(?shown, c::i64);
+                mem.putc(?shown, ';');
+            }
+            i = i + 1;
+        }
+        val said: res[usize, FormatError] = sp.eprintlnf("got {} bytes, code {}: {}", seen.len, t.code, mem.z(?shown));
+        ret 3;
+    }
+    if (t.code != 3) { ret 4; }
+    close(?t);
+    mem.drop[u8](?seen);
+}
+
+test stop__ends_a_program_that_runs_on {
+    if (!pty.supported()) { ret 77; }
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 9; }
+    mem.a = ?al;
+
+    var t: Terminal;
+    init(?t);
+    $if ($mach.build.sys == $mach.sys.windows) {
+        var argv: [3]str = [3]str{"cmd.exe", "/c", "ping -n 60 127.0.0.1 >nul"};
+    }
+    $or {
+        var argv: [3]str = [3]str{"/bin/sh", "-c", "sleep 60"};
+    }
+    if (!start(?t, ?argv[0], 3, nil, nil, 24, 80)) { ret 1; }
+    stop(?t);
+    if (t.live) { ret 2; }
+    close(?t);
 }

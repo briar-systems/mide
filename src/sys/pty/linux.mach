@@ -7,6 +7,7 @@
 
 use mide.base.mem;
 use mide.base.pairs.Pair;
+use mide.sys.pty.posix;
 use std.collections.vector.Vector;
 use std.process.exec;
 use std.system.os;
@@ -17,7 +18,9 @@ use std.types.bool.true;
 use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
-use std.types.string.str_starts_with;
+
+pub val SHELL:     str = "/bin/sh";  # the shell a terminal runs where none is named
+pub val SHELL_VAR: str = "SHELL";    # the variable that names the user's
 
 $if ($mach.build.arch == $mach.arch.x86_64) {
     val SYS_OPENAT:       usize = 257;
@@ -28,7 +31,6 @@ $if ($mach.build.arch == $mach.arch.x86_64) {
     val SYS_EXIT_GROUP:   usize = 231;
     val SYS_RT_SIGACTION: usize = 13;
     val SYS_CLOSE:        usize = 3;
-    val SYS_READLINKAT:   usize = 267;
 }
 $or {
     val SYS_OPENAT:       usize = 56;
@@ -39,7 +41,6 @@ $or {
     val SYS_EXIT_GROUP:   usize = 94;
     val SYS_RT_SIGACTION: usize = 134;
     val SYS_CLOSE:        usize = 57;
-    val SYS_READLINKAT:   usize = 78;
 }
 
 val SYS_CLOSE_RANGE: usize = 436;
@@ -60,7 +61,8 @@ val SIGPIPE:     usize = 13;
 
 # a pseudo terminal and the child on it
 # ---
-# master: the handle the child's output is read from and its input written to
+# master: the handle the child's output is read from and its input written to, which the
+#         pipe output is given to owns
 # pid:    the child's process id, which is also its process group, 0 for a terminal lent out
 # slave:  the other end, kept open while the terminal is lent out
 pub rec Pty {
@@ -115,87 +117,10 @@ pub fun lend(p: *Pty, rows: u16, cols: u16, name: *mem.Bytes) bool {
     ret true;
 }
 
-# append the folder the child is in now, as the system says
-# ---
-# p:   the pty
-# out: receives the folder
-# ret: whether there is a child the system says it of
-pub fun folder(p: *Pty, out: *mem.Bytes) bool {
-    if (p.pid <= 0) { ret false; }
-    var link: mem.Bytes = mem.list[u8]();
-    mem.puts(?link, "/proc/");
-    mem.puti(?link, p.pid);
-    mem.puts(?link, "/cwd");
-    var buf: [4096]u8;
-    val n:   i64 = linux.syscall4(SYS_READLINKAT, AT_FDCWD, mem.z(?link)::*u8::usize, (?buf[0])::usize, 4096);
-    mem.drop[u8](?link);
-    if (n <= 0 || n >= 4096) { ret false; }
-    mem.put(out, ?buf[0], n::usize);
-    ret true;
-}
-
 # give back the end kept open for a terminal lent out
 pub fun release(p: *Pty) {
     if (p.pid == 0 && p.slave != 0) { linux.syscall1(SYS_CLOSE, p.slave); }
     p.slave = 0;
-}
-
-# whether an entry name=value of an environment sets a name
-fun names(entry: str, name: str) bool {
-    var i: usize = 0;
-    for (name[i] != 0 && entry[i] == name[i]) { i = i + 1; }
-    ret name[i] == 0 && entry[i] == '=';
-}
-
-# the environment a child on a terminal gets: this one's, with TERM naming what the
-# emulator speaks, and the names given set over both
-# ---
-# given: names to set, or nil
-# room:  receives the list and the entries made, freed by the caller once the child has it
-# ret:   the list, nil after the last
-fun environment(given: *Vector[Pair], room: *mem.Bytes, made: *Vector[str]) **u8 {
-    val ours: **u8  = linux.environ();
-    var n:    usize = 0;
-    if (ours != nil) {
-        for (ours[n] != nil) { n = n + 1; }
-    }
-    var more: usize = 0;
-    if (given != nil) { more = given.len; }
-    val out: **u8  = mem.room(room, (n + more + 3) * $size_of(*u8))::**u8;
-    var k:   usize = 0;
-    var i:   usize = 0;
-    for (i < n) {
-        var kept: bool  = !str_starts_with(ours[i], "TERM=") && !str_starts_with(ours[i], "COLORTERM=");
-        var g:    usize = 0;
-        for (kept && g < more) {
-            if (names(ours[i], given.data[g].key)) { kept = false; }
-            g = g + 1;
-        }
-        if (kept) {
-            out[k] = ours[i];
-            k      = k + 1;
-        }
-        i = i + 1;
-    }
-    out[k]     = "TERM=xterm-256color";
-    out[k + 1] = "COLORTERM=truecolor";
-    k          = k + 2;
-    var b: mem.Bytes = mem.list[u8]();
-    i = 0;
-    for (i < more) {
-        b.len = 0;
-        mem.puts(?b, given.data[i].key);
-        mem.putc(?b, '=');
-        mem.puts(?b, given.data[i].value);
-        val entry: str = mem.dup(mem.z(?b));
-        mem.push[str](made, entry);
-        out[k] = entry;
-        k      = k + 1;
-        i      = i + 1;
-    }
-    mem.drop[u8](?b);
-    out[k] = nil;
-    ret out;
 }
 
 # start a program on a new pseudo terminal
@@ -213,24 +138,14 @@ pub fun open(p: *Pty, argv: *str, n: usize, cwd: str, env: *Vector[Pair], rows: 
     val program: res[str, exec.Error] = exec.resolve(mem.a, argv[0]);
     if (sel program.err) { ret false; }
     var args: [64]str;
-    var i:    usize = 0;
-    for (i < n && i < 63) {
-        args[i] = argv[i];
-        i       = i + 1;
-    }
-    args[i] = nil;
+    posix.arguments(argv, n, ?args);
     var room: mem.Bytes   = mem.list[u8]();
     var made: Vector[str] = mem.list[str]();
     fin {
         mem.drop[u8](?room);
-        var m: usize = 0;
-        for (m < made.len) {
-            mem.free(made.data[m]);
-            m = m + 1;
-        }
-        mem.drop[str](?made);
+        posix.forget(?made);
     }
-    val vars: **u8 = environment(env, ?room, ?made);
+    val vars: **u8 = posix.environment(linux.environ(), env, ?room, ?made);
 
     val master: i64 = linux.syscall4(SYS_OPENAT, AT_FDCWD, "/dev/ptmx"::*u8::usize, O_RDWR | O_NOCTTY | O_CLOEXEC, 0);
     if (master < 0) {
@@ -272,4 +187,43 @@ pub fun open(p: *Pty, argv: *str, n: usize, cwd: str, env: *Vector[Pair], rows: 
     p.pid   = pid;
     p.slave = 0;
     ret true;
+}
+
+# whether the terminal was lent out, with no child of its own
+pub fun lent(p: *Pty) bool {
+    ret p.pid == 0;
+}
+
+# the handle the child's output is read from, which the caller owns from here
+pub fun output(p: *Pty) usize {
+    ret p.master;
+}
+
+# write the child's input
+# ---
+# p:   the pty
+# s:   the bytes
+# n:   how many
+# ret: how many it took, or a negative error
+pub fun write(p: *Pty, s: *u8, n: usize) i64 {
+    ret posix.write(p.master, s, n);
+}
+
+# whether the child has ended
+# ---
+# p:    the pty
+# code: receives its exit code once it has
+# ret:  it has ended, or cannot be waited on
+pub fun ended(p: *Pty, code: *i32) bool {
+    ret posix.ended(p.pid, code);
+}
+
+# end the child and everything it started
+pub fun stop(p: *Pty) {
+    posix.stop(p.pid);
+}
+
+# let go of what the pty holds once its child has ended, its output handle being the caller's
+pub fun close(p: *Pty) {
+    p.pid = 0;
 }

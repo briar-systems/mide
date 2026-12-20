@@ -8,7 +8,7 @@
 #
 # what is kept is kept's to say. here it is read from the editor and given back to it: the
 # documents with their cursors and unsaved text, the files extensions' openers showed in
-# those openers, terminals as new shells in their folders,
+# those openers, terminals as new shells in the project's folder,
 # canvases with what was drawn and their programs run again, and the views' searches.
 
 use bid: loom.core.id;
@@ -232,14 +232,7 @@ fun capture(a: *App, out: *kept.State) {
             mem.push[kept.Tab](?out.tabs, k);
         }
         or (t.kind == app.TERMINAL) {
-            val sh: *terminal.Terminal = t.item;
-            var k:  kept.Tab           = kept.tab(kept.TERMINAL);
-            var b:  Bytes              = mem.list[u8]();
-            if (terminal.folder(sh, ?b)) { k.dir = mem.dup(mem.z(?b)); }
-            val title: *Bytes = terminal.title(sh);
-            if (title.len > 0) { k.title = mem.dup_n(title.data, title.len); }
-            mem.drop[u8](?b);
-            mem.push[kept.Tab](?out.tabs, k);
+            mem.push[kept.Tab](?out.tabs, kept.tab(kept.TERMINAL));
         }
         or (t.kind == app.CANVAS) {
             val c: *canvas.Canvas = t.item;
@@ -430,10 +423,7 @@ fun remake(a: *App, t: *kept.Tab, made: *Vector[panes.Tab], gone: *Bytes) panes.
         ret panes.Tab{kind: app.DOC, item: v};
     }
     if (t.kind == kept.TERMINAL) {
-        var dir: str = t.dir;
-        if (dir == nil || !disk.stamp(dir).there) { dir = app.base(a); }
-        val sh: *terminal.Terminal = views.shell(a, dir, 24, 80);
-        if (sh != nil && t.title != nil) { terminal.name(sh, t.title); }
+        val sh: *terminal.Terminal = views.shell(a, app.base(a), 24, 80);
         ret panes.Tab{kind: app.TERMINAL, item: sh};
     }
     if (t.kind == kept.CANVAS) {

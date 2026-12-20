@@ -14,6 +14,7 @@ use mide.core.config;
 use mide.core.openers;
 use mide.core.panels;
 use mide.lang.servers;
+use mide.sys.pty;
 use mide.term.tape;
 use mide.term.terminal;
 use mide.text.doc;
@@ -265,8 +266,8 @@ pub fun terminal_at(a: *App, leaf: usize, dir: str) bool {
 pub fun shell(a: *App, dir: str, rows: i32, cols: i32) *terminal.Terminal {
     var name: Bytes = mem.list[u8]();
     mem.puts(?name, a.cfg.shell);
-    if (name.len == 0) { config.env_text("SHELL", ?name); }
-    if (name.len == 0) { mem.puts(?name, "/bin/sh"); }
+    if (name.len == 0) { config.env_text(pty.SHELL_VAR, ?name); }
+    if (name.len == 0) { mem.puts(?name, pty.SHELL); }
     var argv: [1]str             = [1]str{mem.z(?name)};
     var sh:   *terminal.Terminal = mem.new[terminal.Terminal]();
     terminal.init(sh);

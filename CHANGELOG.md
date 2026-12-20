@@ -7,9 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Terminals on macOS and Windows. The Terminal view, runs and tests that run in a terminal, and stopping them now work there: macOS through a pseudo terminal as Linux has, Windows through a pseudo console (ConPTY, Windows 10 1809 or later) in a job, so stopping a run ends everything it started. The default shell on Windows is `%COMSPEC%`. A debugged program on Windows gets no terminal of its own, since a pseudo console has no path a program opens (#141).
+
 ### Changed
 
 - The palette, every question asked with a line of text, extensions' `editor.pick` and `editor.ask`, and the yes or no question are popups like the Settings and Tasks ones: the same frame, a key bar in the box that names every key they take, the same on the editor's key bar, and a press on a key's name doing what the key does. The palette shows "nothing matches" where nothing does (#46).
+- A project's terminal comes back as a new shell in the project's folder, and a terminal tab is named Terminal rather than the title its program sets (#141).
 
 ## [0.9.2] - 2026-12-18
 

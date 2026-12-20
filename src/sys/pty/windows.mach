@@ -1,0 +1,525 @@
+# the windows pty: a pseudo console on two pipes, and a child created on it in a job
+#
+# a pseudo console keeps its output open after its child ends, until it is closed. a thread
+# waits on the child and closes it then, so the output ends when the child does, as a posix
+# pty's does. the job is killed when it is closed, so nothing the child started outlives it.
+
+use mide.base.mem;
+use mide.base.pairs.Pair;
+use std.collections.vector.Vector;
+use std.process.exec;
+use std.sync.mutex;
+use std.sync.thread;
+use std.system.os;
+use win: std.system.os.windows;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.result.res;
+use std.types.size.isize;
+use std.types.size.usize;
+use std.types.string.str;
+
+pub val SHELL:     str = "cmd.exe";  # the shell a terminal runs where none is named
+pub val SHELL_VAR: str = "COMSPEC";  # the variable that names the user's
+
+val CP_UTF8:                             u32   = 65001;
+val EXTENDED_STARTUPINFO_PRESENT:        u32   = 0x00080000;
+val CREATE_UNICODE_ENVIRONMENT:          u32   = 0x00000400;
+val CREATE_SUSPENDED:                    u32   = 0x00000004;
+val STARTF_USESTDHANDLES:                u32   = 0x00000100;
+val PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE: usize = 0x00020016;
+val JOB_EXTENDED_LIMITS:                 u32   = 9;
+val JOB_KILL_ON_CLOSE:                   u32   = 0x00002000;
+val JOB_LIMITS_SIZE:                     usize = 144;  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+val JOB_LIMIT_FLAGS_AT:                  usize = 16;   # its LimitFlags
+val DUPLICATE_SAME_ACCESS:               u32   = 2;
+val INFINITE:                            u32   = 0xFFFFFFFF;
+val WAIT_OBJECT_0:                       u32   = 0;
+val WAIT_TIMEOUT:                        u32   = 0x102;
+
+#[library("kernel32")]
+ext fun CreatePseudoConsole(size: u32, input: isize, output: isize, flags: u32, console: *isize) i32;
+#[library("kernel32")]
+ext fun ResizePseudoConsole(console: isize, size: u32) i32;
+#[library("kernel32")]
+ext fun ClosePseudoConsole(console: isize);
+#[library("kernel32")]
+ext fun InitializeProcThreadAttributeList(list: ptr, count: u32, flags: u32, size: *usize) i32;
+#[library("kernel32")]
+ext fun UpdateProcThreadAttribute(list: ptr, flags: u32, attribute: usize, value: ptr, size: usize, previous: ptr, returned: ptr) i32;
+#[library("kernel32")]
+ext fun DeleteProcThreadAttributeList(list: ptr);
+#[library("kernel32")]
+ext fun CreateProcessW(application: *u16, line: *u16, process: ptr, thread: ptr, inherit: i32, flags: u32, environment: ptr, dir: *u16, startup: *StartupInfoEx, info: *ProcessInformation) i32;
+#[library("kernel32")]
+ext fun CreateJobObjectW(attributes: ptr, name: *u16) isize;
+#[library("kernel32")]
+ext fun SetInformationJobObject(job: isize, class: u32, info: ptr, size: u32) i32;
+#[library("kernel32")]
+ext fun AssignProcessToJobObject(job: isize, process: isize) i32;
+#[library("kernel32")]
+ext fun TerminateJobObject(job: isize, code: u32) i32;
+#[library("kernel32")]
+ext fun TerminateProcess(process: isize, code: u32) i32;
+#[library("kernel32")]
+ext fun ResumeThread(thread: isize) u32;
+#[library("kernel32")]
+ext fun CloseHandle(handle: isize) i32;
+#[library("kernel32")]
+ext fun WaitForSingleObject(handle: isize, ms: u32) u32;
+#[library("kernel32")]
+ext fun GetExitCodeProcess(process: isize, code: *u32) i32;
+#[library("kernel32")]
+ext fun GetCurrentProcess() isize;
+#[library("kernel32")]
+ext fun DuplicateHandle(from_process: isize, handle: isize, to_process: isize, out: *isize, access: u32, inherit: i32, options: u32) i32;
+#[library("kernel32")]
+ext fun MultiByteToWideChar(page: u32, flags: u32, s: *u8, n: i32, out: *u16, room: i32) i32;
+#[library("kernel32")]
+ext fun GetEnvironmentStringsW() *u16;
+#[library("kernel32")]
+ext fun FreeEnvironmentStringsW(block: *u16) i32;
+
+# STARTUPINFOW
+rec StartupInfo {
+    cb:         u32;
+    reserved:   ptr;
+    desktop:    ptr;
+    title:      ptr;
+    x:          u32;
+    y:          u32;
+    w:          u32;
+    h:          u32;
+    xchars:     u32;
+    ychars:     u32;
+    fill:       u32;
+    flags:      u32;
+    show:       u16;
+    extra_size: u16;
+    extra:      ptr;
+    stdin:      isize;
+    stdout:     isize;
+    stderr:     isize;
+}
+
+# STARTUPINFOEXW
+rec StartupInfoEx {
+    info: StartupInfo;
+    list: ptr;
+}
+
+# PROCESS_INFORMATION
+rec ProcessInformation {
+    process: isize;
+    thread:  isize;
+    pid:     u32;
+    tid:     u32;
+}
+
+$if ($size_of(StartupInfo) != 104 || $size_of(StartupInfoEx) != 112 || $size_of(ProcessInformation) != 24) {
+    $error("the startup records do not match STARTUPINFOW, STARTUPINFOEXW and PROCESS_INFORMATION");
+}
+
+# the pseudo console, shared with the thread that closes it when the child ends
+# ---
+# lock:    guards console and done
+# console: the pseudo console, 0 once closed
+# process: the thread's own handle of the child
+# done:    the thread has ended, and the record is the pty's to free
+pub rec Console {
+    lock:    mutex.Mutex;
+    console: isize;
+    process: isize;
+    done:    bool;
+}
+
+# a pseudo terminal and the child on it
+# ---
+# input:   std's handle the child's input is written to
+# output:  std's handle the child's output is read from, which the pipe output is given to owns
+# process: the child, 0 for none
+# job:     the job it and everything it starts are in, or 0 where it could not be put in one
+# shared:  the pseudo console
+pub rec Pty {
+    input:   usize;
+    output:  usize;
+    process: isize;
+    job:     isize;
+    shared:  *Console;
+}
+
+# whether this system has a pty
+pub fun supported() bool {
+    ret true;
+}
+
+# a size as the pseudo console takes it, columns in the low half
+fun coord(rows: u16, cols: u16) u32 {
+    ret cols::u32 | (rows::u32 << 16);
+}
+
+# tell the terminal its size
+# ---
+# p:    the pty
+# rows: its rows
+# cols: its columns
+pub fun resize(p: *Pty, rows: u16, cols: u16) {
+    val c: *Console = p.shared;
+    if (c == nil) { ret; }
+    mutex.lock(?c.lock);
+    if (c.console != 0) { ResizePseudoConsole(c.console, coord(rows, cols)); }
+    mutex.unlock(?c.lock);
+}
+
+# there is no path a program opens to be on a pseudo console, so none is lent
+pub fun lend(p: *Pty, rows: u16, cols: u16, name: *mem.Bytes) bool {
+    ret false;
+}
+
+# give back the end kept open for a terminal lent out, which none is here
+pub fun release(p: *Pty) {}
+
+# append text as utf-16, ended by a nul
+fun widen(s: str, out: *Vector[u16]) bool {
+    val n: i32 = MultiByteToWideChar(CP_UTF8, 0, s, -1, nil, 0);
+    if (n <= 0) { ret false; }
+    val at: usize = out.len;
+    var k:  i32   = 0;
+    for (k < n) {
+        mem.push[u16](out, 0);
+        k = k + 1;
+    }
+    ret MultiByteToWideChar(CP_UTF8, 0, s, -1, ?out.data[at], n) == n;
+}
+
+# append an argument as the C runtime reads a command line
+fun quoted(s: str, out: *mem.Bytes) {
+    var plain: bool  = s[0] != 0;
+    var i:     usize = 0;
+    for (s[i] != 0) {
+        if (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '"') { plain = false; }
+        i = i + 1;
+    }
+    if (plain) {
+        mem.puts(out, s);
+        ret;
+    }
+    mem.putc(out, '"');
+    i = 0;
+    for {
+        var slashes: usize = 0;
+        for (s[i] == '\\') {
+            slashes = slashes + 1;
+            i       = i + 1;
+        }
+        # backslashes double before a quote, the closing one included
+        var times: usize = slashes;
+        if (s[i] == 0 || s[i] == '"') { times = slashes * 2; }
+        var k: usize = 0;
+        for (k < times) {
+            mem.putc(out, '\\');
+            k = k + 1;
+        }
+        if (s[i] == 0)   { brk; }
+        if (s[i] == '"') { mem.putc(out, '\\'); }
+        mem.putc(out, s[i]);
+        i = i + 1;
+    }
+    mem.putc(out, '"');
+}
+
+fun lower(c: u16) u16 {
+    if (c >= 'A' && c <= 'Z') { ret c + 32; }
+    ret c;
+}
+
+# whether an entry name=value of a utf-16 environment sets a name, either case alike
+fun names(entry: *u16, name: str) bool {
+    var i: usize = 0;
+    for (name[i] != 0 && lower(entry[i]) == lower(name[i]::u16)) { i = i + 1; }
+    ret name[i] == 0 && entry[i] == '=';
+}
+
+# the environment a child gets, as CreateProcessW takes it: this one's with the names
+# given set over it
+fun environment(given: *Vector[Pair], out: *Vector[u16]) bool {
+    var more: usize = 0;
+    if (given != nil) { more = given.len; }
+    val ours: *u16 = GetEnvironmentStringsW();
+    if (ours != nil) {
+        var at: usize = 0;
+        for (ours[at] != 0) {
+            var kept: bool  = true;
+            var g:    usize = 0;
+            for (kept && g < more) {
+                if (names(?ours[at], given.data[g].key)) { kept = false; }
+                g = g + 1;
+            }
+            for (ours[at] != 0) {
+                if (kept) { mem.push[u16](out, ours[at]); }
+                at = at + 1;
+            }
+            if (kept) { mem.push[u16](out, 0); }
+            at = at + 1;
+        }
+        FreeEnvironmentStringsW(ours);
+    }
+    var b: mem.Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?b); }
+    var i: usize = 0;
+    for (i < more) {
+        b.len = 0;
+        mem.puts(?b, given.data[i].key);
+        mem.putc(?b, '=');
+        mem.puts(?b, given.data[i].value);
+        if (!widen(mem.z(?b), out)) { ret false; }
+        i = i + 1;
+    }
+    mem.push[u16](out, 0);
+    ret true;
+}
+
+# wait for the child and close its pseudo console, which ends its output
+fun watch(arg: *u8) {
+    val c: *Console = arg::*Console;
+    WaitForSingleObject(c.process, INFINITE);
+    mutex.lock(?c.lock);
+    if (c.console != 0) { ClosePseudoConsole(c.console); }
+    c.console = 0;
+    CloseHandle(c.process);
+    c.done = true;
+    mutex.unlock(?c.lock);
+}
+
+# start a program on a new pseudo console
+# ---
+# p:    receives the pty
+# argv: the program and its arguments, the program looked up on PATH
+# n:    how many
+# cwd:  the directory it runs in, or nil for this one
+# env:  names set in its environment over this one's, or nil
+# rows: the terminal's rows
+# cols: its columns
+# ret:  whether it started
+pub fun open(p: *Pty, argv: *str, n: usize, cwd: str, env: *Vector[Pair], rows: u16, cols: u16) bool {
+    p.input   = 0;
+    p.output  = 0;
+    p.process = 0;
+    p.job     = 0;
+    p.shared  = nil;
+    if (n == 0) { ret false; }
+    val program: res[str, exec.Error] = exec.resolve(mem.a, argv[0]);
+    if (sel program.err) { ret false; }
+
+    var app:   Vector[u16] = mem.list[u16]();
+    var line:  Vector[u16] = mem.list[u16]();
+    var dir:   Vector[u16] = mem.list[u16]();
+    var block: Vector[u16] = mem.list[u16]();
+    var text:  mem.Bytes   = mem.list[u8]();
+    var room:  mem.Bytes   = mem.list[u8]();
+    fin {
+        mem.free(program.ok);
+        mem.drop[u16](?app);
+        mem.drop[u16](?line);
+        mem.drop[u16](?dir);
+        mem.drop[u16](?block);
+        mem.drop[u8](?text);
+        mem.drop[u8](?room);
+    }
+    var i: usize = 0;
+    for (i < n) {
+        if (i > 0) { mem.putc(?text, ' '); }
+        quoted(argv[i], ?text);
+        i = i + 1;
+    }
+    if (!widen(program.ok, ?app) || !widen(mem.z(?text), ?line) || !environment(env, ?block)) { ret false; }
+    var at: *u16 = nil;
+    if (cwd != nil) {
+        if (!widen(cwd, ?dir)) { ret false; }
+        at = dir.data;
+    }
+
+    # std's own handles, so its reads and writes take the two this end keeps
+    var in_r:  usize = 0;
+    var in_w:  usize = 0;
+    var out_r: usize = 0;
+    var out_w: usize = 0;
+    if (os.pipe(?in_r, ?in_w) < 0) { ret false; }
+    if (os.pipe(?out_r, ?out_w) < 0) {
+        os.close(in_r);
+        os.close(in_w);
+        ret false;
+    }
+    var console: isize = 0;
+    val made:    i32   = CreatePseudoConsole(coord(rows, cols), win.native_handle(in_r::i32), win.native_handle(out_w::i32), 0, ?console);
+    # the pseudo console holds its own of these
+    os.close(in_r);
+    os.close(out_w);
+    if (made != 0) {
+        os.close(in_w);
+        os.close(out_r);
+        ret false;
+    }
+
+    var size: usize = 0;
+    InitializeProcThreadAttributeList(nil, 1, 0, ?size);
+    val list: ptr = mem.room(?room, size);
+    var si:   StartupInfoEx;
+    si.info.cb    = $size_of(StartupInfoEx)::u32;
+    si.info.flags = STARTF_USESTDHANDLES;
+    si.list       = list;
+    var pi: ProcessInformation;
+    var ok: bool = InitializeProcThreadAttributeList(list, 1, 0, ?size) != 0;
+    if (ok) {
+        ok = UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, console::ptr, $size_of(isize), nil, nil) != 0;
+        if (ok) {
+            val flags: u32 = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED;
+            ok = CreateProcessW(app.data, line.data, nil, nil, 0, flags, block.data, at, ?si, ?pi) != 0;
+        }
+        DeleteProcThreadAttributeList(list);
+    }
+    if (!ok) {
+        ClosePseudoConsole(console);
+        os.close(in_w);
+        os.close(out_r);
+        ret false;
+    }
+
+    # the job is made before the child runs, so all it starts is in it
+    var job: isize = CreateJobObjectW(nil, nil);
+    if (job != 0) {
+        var limits: [JOB_LIMITS_SIZE]u8;
+        @((?limits[JOB_LIMIT_FLAGS_AT])::*u32) = JOB_KILL_ON_CLOSE;
+        if (SetInformationJobObject(job, JOB_EXTENDED_LIMITS, ?limits[0], JOB_LIMITS_SIZE::u32) == 0 || AssignProcessToJobObject(job, pi.process) == 0) {
+            CloseHandle(job);
+            job = 0;
+        }
+    }
+    ResumeThread(pi.thread);
+    CloseHandle(pi.thread);
+    p.input   = in_w;
+    p.output  = out_r;
+    p.process = pi.process;
+    p.job     = job;
+
+    # the thread that ends the output when the child ends
+    val c: *Console = mem.new[Console]();
+    c.lock    = mutex.make();
+    c.console = console;
+    c.done    = false;
+    var t:       thread.Thread;
+    var started: bool = DuplicateHandle(GetCurrentProcess(), pi.process, GetCurrentProcess(), ?c.process, 0, 0, DUPLICATE_SAME_ACCESS) != 0;
+    if (started) {
+        val spawned: thread.Operation = thread.spawn_with(watch, c::*u8, ?t);
+        started = !sel spawned.err;
+        if (!started) { CloseHandle(c.process); }
+    }
+    if (!started) {
+        # with nothing to end its output, the child is ended now
+        stop(p);
+        ClosePseudoConsole(console);
+        mem.del[Console](c);
+        close(p);
+        os.close(out_r);
+        ret false;
+    }
+    val loose: thread.Operation = thread.detach(?t);
+    p.shared = c;
+    ret true;
+}
+
+# whether the terminal was lent out, with no child of its own
+pub fun lent(p: *Pty) bool {
+    ret p.process == 0;
+}
+
+# the handle the child's output is read from, which the caller owns from here
+pub fun output(p: *Pty) usize {
+    ret p.output;
+}
+
+# write the child's input
+# ---
+# p:   the pty
+# s:   the bytes
+# n:   how many
+# ret: how many it took, or a negative error
+pub fun write(p: *Pty, s: *u8, n: usize) i64 {
+    if (p.input == 0) { ret -1; }
+    ret os.write(p.input, s, n);
+}
+
+# whether the child has ended
+# ---
+# p:    the pty
+# code: receives its exit code once it has
+# ret:  it has ended, or cannot be waited on
+pub fun ended(p: *Pty, code: *i32) bool {
+    if (p.process == 0) { ret true; }
+    val w: u32 = WaitForSingleObject(p.process, 0);
+    if (w == WAIT_TIMEOUT) { ret false; }
+    var c: u32 = 0;
+    if (w == WAIT_OBJECT_0 && GetExitCodeProcess(p.process, ?c) != 0) { @code = c::i32; }
+    ret true;
+}
+
+# end the child and everything it started
+pub fun stop(p: *Pty) {
+    if (p.job != 0)     { TerminateJobObject(p.job, 1); }
+    or (p.process != 0) { TerminateProcess(p.process, 1); }
+}
+
+# let go of what the pty holds once its child has ended, its output handle being the caller's
+pub fun close(p: *Pty) {
+    val c: *Console = p.shared;
+    if (c != nil) {
+        mutex.lock(?c.lock);
+        val done: bool = c.done;
+        mutex.unlock(?c.lock);
+        # a thread still waiting keeps the record, which is then left to it
+        if (done) { mem.del[Console](c); }
+    }
+    if (p.input != 0)   { os.close(p.input); }
+    if (p.process != 0) { CloseHandle(p.process); }
+    if (p.job != 0)     { CloseHandle(p.job); }
+    p.input   = 0;
+    p.process = 0;
+    p.job     = 0;
+    p.shared  = nil;
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+
+test quoted__follows_the_c_runtime {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 9; }
+    mem.a = ?al;
+
+    var b: mem.Bytes = mem.list[u8]();
+    quoted("plain", ?b);
+    mem.putc(?b, '|');
+    quoted("two words", ?b);
+    mem.putc(?b, '|');
+    quoted("say \"hi\"", ?b);
+    mem.putc(?b, '|');
+    quoted("dir\\", ?b);
+    mem.putc(?b, '|');
+    quoted("a b\\", ?b);
+    mem.putc(?b, '|');
+    quoted("", ?b);
+    val want: str   = "plain|\"two words\"|\"say \\\"hi\\\"\"|dir\\|\"a b\\\\\"|\"\"";
+    var i:    usize = 0;
+    for (want[i] != 0) {
+        if (i >= b.len || b.data[i] != want[i]) { ret 1; }
+        i = i + 1;
+    }
+    if (i != b.len) { ret 2; }
+    mem.drop[u8](?b);
+}
