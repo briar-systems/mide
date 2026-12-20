@@ -1,0 +1,47 @@
+# how well typed text matches a label, for every list narrowed as it is typed in
+
+use mide.base.paths;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+
+fun lower(c: u8) u8 {
+    if (c >= 'A' && c <= 'Z') { ret c + 32; }
+    ret c;
+}
+
+# how well some typed text matches a label: its characters in order, scored higher when
+# they run together and when they start a word, -1 when they are not all there
+# ---
+# label: the label
+# f:     the typed text
+# n:     its length
+# ret:   the score, higher the better
+pub fun score(label: str, f: *u8, n: usize) i32 {
+    if (n == 0) { ret 0; }
+
+    var s:   i32   = 0;
+    var run: i32   = 0;
+    var j:   usize = 0;
+    var i:   usize = 0;
+    for (label[i] != 0 && j < n) {
+        if (lower(label[i]) == lower(f[j])) {
+            run = run + 1;
+            s   = s + run * 4;
+            if (i == 0 || paths.is_separator(label[i - 1]) || label[i - 1] == '.' || label[i - 1] == '_' || label[i - 1] == ' ') { s = s + 5; }
+            j = j + 1;
+        }
+        or { run = 0; }
+        i = i + 1;
+    }
+    if (j < n) { ret -1; }
+    # of two labels matched alike, the shorter is the closer
+    ret s * 8 - str_len(label)::i32;
+}
+
+test score__orders_matches_and_refuses_the_rest {
+    if (score("src/app.mach", "xyz", 3) >= 0)                                 { ret 1; }
+    if (score("src/app.mach", "app", 3) <= score("src/a_p_p.mach", "app", 3)) { ret 2; }
+    if (score("file.save", "fs", 2) <= score("offset", "fs", 2))              { ret 3; }
+    if (score("anything", "", 0) != 0)                                        { ret 4; }
+}

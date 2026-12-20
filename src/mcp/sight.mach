@@ -36,6 +36,7 @@ use tb: mide.text.buffer;
 use mide.text.buffer.Pos;
 use mide.text.doc;
 use mide.text.doc.Doc;
+use mide.ui.body.matches;
 use mide.ui.canvas;
 use mide.ui.extensions;
 use mide.ui.panes;
@@ -281,19 +282,19 @@ pub fun waiting(a: *App, b: *Bytes) {
         js.key(b, "title");
         js.string(b, p.title);
         js.key(b, "typed");
-        js.str_n(b, p.text.data, p.text.len);
+        js.str_n(b, p.list.text.data, p.list.text.len);
         js.key(b, "choices");
         js.open(b, '[');
         var i: usize = 0;
-        for (i < p.hits.len && i < 20) {
-            js.string(b, p.items.data[p.hits.data[i].item].label);
+        for (i < p.list.hits.len && i < 20) {
+            js.string(b, matches.hit(?p.list, i));
             i = i + 1;
         }
         js.close(b, ']');
         js.key(b, "more");
-        js.num(b, (p.hits.len - i)::i64);
+        js.num(b, (p.list.hits.len - i)::i64);
         js.key(b, "chosen");
-        js.num(b, p.row::i64);
+        js.num(b, p.list.row::i64);
         js.key(b, "answer");
         js.string(b, "`type` to narrow or to give a name, keys up and down to choose, enter to take it, esc to leave");
         js.close(b, '}');

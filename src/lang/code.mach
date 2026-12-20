@@ -24,6 +24,7 @@ use mide.text.diff;
 use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.text.edit;
+use mide.text.fuzzy;
 use mide.ui.panes;
 use mide.ui.prompt;
 use std.collections.vector.Vector;
@@ -89,7 +90,7 @@ fun narrow(a: *App) {
     a.comp.shown.len = 0;
     var i: usize = 0;
     for (i < a.comp.items.len) {
-        val sc: i32 = prompt.score(a.comp.items.data[i].label, word, n);
+        val sc: i32 = fuzzy.score(a.comp.items.data[i].label, word, n);
         if (sc >= 0) {
             var at: usize = scores.len;
             for (at > 0 && scores.data[at - 1] < sc) { at = at - 1; }

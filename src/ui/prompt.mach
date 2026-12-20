@@ -1,78 +1,37 @@
-# the prompt: a line of text over a list narrowed by what is typed
+# the prompt: a line of text over a list narrowed by what is typed, in a popup
 #
 # one popup serves every question the editor asks: which command, which file, which line,
 # what name. a host opens it with a kind of its own choosing, adds the items there are to
-# pick from, and reads the answer the frame it is accepted. the list is narrowed and
-# ordered by a fuzzy match of the text, and a prompt opened free takes the text itself when
-# nothing is picked.
+# pick from, and reads the answer the frame it is accepted. the list is the matches body,
+# and a prompt opened free takes the text itself when nothing is picked.
 
 use loom.core.cell;
-use loom.core.geom;
-use loom.core.io;
-use loom.core.layout;
-use th: loom.core.theme;
 use loom.core.ui;
-use loom.widgets.field;
-use loom.widgets.rows;
-use mide.base.mem;
-use mide.base.paths;
-use std.collections.vector.Vector;
+use mide.ui.body.matches;
+use mide.ui.popup;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
-use std.types.string.str_len;
 
-pub val NONE:     usize = 0 - 1;  # no item
-pub val TEXT_CAP: usize = 512;    # bytes of text a prompt holds
-
-val SHOWN_MAX: usize = 400;  # matches kept, the best first
-val TALL:      i32   = 14;   # rows of list shown at most
-
-# one thing to pick
-# ---
-# label:  what is matched and shown, owned
-# detail: shown faint beside it, owned, or nil
-# tag:    the host's own number for it
-pub rec Item {
-    label:  str;
-    detail: str;
-    tag:    usize;
-}
-
-# a match
-rec Hit {
-    item:  usize;
-    score: i32;
-}
+val WIDE: i32 = 86;  # columns of the list at most
 
 # the prompt's state
 # ---
 # open:  it is shown
 # kind:  the host's own number for the question asked
-# title: shown before the text, borrowed
+# title: the popup's title, borrowed
 # free:  the text itself is an answer
-# typed: what taking the text as it stands does, shown on a row of its own under the
-#        matches so it can be chosen over them, or nil for no such row
-# data:  the text's bytes
-# text:  the text
-# items: what there is to pick from
-# hits:  the items the text matches, best first
-# row:   the highlighted match
-# stale: the matches need working out again
+# list:  the text and what there is to pick from
+# keys:  every key the popup takes, for the editor's key bar
 pub rec Prompt {
     open:  bool;
     kind:  usize;
     title: str;
     free:  bool;
-    typed: str;
-    data:  [TEXT_CAP]u8;
-    text:  field.Text;
-    items: Vector[Item];
-    hits:  Vector[Hit];
-    row:   usize;
-    stale: bool;
+    list:  matches.Matches;
+    keys:  popup.Keys;
 }
 
 # what a frame of the prompt came to
@@ -90,54 +49,33 @@ pub tag Answer: u8 {
 
 # set up a closed prompt
 pub fun init(p: *Prompt) {
-    p.open  = false;
-    p.items = mem.list[Item]();
-    p.hits  = mem.list[Hit]();
-    p.text  = field.text(?p.data[0], TEXT_CAP, nil);
-}
-
-fun clear(p: *Prompt) {
-    var i: usize = 0;
-    for (i < p.items.len) {
-        mem.free(p.items.data[i].label);
-        mem.free(p.items.data[i].detail);
-        i = i + 1;
-    }
-    p.items.len = 0;
-    p.hits.len  = 0;
+    p.open = false;
+    matches.init(?p.list);
 }
 
 # release what the prompt holds
 pub fun free(p: *Prompt) {
-    clear(p);
-    mem.drop[Item](?p.items);
-    mem.drop[Hit](?p.hits);
+    matches.free(?p.list);
 }
 
 # open the prompt on a new question, with no items yet
 # ---
 # p:     the prompt
 # kind:  the host's number for the question
-# title: shown before the text, which must outlive the prompt's being open
+# title: the popup's title, which must outlive the prompt's being open
 # start: the text it starts with, or nil
 # free:  accept the text itself when no item is picked
 pub fun ask(p: *Prompt, kind: usize, title: str, start: str, free: bool) {
-    clear(p);
     p.open  = true;
     p.kind  = kind;
     p.title = title;
     p.free  = free;
-    p.typed = nil;
-    p.text  = field.text(?p.data[0], TEXT_CAP, start);
-    # a value it opens on is replaced by the first key typed
-    field.select_all(?p.text);
-    p.row   = 0;
-    p.stale = true;
+    matches.begin(?p.list, start);
 }
 
 # have the text the prompt opened on edited, where it would be replaced by the first key
 pub fun edit(p: *Prompt) {
-    p.text.all = false;
+    matches.edit(?p.list);
 }
 
 # offer the text as it stands on a row under the matches
@@ -145,13 +83,7 @@ pub fun edit(p: *Prompt) {
 # p:    the prompt, which must be free
 # does: what taking it does, which must outlive the prompt's being open
 pub fun offer(p: *Prompt, does: str) {
-    p.typed = does;
-}
-
-# the rows listed: the matches, and the text as it stands where that is offered
-fun listed(p: *Prompt) usize {
-    if (p.typed != nil && p.text.len > 0) { ret p.hits.len + 1; }
-    ret p.hits.len;
+    matches.offer(?p.list, does);
 }
 
 # add an item to pick from
@@ -161,180 +93,65 @@ fun listed(p: *Prompt) usize {
 # detail: shown beside it, copied, or nil
 # tag:    the host's number for it
 pub fun add(p: *Prompt, label: str, detail: str, tag: usize) {
-    var d: str = nil;
-    if (detail != nil) { d = mem.dup(detail); }
-    mem.push[Item](?p.items, Item{label: mem.dup(label), detail: d, tag: tag});
-    p.stale = true;
+    matches.add(?p.list, label, detail, tag);
 }
 
 # the label of the item a tag names, borrowed until the next question, or nil
 pub fun label(p: *Prompt, tag: usize) str {
-    var i: usize = 0;
-    for (i < p.items.len) {
-        if (p.items.data[i].tag == tag) { ret p.items.data[i].label; }
-        i = i + 1;
-    }
-    ret nil;
+    ret matches.label(?p.list, tag);
 }
 
-fun lower(c: u8) u8 {
-    if (c >= 'A' && c <= 'Z') { ret c + 32; }
-    ret c;
+# the text typed
+pub fun typed(p: *Prompt) str {
+    ret p.list.text.data;
 }
 
-# how well some typed text matches a label: its characters in order, scored higher when
-# they run together and when they start a word, -1 when they are not all there
-# ---
-# label: the label
-# f:     the typed text
-# n:     its length
-# ret:   the score, higher the better
-pub fun score(label: str, f: *u8, n: usize) i32 {
-    if (n == 0) { ret 0; }
-
-    var s:   i32   = 0;
-    var run: i32   = 0;
-    var j:   usize = 0;
-    var i:   usize = 0;
-    for (label[i] != 0 && j < n) {
-        if (lower(label[i]) == lower(f[j])) {
-            run = run + 1;
-            s   = s + run * 4;
-            if (i == 0 || paths.is_separator(label[i - 1]) || label[i - 1] == '.' || label[i - 1] == '_' || label[i - 1] == ' ') { s = s + 5; }
-            j = j + 1;
-        }
-        or { run = 0; }
-        i = i + 1;
-    }
-    if (j < n) { ret -1; }
-    # of two labels matched alike, the shorter is the closer
-    ret s * 8 - str_len(label)::i32;
-}
-
-# work out which items the text matches, best first
-fun narrow(p: *Prompt) {
-    p.hits.len = 0;
-    var i: usize = 0;
-    for (i < p.items.len) {
-        val sc: i32 = score(p.items.data[i].label, p.text.data, p.text.len);
-        if (sc >= 0 || p.text.len == 0) {
-            # insertion into the best SHOWN_MAX, the order of equals kept
-            var at: usize = p.hits.len;
-            for (at > 0 && p.hits.data[at - 1].score < sc) { at = at - 1; }
-            if (at < SHOWN_MAX) {
-                mem.insert[Hit](?p.hits, at, Hit{item: i, score: sc});
-                if (p.hits.len > SHOWN_MAX) { p.hits.len = SHOWN_MAX; }
-            }
-        }
-        i = i + 1;
-    }
-    if (p.row >= listed(p)) { p.row = 0; }
-    p.stale = false;
+# forget the text typed
+pub fun forget(p: *Prompt) {
+    p.list.text.len     = 0;
+    p.list.text.data[0] = 0;
 }
 
 # draw the prompt while it is open and report what came of it
 # ---
-# u:   the ui to draw into
-# p:   the prompt
-# ret: the answer this frame, the prompt closed on any but none
-pub fun view(u: *ui.Ui, p: *Prompt) Answer {
+# u:    the ui to draw into
+# p:    the prompt
+# look: how a key's name is drawn on the key bar
+# ret:  the answer this frame, the prompt closed on any but none
+pub fun view(u: *ui.Ui, p: *Prompt, look: cell.Style) Answer {
     if (!p.open) { ret Answer.none{}; }
-    if (p.stale) { narrow(p); }
 
-    val count: usize = listed(p);
-    val w:     i32   = geom.clamp(u.screen.w - 4, 20, 90);
-    var tall:  i32   = geom.min(count::i32, TALL);
-    if (tall > u.screen.h - 5) { tall = geom.max(u.screen.h - 5, 0); }
-    val box: geom.Rect = geom.Rect{x: (u.screen.w - w) / 2, y: 1, w: w, h: tall + 3};
+    var h: popup.Head = popup.Head{
+        key:   "prompt",
+        title: p.title,
+        enter: "Accept",
+        esc:   "Cancel",
+        look:  look,
+        w:     WIDE,
+        h:     matches.height(?p.list),
+        place: popup.Place.top{u.screen}
+    };
+    if (h.w > u.screen.w - 8) { h.w = u.screen.w - 8; }
+    if (h.w < 16)             { h.w = 16; }
+    matches.keys(?h.keys);
+    popup.all(?h, ?p.keys);
 
-    val id:    u64 = ui.id(u, "prompt");
-    val under: u64 = ui.begin_layer(u, id);
-    ui.push_scope(u, id);
-    ui.push_clip(u, u.screen);
-    ui.fill(u, box, th.overlay(?u.theme));
-    ui.box(u, box, p.title, true);
+    var pop: popup.Popup = popup.begin(u, ?h);
+    matches.body(u, ?pop, ?p.list);
+    val out: popup.Outcome = popup.end(u, ?pop);
 
-    # the list's keys first, so the field never sees them
     var ans: Answer = Answer.none{};
-    if (ui.active(u)) {
-        if (ui.take(u, io.KEY_ESCAPE)) { ans = Answer.closed{}; }
-        for (ui.take(u, io.KEY_UP)) {
-            if (p.row > 0) { p.row = p.row - 1; }
-            or (count > 0) { p.row = count - 1; }
-        }
-        for (ui.take(u, io.KEY_DOWN) || ui.take(u, io.KEY_TAB)) {
-            if (p.row + 1 < count) { p.row = p.row + 1; }
-            or                     { p.row = 0; }
-        }
+    if (sel out.cancel) { ans = Answer.closed{}; }
+    or (sel out.confirm) {
+        # what was chosen, where there is something; a prompt with nothing to take stays open
+        val c: matches.Chosen = matches.chosen(?p.list);
+        if (sel c.item)  { ans = Answer.picked{c.item}; }
+        or (sel c.typed) { ans = Answer.entered{}; }
+        or (p.free)      { ans = Answer.entered{}; }
     }
-
-    layout.push(u, geom.Rect{x: box.x + 2, y: box.y + 1, w: box.w - 4, h: 1}, ui.Axis.column{}, 0);
-    val rs: ui.Response = field.field(u, "text", ?p.text, nil, nil);
-    layout.pop(u);
-    if (!rs.focused) { ui.focus(u, rs.id); }
-    if (rs.changed) {
-        p.row = 0;
-        narrow(p);
-    }
-    if (rs.activated) {
-        if (p.row < p.hits.len) { ans = Answer.picked{p.items.data[p.hits.data[p.row].item].tag}; }
-        or (p.free)             { ans = Answer.entered{}; }
-    }
-
-    val area: geom.Rect = geom.Rect{x: box.x + 1, y: box.y + 2, w: box.w - 2, h: tall};
-    layout.push(u, area, ui.Axis.column{}, 0);
-    var r: rows.Rows = rows.begin(u, "list", count, layout.cells(tall));
-    rows.reveal(u, ?r, p.row);
-    for (rows.next(u, ?r)) {
-        # the last row is the text as it stands, where that is offered
-        var label:  str   = p.text.data;
-        var detail: str   = p.typed;
-        var tag:    usize = NONE;
-        if (r.index < p.hits.len) {
-            val it: *Item = ?p.items.data[p.hits.data[r.index].item];
-            label  = it.label;
-            detail = it.detail;
-            tag    = it.tag;
-        }
-        val pick: ui.Response = rows.select(u, ?r, ?p.row);
-        if (pick.clicked && tag != NONE) { ans = Answer.picked{tag}; }
-        or (pick.clicked)                { ans = Answer.entered{}; }
-        val line: geom.Rect = geom.pad(r.rect, geom.Edges{top: 0, right: 1, bottom: 0, left: 1});
-        val end:  i32       = ui.print_in(u, line, label, rows.style(u, ?r, p.row));
-        if (detail != nil) {
-            var faint: cell.Style = th.muted(?u.theme);
-            if (r.index == p.row) { faint = rows.style(u, ?r, p.row); }
-            val dw: i32 = ui.text_width(detail);
-            if (line.x + line.w - dw > end + 1) { ui.print(u, line.x + line.w - dw, line.y, detail, faint); }
-        }
-    }
-    rows.end(u, ?r);
-    layout.pop(u);
-
-    # a press outside the box dismisses it
-    var i: usize = 0;
-    for (i < u.in.nmouse) {
-        val m: *io.Mouse = ui.mouse_at(u, i);
-        if (m != nil && m.act == io.PRESS && !geom.contains(box, m.x, m.y)) {
-            ui.take_mouse(u, i);
-            ans = Answer.closed{};
-        }
-        i = i + 1;
-    }
-
-    ui.pop_clip(u);
-    ui.pop_id(u);
-    ui.end_layer(u, under);
     if (!sel ans.none) {
         p.open = false;
         ui.redraw(u);
     }
     ret ans;
-}
-
-test score__orders_matches_and_refuses_the_rest {
-    if (score("src/app.mach", "xyz", 3) >= 0)                                 { ret 1; }
-    if (score("src/app.mach", "app", 3) <= score("src/a_p_p.mach", "app", 3)) { ret 2; }
-    if (score("file.save", "fs", 2) <= score("offset", "fs", 2))              { ret 3; }
-    if (score("anything", "", 0) != 0)                                        { ret 4; }
 }

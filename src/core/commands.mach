@@ -968,7 +968,7 @@ fun file_save_as(a: *App, arg: i64) {
     val d: *Doc = app.shown(a);
     if (d == nil) { ret; }
     prompt.ask(?a.prompt, app.Q_SAVE_AS, "Save As", app.name(a, d.path), true);
-    if (d.path == nil) { a.prompt.text.len = 0; }
+    if (d.path == nil) { prompt.forget(?a.prompt); }
 }
 
 # give a pane a choice of what it can show
@@ -1262,7 +1262,7 @@ fun told_yes(a: *App) {
 pub fun answer(a: *App, ans: prompt.Answer) {
     if (sel ans.none) { ret; }
     val kind: usize = a.prompt.kind;
-    val text: str   = a.prompt.text.data;
+    val text: str   = prompt.typed(?a.prompt);
     if (sel ans.picked) {
         val tag: usize = ans.picked;
         if (kind == app.Q_COMMAND) {

@@ -1,0 +1,110 @@
+# a popup's body that asks a yes or no question
+#
+# the question is set on as many rows as it takes, broken at its blanks, so all of it is
+# read before it is answered. y or n answer at once, the arrows and tab move between the two
+# buttons, and the popup's enter answers with the one lit. no is lit when it opens, so a
+# stray enter never confirms.
+
+use loom.core.cell;
+use loom.core.geom;
+use loom.core.io;
+use th: loom.core.theme;
+use loom.core.ui;
+use mide.ui.popup;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.string.str;
+
+pub val WIDE: i32 = 72;  # columns a row of the question has at most
+
+val TALL: i32 = 12;  # rows of the question shown at most
+
+# a question being answered
+# ---
+# yes: the yes button is lit
+pub rec YesNo {
+    yes: bool;
+}
+
+# what the body got this frame
+# ---
+# undecided: no answer yet
+# yes:       y, or the yes button pressed
+# no:        n, or the no button pressed
+pub tag Got: u8 {
+    undecided;
+    yes;
+    no;
+}
+
+# start on a question, no lit
+pub fun begin(y: *YesNo) {
+    y.yes = false;
+}
+
+# the columns the body asks for
+# ---
+# text: the question
+# most: the columns there are
+pub fun width(text: str, most: i32) i32 {
+    ret geom.max(geom.min(ui.text_width(text), geom.min(WIDE, most)), 20);
+}
+
+# the rows the body takes in a width: the question, a blank and the buttons
+pub fun height(text: str, w: i32) i32 {
+    ret geom.max(popup.wrapped(text, w, TALL), 1) + 2;
+}
+
+# name the keys the body takes
+pub fun keys(out: *popup.Keys) {
+    popup.add(out, "Y", "Yes", popup.NONE);
+    popup.add(out, "N", "No", popup.NONE);
+    popup.add(out, "Left/Right", "Choose", popup.NONE);
+}
+
+# draw one button, lit or not, returning its rect
+fun button(u: *ui.Ui, x: i32, y: i32, s: str, lit: bool) geom.Rect {
+    var st: cell.Style = th.overlay(?u.theme);
+    if (lit) { st = th.selected(?u.theme, true); }
+    var e: i32 = ui.print(u, x, y, "[ ", st);
+    e = ui.print(u, e, y, s, st);
+    e = ui.print(u, e, y, " ]", st);
+    ret geom.rect(x, y, e - x, 1);
+}
+
+# draw the question and its buttons and take their keys
+# ---
+# u:    the ui
+# pop:  the popup it is the body of
+# y:    the answer under way
+# text: the question
+# ret:  the answer given this frame by a key or a button, the popup's enter left to the caller
+pub fun body(u: *ui.Ui, pop: *popup.Popup, y: *YesNo, text: str) Got {
+    val r:   geom.Rect = pop.body;
+    var got: Got       = Got.undecided{};
+    if (ui.active(u)) {
+        if (ui.take(u, io.KEY_LEFT) || ui.take(u, io.KEY_RIGHT) || ui.take(u, io.KEY_TAB)) { y.yes = !y.yes; }
+        if (ui.take(u, 'y') || ui.take(u, 'Y'))                                            { got = Got.yes{}; }
+        or (ui.take(u, 'n') || ui.take(u, 'N'))                                            { got = Got.no{}; }
+    }
+
+    val rows: i32 = geom.max(geom.min(popup.wrapped(text, r.w, TALL), r.h - 2), 1);
+    popup.print_wrapped(u, geom.rect(r.x, r.y, r.w, rows), text, th.overlay(?u.theme));
+    val by:  i32       = r.y + rows + 1;
+    val bx:  i32       = r.x + geom.max((r.w - 15) / 2, 0);
+    val yes: geom.Rect = button(u, bx, by, "Yes", y.yes);
+    val no:  geom.Rect = button(u, yes.x + yes.w + 2, by, "No", !y.yes);
+    if (ui.pressed(u, yes, io.BUTTON_LEFT) != nil) { got = Got.yes{}; }
+    or (ui.pressed(u, no, io.BUTTON_LEFT) != nil)  { got = Got.no{}; }
+    ret got;
+}
+
+test height__counts_the_question_its_blank_and_the_buttons {
+    if (height("one two three", 7) != 4)  { ret 1; }
+    if (height("one two three", 40) != 3) { ret 2; }
+    if (width("short", 80) != 20)         { ret 3; }
+    var y: YesNo = YesNo{yes: true};
+    begin(?y);
+    if (y.yes) { ret 4; }
+}
