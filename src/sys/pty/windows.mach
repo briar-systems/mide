@@ -11,6 +11,7 @@ use std.process.exec;
 use std.sync.mutex;
 use std.sync.thread;
 use std.system.os;
+use win: std.system.os.windows;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
@@ -37,8 +38,6 @@ val INFINITE:                            u32   = 0xFFFFFFFF;
 val WAIT_OBJECT_0:                       u32   = 0;
 val WAIT_TIMEOUT:                        u32   = 0x102;
 
-#[library("kernel32")]
-ext fun CreatePipe(read: *isize, write: *isize, attributes: ptr, size: u32) i32;
 #[library("kernel32")]
 ext fun CreatePseudoConsole(size: u32, input: isize, output: isize, flags: u32, console: *isize) i32;
 #[library("kernel32")]
@@ -137,8 +136,8 @@ pub rec Console {
 
 # a pseudo terminal and the child on it
 # ---
-# input:   the handle the child's input is written to
-# output:  the handle the child's output is read from, which the pipe output is given to owns
+# input:   std's handle the child's input is written to
+# output:  std's handle the child's output is read from, which the pipe output is given to owns
 # process: the child, 0 for none
 # job:     the job it and everything it starts are in, or 0 where it could not be put in one
 # shared:  the pseudo console
@@ -341,24 +340,25 @@ pub fun open(p: *Pty, argv: *str, n: usize, cwd: str, env: *Vector[Pair], rows: 
         at = dir.data;
     }
 
-    var in_r:  isize = 0;
-    var in_w:  isize = 0;
-    var out_r: isize = 0;
-    var out_w: isize = 0;
-    if (CreatePipe(?in_r, ?in_w, nil, 0) == 0) { ret false; }
-    if (CreatePipe(?out_r, ?out_w, nil, 0) == 0) {
-        CloseHandle(in_r);
-        CloseHandle(in_w);
+    # std's own handles, so its reads and writes take the two this end keeps
+    var in_r:  usize = 0;
+    var in_w:  usize = 0;
+    var out_r: usize = 0;
+    var out_w: usize = 0;
+    if (os.pipe(?in_r, ?in_w) < 0) { ret false; }
+    if (os.pipe(?out_r, ?out_w) < 0) {
+        os.close(in_r);
+        os.close(in_w);
         ret false;
     }
     var console: isize = 0;
-    val made:    i32   = CreatePseudoConsole(coord(rows, cols), in_r, out_w, 0, ?console);
+    val made:    i32   = CreatePseudoConsole(coord(rows, cols), win.native_handle(in_r::i32), win.native_handle(out_w::i32), 0, ?console);
     # the pseudo console holds its own of these
-    CloseHandle(in_r);
-    CloseHandle(out_w);
+    os.close(in_r);
+    os.close(out_w);
     if (made != 0) {
-        CloseHandle(in_w);
-        CloseHandle(out_r);
+        os.close(in_w);
+        os.close(out_r);
         ret false;
     }
 
@@ -381,8 +381,8 @@ pub fun open(p: *Pty, argv: *str, n: usize, cwd: str, env: *Vector[Pair], rows: 
     }
     if (!ok) {
         ClosePseudoConsole(console);
-        CloseHandle(in_w);
-        CloseHandle(out_r);
+        os.close(in_w);
+        os.close(out_r);
         ret false;
     }
 
@@ -398,8 +398,8 @@ pub fun open(p: *Pty, argv: *str, n: usize, cwd: str, env: *Vector[Pair], rows: 
     }
     ResumeThread(pi.thread);
     CloseHandle(pi.thread);
-    p.input   = in_w::usize;
-    p.output  = out_r::usize;
+    p.input   = in_w;
+    p.output  = out_r;
     p.process = pi.process;
     p.job     = job;
 
@@ -421,7 +421,7 @@ pub fun open(p: *Pty, argv: *str, n: usize, cwd: str, env: *Vector[Pair], rows: 
         ClosePseudoConsole(console);
         mem.del[Console](c);
         close(p);
-        os.close(out_r::usize);
+        os.close(out_r);
         ret false;
     }
     val loose: thread.Operation = thread.detach(?t);
@@ -480,7 +480,7 @@ pub fun close(p: *Pty) {
         # a thread still waiting keeps the record, which is then left to it
         if (done) { mem.del[Console](c); }
     }
-    if (p.input != 0)   { CloseHandle(p.input::isize); }
+    if (p.input != 0)   { os.close(p.input); }
     if (p.process != 0) { CloseHandle(p.process); }
     if (p.job != 0)     { CloseHandle(p.job); }
     p.input   = 0;
