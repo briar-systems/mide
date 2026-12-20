@@ -318,7 +318,13 @@ use A: std.allocator;
 #[testing]
 use std.allocator.page;
 #[testing]
+use std.format.FormatError;
+#[testing]
+use sp: std.print;
+#[testing]
 use std.types.error.err;
+#[testing]
+use std.types.result.res;
 
 $if ($mach.build.sys == $mach.sys.windows) {
     #[testing]
@@ -361,9 +367,25 @@ test start__runs_a_program_on_a_pty_to_its_end {
         os.sleep(1000000);
         tries = tries + 1;
     }
-    if (t.live)                       { ret 2; }
-    if (!holds(?seen, "mide-pty-ok")) { ret 3; }
-    if (t.code != 3)                  { ret 4; }
+    if (t.live) { ret 2; }
+    if (!holds(?seen, "mide-pty-ok")) {
+        # what came instead, escaped, for the log
+        var shown: Bytes = mem.list[u8]();
+        var i:     usize = 0;
+        for (i < seen.len) {
+            val c: u8 = seen.data[i];
+            if (c >= 32 && c < 127) { mem.putc(?shown, c); }
+            or {
+                mem.puts(?shown, "\\x");
+                mem.puti(?shown, c::i64);
+                mem.putc(?shown, ';');
+            }
+            i = i + 1;
+        }
+        val said: res[usize, FormatError] = sp.eprintlnf("got {} bytes, code {}: {}", seen.len, t.code, mem.z(?shown));
+        ret 3;
+    }
+    if (t.code != 3) { ret 4; }
     close(?t);
     mem.drop[u8](?seen);
 }
