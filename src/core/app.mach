@@ -46,6 +46,7 @@ use mide.ui.body.entries;
 use mide.ui.body.number;
 use tables: mide.ui.body.table;
 use typed:  mide.ui.body.text;
+use mide.ui.body.yesno;
 use mide.ui.panes;
 use mide.ui.popup;
 use mide.ui.prompt;
@@ -603,6 +604,8 @@ pub rec Where {
 # pull_y:     and the row
 # unfolded:   the pane a press opened, until a new run of presses begins, or NONE
 # question:   its text
+# answer:     its answer under way
+# ask_keys:   every key its popup takes, for the key bar
 # quit:       the loop should end
 # page:       lines the editor shows, which a page motion moves by
 # problems:   what the compiler and the language server found
@@ -686,6 +689,8 @@ pub rec App {
     pull_y:     i32;
     unfolded:   usize;
     question:   Bytes;
+    answer:     yesno.YesNo;
+    ask_keys:   popup.Keys;
     quit:       bool;
     page:       usize;
     problems:   problems.List;
@@ -1096,6 +1101,7 @@ pub fun question(a: *App, what: u8, text: str, more: str) {
     a.ask          = true;
     a.asking       = what;
     a.question.len = 0;
+    yesno.begin(?a.answer);
     mem.puts(?a.question, text);
     if (more != nil) { mem.puts(?a.question, more); }
 }

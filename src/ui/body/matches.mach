@@ -1,0 +1,304 @@
+# a popup's body that narrows a list as text is typed over it
+#
+# the list is narrowed and ordered by a fuzzy match of the text, the best first. the text as
+# it stands can be offered on a row of its own under the matches, so it can be chosen over
+# them. a match pressed or entered confirms the popup, and chosen says what it was.
+
+use loom.core.cell;
+use loom.core.geom;
+use loom.core.io;
+use loom.core.layout;
+use th: loom.core.theme;
+use loom.core.ui;
+use loom.widgets.field;
+use loom.widgets.rows;
+use mide.base.mem;
+use mide.text.fuzzy;
+use mide.ui.popup;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+pub val CAP: usize = 512;  # bytes of text typed
+
+val SHOWN_MAX: usize = 400;  # matches kept, the best first
+val TALL:      i32   = 14;   # rows of list shown at most
+
+# one thing to pick
+# ---
+# label:  what is matched and shown, owned
+# detail: shown faint beside it, owned, or nil
+# tag:    the caller's own number for it
+pub rec Item {
+    label:  str;
+    detail: str;
+    tag:    usize;
+}
+
+# a match
+# ---
+# item:  the item's place
+# score: how well it matched
+pub rec Hit {
+    item:  usize;
+    score: i32;
+}
+
+# a list being narrowed
+# ---
+# data:  the text's bytes
+# text:  the text
+# items: what there is to pick from
+# hits:  the items the text matches, best first
+# row:   the highlighted row
+# offer: what taking the text as it stands does, shown on a row under the matches, or nil
+# stale: the matches need working out again
+pub rec Matches {
+    data:  [CAP]u8;
+    text:  field.Text;
+    items: Vector[Item];
+    hits:  Vector[Hit];
+    row:   usize;
+    offer: str;
+    stale: bool;
+}
+
+# what the highlighted row is
+# ---
+# nothing: no row, as when nothing matches
+# item:    a match, its tag given
+# typed:   the text as it stands
+pub tag Chosen: u8 {
+    nothing;
+    item: usize;
+    typed;
+}
+
+# set up an empty list
+pub fun init(m: *Matches) {
+    m.items = mem.list[Item]();
+    m.hits  = mem.list[Hit]();
+    m.text  = field.text(?m.data[0], CAP, nil);
+}
+
+fun clear(m: *Matches) {
+    var i: usize = 0;
+    for (i < m.items.len) {
+        mem.free(m.items.data[i].label);
+        mem.free(m.items.data[i].detail);
+        i = i + 1;
+    }
+    m.items.len = 0;
+    m.hits.len  = 0;
+}
+
+# release what the list holds
+pub fun free(m: *Matches) {
+    clear(m);
+    mem.drop[Item](?m.items);
+    mem.drop[Hit](?m.hits);
+}
+
+# start over with no items, the text set and replaced by the first key typed
+# ---
+# m:     the list
+# start: the text it starts with, or nil
+pub fun begin(m: *Matches, start: str) {
+    clear(m);
+    m.text = field.text(?m.data[0], CAP, start);
+    field.select_all(?m.text);
+    m.offer = nil;
+    m.row   = 0;
+    m.stale = true;
+}
+
+# have the text it started with edited, where it would be replaced by the first key
+pub fun edit(m: *Matches) {
+    m.text.all = false;
+}
+
+# offer the text as it stands on a row under the matches
+# ---
+# m:    the list
+# does: what taking it does, which must outlive the list's use
+pub fun offer(m: *Matches, does: str) {
+    m.offer = does;
+}
+
+# add an item to pick from
+# ---
+# m:      the list
+# label:  what is matched and shown, copied
+# detail: shown beside it, copied, or nil
+# tag:    the caller's number for it
+pub fun add(m: *Matches, label: str, detail: str, tag: usize) {
+    var d: str = nil;
+    if (detail != nil) { d = mem.dup(detail); }
+    mem.push[Item](?m.items, Item{label: mem.dup(label), detail: d, tag: tag});
+    m.stale = true;
+}
+
+# the label of the item a tag names, borrowed until the list starts over, or nil
+pub fun label(m: *Matches, tag: usize) str {
+    var i: usize = 0;
+    for (i < m.items.len) {
+        if (m.items.data[i].tag == tag) { ret m.items.data[i].label; }
+        i = i + 1;
+    }
+    ret nil;
+}
+
+# the label of a match, the best first
+pub fun hit(m: *Matches, i: usize) str {
+    ret m.items.data[m.hits.data[i].item].label;
+}
+
+# the rows listed: the matches, and the text as it stands where that is offered
+pub fun listed(m: *Matches) usize {
+    if (m.stale)                          { narrow(m); }
+    if (m.offer != nil && m.text.len > 0) { ret m.hits.len + 1; }
+    ret m.hits.len;
+}
+
+# what the highlighted row is
+pub fun chosen(m: *Matches) Chosen {
+    if (m.stale)            { narrow(m); }
+    if (m.row < m.hits.len) { ret Chosen.item{m.items.data[m.hits.data[m.row].item].tag}; }
+    if (m.row < listed(m))  { ret Chosen.typed{}; }
+    ret Chosen.nothing{};
+}
+
+# work out which items the text matches, best first
+fun narrow(m: *Matches) {
+    m.hits.len = 0;
+    var i: usize = 0;
+    for (i < m.items.len) {
+        val sc: i32 = fuzzy.score(m.items.data[i].label, m.text.data, m.text.len);
+        if (sc >= 0 || m.text.len == 0) {
+            # insertion into the best SHOWN_MAX, the order of equals kept
+            var at: usize = m.hits.len;
+            for (at > 0 && m.hits.data[at - 1].score < sc) { at = at - 1; }
+            if (at < SHOWN_MAX) {
+                mem.insert[Hit](?m.hits, at, Hit{item: i, score: sc});
+                if (m.hits.len > SHOWN_MAX) { m.hits.len = SHOWN_MAX; }
+            }
+        }
+        i = i + 1;
+    }
+    m.stale = false;
+    if (m.row >= listed(m)) { m.row = 0; }
+}
+
+# the rows the body takes: the text, and the list under it
+pub fun height(m: *Matches) i32 {
+    ret 1 + geom.clamp(listed(m)::i32, 1, TALL);
+}
+
+# name the keys the body takes
+pub fun keys(out: *popup.Keys) {
+    popup.add(out, "Up/Down", "Choose", popup.NONE);
+}
+
+# draw the text and the list under it and take their keys
+# ---
+# u:   the ui
+# pop: the popup it is the body of, confirmed when a row is pressed or entered
+# m:   the list
+pub fun body(u: *ui.Ui, pop: *popup.Popup, m: *Matches) {
+    val r:     geom.Rect = pop.body;
+    val count: usize     = listed(m);
+
+    # the list's keys first, so the field never sees them
+    if (ui.active(u)) {
+        for (ui.take(u, io.KEY_UP)) {
+            if (m.row > 0) { m.row = m.row - 1; }
+            or (count > 0) { m.row = count - 1; }
+        }
+        for (ui.take(u, io.KEY_DOWN) || ui.take(u, io.KEY_TAB)) {
+            if (m.row + 1 < count) { m.row = m.row + 1; }
+            or                     { m.row = 0; }
+        }
+    }
+
+    layout.push(u, geom.rect(r.x, r.y, r.w, 1), ui.Axis.column{}, 0);
+    val rs: ui.Response = field.field(u, "text", ?m.text, nil, nil);
+    layout.pop(u);
+    if (!rs.focused) { ui.focus(u, rs.id); }
+    if (rs.changed) {
+        m.row = 0;
+        narrow(m);
+    }
+    if (rs.activated) { popup.confirm(pop); }
+
+    val list: geom.Rect = geom.rect(r.x, r.y + 1, r.w, geom.max(r.h - 1, 0));
+    val n:    usize     = listed(m);
+    if (n == 0) {
+        if (m.text.len > 0) { ui.print_in(u, geom.rect(list.x + 1, list.y, geom.max(list.w - 1, 0), 1), "nothing matches", th.muted(?u.theme)); }
+        ret;
+    }
+    layout.push(u, list, ui.Axis.column{}, 0);
+    var rw: rows.Rows = rows.begin(u, "list", n, layout.cells(list.h));
+    rows.reveal(u, ?rw, m.row);
+    for (rows.next(u, ?rw)) {
+        # the last row is the text as it stands, where that is offered
+        var label:  str = m.text.data;
+        var detail: str = m.offer;
+        if (rw.index < m.hits.len) {
+            val it: *Item = ?m.items.data[m.hits.data[rw.index].item];
+            label  = it.label;
+            detail = it.detail;
+        }
+        val pick: ui.Response = rows.select(u, ?rw, ?m.row);
+        if (pick.clicked) { popup.confirm(pop); }
+        val line: geom.Rect  = geom.pad(rw.rect, geom.Edges{top: 0, right: 1, bottom: 0, left: 1});
+        val st:   cell.Style = rows.style(u, ?rw, m.row);
+        val end:  i32        = ui.print_in(u, line, label, st);
+        if (detail != nil) {
+            var faint: cell.Style = th.muted(?u.theme);
+            if (rw.index == m.row) { faint = st; }
+            val dw: i32 = ui.text_width(detail);
+            if (line.x + line.w - dw > end + 1) { ui.print(u, line.x + line.w - dw, line.y, detail, faint); }
+        }
+    }
+    rows.end(u, ?rw);
+    layout.pop(u);
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+
+test chosen__is_the_match_then_the_text_offered {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 9; }
+    mem.a = ?al;
+
+    var m: Matches;
+    init(?m);
+    begin(?m, nil);
+    add(?m, "file.save", nil, 7);
+    add(?m, "offset", nil, 9);
+    val first: Chosen = chosen(?m);
+    if (sel first.item) {
+        if (first.item != 7) { ret 1; }
+    }
+    or { ret 1; }
+
+    field.set(?m.text, "zz", 2);
+    m.stale = true;
+    val none: Chosen = chosen(?m);
+    if (!sel none.nothing) { ret 2; }
+
+    offer(?m, "make it");
+    val typed: Chosen = chosen(?m);
+    if (!sel typed.typed || listed(?m) != 1) { ret 3; }
+    if (height(?m) != 2)                     { ret 4; }
+    free(?m);
+}

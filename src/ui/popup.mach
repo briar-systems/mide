@@ -51,9 +51,11 @@ pub rec Keys {
 # ---
 # over:  centered over an area, as the view it changes
 # under: just under a row, or over it where there is no room under it
+# top:   centered across an area, a row below its top, as the palette is
 pub tag Place: u8 {
     over:  geom.Rect;
     under: geom.Rect;
+    top:   geom.Rect;
 }
 
 # what a popup is and holds, given to begin
@@ -219,7 +221,12 @@ pub fun wrapped(s: str, w: i32, most: i32) i32 {
 }
 
 # draw text wrapped to a rect, the last row cut with an ellipsis when it runs on
-fun print_wrapped(u: *ui.Ui, r: geom.Rect, s: str, st: cell.Style) {
+# ---
+# u:  the ui
+# r:  where it goes
+# s:  the text
+# st: how it is drawn
+pub fun print_wrapped(u: *ui.Ui, r: geom.Rect, s: str, st: cell.Style) {
     var i: usize = 0;
     var y: i32   = r.y;
     for (s[i] != 0 && y < r.y + r.h) {
@@ -245,6 +252,11 @@ fun boxed(u: *ui.Ui, place: Place, w: i32, h: i32) geom.Rect {
         val c: geom.Rect = geom.centered(place.over, bw, bh);
         x = c.x;
         y = c.y;
+    }
+    or (sel place.top) {
+        val area: geom.Rect = place.top;
+        x = area.x + (area.w - bw) / 2;
+        y = area.y + 1;
     }
     or {
         val row: geom.Rect = place.under;

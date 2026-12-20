@@ -11,7 +11,7 @@ use mide.core.app;
 use mide.core.app.App;
 use mide.core.panels;
 use mide.text.doc.Doc;
-use mide.ui.prompt;
+use mide.text.fuzzy;
 use mide.ui.views;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
@@ -136,7 +136,7 @@ pub fun listing(list: *Vector[Choice], f: *u8, n: usize, out: *Vector[Line]) {
     }
     var scores: Vector[i32] = mem.list[i32]();
     for (i < list.len) {
-        val sc: i32 = prompt.score(list.data[i].label, f, n);
+        val sc: i32 = fuzzy.score(list.data[i].label, f, n);
         if (sc >= 0) {
             var at: usize = out.len;
             for (at > 0 && scores.data[at - 1] < sc) { at = at - 1; }

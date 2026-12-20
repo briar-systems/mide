@@ -17,7 +17,6 @@ use loom.core.io;
 use loom.core.layout;
 use th: loom.core.theme;
 use loom.core.ui;
-use loom.widgets.confirm;
 use loom.widgets.field;
 use loom.widgets.rows;
 use tw: loom.widgets.tree;
@@ -53,6 +52,7 @@ use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.text.edit;
 use mide.ui.arrange;
+use mide.ui.body.yesno;
 use mide.ui.buttons;
 use mide.ui.canvas;
 use mide.ui.editor;
@@ -62,6 +62,7 @@ use mide.ui.hints;
 use mide.ui.menu;
 use mide.ui.panel;
 use mide.ui.panes;
+use mide.ui.popup;
 use mide.ui.prompt;
 use mide.ui.search;
 use mide.ui.settings;
@@ -1232,24 +1233,62 @@ fun clicked(a: *App, box: geom.Rect, command: str) {
     if (ui.pressed(a.u, box, io.BUTTON_LEFT) != nil) { commands.want(a, command); }
 }
 
+# the yes or no question while one is open, and what comes of it
+fun question(a: *App) {
+    if (!a.ask) { ret; }
+    val u:    *ui.Ui     = a.u;
+    val text: str        = mem.z(?a.question);
+    val w:    i32        = yesno.width(text, u.screen.w - 8);
+    var h:    popup.Head = popup.Head{
+        key:   "ask",
+        title: "mide",
+        enter: "Answer",
+        esc:   "No",
+        look:  a.cfg.part[config.P_KEY],
+        w:     w,
+        h:     yesno.height(text, w),
+        place: popup.Place.over{u.screen}
+    };
+    yesno.keys(?h.keys);
+    popup.all(?h, ?a.ask_keys);
+    var p:   popup.Popup   = popup.begin(u, ?h);
+    val got: yesno.Got     = yesno.body(u, ?p, ?a.answer, text);
+    val out: popup.Outcome = popup.end(u, ?p);
+
+    var yes: bool = false;
+    if (sel got.yes)     { yes = true; }
+    or (sel got.no)      { yes = false; }
+    or (sel out.confirm) { yes = a.answer.yes; }
+    or (!sel out.cancel) { ret; }
+    a.ask = false;
+    ui.redraw(u);
+    if (yes) { commands.agreed(a); }
+    or       { commands.declined(a); }
+}
+
 # the key bar: the keys that matter where the keyboard is, and for what is going on
 fun keybar(a: *App, r: geom.Rect) {
     ui.fill(a.u, r, a.cfg.part[config.P_KEY_LABEL]);
-    var x: i32 = r.x + 1;
+    var x:   i32       = r.x + 1;
+    val bar: geom.Rect = geom.rect(x, r.y, geom.max(r.x + r.w - x, 0), 1);
     if (a.ask) {
-        named(a, hints.AT_ASK, r, x);
+        popup.bar(a.u, ?a.ask_keys, bar, a.cfg.part[config.P_KEY], a.cfg.part[config.P_KEY_LABEL]);
         ret;
     }
-    if (a.prompt.open || a.menu.open) {
-        named(a, hints.AT_PROMPT, r, x);
+    if (a.prompt.open) {
+        popup.bar(a.u, ?a.prompt.keys, bar, a.cfg.part[config.P_KEY], a.cfg.part[config.P_KEY_LABEL]);
+        ret;
+    }
+    if (a.menu.open) {
+        named(a, hints.AT_MENU, r, x);
         ret;
     }
     if (a.set.mode != app.SET_NONE) {
-        settings.bar(a, geom.rect(x, r.y, geom.max(r.x + r.w - x, 0), 1));
+        settings.bar(a, bar);
         ret;
     }
     if (a.tview.mode != app.SET_NONE) {
-        taskview.bar(a, geom.rect(x, r.y, geom.max(r.x + r.w - x, 0), 1));
+        taskview.bar(a, bar);
         ret;
     }
     if (a.dbg.state == app.DEBUG_STOPPED)                 { x = named(a, hints.AT_PAUSED, r, x); }
@@ -1512,10 +1551,8 @@ pub fun frame(a: *App) {
     taskview.over(a);
     menu.view(a);
 
-    commands.answer(a, prompt.view(u, ?a.prompt));
-    val said: confirm.Answer = confirm.confirm(u, "ask", "mide", mem.z(?a.question), ?a.ask);
-    if (sel said.yes) { commands.agreed(a); }
-    or (sel said.no)  { commands.declined(a); }
+    commands.answer(a, prompt.view(u, ?a.prompt, a.cfg.part[config.P_KEY]));
+    question(a);
 
     # what the frame's keys and pointer changed is the user's doing
     val now: app.Where = app.where(a);
