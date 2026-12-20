@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The palette, every question asked with a line of text, extensions' `editor.pick` and `editor.ask`, and the yes or no question are popups like the Settings and Tasks ones: the same frame, a key bar in the box that names every key they take, the same on the editor's key bar, and a press on a key's name doing what the key does. The palette shows "nothing matches" where nothing does (#46).
 - A project's terminal comes back as a new shell in the project's folder, and a terminal tab is named Terminal rather than the title its program sets (#141).
 
+### Fixed
+
+- An extension whose compile runs out of memory fails to load, saying so, and mide goes on, on mevl 0.8.0 (#143).
+
 ## [0.9.2] - 2026-12-18
 
 ### Fixed
