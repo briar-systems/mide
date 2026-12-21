@@ -140,6 +140,21 @@ fun restore() {
 # where everything the process keeps is kept
 var store: heap.Heap;
 
+# what is said when settled fails
+val LEFT: str = "some projects could not be brought from the old state folder, and are still in it";
+
+# bring the projects kept where the state folder was up to 0.10 to where it is now, and say
+# whether none had to be left there
+fun settled() bool {
+    val from: str = config.old_state_path();
+    if (from == nil) { ret true; }
+    val to: str  = config.state_path();
+    val ok: bool = projects.bring(from, to);
+    mem.free(from);
+    mem.free(to);
+    ret ok;
+}
+
 #[symbol("main")]
 fun main(argc: i64, argv: **u8) i64 {
     # a heap, since most of what is kept is small: the words of a language, the lines of a file
@@ -227,7 +242,10 @@ fun main(argc: i64, argv: **u8) i64 {
         print.println(USAGE);
         ret 2;
     }
-    if (argc > 1 && str_equals(argv[1], "projects")) { ret listed(?argv[2], (argc - 2)::usize); }
+    if (argc > 1 && str_equals(argv[1], "projects")) {
+        if (!settled()) { print.eprintlnf("mide: {}", LEFT); }
+        ret listed(?argv[2], (argc - 2)::usize);
+    }
 
     var target: str  = nil;
     var tune:   bool = false;
@@ -257,6 +275,7 @@ fun main(argc: i64, argv: **u8) i64 {
         or { target = arg; }
         i = i + 1;
     }
+    val whole: bool = settled();
     # a project by its name is its folder
     var by_name: projects.Project;
     if (named != nil) {
@@ -358,6 +377,7 @@ fun main(argc: i64, argv: **u8) i64 {
     or (file != nil)                        { docs.open_file(?a, file); }
     or                                      { docs.fresh(?a); }
     if (tune)                               { views.show(?a, app.SETTINGS, true); }
+    if (!whole)                             { app.say(?a, app.ERROR, LEFT, nil); }
 
     var track: session.Track = session.Track.off{};
     if (a.cfg.mouse) { track = session.Track.drag{}; }

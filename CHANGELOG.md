@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The state folder is the one the system keeps for it: `~/Library/Application Support/mide` on macOS, where it was `~/.local/state/mide`. Projects kept in the old folder come along the first time mide starts, with their unsaved text and their own settings, and one that can't be brought stays where it is and mide says so. Linux keeps `~/.local/state/mide`, and Windows its local app data. An editor of an earlier version still running on macOS is not seen by the new version's agents until it is restarted (#148).
+- Building mide needs mach 8.19.1 or later (#146).
+
 ## [0.10.0] - 2026-12-21
 
 ### Added

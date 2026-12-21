@@ -1580,33 +1580,57 @@ pub fun home_text(out: *Bytes) bool {
 # mide in the host's state folder, owned, or nil when none is known: what this machine keeps
 # of the work done on it, its own paths and unsaved text, which never travels with the settings
 pub fun state_path() str {
-    # std's env.state_dir takes this place once mach-std#1336 is released
+    ret under(env.state_dir(mem.a), nil);
+}
+
+# where 0.10 and before kept what is in the state folder, owned, or nil when it is the same
+# folder or none is known
+pub fun old_state_path() str {
     var out: Bytes = mem.list[u8]();
-    if (!env_text("XDG_STATE_HOME", ?out)) {
-        $if ($mach.build.sys == $mach.sys.windows) {
-            if (!env_text("LOCALAPPDATA", ?out)) {
-                mem.drop[u8](?out);
-                ret nil;
-            }
-        }
-        $or {
-            if (!env_text("HOME", ?out)) {
-                mem.drop[u8](?out);
-                ret nil;
-            }
-            paths.append(?out, ".local");
-            paths.append(?out, "state");
-        }
+    fin { mem.drop[u8](?out); }
+    # a folder the user names was the state folder then too
+    if (env_text("XDG_STATE_HOME", ?out)) { ret nil; }
+    $if ($mach.build.sys == $mach.sys.windows) {
+        if (!env_text("LOCALAPPDATA", ?out)) { ret nil; }
+    }
+    $or {
+        if (!env_text("HOME", ?out)) { ret nil; }
+        paths.append(?out, ".local");
+        paths.append(?out, "state");
     }
     paths.append(?out, "mide");
-    val path: str = mem.dup(mem.z(?out));
-    mem.drop[u8](?out);
-    ret path;
+    val now: str = state_path();
+    if (now == nil) { ret nil; }
+    val same: bool = str_equals(now, mem.z(?out));
+    mem.free(now);
+    if (same) { ret nil; }
+    ret mem.dup(mem.z(?out));
 }
 
 # the user's settings file, owned by the caller, or nil when no home is known
 pub fun user_path() str {
     ret under(env.config_dir(mem.a), "config.toml");
+}
+
+test old_state_path__is_another_folder_only_where_the_state_folder_moved {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var set: Bytes = mem.list[u8]();
+    if (env_text("XDG_STATE_HOME", ?set)) { ret 77; }
+    val old: str = old_state_path();
+    $if ($mach.build.sys == $mach.sys.darwin) {
+        var home: Bytes = mem.list[u8]();
+        if (!env_text("HOME", ?home)) { ret 77; }
+        val was: str = paths.absolute(mem.z(?home), ".local/state/mide");
+        val now: str = paths.absolute(mem.z(?home), "Library/Application Support/mide");
+        if (old == nil || !str_equals(old, was)) { ret 2; }
+        if (!str_equals(state_path(), now))      { ret 3; }
+    }
+    $or ($mach.build.sys == $mach.sys.linux) {
+        if (old != nil) { ret 4; }
+    }
 }
 
 test defaults__give_every_part_text_that_shows_on_what_is_behind_it {

@@ -111,7 +111,7 @@ Tasks come from the language's tools, then what extensions offer, then each sett
 "View: Settings" (or `mide --settings`) shows every setting, color and key, searchable and grouped. `Enter` changes a value and `Delete` resets it. The same settings live in plain TOML:
 
 - yours, in `mide/config.toml` in your config folder (`~/.config` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows)
-- a project's own, kept beside its state in mide's state folder, read over yours. It's yours alone and never in the folder
+- a project's own, kept beside its state in mide's state folder (`~/.local/state/mide` on Linux, `~/Library/Application Support/mide` on macOS, `%LOCALAPPDATA%\mide` on Windows), read over yours. It's yours alone and never in the folder
 - a folder's, in `.mide.toml` at its root, read over both. It goes with the folder, to commit and share
 
 "Changes go to" at the top of the Settings view picks which file a change is written to, and each setting says which file its value comes from. Choosing this project's settings in a folder that isn't a project yet makes it one at the first change. A setting only your own settings may set, as `[mcp] enabled`, is passed over in a folder's `.mide.toml` and allowed in a project's own.
