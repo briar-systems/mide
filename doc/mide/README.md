@@ -1,6 +1,6 @@
 # mide
 
-Version 0.9.2.
+Version 0.10.0.
 
 | Artifact | Kind | Entry |
 | :--- | :--- | :--- |
