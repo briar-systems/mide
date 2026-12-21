@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-21
+
 ### Added
 
 - Terminals on macOS and Windows. The Terminal view, runs and tests that run in a terminal, and stopping them now work there: macOS through a pseudo terminal as Linux has, Windows through a pseudo console (ConPTY, Windows 10 1809 or later) in a job, so stopping a run ends everything it started. The default shell on Windows is `%COMSPEC%`. A debugged program on Windows gets no terminal of its own, since a pseudo console has no path a program opens (#141).
@@ -212,7 +214,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.9.2...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/briar-systems/mide/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/briar-systems/mide/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/briar-systems/mide/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/briar-systems/mide/compare/v0.8.0...v0.9.0
