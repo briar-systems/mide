@@ -26,7 +26,7 @@ tar xzf mide-*-linux-x86_64.tar.gz
 install mide ~/.local/bin/
 ```
 
-Builds are published for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64). The terminal pane is Linux only for now.
+Builds are published for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64). On Windows the terminal pane needs Windows 10 1809 or later.
 
 ## Start
 

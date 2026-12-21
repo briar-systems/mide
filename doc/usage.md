@@ -166,7 +166,7 @@ mide is the whole toolchain for writing one, with no mevl of its own to install:
 
 ## Not there yet
 
-- The terminal pane is Linux only. Elsewhere a debugged program's output comes through the debugger.
+- On Windows a debugged program has no terminal of its own, and its output comes through the debugger.
 - The terminal has no selection or copy of its own. Use your terminal's.
 - Paste from the system clipboard comes through your terminal's paste. Copy reaches it through OSC 52.
 - The debugger follows one thread, without watch expressions or conditional breakpoints.
