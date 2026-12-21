@@ -1,7 +1,7 @@
 [project]
 id = "mide"
 version = "0.10.0"
-mach = "^8.11.1"
+mach = "^8.19.1"
 src = "src"
 work = "out/{target.name}/{profile.name}"
 
@@ -77,8 +77,8 @@ pin = "d2c55732b0cc3b1d86adbe584153c7f6bca0740c"
 
 [dep.std]
 git = "https://github.com/briar-systems/mach-std"
-version = "^10.19.0"
-pin = "269182a4c0c2b09f8677dc999d929eb31b5ad2fc"
+version = "^10.22.0"
+pin = "fe1aec8331f201aec30eb7d1cd0222c314160e0c"
 
 [dep.git]
 git = "https://github.com/briar-systems/mach-git"
