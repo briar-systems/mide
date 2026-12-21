@@ -17,7 +17,9 @@ Source: [`src/ui/buttons.mach`](../../../src/ui/buttons.mach)
 | Functions | |
 | :--- | :--- |
 | [`key_name`](#key_name) | the name of the key a button names, appended |
+| [`width`](#width) | the cells a button's face takes: its key, a blank when it has one, and what it does, with a blank either side |
 | [`draw`](#draw) | draw buttons in rows from a line down, each its key and what it does, a row of them and the line under it for why one cannot be pressed |
+| [`line`](#line) | draw buttons in lines from a line down, with no line under them, for those whose why need not be said: one that cannot be pressed is greyed, and its why is not shown |
 
 ---
 
@@ -61,6 +63,21 @@ pub fun key_name(a: *App, b: *Button, out: *Bytes)
 
 the name of the key a button names, appended
 
+### width
+
+```mach
+pub fun width(a: *App, b: *Button) i32
+```
+
+the cells a button's face takes: its key, a blank when it has one, and what it does, with
+a blank either side
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `b` | the button |
+| **returns** | its width |
+
 ### draw
 
 ```mach
@@ -69,6 +86,24 @@ pub fun draw(a: *App, r: loom.core.geom.Rect, y: *i32, bs: *Button, n: usize) us
 
 draw buttons in rows from a line down, each its key and what it does, a row of them and
 the line under it for why one cannot be pressed
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `r` | where they may go |
+| `y` | the line they start on, moved past them |
+| `bs` | the buttons |
+| `n` | how many there are |
+| **returns** | the one pressed, or NONE |
+
+### line
+
+```mach
+pub fun line(a: *App, r: loom.core.geom.Rect, y: *i32, bs: *Button, n: usize) usize
+```
+
+draw buttons in lines from a line down, with no line under them, for those whose why need
+not be said: one that cannot be pressed is greyed, and its why is not shown
 
 | Parameter | |
 | :--- | :--- |

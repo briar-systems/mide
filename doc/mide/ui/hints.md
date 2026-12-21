@@ -31,16 +31,16 @@ Source: [`src/ui/hints.mach`](../../../src/ui/hints.mach)
 | `AT_EMPTY` | `u8` | `4` | a pane with nothing in it, whose chooser takes typing |
 | `AT_PAUSED` | `u8` | `5` | a debugged program is stopped |
 | `AT_RUNNING` | `u8` | `6` | something is running |
-| `AT_PROMPT` | `u8` | `7` | a prompt is open |
-| `AT_ASK` | `u8` | `8` | a yes or no question is open |
-| `AT_SET` | `u8` | `9` | the settings view |
-| `AT_FOLDED` | `u8` | `10` | a folded pane |
-| `AT_FILES` | `u8` | `11` | the file tree |
-| `AT_EXT` | `u8` | `12` | the extensions view |
-| `AT_SEARCH` | `u8` | `13` | the extensions view's search |
-| `AT_TASKS` | `u8` | `14` | the tasks view |
-| `COUNT` | `usize` | `85` |  |
-| `TABLE` | `[COUNT]Hint` |  |  |
+| `AT_MENU` | `u8` | `7` | a menu is open |
+| `AT_SET` | `u8` | `8` | the settings view |
+| `AT_FOLDED` | `u8` | `9` | a folded pane |
+| `AT_FILES` | `u8` | `10` | the file tree |
+| `AT_EXT` | `u8` | `11` | the extensions view |
+| `AT_SEARCH` | `u8` | `12` | the extensions view's search |
+| `AT_TASKS` | `u8` | `13` | the tasks view |
+| `AT_VIEW` | `u8` | `14` | a view with nothing to type into, as a terminal whose program ended |
+| `COUNT` | `usize` | `89` |  |
+| `TABLE` | `[COUNT]Hint` | `[COUNT]Hint{...}` |  |
 
 ## Types
 

@@ -21,7 +21,7 @@ Source: [`src/mcp/tools.mach`](../../../src/mcp/tools.mach)
 | Name | Type | Value | |
 | :--- | :--- | :--- | :--- |
 | `COUNT` | `usize` | `25` |  |
-| `TOOLS` | `[COUNT]Tool` |  |  |
+| `TOOLS` | `[COUNT]Tool` | `[COUNT]Tool{...}` |  |
 
 ## Functions
 

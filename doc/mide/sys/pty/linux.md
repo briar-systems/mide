@@ -22,11 +22,23 @@ Uses types from [`mide.base.mem`](../../base/mem.md).
 | [`supported`](#supported) | whether this system has a pty |
 | [`resize`](#resize) | tell the terminal its size, which tells the child's foreground job |
 | [`lend`](#lend) | open a pseudo terminal with no child, for a program something else starts on it |
-| [`folder`](#folder) | append the folder the child is in now, as the system says |
 | [`release`](#release) | give back the end kept open for a terminal lent out |
 | [`open`](#open) | start a program on a new pseudo terminal |
+| [`lent`](#lent) | whether the terminal was lent out, with no child of its own |
+| [`output`](#output) | the handle the child's output is read from, which the caller owns from here |
+| [`write`](#write) | write the child's input |
+| [`ended`](#ended) | whether the child has ended |
+| [`stop`](#stop) | end the child and everything it started |
+| [`close`](#close) | let go of what the pty holds once its child has ended, its output handle being the caller's |
 
 ---
+
+## Constants
+
+| Name | Type | Value | |
+| :--- | :--- | :--- | :--- |
+| `SHELL` | `str` | `"/bin/sh"` | the shell a terminal runs where none is named |
+| `SHELL_VAR` | `str` | `"SHELL"` | the variable that names the user's |
 
 ## Types
 
@@ -44,7 +56,7 @@ a pseudo terminal and the child on it
 
 | Field | Type | |
 | :--- | :--- | :--- |
-| `master` | `usize` | the handle the child's output is read from and its input written to |
+| `master` | `usize` | the handle the child's output is read from and its input written to, which the pipe output is given to owns |
 | `pid` | `i64` | the child's process id, which is also its process group, 0 for a terminal lent out |
 | `slave` | `usize` | the other end, kept open while the terminal is lent out |
 
@@ -90,20 +102,6 @@ the other end stays open here, so the terminal outlives each program that uses i
 | `name` | receives the path a program opens to be on it |
 | **returns** | whether it opened |
 
-### folder
-
-```mach
-pub fun folder(p: *Pty, out: *mide.base.mem.Bytes) bool
-```
-
-append the folder the child is in now, as the system says
-
-| Parameter | |
-| :--- | :--- |
-| `p` | the pty |
-| `out` | receives the folder |
-| **returns** | whether there is a child the system says it of |
-
 ### release
 
 ```mach
@@ -130,4 +128,65 @@ start a program on a new pseudo terminal
 | `rows` | the terminal's rows |
 | `cols` | its columns |
 | **returns** | whether it started |
+
+### lent
+
+```mach
+pub fun lent(p: *Pty) bool
+```
+
+whether the terminal was lent out, with no child of its own
+
+### output
+
+```mach
+pub fun output(p: *Pty) usize
+```
+
+the handle the child's output is read from, which the caller owns from here
+
+### write
+
+```mach
+pub fun write(p: *Pty, s: *u8, n: usize) i64
+```
+
+write the child's input
+
+| Parameter | |
+| :--- | :--- |
+| `p` | the pty |
+| `s` | the bytes |
+| `n` | how many |
+| **returns** | how many it took, or a negative error |
+
+### ended
+
+```mach
+pub fun ended(p: *Pty, code: *i32) bool
+```
+
+whether the child has ended
+
+| Parameter | |
+| :--- | :--- |
+| `p` | the pty |
+| `code` | receives its exit code once it has |
+| **returns** | it has ended, or cannot be waited on |
+
+### stop
+
+```mach
+pub fun stop(p: *Pty)
+```
+
+end the child and everything it started
+
+### close
+
+```mach
+pub fun close(p: *Pty)
+```
+
+let go of what the pty holds once its child has ended, its output handle being the caller's
 

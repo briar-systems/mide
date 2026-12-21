@@ -29,9 +29,7 @@ what a project keeps of the editor, as the text of its state file and back
     opener = "briar-systems/hex.bytes"
 
     [[tab]]
-    kind  = "terminal"
-    dir   = "/home/ann/src/mide"
-    title = "fish"
+    kind = "terminal"
 
     [panel."ann/git.status"]
     state = "..."
@@ -39,8 +37,8 @@ what a project keeps of the editor, as the text of its state file and back
 the panes are the layout module's numbered line, and the tab of each number is a [[tab]]
 in that order: a document's view with its cursors (anchor line and column, then head), its
 scroll and, when it is unsaved, its text as base64 and its file as it was then; a file an
-extension's opener showed, by the opener's name; a terminal's
-folder and title; a canvas's command and its cells, each as the message that does it. focus
+extension's opener showed, by the opener's name; a terminal, which comes back as a new
+shell in the project's folder; a canvas's command and its cells, each as the message that does it. focus
 and docs are the places among the line's panes of the one with the keyboard and the one
 documents open in. run and test name the run and the test the user chose, empty for none
 of them. a [panel] table is what an extension's view keeps, by the view's name.
@@ -99,7 +97,6 @@ pub rec Tab {
     unsaved: bool;
     text:    Bytes;
     disk:    Stamp;
-    dir:     str;
     run:     str;
     cells:   str;
 }
@@ -112,7 +109,7 @@ one tab of the table
 | `kind` | `u8` | what it is |
 | `path` | `str` | a document's file, or nil for one with none. owned |
 | `opener` | `str` | the full name of the opener a file was shown by, or nil for a document. owned |
-| `title` | `str` | a terminal's or a canvas's title, or a document's with no file. owned or nil |
+| `title` | `str` | a canvas's title, or a document's with no file. owned or nil |
 | `sels` | `Vector[Sel]` | a document's selections |
 | `main` | `usize` | which is the primary |
 | `top` | `usize` | the first line shown |
@@ -121,7 +118,6 @@ one tab of the table
 | `unsaved` | `bool` | the document holds text not on disk, which text is |
 | `text` | `Bytes` | that text, as its file would hold it |
 | `disk` | `Stamp` | its file as it was when the text was kept |
-| `dir` | `str` | a terminal's folder, owned or nil |
 | `run` | `str` | a canvas's command, as the message that asks for it, owned or nil |
 | `cells` | `str` | what is drawn on a canvas, as the message that draws it, owned or nil |
 

@@ -13,7 +13,7 @@ is asked for and is not on screen, and any pane takes any kind.
 
 Source: [`src/core/app.mach`](../../../src/core/app.mach)
 
-Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), [`mide.core.keymap`](keymap.md), [`mide.core.tasks`](tasks.md), [`mide.lang.build`](../lang/build.md), [`mide.lang.dap`](../lang/dap.md), [`mide.lang.language`](../lang/language.md), [`mide.lang.lsp`](../lang/lsp.md), [`mide.lang.problems`](../lang/problems.md), [`mide.lang.shape`](../lang/shape.md), [`mide.sys.watch`](../sys/watch.md), [`mide.term.terminal`](../term/terminal.md), [`mide.text.doc`](../text/doc.md), [`mide.text.edit`](../text/edit.md), [`mide.ui.body.choice`](../ui/body/choice.md), [`mide.ui.body.chord`](../ui/body/chord.md), [`mide.ui.body.color`](../ui/body/color.md), [`mide.ui.body.entries`](../ui/body/entries.md), [`mide.ui.body.number`](../ui/body/number.md), [`mide.ui.body.table`](../ui/body/table.md), [`mide.ui.body.text`](../ui/body/text.md), [`mide.ui.panes`](../ui/panes.md), [`mide.ui.popup`](../ui/popup.md), [`mide.ui.prompt`](../ui/prompt.md).
+Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), [`mide.core.keymap`](keymap.md), [`mide.core.tasks`](tasks.md), [`mide.lang.build`](../lang/build.md), [`mide.lang.dap`](../lang/dap.md), [`mide.lang.language`](../lang/language.md), [`mide.lang.lsp`](../lang/lsp.md), [`mide.lang.problems`](../lang/problems.md), [`mide.lang.shape`](../lang/shape.md), [`mide.sys.watch`](../sys/watch.md), [`mide.term.terminal`](../term/terminal.md), [`mide.text.doc`](../text/doc.md), [`mide.text.edit`](../text/edit.md), [`mide.ui.body.choice`](../ui/body/choice.md), [`mide.ui.body.chord`](../ui/body/chord.md), [`mide.ui.body.color`](../ui/body/color.md), [`mide.ui.body.entries`](../ui/body/entries.md), [`mide.ui.body.number`](../ui/body/number.md), [`mide.ui.body.table`](../ui/body/table.md), [`mide.ui.body.text`](../ui/body/text.md), [`mide.ui.body.yesno`](../ui/body/yesno.md), [`mide.ui.panes`](../ui/panes.md), [`mide.ui.popup`](../ui/popup.md), [`mide.ui.prompt`](../ui/prompt.md).
 
 | Type | | |
 | :--- | :--- | :--- |
@@ -88,10 +88,11 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | `EDITOR` | `Zone` | `0` | a document |
 | `LIST` | `Zone` | `1` | a list or a tree |
 | `FIND` | `Zone` | `2` | the find bar |
-| `TERM` | `Zone` | `3` | a terminal, which takes nearly every key |
+| `TERM` | `Zone` | `3` | a terminal whose program is running, which takes nearly every key |
 | `IDLE` | `Zone` | `4` | a folded pane, which takes none |
 | `DRAWN` | `Zone` | `5` | a canvas, which takes every key no command is bound to |
 | `TYPE` | `Zone` | `6` | a field in a view, which takes the keys that type |
+| `VIEW` | `Zone` | `7` | a view with nothing to type into, as a terminal whose program ended, which takes none |
 | `DOC` | `Kind` | `0` |  |
 | `FILES` | `Kind` | `1` |  |
 | `OUTLINE` | `Kind` | `2` |  |
@@ -111,7 +112,7 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | `DOCK_NONE` | `u8` | `0` | the side of the screen a kind opens at |
 | `DOCK_LEFT` | `u8` | `1` |  |
 | `DOCK_BOTTOM` | `u8` | `2` |  |
-| `VIEWS` | `[KINDS]Info` |  |  |
+| `VIEWS` | `[KINDS]Info` | `[KINDS]Info{...}` |  |
 | `THEN_NOTHING` | `u8` | `0` | what follows a build that succeeds |
 | `THEN_RUN` | `u8` | `1` |  |
 | `THEN_DEBUG` | `u8` | `2` |  |
@@ -520,6 +521,7 @@ pub rec TasksView {
     entries: mide.ui.body.entries.Entries;
     table:   mide.ui.body.table.Table;
     drawn:   bool;
+    to_keys: bool;
 }
 ```
 
@@ -539,6 +541,7 @@ the tasks view
 | `entries` | `mide.ui.body.entries.Entries` | the list popup's body |
 | `table` | `mide.ui.body.table.Table` | the table popup's body |
 | `drawn` | `bool` | the view was drawn this frame |
+| `to_keys` | `bool` | the list of keys takes the keyboard on the next frame, as after New |
 
 ### Settings
 
@@ -757,6 +760,8 @@ pub rec App {
     pull_y:     i32;
     unfolded:   usize;
     question:   Bytes;
+    answer:     mide.ui.body.yesno.YesNo;
+    ask_keys:   mide.ui.popup.Keys;
     quit:       bool;
     page:       usize;
     problems:   mide.lang.problems.List;
@@ -849,6 +854,8 @@ everything the editor is
 | `pull_y` | `i32` | and the row |
 | `unfolded` | `usize` | the pane a press opened, until a new run of presses begins, or NONE |
 | `question` | `Bytes` | its text |
+| `answer` | `mide.ui.body.yesno.YesNo` | its answer under way |
+| `ask_keys` | `mide.ui.popup.Keys` | every key its popup takes, for the key bar |
 | `quit` | `bool` | the loop should end |
 | `page` | `usize` | lines the editor shows, which a page motion moves by |
 | `problems` | `mide.lang.problems.List` | what the compiler and the language server found |

@@ -37,7 +37,7 @@ Uses types from [`mide.core.app`](app.md), [`mide.core.panels`](panels.md).
 | `VIEWS` | `Group` | `1` |  |
 | `PANELS` | `Group` | `2` |  |
 | `GROUPS` | `usize` | `3` |  |
-| `HEADINGS` | `[GROUPS]str` |  | what each group is headed, in the order of the groups |
+| `HEADINGS` | `[GROUPS]str` | `[GROUPS]str{...}` | what each group is headed, in the order of the groups |
 | `NONE` | `usize` | `0 - 1` | no choice: a row that is a heading |
 
 ## Types

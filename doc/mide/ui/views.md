@@ -45,7 +45,7 @@ Uses types from [`mide.core.app`](../core/app.md), [`mide.core.panels`](../core/
 
 | Name | Type | Value | |
 | :--- | :--- | :--- | :--- |
-| `OWN` | `[app.KINDS]Own` |  | the kinds whose tabs have items of their own that are not documents, in the order of the app's kinds |
+| `OWN` | `[app.KINDS]Own` | `[app.KINDS]Own{...}` | the kinds whose tabs have items of their own that are not documents, in the order of the app's kinds |
 
 ## Types
 

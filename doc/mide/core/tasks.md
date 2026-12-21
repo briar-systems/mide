@@ -35,6 +35,7 @@ Source: [`src/core/tasks.mach`](../../../src/core/tasks.mach)
 | Type | | |
 | :--- | :--- | :--- |
 | [`Group`](#group) | `def` | the key a task is under |
+| [`Key`](#key) | `rec` | one key of a [[task]] |
 | [`Tool`](#tool) | `def` | the language's tool a task made from one starts |
 | [`Task`](#task) | `rec` | one task |
 
@@ -73,13 +74,29 @@ Source: [`src/core/tasks.mach`](../../../src/core/tasks.mach)
 | `TEST` | `Group` | `2` | F6 |
 | `RUN` | `Group` | `3` | Ctrl+F5, and F5 under the debugger |
 | `GROUPS` | `usize` | `4` |  |
-| `GROUP_NAMES` | `[GROUPS]str` |  |  |
+| `GROUP_NAMES` | `[GROUPS]str` | `[GROUPS]str{...}` |  |
+| `NAME` | `usize` | `0` | the keys of a [[task]], in the order the Tasks view lists them and a file writes them, the four that say what it starts together |
+| `PROGRAM` | `usize` | `1` |  |
+| `COMMAND` | `usize` | `2` |  |
+| `ARTIFACT` | `usize` | `3` |  |
+| `TOOL` | `usize` | `4` |  |
+| `ARGS` | `usize` | `5` |  |
+| `DIR` | `usize` | `6` |  |
+| `ENV` | `usize` | `7` |  |
+| `NEEDS` | `usize` | `8` |  |
+| `BACKGROUND` | `usize` | `9` |  |
+| `READY` | `usize` | `10` |  |
+| `PROBLEMS` | `usize` | `11` |  |
+| `GROUP` | `usize` | `12` |  |
+| `DEFAULT` | `usize` | `13` |  |
+| `KEYS_N` | `usize` | `14` |  |
+| `KEYS` | `[KEYS_N]Key` | `[KEYS_N]Key{...}` |  |
 | `NO_TOOL` | `Tool` | `0` |  |
 | `TOOL_BUILD` | `Tool` | `1` |  |
 | `TOOL_RUN` | `Tool` | `2` |  |
 | `TOOL_TEST` | `Tool` | `3` |  |
 | `TOOLS` | `usize` | `4` |  |
-| `TOOL_NAMES` | `[TOOLS]str` |  |  |
+| `TOOL_NAMES` | `[TOOLS]str` | `[TOOLS]str{...}` |  |
 
 ## Variables
 
@@ -96,6 +113,22 @@ pub def Group: u8
 ```
 
 the key a task is under
+
+### Key
+
+```mach
+pub rec Key {
+    key:     str;
+    example: str;
+}
+```
+
+one key of a [[task]]
+
+| Field | Type | |
+| :--- | :--- | :--- |
+| `key` | `str` | its name in the file |
+| `example` | `str` | a value as a file writes it, shown commented out in a task begun in one |
 
 ### Tool
 

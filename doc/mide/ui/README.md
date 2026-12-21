@@ -20,7 +20,7 @@
 | [`panel`](panel.md) | the view of a panel an extension fills: its rows, lined up in its columns, and the detail of the row the cursor is on beside them |
 | [`panes`](panes.md) | the panes: the screen cut into a tree of splits, each leaf a stack of tabs |
 | [`popup`](popup.md) | a popup: a box over a view that changes one thing, around a body of the caller's own |
-| [`prompt`](prompt.md) | the prompt: a line of text over a list narrowed by what is typed |
+| [`prompt`](prompt.md) | the prompt: a line of text over a list narrowed by what is typed, in a popup |
 | [`resume`](resume.md) | a project's editor: kept as it changes, and opened where it was left off |
 | [`scrollbar`](scrollbar.md) | a document's scroll bar: where its thumb is, what a cell of its track stands for, and the marks folded into its cells |
 | [`search`](search.md) | find and replace in the document being worked on |

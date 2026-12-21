@@ -2,19 +2,19 @@
 
 # mide.ui.prompt
 
-the prompt: a line of text over a list narrowed by what is typed
+the prompt: a line of text over a list narrowed by what is typed, in a popup
 
 one popup serves every question the editor asks: which command, which file, which line,
 what name. a host opens it with a kind of its own choosing, adds the items there are to
-pick from, and reads the answer the frame it is accepted. the list is narrowed and
-ordered by a fuzzy match of the text, and a prompt opened free takes the text itself when
-nothing is picked.
+pick from, and reads the answer the frame it is accepted. the list is the matches body,
+and a prompt opened free takes the text itself when nothing is picked.
 
 Source: [`src/ui/prompt.mach`](../../../src/ui/prompt.mach)
 
+Uses types from [`mide.ui.body.matches`](body/matches.md), [`mide.ui.popup`](popup.md).
+
 | Type | | |
 | :--- | :--- | :--- |
-| [`Item`](#item) | `rec` | one thing to pick |
 | [`Prompt`](#prompt) | `rec` | the prompt's state |
 | [`Answer`](#answer) | `tag` | what a frame of the prompt came to |
 
@@ -27,37 +27,13 @@ Source: [`src/ui/prompt.mach`](../../../src/ui/prompt.mach)
 | [`offer`](#offer) | offer the text as it stands on a row under the matches |
 | [`add`](#add) | add an item to pick from |
 | [`label`](#label) | the label of the item a tag names, borrowed until the next question, or nil |
-| [`score`](#score) | how well some typed text matches a label: its characters in order, scored higher when they run together and when they start a word, -1 when they are not all there |
+| [`typed`](#typed) | the text typed |
+| [`forget`](#forget) | forget the text typed |
 | [`view`](#view) | draw the prompt while it is open and report what came of it |
 
 ---
 
-## Constants
-
-| Name | Type | Value | |
-| :--- | :--- | :--- | :--- |
-| `NONE` | `usize` | `0 - 1` | no item |
-| `TEXT_CAP` | `usize` | `512` | bytes of text a prompt holds |
-
 ## Types
-
-### Item
-
-```mach
-pub rec Item {
-    label:  str;
-    detail: str;
-    tag:    usize;
-}
-```
-
-one thing to pick
-
-| Field | Type | |
-| :--- | :--- | :--- |
-| `label` | `str` | what is matched and shown, owned |
-| `detail` | `str` | shown faint beside it, owned, or nil |
-| `tag` | `usize` | the host's own number for it |
 
 ### Prompt
 
@@ -67,13 +43,8 @@ pub rec Prompt {
     kind:  usize;
     title: str;
     free:  bool;
-    typed: str;
-    data:  [TEXT_CAP]u8;
-    text:  loom.widgets.field.Text;
-    items: Vector[Item];
-    hits:  Vector[Hit];
-    row:   usize;
-    stale: bool;
+    list:  mide.ui.body.matches.Matches;
+    keys:  mide.ui.popup.Keys;
 }
 ```
 
@@ -83,15 +54,10 @@ the prompt's state
 | :--- | :--- | :--- |
 | `open` | `bool` | it is shown |
 | `kind` | `usize` | the host's own number for the question asked |
-| `title` | `str` | shown before the text, borrowed |
+| `title` | `str` | the popup's title, borrowed |
 | `free` | `bool` | the text itself is an answer |
-| `typed` | `str` | what taking the text as it stands does, shown on a row of its own under the matches so it can be chosen over them, or nil for no such row |
-| `data` | `[TEXT_CAP]u8` | the text's bytes |
-| `text` | `loom.widgets.field.Text` | the text |
-| `items` | `Vector[Item]` | what there is to pick from |
-| `hits` | `Vector[Hit]` | the items the text matches, best first |
-| `row` | `usize` | the highlighted match |
-| `stale` | `bool` | the matches need working out again |
+| `list` | `mide.ui.body.matches.Matches` | the text and what there is to pick from |
+| `keys` | `mide.ui.popup.Keys` | every key the popup takes, for the editor's key bar |
 
 ### Answer
 
@@ -143,7 +109,7 @@ open the prompt on a new question, with no items yet
 | :--- | :--- |
 | `p` | the prompt |
 | `kind` | the host's number for the question |
-| `title` | shown before the text, which must outlive the prompt's being open |
+| `title` | the popup's title, which must outlive the prompt's being open |
 | `start` | the text it starts with, or nil |
 | `free` | accept the text itself when no item is picked |
 
@@ -191,26 +157,26 @@ pub fun label(p: *Prompt, tag: usize) str
 
 the label of the item a tag names, borrowed until the next question, or nil
 
-### score
+### typed
 
 ```mach
-pub fun score(label: str, f: *u8, n: usize) i32
+pub fun typed(p: *Prompt) str
 ```
 
-how well some typed text matches a label: its characters in order, scored higher when
-they run together and when they start a word, -1 when they are not all there
+the text typed
 
-| Parameter | |
-| :--- | :--- |
-| `label` | the label |
-| `f` | the typed text |
-| `n` | its length |
-| **returns** | the score, higher the better |
+### forget
+
+```mach
+pub fun forget(p: *Prompt)
+```
+
+forget the text typed
 
 ### view
 
 ```mach
-pub fun view(u: *loom.core.ui.Ui, p: *Prompt) Answer
+pub fun view(u: *loom.core.ui.Ui, p: *Prompt, look: loom.core.cell.Style) Answer
 ```
 
 draw the prompt while it is open and report what came of it
@@ -219,5 +185,6 @@ draw the prompt while it is open and report what came of it
 | :--- | :--- |
 | `u` | the ui to draw into |
 | `p` | the prompt |
+| `look` | how a key's name is drawn on the key bar |
 | **returns** | the answer this frame, the prompt closed on any but none |
 

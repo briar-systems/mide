@@ -39,7 +39,7 @@ pub rec Peer {
     live:  bool;
     raw:   Bytes;
     body:  Bytes;
-    msg:   mide.base.js.Value;
+    msg:   mide.base.js.Doc;
     held:  bool;
     junk:  Bytes;
 }
@@ -53,7 +53,7 @@ a child spoken to in messages
 | `live` | `bool` | it was started and has not been stopped |
 | `raw` | `Bytes` | what it wrote that is not yet read as messages |
 | `body` | `Bytes` | the bytes of the message last handed over, which its tree points into |
-| `msg` | `mide.base.js.Value` | that message |
+| `msg` | `mide.base.js.Doc` | that message |
 | `held` | `bool` | msg holds a tree to release |
 | `junk` | `Bytes` | the end of what it wrote to its error stream, read so the stream never fills |
 

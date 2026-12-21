@@ -68,6 +68,7 @@ Uses types from [`mide.core.tasks`](tasks.md).
 | [`cache_path`](#cache_path) | the folder kept for this machine alone, mide in the host's cache folder, owned, or nil when std finds none: what can be fetched again, and what a person agreed to here, which must not travel with the settings |
 | [`home_text`](#home_text) | the user's home folder, appended, or false when std finds none |
 | [`state_path`](#state_path) | mide in the host's state folder, owned, or nil when none is known: what this machine keeps of the work done on it, its own paths and unsaved text, which never travels with the settings |
+| [`old_state_path`](#old_state_path) | where 0.10 and before kept what is in the state folder, owned, or nil when it is the same folder or none is known |
 | [`user_path`](#user_path) | the user's settings file, owned by the caller, or nil when no home is known |
 
 ---
@@ -96,7 +97,7 @@ Uses types from [`mide.core.tasks`](tasks.md).
 | `C_KEYS` | `Category` | `8` |  |
 | `C_OWN` | `Category` | `9` | an extension's own, named by its id |
 | `CATEGORIES` | `usize` | `9` | those named here, before the extensions' |
-| `CATEGORY_NAMES` | `[CATEGORIES]str` |  |  |
+| `CATEGORY_NAMES` | `[CATEGORIES]str` | `[CATEGORIES]str{...}` |  |
 | `YOURS` | `Source` | `0` | the user's own, in every folder |
 | `PROJECT` | `Source` | `1` | the user's own for one project, kept in the state folder |
 | `FOLDER` | `Source` | `2` | the open folder's, which came with the folder |
@@ -238,7 +239,7 @@ every setting
 | `open_with` | `Vector[Pair]` | what a file opens in by its name: a pattern to an opener's full name or text |
 | `lsp` | `bool` | run the language servers the languages name |
 | `semantic` | `bool` | color names by what a language server says they are |
-| `shell` | `str` | the terminal's shell, empty for $SHELL |
+| `shell` | `str` | the terminal's shell, empty for $SHELL, or %COMSPEC% on Windows |
 | `registries` | `Vector[str]` | the indexes extensions are installed from, each a git repository |
 | `dev` | `Vector[str]` | the folders extensions are loaded from as they are written, each a path or account=path |
 | `debugger` | `Vector[str]` | the debug adapter's command line, {tty} in it standing for the terminal the program is put on |
@@ -833,6 +834,15 @@ pub fun state_path() str
 
 mide in the host's state folder, owned, or nil when none is known: what this machine keeps
 of the work done on it, its own paths and unsaved text, which never travels with the settings
+
+### old_state_path
+
+```mach
+pub fun old_state_path() str
+```
+
+where 0.10 and before kept what is in the state folder, owned, or nil when it is the same
+folder or none is known
 
 ### user_path
 

@@ -16,12 +16,6 @@ by a key or by the button that names the key.
 
 Source: [`src/ui/tasks.mach`](../../../src/ui/tasks.mach)
 
-Uses types from [`mide.core.config`](../core/config.md).
-
-| Type | | |
-| :--- | :--- | :--- |
-| [`Key`](#key) | `rec` | one key of a task, as the view shows and changes it |
-
 | Functions | |
 | :--- | :--- |
 | [`declare`](#declare) | add the view's commands, each on the task the list is on |
@@ -32,37 +26,6 @@ Uses types from [`mide.core.config`](../core/config.md).
 | [`text`](#text) | the list as text, a line for each task: its name, its group, what it starts and where it is from |
 
 ---
-
-## Constants
-
-| Name | Type | Value | |
-| :--- | :--- | :--- | :--- |
-| `KEYS_N` | `usize` | `14` |  |
-| `KEYS` | `[KEYS_N]Key` |  | the keys in the order a [[task]] is written, the four that say what it starts together |
-
-## Types
-
-### Key
-
-```mach
-pub rec Key {
-    key:     str;
-    kind:    mide.core.config.Kind;
-    about:   str;
-    choices: *mide.core.config.Choice;
-    count:   usize;
-}
-```
-
-one key of a task, as the view shows and changes it
-
-| Field | Type | |
-| :--- | :--- | :--- |
-| `key` | `str` | its name in a [[task]] |
-| `kind` | `mide.core.config.Kind` | the popup it is changed in, a config kind |
-| `about` | `str` | what it does |
-| `choices` | `*mide.core.config.Choice` | what a choice is picked from, the first taking the key away, or nil |
-| `count` | `usize` | how many there are |
 
 ## Functions
 

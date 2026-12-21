@@ -2,13 +2,13 @@
 
 # mide.sys.pty.none
 
-the pty of a system that has none here yet: every open is refused
+the pty of a system that has none: every open is refused
 
 Source: [`src/sys/pty/none.mach`](../../../../src/sys/pty/none.mach)
 
 | Type | | |
 | :--- | :--- | :--- |
-| [`Pty`](#pty) | `rec` | a pseudo terminal and the child on it |
+| [`Pty`](#pty) | `rec` | a pseudo terminal, which this system never opens |
 
 | Functions | |
 | :--- | :--- |
@@ -17,9 +17,21 @@ Source: [`src/sys/pty/none.mach`](../../../../src/sys/pty/none.mach)
 | [`resize`](#resize) | tell the terminal its size |
 | [`lend`](#lend) | open a pseudo terminal with no child |
 | [`release`](#release) | give back the end kept open for a terminal lent out |
-| [`folder`](#folder) | append the folder the child is in now, which no child here has |
+| [`lent`](#lent) | whether the terminal was lent out |
+| [`output`](#output) | the handle the child's output is read from |
+| [`write`](#write) | write the child's input |
+| [`ended`](#ended) | whether the child has ended |
+| [`stop`](#stop) | end the child |
+| [`close`](#close) | let go of what the pty holds |
 
 ---
+
+## Constants
+
+| Name | Type | Value | |
+| :--- | :--- | :--- | :--- |
+| `SHELL` | `str` | `"/bin/sh"` | the shell a terminal runs where none is named |
+| `SHELL_VAR` | `str` | `"SHELL"` | the variable that names the user's |
 
 ## Types
 
@@ -27,18 +39,11 @@ Source: [`src/sys/pty/none.mach`](../../../../src/sys/pty/none.mach)
 
 ```mach
 pub rec Pty {
-    master: usize;
-    pid:    i64;
-    slave:  usize;
+    open: bool;
 }
 ```
 
-a pseudo terminal and the child on it
-
-| Field | Type | |
-| :--- | :--- | :--- |
-| `master` | `usize` | the handle the child's output is read from and its input written to |
-| `pid` | `i64` | the child's process id, which is also its process group |
+a pseudo terminal, which this system never opens
 
 ## Functions
 
@@ -82,11 +87,51 @@ pub fun release(p: *Pty)
 
 give back the end kept open for a terminal lent out
 
-### folder
+### lent
 
 ```mach
-pub fun folder(p: *Pty, out: *Bytes) bool
+pub fun lent(p: *Pty) bool
 ```
 
-append the folder the child is in now, which no child here has
+whether the terminal was lent out
+
+### output
+
+```mach
+pub fun output(p: *Pty) usize
+```
+
+the handle the child's output is read from
+
+### write
+
+```mach
+pub fun write(p: *Pty, s: *u8, n: usize) i64
+```
+
+write the child's input
+
+### ended
+
+```mach
+pub fun ended(p: *Pty, code: *i32) bool
+```
+
+whether the child has ended
+
+### stop
+
+```mach
+pub fun stop(p: *Pty)
+```
+
+end the child
+
+### close
+
+```mach
+pub fun close(p: *Pty)
+```
+
+let go of what the pty holds
 

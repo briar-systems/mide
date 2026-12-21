@@ -46,6 +46,7 @@ pub rec Row {
     command: str;
     label:   str;
     owner:   u16;
+    busy:    bool;
 }
 ```
 
@@ -57,6 +58,7 @@ one row of a menu
 | `command` | `str` | the command's name |
 | `label` | `str` | what the row says |
 | `owner` | `u16` | who added it: 0 for the editor itself, else the extension, which owns its text |
+| `busy` | `bool` | offered only while a build, a program or the debugger runs |
 
 ## Functions
 

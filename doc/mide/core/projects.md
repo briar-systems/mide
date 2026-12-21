@@ -35,6 +35,7 @@ Source: [`src/core/projects.mach`](../../../src/core/projects.mach)
 | [`text`](#text) | the text of an index |
 | [`read`](#read) | read the index, which need not be there |
 | [`write`](#write) | write the index whole, in place of what it held |
+| [`bring`](#bring) | bring the projects kept in another state folder into this one, their files with them |
 | [`of_folder`](#of_folder) | the project a folder is, read from the index |
 | [`of_name`](#of_name) | the project of a name, read from the index |
 | [`keep`](#keep) | make a folder a project in the index, or give the one it is a new name |
@@ -199,6 +200,24 @@ write the index whole, in place of what it held
 | :--- | :--- |
 | `list` | every project |
 | **returns** | whether it was written |
+
+### bring
+
+```mach
+pub fun bring(from: str, to: str) bool
+```
+
+bring the projects kept in another state folder into this one, their files with them
+
+the files are copied, then the index is written, and only then is anything deleted, so
+one cut short leaves the other folder whole for the next. a folder that is a project here
+already stays as it is in both.
+
+| Parameter | |
+| :--- | :--- |
+| `from` | the other state folder, which need not be there |
+| `to` | this one |
+| **returns** | whether nothing failed. what could not be brought is still where it was |
 
 ### of_folder
 
