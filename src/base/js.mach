@@ -26,24 +26,33 @@ use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_len;
 
+# a parsed message, which owns every value in it
+pub def Doc: value.Document;
+
+# a value of a message, which lasts as long as its message
 pub def Value: value.Value;
 
 # parse a message
 # ---
 # src: its bytes
 # n:   how many
-# out: receives the tree, released with free
+# out: receives the message, released with free
 # ret: whether it is json
-pub fun read(src: *u8, n: usize, out: *Value) bool {
-    val got: res[value.Value, JsonError] = parse.parse(src, n, mem.a);
+pub fun read(src: *u8, n: usize, out: *Doc) bool {
+    val got: res[value.Document, JsonError] = parse.parse(src, n, mem.a);
     if (sel got.err) { ret false; }
     @out = got.ok;
     ret true;
 }
 
-# release a parsed message
-pub fun free(v: *Value) {
-    val gone: err[A.Error] = value.dnit(mem.a, v);
+# release a parsed message and every value in it
+pub fun free(d: *Doc) {
+    val gone: err[A.Error] = value.dnit(d);
+}
+
+# the value a message is
+pub fun root(d: *Doc) *Value {
+    ret value.document_root(d);
 }
 
 # an object's member, or nil
@@ -78,30 +87,35 @@ pub fun count(v: *Value) usize {
 
 # a number, 0 for anything else
 pub fun int(v: *Value) i64 {
-    if (v == nil || v.kind != value.NUMBER) { ret 0; }
-    if (value.value_is_float(v))            { ret value.value_float(v)::i64; }
+    if (v == nil || value.value_kind(v) != value.NUMBER) { ret 0; }
+    if (value.value_is_float(v))                         { ret value.value_float(v)::i64; }
     ret value.value_number(v);
 }
 
 # a true, false for anything else
 pub fun truth(v: *Value) bool {
-    if (v == nil || v.kind != value.BOOL) { ret false; }
+    if (v == nil || value.value_kind(v) != value.BOOL) { ret false; }
     ret value.value_bool(v);
+}
+
+# whether a value is there and is null
+pub fun is_null(v: *Value) bool {
+    ret v != nil && value.value_is_null(v);
 }
 
 # whether a value is there and is a list
 pub fun is_list(v: *Value) bool {
-    ret v != nil && v.kind == value.ARRAY;
+    ret v != nil && value.value_kind(v) == value.ARRAY;
 }
 
 # whether a value is there and is an object
 pub fun is_object(v: *Value) bool {
-    ret v != nil && v.kind == value.OBJECT;
+    ret v != nil && value.value_kind(v) == value.OBJECT;
 }
 
 # whether a value is there and is a string
 pub fun is_text(v: *Value) bool {
-    ret v != nil && v.kind == value.STRING;
+    ret v != nil && value.value_kind(v) == value.STRING;
 }
 
 # append a string's text, its escapes resolved
@@ -119,12 +133,12 @@ pub fun text(v: *Value, out: *Bytes) {
 # append a value as it is written to be compared: a string's text, true or false, a whole number
 pub fun said(v: *Value, out: *Bytes) {
     if (v == nil) { ret; }
-    if (v.kind == value.BOOL) {
+    if (value.value_kind(v) == value.BOOL) {
         if (value.value_bool(v)) { mem.puts(out, "true"); }
         or                       { mem.puts(out, "false"); }
         ret;
     }
-    if (v.kind == value.NUMBER) {
+    if (value.value_kind(v) == value.NUMBER) {
         mem.puti(out, int(v));
         ret;
     }
@@ -251,12 +265,14 @@ test write__places_commas_and_read__resolves_escapes {
     val want: str = "{\"id\":7,\"text\":\"a\\\"b\\n\",\"list\":[false,null]}";
     if (b.len != str_len(want) || !memory.equal[u8](b.data, want, b.len)) { ret 2; }
 
-    var v: Value;
-    if (!read(b.data, b.len, ?v))                 { ret 3; }
-    if (int(get(?v, "id")) != 7)                  { ret 4; }
-    if (int(get(get(?v, "none"), "deeper")) != 0) { ret 5; }
-    if (count(get(?v, "list")) != 2)              { ret 6; }
-    val s: str = dup(get(?v, "text"));
-    if (str_len(s) != 4 || s[1] != '"' || s[3] != '\n') { ret 7; }
-    free(?v);
+    var tree: Doc;
+    if (!read(b.data, b.len, ?tree)) { ret 3; }
+    val v: *Value = root(?tree);
+    if (int(get(v, "id")) != 7)                  { ret 4; }
+    if (int(get(get(v, "none"), "deeper")) != 0) { ret 5; }
+    if (count(get(v, "list")) != 2)              { ret 6; }
+    val s: str = dup(get(v, "text"));
+    if (str_len(s) != 4 || s[1] != '"' || s[3] != '\n')             { ret 7; }
+    if (!is_null(at(get(v, "list"), 1)) || is_null(get(v, "none"))) { ret 8; }
+    free(?tree);
 }

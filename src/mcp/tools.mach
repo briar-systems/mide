@@ -282,10 +282,10 @@ test tools__have_names_of_their_own_and_arguments_that_are_json {
         }
         shape.len = 0;
         schema(?TOOLS[i], "\"instance\":{\"type\":\"integer\"}", ?shape);
-        var v: js.Value;
-        if (!js.read(shape.data, shape.len, ?v))                 { ret (10 + i)::i32; }
-        if (js.get(js.get(?v, "properties"), "instance") == nil) { ret (40 + i)::i32; }
-        js.free(?v);
+        var tree: js.Doc;
+        if (!js.read(shape.data, shape.len, ?tree))                          { ret (10 + i)::i32; }
+        if (js.get(js.get(js.root(?tree), "properties"), "instance") == nil) { ret (40 + i)::i32; }
+        js.free(?tree);
         i = i + 1;
     }
     mem.drop[u8](?shape);

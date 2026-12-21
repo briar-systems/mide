@@ -194,16 +194,16 @@ fun keep(a: *App, r: *Run, p: *u8, n: usize) {
 fun line(a: *App, r: *Run, p: *u8, n: usize) {
     var len: usize = n;
     if (len > 0 && p[len - 1] == '\r') { len = len - 1; }
-    var v:   js.Value;
-    val msg: bool = len > 0 && (p[0] == '{' || p[0] == '[') && js.read(p, len, ?v);
+    var tree: js.Doc;
+    val msg:  bool = len > 0 && (p[0] == '{' || p[0] == '[') && js.read(p, len, ?tree);
     if (!msg) {
         keep(a, r, p, n);
         keep(a, r, "\n", 1);
         ret;
     }
     var back: Bytes = mem.list[u8]();
-    val ok:   bool  = paint.feed(a, r.canvas, ?v, ?back);
-    js.free(?v);
+    val ok:   bool  = paint.feed(a, r.canvas, js.root(?tree), ?back);
+    js.free(?tree);
     # what it answers goes to the program, and why a thing was not done to its output too
     tell_lines(r, back.data, back.len);
     if (!ok) {
@@ -393,11 +393,12 @@ fun drop_all(v: *Vector[str]) {
 # n:   its length
 # out: receives the message kept, or nothing when it asks for no program
 pub fun lasting(how: *u8, n: usize, out: *Bytes) {
-    var v: js.Value;
-    if (n == 0 || !js.read(how, n, ?v)) { ret; }
-    val sh:  *js.Value = js.get(?v, "sh");
-    val run: *js.Value = js.get(?v, "run");
-    val dir: *js.Value = js.get(?v, "dir");
+    var tree: js.Doc;
+    if (n == 0 || !js.read(how, n, ?tree)) { ret; }
+    val v:   *js.Value = js.root(?tree);
+    val sh:  *js.Value = js.get(v, "sh");
+    val run: *js.Value = js.get(v, "run");
+    val dir: *js.Value = js.get(v, "dir");
     var t:   Bytes     = mem.list[u8]();
     if (js.is_text(sh) || js.is_list(run)) {
         js.open(out, '{');
@@ -427,7 +428,7 @@ pub fun lasting(how: *u8, n: usize, out: *Bytes) {
         js.close(out, '}');
     }
     mem.drop[u8](?t);
-    js.free(?v);
+    js.free(?tree);
 }
 
 # run the program of a canvas, as a message says what it is
@@ -443,22 +444,23 @@ fun draws(a: *App, how: *u8, n: usize, canvas: u64, why: *Bytes) *Run {
     # is written anew from this as the program joins it
     var text: Bytes = mem.list[u8]();
     mem.put(?text, how, n);
-    var v: js.Value;
-    if (!js.read(text.data, text.len, ?v)) {
+    var tree: js.Doc;
+    if (!js.read(text.data, text.len, ?tree)) {
         mem.puts(why, "that is not json");
         mem.drop[u8](?text);
         ret nil;
     }
+    val v:    *js.Value   = js.root(?tree);
     var argv: Vector[str] = mem.list[str]();
     var env:  Vector[str] = mem.list[str]();
     var said: Bytes       = mem.list[u8]();
-    val run:  *js.Value   = js.get(?v, "run");
-    val line: bool        = js.is_text(js.get(?v, "sh"));
+    val run:  *js.Value   = js.get(v, "run");
+    val line: bool        = js.is_text(js.get(v, "sh"));
     var i:    usize       = 0;
     if (line) {
         mem.push[str](?argv, mem.dup(SHELL[0]));
         mem.push[str](?argv, mem.dup(SHELL[1]));
-        mem.push[str](?argv, js.dup(js.get(?v, "sh")));
+        mem.push[str](?argv, js.dup(js.get(v, "sh")));
         mem.puts(?said, argv.data[2]);
     }
     for (!line && js.is_list(run) && i < js.count(run)) {
@@ -467,7 +469,7 @@ fun draws(a: *App, how: *u8, n: usize, canvas: u64, why: *Bytes) *Run {
         mem.puts(?said, argv.data[i]);
         i = i + 1;
     }
-    val vars: *js.Value = js.get(?v, "env");
+    val vars: *js.Value = js.get(v, "env");
     i = 0;
     for (js.is_list(vars) && i < js.count(vars)) {
         if (js.is_text(js.at(vars, i))) { mem.push[str](?env, js.dup(js.at(vars, i))); }
@@ -478,8 +480,8 @@ fun draws(a: *App, how: *u8, n: usize, canvas: u64, why: *Bytes) *Run {
         mem.push[str](?env, nil);
         envp = env.data;
     }
-    var dir: str = ask.text_of(?v, "dir");
-    js.free(?v);
+    var dir: str = ask.text_of(v, "dir");
+    js.free(?tree);
 
     var r:    *Run  = nil;
     var made: bool  = false;

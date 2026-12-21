@@ -350,9 +350,9 @@ fun add(c: *vm.Call) vm.Value {
         }
         val options: str = read.text(m, sv, "options");
         if (options[0] != 0) {
-            var parsed: js.Value;
-            if (!js.read(options, str_len(options), ?parsed)) { ret vm.fail(c, "a language server's options are json"); }
-            js.free(?parsed);
+            var tree: js.Doc;
+            if (!js.read(options, str_len(options), ?tree)) { ret vm.fail(c, "a language server's options are json"); }
+            js.free(?tree);
             language.set(?l.options, options);
         }
     }

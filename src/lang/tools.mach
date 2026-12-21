@@ -529,27 +529,28 @@ pub val NOTHING: u8 = 255;
 # ret:   the level of the problem the line reports, or NOTHING
 pub fun read(r: *Reader, root: str, line: *u8, n: usize, list: *problems.List, built: *str, outs: *Vector[Pair]) u8 {
     if (r.json) {
-        var v: js.Value;
-        if (n == 0 || line[0] != '{' || !js.read(line, n, ?v)) { ret NOTHING; }
-        fin { js.free(?v); }
-        if (r.built != nil && is(?v, r.built_when)) {
+        var tree: js.Doc;
+        if (n == 0 || line[0] != '{' || !js.read(line, n, ?tree)) { ret NOTHING; }
+        fin { js.free(?tree); }
+        val v: *js.Value = js.root(?tree);
+        if (r.built != nil && is(v, r.built_when)) {
             var out: Bytes = mem.list[u8]();
-            js.text(at(?v, r.built), ?out);
+            js.text(at(v, r.built), ?out);
             if (out.len > 0) {
                 mem.free(@built);
                 @built = paths.absolute(root, mem.z(?out));
             }
             mem.drop[u8](?out);
         }
-        if (r.outputs != nil && outs != nil && is(?v, r.built_when)) { outputs(r, root, ?v, outs); }
-        if (r.message == nil || !is(?v, r.when))                     { ret NOTHING; }
+        if (r.outputs != nil && outs != nil && is(v, r.built_when)) { outputs(r, root, v, outs); }
+        if (r.message == nil || !is(v, r.when))                     { ret NOTHING; }
         var text: Bytes = mem.list[u8]();
-        js.text(at(?v, r.message), ?text);
+        js.text(at(v, r.message), ?text);
         if (text.len == 0) {
             mem.drop[u8](?text);
             ret NOTHING;
         }
-        val help: *js.Value = at(?v, r.help);
+        val help: *js.Value = at(v, r.help);
         var h:    usize     = 0;
         for (h < js.count(help)) {
             mem.puts(?text, " (");
@@ -560,14 +561,14 @@ pub fun read(r: *Reader, root: str, line: *u8, n: usize, list: *problems.List, b
         var file:  Bytes = mem.list[u8]();
         var level: Bytes = mem.list[u8]();
         var code:  Bytes = mem.list[u8]();
-        js.text(at(?v, r.file), ?file);
+        js.text(at(v, r.file), ?file);
         if (file.len == 0 && r.manifest != nil) { mem.puts(?file, r.manifest); }
-        js.text(at(?v, r.level), ?level);
-        js.text(at(?v, r.code), ?code);
+        js.text(at(v, r.level), ?level);
+        js.text(at(v, r.code), ?code);
         # a problem with no place is about the project, so it lands on its manifest, or its folder
         val path: str = paths.absolute(root, mem.z(?file));
-        val from: Pos = place(js.int(at(?v, r.line)), js.int(at(?v, r.column)));
-        var to:   Pos = place(js.int(at(?v, r.end_line)), js.int(at(?v, r.end_column)));
+        val from: Pos = place(js.int(at(v, r.line)), js.int(at(v, r.column)));
+        var to:   Pos = place(js.int(at(v, r.end_line)), js.int(at(v, r.end_column)));
         if (to.line < from.line || to.line == from.line && to.col < from.col) { to = from; }
         val what: u8 = level_of(?level, problems.ERROR);
         if (!problems.has(list, problems.SERVER, path, from)) { problems.add(list, problems.BUILD, what, path, from, to, mem.z(?text), mem.z(?code), 0); }

@@ -941,10 +941,10 @@ fun hue(col: color.Color) u32 {
 
 #[testing]
 fun say(c: *Canvas, msg: str, out: *Bytes) bool {
-    var v: js.Value;
-    if (!js.read(msg, str_len(msg), ?v)) { ret false; }
-    val ok: bool = apply(c, ?v, out);
-    js.free(?v);
+    var tree: js.Doc;
+    if (!js.read(msg, str_len(msg), ?tree)) { ret false; }
+    val ok: bool = apply(c, js.root(?tree), out);
+    js.free(?tree);
     ret ok;
 }
 
@@ -972,9 +972,9 @@ test apply__draws_text_fills_and_pixels_and_a_read_written_back_is_the_same {
     if (!say(c, "{\"read\":[0,0,6,2]}", ?out) || out.len == 0) { ret 9; }
     val d:    *Canvas = make(8, 4);
     var back: Bytes   = mem.list[u8]();
-    var v:    js.Value;
-    if (!js.read(out.data, out.len - 1, ?v) || !apply(d, ?v, ?back)) { ret 10; }
-    js.free(?v);
+    var tree: js.Doc;
+    if (!js.read(out.data, out.len - 1, ?tree) || !apply(d, js.root(?tree), ?back)) { ret 10; }
+    js.free(?tree);
     if (!say(d, "{\"read\":[0,0,6,2]}", ?back))                       { ret 11; }
     if (back.len != out.len || !str_equals_n(back.data, mem.z(?out))) { ret 12; }
 

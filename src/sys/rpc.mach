@@ -36,7 +36,7 @@ pub rec Peer {
     live:  bool;
     raw:   Bytes;
     body:  Bytes;
-    msg:   js.Value;
+    msg:   js.Doc;
     held:  bool;
     junk:  Bytes;
 }
@@ -159,7 +159,7 @@ pub fun next(p: *Peer) *js.Value {
     for (cut(?p.raw, ?p.body)) {
         if (js.read(p.body.data, p.body.len, ?p.msg)) {
             p.held = true;
-            ret ?p.msg;
+            ret js.root(?p.msg);
         }
     }
     ret nil;

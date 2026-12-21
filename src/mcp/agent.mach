@@ -111,10 +111,10 @@ fun drew(a: *App, who: usize, line: *Bytes) bool {
     for (i < streams.len && streams.data[i].who != who) { i = i + 1; }
     if (i == streams.len) { ret false; }
     var back: Bytes = mem.list[u8]();
-    var v:    js.Value;
-    if (js.read(line.data, line.len, ?v)) {
-        paint.feed(a, streams.data[i].canvas, ?v, ?back);
-        js.free(?v);
+    var tree: js.Doc;
+    if (js.read(line.data, line.len, ?tree)) {
+        paint.feed(a, streams.data[i].canvas, js.root(?tree), ?back);
+        js.free(?tree);
     }
     or { canvas.no(?back, "that is not json"); }
     say(a, who::u64, back.data, back.len);
@@ -178,18 +178,19 @@ fun take(a: *App, who: usize, line: *Bytes) {
     k.who  = who;
     k.out  = mem.list[u8]();
     k.feed = mem.list[Event]();
-    var v: js.Value;
-    if (!js.read(line.data, line.len, ?v)) {
+    var tree: js.Doc;
+    if (!js.read(line.data, line.len, ?tree)) {
         k.id = -1;
         ask.refuse(?k, "that is not json", nil);
         mem.push[Ask](?asks, k);
         ret;
     }
+    val v: *js.Value = js.root(?tree);
     # a client whose first line names a canvas is no agent: it is the program of that canvas,
     # or with a command it asks for that to be run as the program, and is answered and let go
-    if (js.get(?v, "call") == nil && js.get(?v, "canvas") != nil) {
-        val id: u64 = js.int(js.get(?v, "canvas"))::u64;
-        if (js.get(?v, "sh") == nil && js.get(?v, "run") == nil) { attach(a, who, id); }
+    if (js.get(v, "call") == nil && js.get(v, "canvas") != nil) {
+        val id: u64 = js.int(js.get(v, "canvas"))::u64;
+        if (js.get(v, "sh") == nil && js.get(v, "run") == nil) { attach(a, who, id); }
         or {
             var back: Bytes = mem.list[u8]();
             runs.launch(a, line.data, line.len, id, ?back);
@@ -197,17 +198,17 @@ fun take(a: *App, who: usize, line: *Bytes) {
             link.drop(?door, who);
             mem.drop[u8](?back);
         }
-        js.free(?v);
+        js.free(?tree);
         ask.drop(?k);
         ret;
     }
-    k.id = js.int(js.get(?v, "id"));
+    k.id = js.int(js.get(v, "id"));
     # who asks is a guest from its first ask, under the name it gives
     val g: *app.Guest = app.guest(a, who);
-    if (g.name == nil && js.is_text(js.get(?v, "from"))) { g.name = js.dup(js.get(?v, "from")); }
+    if (g.name == nil && js.is_text(js.get(v, "from"))) { g.name = js.dup(js.get(v, "from")); }
     # the line is kept as the ask's text until it is its turn, since its arguments are in it
     mem.put(?k.out, line.data, line.len);
-    js.free(?v);
+    js.free(?tree);
     mem.push[Ask](?asks, k);
 }
 
@@ -218,14 +219,14 @@ fun begin(a: *App, k: *Ask) {
     # tool writes, and until the last of its arguments has been read
     var line: Bytes = k.out;
     k.out = mem.list[u8]();
-    var v: js.Value;
-    if (!js.read(line.data, line.len, ?v)) {
+    var tree: js.Doc;
+    if (!js.read(line.data, line.len, ?tree)) {
         ask.refuse(k, "that is not json", nil);
         mem.drop[u8](?line);
         ret;
     }
     # the call is the client's own message, a tools/call of the model context protocol
-    val params: *js.Value = js.get(js.get(?v, "call"), "params");
+    val params: *js.Value = js.get(js.get(js.root(?tree), "call"), "params");
     val name:   str       = js.dup(js.get(params, "name"));
     var t:      usize     = 0;
     for (t < tools.COUNT && (tools.TOOLS[t].run == nil || !str_equals(tools.TOOLS[t].name, name))) { t = t + 1; }
@@ -237,7 +238,7 @@ fun begin(a: *App, k: *Ask) {
         if (!k.failed && row.shows != ask.NEVER) { ask.shows(k, args, row.shows == ask.SHOWN); }
     }
     mem.free(name);
-    js.free(?v);
+    js.free(?tree);
     mem.drop[u8](?line);
 }
 
