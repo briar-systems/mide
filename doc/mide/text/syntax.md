@@ -57,7 +57,7 @@ Source: [`src/text/syntax.mach`](../../../src/text/syntax.mach)
 | `COMPTIME` | `Class` | `9` |  |
 | `PUNCT` | `Class` | `10` |  |
 | `CLASSES` | `usize` | `11` |  |
-| `CLASS_NAMES` | `[CLASSES]str` |  | the name each class is configured under, in class order |
+| `CLASS_NAMES` | `[CLASSES]str` | `[CLASSES]str{...}` | the name each class is configured under, in class order |
 | `WORD` | `Span` | `0` | over the mark and the word that follows it, and only when one does |
 | `LINE` | `Span` | `1` | to the end of the line |
 | `LONE` | `Span` | `2` | over the mark alone, whatever follows it |

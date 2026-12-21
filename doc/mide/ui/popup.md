@@ -31,6 +31,7 @@ Source: [`src/ui/popup.mach`](../../../src/ui/popup.mach)
 | [`bar_rows`](#bar_rows) | the rows a key bar takes in a width |
 | [`bar`](#bar) | draw a key bar, wrapping its entries onto as many rows as the rect has |
 | [`wrapped`](#wrapped) | the rows text takes wrapped to a width, at most a number of them |
+| [`print_wrapped`](#print_wrapped) | draw text wrapped to a rect, the last row cut with an ellipsis when it runs on |
 | [`begin`](#begin) | open a popup and draw its frame, its body left to the caller |
 | [`clicked`](#clicked) | whether the entry of a body's key on the bar was pressed this frame |
 | [`confirm`](#confirm) | have the popup confirm, as enter in a body's field does |
@@ -82,6 +83,7 @@ the keys of a key bar, in the order they are shown
 pub tag Place: u8 {
     over:  loom.core.geom.Rect;
     under: loom.core.geom.Rect;
+    top:   loom.core.geom.Rect;
 }
 ```
 
@@ -91,6 +93,7 @@ where a popup is put
 | :--- | :--- | :--- |
 | `over` | `loom.core.geom.Rect` | centered over an area, as the view it changes |
 | `under` | `loom.core.geom.Rect` | just under a row, or over it where there is no room under it |
+| `top` | `loom.core.geom.Rect` | centered across an area, a row below its top, as the palette is |
 
 ### Head
 
@@ -238,6 +241,21 @@ the rows text takes wrapped to a width, at most a number of them
 | `w` | the columns |
 | `most` | the most rows counted |
 | **returns** | the rows |
+
+### print_wrapped
+
+```mach
+pub fun print_wrapped(u: *loom.core.ui.Ui, r: loom.core.geom.Rect, s: str, st: loom.core.cell.Style)
+```
+
+draw text wrapped to a rect, the last row cut with an ellipsis when it runs on
+
+| Parameter | |
+| :--- | :--- |
+| `u` | the ui |
+| `r` | where it goes |
+| `s` | the text |
+| `st` | how it is drawn |
 
 ### begin
 

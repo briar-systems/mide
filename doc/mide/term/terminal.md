@@ -22,9 +22,6 @@ Uses types from [`mide.sys.proc`](../sys/proc.md), [`mide.sys.pty`](../sys/pty.m
 | [`init`](#init) | set up with no screen |
 | [`stop`](#stop) | end the program, the screen staying for reading |
 | [`close`](#close) | end the program and drop the screen |
-| [`folder`](#folder) | append the folder a terminal's program is in: where the system says it is now, else where it started |
-| [`title`](#title) | what a terminal's program named it, empty for nothing |
-| [`name`](#name) | name a terminal until its program names it itself |
 | [`start`](#start) | start a program on a fresh screen |
 | [`lend`](#lend) | start a fresh screen on a terminal that something else puts a program on |
 | [`blank`](#blank) | a fresh screen with no program, for text the editor is handed |
@@ -51,7 +48,6 @@ pub rec Terminal {
     live: bool;
     code: i32;
     back: usize;
-    dir:  str;
     tap:  *Bytes;
 }
 ```
@@ -67,7 +63,6 @@ one terminal
 | `live` | `bool` | its program runs |
 | `code` | `i32` | the program's exit code once it has ended |
 | `back` | `usize` | lines scrolled back from the bottom |
-| `dir` | `str` | the folder its program started in, owned, or nil |
 | `tap` | `*Bytes` | receives a copy of what the program writes, or nil |
 
 ## Functions
@@ -95,37 +90,6 @@ pub fun close(t: *Terminal)
 ```
 
 end the program and drop the screen
-
-### folder
-
-```mach
-pub fun folder(t: *Terminal, out: *Bytes) bool
-```
-
-append the folder a terminal's program is in: where the system says it is now, else where
-it started
-
-| Parameter | |
-| :--- | :--- |
-| `t` | the terminal |
-| `out` | receives the folder |
-| **returns** | whether one is known |
-
-### title
-
-```mach
-pub fun title(t: *Terminal) *Bytes
-```
-
-what a terminal's program named it, empty for nothing
-
-### name
-
-```mach
-pub fun name(t: *Terminal, s: str)
-```
-
-name a terminal until its program names it itself
 
 ### start
 

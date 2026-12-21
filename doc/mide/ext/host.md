@@ -59,11 +59,11 @@ Uses types from [`mide.core.config`](../core/config.md), [`mide.core.panels`](..
 
 | Name | Type | Value | |
 | :--- | :--- | :--- | :--- |
-| `MIDE` | `Version` |  | this mide, as its project says |
-| `V1_0` | `Api` |  | the versions the mide.* modules grew in, each what a release gives an extension that names it or a later one |
-| `V1_1` | `Api` |  |  |
-| `V1_2` | `Api` |  |  |
-| `V1_3` | `Api` |  |  |
+| `MIDE` | `Version` | `Version{...}` | this mide, as its project says |
+| `V1_0` | `Api` | `Api{...}` | the versions the mide.* modules grew in, each what a release gives an extension that names it or a later one |
+| `V1_1` | `Api` | `Api{...}` |  |
+| `V1_2` | `Api` | `Api{...}` |  |
+| `V1_3` | `Api` | `Api{...}` |  |
 | `LINE` | `Kind` | `0` | a line of text, handed to the function |
 | `PICK` | `Kind` | `1` | one of a list, whose id is handed to the function |
 | `YES` | `Kind` | `2` | a yes or a no, the function called on a yes |

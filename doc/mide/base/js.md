@@ -13,18 +13,21 @@ Source: [`src/base/js.mach`](../../../src/base/js.mach)
 
 | Type | | |
 | :--- | :--- | :--- |
-| [`Value`](#value) | `def` |  |
+| [`Doc`](#doc) | `def` | a parsed message, which owns every value in it |
+| [`Value`](#value) | `def` | a value of a message, which lasts as long as its message |
 
 | Functions | |
 | :--- | :--- |
 | [`read`](#read) | parse a message |
-| [`free`](#free) | release a parsed message |
+| [`free`](#free) | release a parsed message and every value in it |
+| [`root`](#root) | the value a message is |
 | [`get`](#get) | an object's member, or nil |
 | [`at`](#at) | an array's element or an object's value by index, or nil |
 | [`key_text`](#key_text) | append an object's key by index, as it was written |
 | [`count`](#count) | how many children a value has |
 | [`int`](#int) | a number, 0 for anything else |
 | [`truth`](#truth) | a true, false for anything else |
+| [`is_null`](#is_null) | whether a value is there and is null |
 | [`is_list`](#is_list) | whether a value is there and is a list |
 | [`is_object`](#is_object) | whether a value is there and is an object |
 | [`is_text`](#is_text) | whether a value is there and is a string |
@@ -45,18 +48,28 @@ Source: [`src/base/js.mach`](../../../src/base/js.mach)
 
 ## Types
 
+### Doc
+
+```mach
+pub def Doc: json.value.Document
+```
+
+a parsed message, which owns every value in it
+
 ### Value
 
 ```mach
 pub def Value: json.value.Value
 ```
 
+a value of a message, which lasts as long as its message
+
 ## Functions
 
 ### read
 
 ```mach
-pub fun read(src: *u8, n: usize, out: *Value) bool
+pub fun read(src: *u8, n: usize, out: *Doc) bool
 ```
 
 parse a message
@@ -65,16 +78,24 @@ parse a message
 | :--- | :--- |
 | `src` | its bytes |
 | `n` | how many |
-| `out` | receives the tree, released with free |
+| `out` | receives the message, released with free |
 | **returns** | whether it is json |
 
 ### free
 
 ```mach
-pub fun free(v: *Value)
+pub fun free(d: *Doc)
 ```
 
-release a parsed message
+release a parsed message and every value in it
+
+### root
+
+```mach
+pub fun root(d: *Doc) *Value
+```
+
+the value a message is
 
 ### get
 
@@ -123,6 +144,14 @@ pub fun truth(v: *Value) bool
 ```
 
 a true, false for anything else
+
+### is_null
+
+```mach
+pub fun is_null(v: *Value) bool
+```
+
+whether a value is there and is null
 
 ### is_list
 

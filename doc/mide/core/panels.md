@@ -119,14 +119,14 @@ Source: [`src/core/panels.mach`](../../../src/core/panels.mach)
 | `TONES` | `usize` | `30` |  |
 | `FIRST` | `usize` | `8` | the tones before this are api 1.0's |
 | `LATER` | `usize` | `20` | the tones from this on are api 1.2's |
-| `TONE_NAMES` | `[TONES]str` |  | the names of the tones |
+| `TONE_NAMES` | `[TONES]str` | `[TONES]str{...}` | the names of the tones |
 | `BOLD` | `Style` | `1` |  |
 | `ITALIC` | `Style` | `2` |  |
 | `UNDERLINE` | `Style` | `4` |  |
 | `STRIKE` | `Style` | `8` |  |
 | `DIM` | `Style` | `16` |  |
 | `STYLES` | `usize` | `5` |  |
-| `STYLE_NAMES` | `[STYLES]str` |  | the names of the styles, a bit's after the bit before it |
+| `STYLE_NAMES` | `[STYLES]str` | `[STYLES]str{...}` | the names of the styles, a bit's after the bit before it |
 | `LEFT` | `Side` | `0` |  |
 | `BOTTOM` | `Side` | `1` |  |
 | `MAIN` | `Side` | `2` | where documents open, as a tab among them |

@@ -27,6 +27,8 @@ Uses types from [`mide.core.config`](../core/config.md).
 | [`tally`](#tally) | the categories of the list in the order they are shown, with how many rows of each the search leaves: all of them, the editor's own and then one for each extension's settings |
 | [`over`](#over) | draw the popup open over the view |
 | [`bar`](#bar) | draw the keys of the open popup on the key bar |
+| [`show`](#show) | open the settings view on what a search for a text finds, across every category |
+| [`declare`](#declare) | add the commands that open the view on a part of it |
 | [`view`](#view) | the settings view |
 
 ---
@@ -92,6 +94,27 @@ draw the keys of the open popup on the key bar
 | :--- | :--- |
 | `a` | the app, a popup open over the view |
 | `r` | the key bar |
+
+### show
+
+```mach
+pub fun show(a: *App, text: str)
+```
+
+open the settings view on what a search for a text finds, across every category
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `text` | what to search for |
+
+### declare
+
+```mach
+pub fun declare()
+```
+
+add the commands that open the view on a part of it
 
 ### view
 

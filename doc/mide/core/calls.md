@@ -55,7 +55,7 @@ Source: [`src/core/calls.mach`](../../../src/core/calls.mach)
 | `EVENTS` | `usize` | `7` |  |
 | `FIRST` | `usize` | `5` | the events before this are api 1.0's |
 | `LATER` | `usize` | `6` | the events from this on are api 1.2's |
-| `EVENT_NAMES` | `[EVENTS]str` |  |  |
+| `EVENT_NAMES` | `[EVENTS]str` | `[EVENTS]str{...}` |  |
 | `ARGS` | `usize` | `3` | the most a function is called with |
 | `HOLD_MS` | `i64` | `500` | the longest in milliseconds a call a person made waits on its gate |
 

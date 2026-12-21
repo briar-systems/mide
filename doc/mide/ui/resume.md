@@ -12,7 +12,7 @@ what was written last, so two editors on one project leave it as the last to clo
 
 what is kept is kept's to say. here it is read from the editor and given back to it: the
 documents with their cursors and unsaved text, the files extensions' openers showed in
-those openers, terminals as new shells in their folders,
+those openers, terminals as new shells in the project's folder,
 canvases with what was drawn and their programs run again, and the views' searches.
 
 Source: [`src/ui/resume.mach`](../../../src/ui/resume.mach)
