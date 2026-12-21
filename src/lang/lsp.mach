@@ -182,7 +182,7 @@ fun legend(s: *Server, can: *js.Value) {
     s.names.len = 0;
     val tokens: *js.Value = js.get(can, "semanticTokensProvider");
     val full:   *js.Value = js.get(tokens, "full");
-    if (full == nil || full.kind == 0 || !js.is_object(full) && !js.truth(full)) { ret; }
+    if (full == nil || js.is_null(full) || !js.is_object(full) && !js.truth(full)) { ret; }
     val kinds: *js.Value = js.get(js.get(tokens, "legend"), "tokenTypes");
     val mods:  *js.Value = js.get(js.get(tokens, "legend"), "tokenModifiers");
     var p:     Paint;
@@ -794,7 +794,7 @@ pub fun next(s: *Server, out: *Event) bool {
         out.id   = w.id;
         out.tag  = w.tag;
         out.body = js.get(m, "result");
-        if (out.body != nil && out.body.kind == 0) { out.body = nil; }
+        if (js.is_null(out.body)) { out.body = nil; }
         ret true;
     }
     if (rpc.gone(?s.peer)) {
@@ -852,9 +852,9 @@ fun round_trips(path: str, want: str) bool {
     if (!str_equals(mem.z(?u), want)) { ret false; }
     js.str_n(?b, u.data, u.len);
     js.close(?b, ']');
-    var v: js.Value;
-    if (!js.read(b.data, b.len, ?v)) { ret false; }
-    ret str_equals(path_of(js.at(?v, 0)), path);
+    var tree: js.Doc;
+    if (!js.read(b.data, b.len, ?tree)) { ret false; }
+    ret str_equals(path_of(js.at(js.root(?tree), 0)), path);
 }
 
 # whether a uri is read as a path
@@ -864,9 +864,9 @@ fun reads(u: str, want: str) bool {
     js.open(?b, '[');
     js.str_n(?b, u, str_len(u));
     js.close(?b, ']');
-    var v: js.Value;
-    if (!js.read(b.data, b.len, ?v)) { ret false; }
-    ret str_equals(path_of(js.at(?v, 0)), want);
+    var tree: js.Doc;
+    if (!js.read(b.data, b.len, ?tree)) { ret false; }
+    ret str_equals(path_of(js.at(js.root(?tree), 0)), want);
 }
 
 test uri__round_trips_a_path_with_odd_characters {
@@ -900,9 +900,9 @@ test named__reads_runs_by_the_servers_own_list_in_its_own_columns_and_passes_ove
     mem.push[str](?s.rules, mem.dup("lifetime=attribute"));
     # a list in an order that is not the editor's, with a kind the editor has no color for
     val says: str = "{\"semanticTokensProvider\":{\"full\":{\"delta\":true},\"legend\":{\"tokenTypes\":[\"function\",\"namespace\",\"variable\",\"type\"],\"tokenModifiers\":[\"static\",\"readonly\"]}}}";
-    var can:  js.Value;
+    var can:  js.Doc;
     if (!js.read(says, str_len(says), ?can)) { ret 2; }
-    legend(?s, ?can);
+    legend(?s, js.root(?can));
     s.state = READY;
     s.wide  = true;
     # the language's own color, then the editor's for a static constant, type, variable and function
@@ -916,10 +916,10 @@ test named__reads_runs_by_the_servers_own_list_in_its_own_columns_and_passes_ove
     # é is a variable of one unit that is two bytes, MAX a variable that is read only, ns a
     # namespace, Thing a type, f a function, and the last is a line that is not there
     val body: str = "{\"data\":[0,0,1,2,0, 0,4,3,2,2, 1,0,2,1,0, 0,3,5,3,0, 0,6,1,0,0, 9,0,1,0,0]}";
-    var got:  js.Value;
+    var got:  js.Doc;
     if (!js.read(body, str_len(body), ?got)) { ret 5; }
     var out: Vector[doc.Tok] = mem.list[doc.Tok]();
-    named(?s, ?d, ?got, ?out);
+    named(?s, ?d, js.root(?got), ?out);
     if (out.len != 4)                                                                          { ret 6; }
     if (out.data[0].col != 0 || out.data[0].len != 2 || out.data[0].class != syntax.PLAIN)     { ret 7; }
     if (out.data[1].col != 5 || out.data[1].len != 3 || out.data[1].class != syntax.CONSTANT)  { ret 8; }

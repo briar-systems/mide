@@ -430,11 +430,11 @@ fun remake(a: *App, t: *kept.Tab, made: *Vector[panes.Tab], gone: *Bytes) panes.
         val c: *canvas.Canvas = canvas.make(0, 0);
         if (t.title != nil) { mem.puts(?c.title, t.title); }
         if (t.cells != nil) {
-            var v:    js.Value;
+            var tree: js.Doc;
             var said: Bytes = mem.list[u8]();
-            if (js.read(t.cells, str_len(t.cells), ?v)) {
-                canvas.apply(c, ?v, ?said);
-                js.free(?v);
+            if (js.read(t.cells, str_len(t.cells), ?tree)) {
+                canvas.apply(c, js.root(?tree), ?said);
+                js.free(?tree);
             }
             mem.drop[u8](?said);
         }

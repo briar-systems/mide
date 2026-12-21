@@ -210,16 +210,17 @@ fun look() {
                 mem.free(path);
                 cnt;
             }
-            var card: js.Value;
-            if (js.read(text.ok.data, text.ok.len, ?card)) {
-                val pid: i64   = js.int(js.get(?card, "pid"));
-                var p:   *Peer = known(pid);
+            var tree: js.Doc;
+            if (js.read(text.ok.data, text.ok.len, ?tree)) {
+                val card: *js.Value = js.root(?tree);
+                val pid:  i64       = js.int(js.get(card, "pid"));
+                var p:    *Peer     = known(pid);
                 if (p == nil) {
                     var fresh: Peer;
                     fresh.pid    = pid;
-                    fresh.wire   = js.int(js.get(?card, "wire"));
-                    fresh.root   = js.dup(js.get(?card, "root"));
-                    fresh.socket = js.dup(js.get(?card, "socket"));
+                    fresh.wire   = js.int(js.get(card, "wire"));
+                    fresh.root   = js.dup(js.get(card, "root"));
+                    fresh.socket = js.dup(js.get(card, "socket"));
                     fresh.raw    = mem.list[u8]();
                     fresh.live   = false;
                     mem.push[Peer](?peers, fresh);
@@ -235,7 +236,7 @@ fun look() {
                         p.seen = false;
                     }
                 }
-                js.free(?card);
+                js.free(?tree);
             }
             mem.drop[u8](?text.ok);
             mem.free(path);
@@ -363,16 +364,16 @@ fun carry(p: *Peer, line: *Bytes, text: *Bytes, ok: *bool) bool {
         var end: usize = 0;
         for (end < p.raw.len && p.raw.data[end] != '\n') { end = end + 1; }
         if (end < p.raw.len) {
-            var v:   js.Value;
-            var got: bool = false;
-            if (js.read(p.raw.data, end, ?v)) {
+            var tree: js.Doc;
+            var got:  bool = false;
+            if (js.read(p.raw.data, end, ?tree)) {
                 # an answer to a call given up on is passed over
-                if (js.int(js.get(?v, "id")) == calls) {
-                    js.text(js.get(?v, "text"), text);
-                    @ok = js.truth(js.get(?v, "ok"));
+                if (js.int(js.get(js.root(?tree), "id")) == calls) {
+                    js.text(js.get(js.root(?tree), "text"), text);
+                    @ok = js.truth(js.get(js.root(?tree), "ok"));
                     got = true;
                 }
-                js.free(?v);
+                js.free(?tree);
             }
             mem.cut[u8](?p.raw, 0, end + 1);
             if (got) { ret true; }
@@ -443,16 +444,16 @@ pub fun canvas(name: str, which: str, argv: *str, n: usize) i64 {
     client = mem.list[u8]();
     var why:  Bytes = mem.list[u8]();
     var args: Bytes = mem.list[u8]();
-    var v:    js.Value;
+    var tree: js.Doc;
     var id:   i64   = 0;
     if (!str_equals(name, "new")) {
-        if (!js.read(name, str_len(name), ?v) || js.int(?v) < 1) {
+        if (!js.read(name, str_len(name), ?tree) || js.int(js.root(?tree)) < 1) {
             mem.puts(?why, "mide canvas: a canvas is named by its number, which `canvas` and `state` say, or is new\n");
             out(os.stderr(), why.data, why.len);
             ret 2;
         }
-        id = js.int(?v);
-        js.free(?v);
+        id = js.int(js.root(?tree));
+        js.free(?tree);
     }
     mem.puts(?args, "{");
     if (which != nil) {
@@ -460,14 +461,14 @@ pub fun canvas(name: str, which: str, argv: *str, n: usize) i64 {
         mem.puts(?args, which);
     }
     mem.puts(?args, "}");
-    if (!js.read(args.data, args.len, ?v)) {
+    if (!js.read(args.data, args.len, ?tree)) {
         mem.puts(?why, "mide canvas: an editor is named by its id, a number\n");
         out(os.stderr(), why.data, why.len);
         ret 2;
     }
     mem.puts(?why, "mide canvas: ");
-    val p: *Peer = pick(?v, ?why);
-    js.free(?v);
+    val p: *Peer = pick(js.root(?tree), ?why);
+    js.free(?tree);
     if (p == nil) {
         mem.putc(?why, '\n');
         out(os.stderr(), why.data, why.len);
@@ -546,9 +547,9 @@ pub fun canvas(name: str, which: str, argv: *str, n: usize) i64 {
     }
     if (n > 0) {
         var said: Bytes = mem.list[u8]();
-        if (js.read(first.data, first.len - 1, ?v)) {
+        if (js.read(first.data, first.len - 1, ?tree)) {
             mem.puts(?said, "canvas ");
-            mem.puti(?said, js.int(js.get(?v, "canvas")));
+            mem.puti(?said, js.int(js.get(js.root(?tree), "canvas")));
             mem.putc(?said, '\n');
         }
         out(os.stdout(), said.data, said.len);
@@ -677,18 +678,18 @@ fun call(out: *Bytes, id: *js.Value, params: *js.Value, line: *Bytes) {
 
 # answer one message
 fun take(line: *Bytes, version: str) {
-    var out: Bytes = mem.list[u8]();
-    var v:   js.Value;
-    if (!js.read(line.data, line.len, ?v)) {
+    var out:  Bytes = mem.list[u8]();
+    var tree: js.Doc;
+    if (!js.read(line.data, line.len, ?tree)) {
         mem.puts(?out, "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}");
         write_out(?out);
         mem.drop[u8](?out);
         ret;
     }
-    val id:     *js.Value = js.get(?v, "id");
-    val params: *js.Value = js.get(?v, "params");
+    val id:     *js.Value = js.get(js.root(?tree), "id");
+    val params: *js.Value = js.get(js.root(?tree), "params");
     var method: Bytes     = mem.list[u8]();
-    js.text(js.get(?v, "method"), ?method);
+    js.text(js.get(js.root(?tree), "method"), ?method);
     val m: str = mem.z(?method);
     # a message with no id is a notification, and none of them asks anything of this
     if (id == nil)                   {}
@@ -704,7 +705,7 @@ fun take(line: *Bytes, version: str) {
     or (str_equals(m, "tools/call")) { call(?out, id, params, line); }
     or                               { fail(?out, id, -32601, "Method not found"); }
     mem.drop[u8](?method);
-    js.free(?v);
+    js.free(?tree);
     mem.drop[u8](?out);
 }
 
