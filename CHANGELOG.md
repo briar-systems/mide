@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-21
+
 ### Changed
 
 - Extensions run on mevl 0.9.0, which has `int`, a whole number that is never `nil`, and changes what some programs mean: `text.find` and `list.find` give `0` where they gave `nil`, the positions and counts `std.text` and `std.list` take are `int`s, and `v as T` fails on a value that is not a `T`. An extension that no longer fits is refused as it loads, with the lines that need a change, so update your extensions after updating mide. The Git, Hex and Markdown extensions have releases for this version (#153).
@@ -230,7 +232,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/briar-systems/mide/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/briar-systems/mide/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/briar-systems/mide/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/briar-systems/mide/compare/v0.9.1...v0.9.2
