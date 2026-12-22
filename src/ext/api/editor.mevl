@@ -76,8 +76,8 @@ fun selected() str
 
 # the line the cursor is on, counted from 1, and its column, counted from 1 in characters,
 # in the document or the page being worked on
-fun line() num
-fun column() num
+fun line() int
+fun column() int
 
 # put text where each cursor is, in place of what is selected, as typing it would
 fun insert(what: str)

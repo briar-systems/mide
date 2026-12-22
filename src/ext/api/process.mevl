@@ -20,7 +20,7 @@ def spec as {
 }
 
 # start a program. gives the number it is known by
-fun run(p: spec) num
+fun run(p: spec) int
 
 # end a program this extension started that is still running
 fun stop(id: num)

@@ -139,7 +139,7 @@ fun timer(c: *vm.Call, again: bool) vm.Value {
     var t: Timer = Timer{id: born, owner: x.owner, hook: hook, due: host.now() + wait, every: 0};
     if (again) { t.every = wait; }
     mem.push[Timer](?timers, t);
-    ret vm.num(born::f64);
+    ret vm.int(c.vm, born::i64);
 }
 
 fun every(c: *vm.Call) vm.Value {

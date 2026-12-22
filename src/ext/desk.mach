@@ -122,13 +122,13 @@ fun selected(c: *vm.Call) vm.Value {
 
 fun line(c: *vm.Call) vm.Value {
     val d: *Doc = shown();
-    if (d == nil) { ret vm.num(0.0); }
-    ret vm.num((doc.primary(d).head.line + 1)::f64);
+    if (d == nil) { ret vm.int(c.vm, 0); }
+    ret vm.int(c.vm, (doc.primary(d).head.line + 1)::i64);
 }
 
 fun column(c: *vm.Call) vm.Value {
     val d: *Doc = shown();
-    if (d == nil) { ret vm.num(0.0); }
+    if (d == nil) { ret vm.int(c.vm, 0); }
     val at: Pos    = doc.primary(d).head;
     val ln: *Bytes = tb.line(?d.buf, at.line);
     # a column is counted in characters, and the cursor's place in bytes
@@ -138,7 +138,7 @@ fun column(c: *vm.Call) vm.Value {
         if ((ln.data[i] & 0xc0) != 0x80) { n = n + 1; }
         i = i + 1;
     }
-    ret vm.num((n + 1)::f64);
+    ret vm.int(c.vm, (n + 1)::i64);
 }
 
 fun insert(c: *vm.Call) vm.Value {
@@ -297,7 +297,7 @@ fun pick(c: *vm.Call) vm.Value {
     if (vm.is_array(list)) { n = vm.len(list)::usize; }
     var i: usize = 0;
     for (i < n) {
-        val of: vm.Value = vm.item(list, i::u64);
+        val of: vm.Value = vm.item(m, list, i::u64);
         i = i + 1;
         if (!vm.is_record(of)) { cnt; }
         var it: host.Item = host.Item{id: read.text(m, of, "id"), label: read.text(m, of, "label"), detail: read.text(m, of, "detail")};

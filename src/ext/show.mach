@@ -119,7 +119,7 @@ fun givens(c: *vm.Call, x: *Ext, m: *vm.Vm, list: vm.Value, store: *Bytes, out: 
     var i: usize = 0;
     for (i < n) {
         var g: Given;
-        if (!given(c, x, m, vm.item(list, i::u64), store, ?g)) { ret false; }
+        if (!given(c, x, m, vm.item(m, list, i::u64), store, ?g)) { ret false; }
         mem.push[Given](out, g);
         i = i + 1;
     }
@@ -171,7 +171,7 @@ fun add_parts(c: *vm.Call, x: *Ext, m: *vm.Vm, list: vm.Value, s: *panels.Sheet,
     val n: usize = vm.len(list)::usize;
     var i: usize = 0;
     for (i < n) {
-        val of: vm.Value = vm.item(list, i::u64);
+        val of: vm.Value = vm.item(m, list, i::u64);
         i = i + 1;
         if (!vm.is_record(of)) { cnt; }
         val t: usize = tone(c, x, read.text(m, of, "tone"));
@@ -245,7 +245,7 @@ fun take_rows(c: *vm.Call, x: *Ext, m: *vm.Vm, list: vm.Value, s: *panels.Sheet,
     if (vm.is_array(list)) { n = vm.len(list)::usize; }
     var i: usize = 0;
     for (i < n) {
-        val of: vm.Value = vm.item(list, i::u64);
+        val of: vm.Value = vm.item(m, list, i::u64);
         i = i + 1;
         if (!vm.is_record(of))                { cnt; }
         if (!take_row(c, x, m, of, s, cells)) { ret false; }
@@ -310,7 +310,7 @@ fun columns(c: *vm.Call, m: *vm.Vm, list: vm.Value, p: *panels.Panel, to: *Vecto
     var right:  [COLUMNS]bool;
     var i:      usize = 0;
     for (i < n) {
-        val col: vm.Value = vm.item(list, i::u64);
+        val col: vm.Value = vm.item(m, list, i::u64);
         if (!vm.is_record(col)) {
             vm.fail(c, "a column is a view.column");
             ret false;
@@ -318,7 +318,7 @@ fun columns(c: *vm.Call, m: *vm.Vm, list: vm.Value, p: *panels.Panel, to: *Vecto
         names[i]  = read.text(m, col, "name");
         widths[i] = 0;
         val w: vm.Value = vm.at(m, col, "width");
-        if (vm.is_num(w)) {
+        if (vm.is_num(w) || vm.is_int(w)) {
             val cells: f64 = vm.as_num(w);
             if (!(cells >= 1.0) || cells > WIDEST::f64) {
                 vm.fail(c, "a column is from 1 to 500 cells wide, or \"fill\"");
@@ -459,7 +459,7 @@ fun detail(c: *vm.Call) vm.Value {
     if (vm.is_array(list)) { n = vm.len(list)::usize; }
     var i: usize = 0;
     for (i < n) {
-        val of: vm.Value = vm.item(list, i::u64);
+        val of: vm.Value = vm.item(m, list, i::u64);
         i = i + 1;
         if (!vm.is_record(of)) { cnt; }
         val s: *panels.Sheet = ?p.detail;
@@ -613,12 +613,12 @@ fun width(c: *vm.Call) vm.Value {
     if (!host.needs(c, x, host.V1_2, "view.width")) { ret vm.NIL; }
     val p: *panels.Panel = panel(c, x);
     if (p == nil) { ret vm.NIL; }
-    ret vm.num(p.width::f64);
+    ret vm.int(c.vm, p.width::i64);
 }
 
 fun measure(c: *vm.Call) vm.Value {
     if (!host.needs(c, vm.host(c), host.V1_2, "view.measure")) { ret vm.NIL; }
-    ret vm.num(flow.measure(vm.as_str(vm.arg(c, 0)))::f64);
+    ret vm.int(c.vm, flow.measure(vm.as_str(vm.arg(c, 0)))::i64);
 }
 
 # the cells a list of parts takes, set on one line

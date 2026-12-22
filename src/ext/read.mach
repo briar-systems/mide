@@ -59,7 +59,7 @@ pub fun len(m: *vm.Vm, of: vm.Value, key: str) usize {
 
 # one item of a field that is an array
 pub fun item(m: *vm.Vm, of: vm.Value, key: str, i: usize) vm.Value {
-    ret vm.item(vm.at(m, of, key), i::u64);
+    ret vm.item(m, vm.at(m, of, key), i::u64);
 }
 
 # one item of a field that is an array of text. never nil

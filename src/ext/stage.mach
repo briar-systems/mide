@@ -1621,9 +1621,9 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\
         \\var HEX: str = "0123456789abcdef"
         \\
-        \\fun two(b: num) str do
-        \\    var hi: num = b // 16 + 1
-        \\    var lo: num = b % 16 + 1
+        \\fun two(b: int) str do
+        \\    var hi: int = b // 16 + 1
+        \\    var lo: int = b % 16 + 1
         \\    ret HEX[hi..hi] + HEX[lo..lo]
         \\end
         \\
@@ -1635,7 +1635,7 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\        fill: fun(from: num, k: num) []view.row do
         \\            var out: []view.row = []
         \\            var data: str = file.read(path, (from - 1) * 4, k * 4)
-        \\            var r: num = 0
+        \\            var r: int = 0
         \\            for r * 4 < data.len do
         \\                var parts: []view.part = []
         \\                for j in 1..4 do
@@ -1668,7 +1668,10 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\command.add(command.spec{name: "hx.diff", title: "Hx: Diff", run: fun() do
         \\    editor.show(editor.page{name: "hx.diff", title: "Diff", language: "diff", text: "+a\n-b"})
         \\end})
-        \\command.add(command.spec{name: "hx.line", title: "Hx: Line", keys: "l", at: "hx.diff", run: fun() do editor.say("on line {editor.line()}") end})
+        \\command.add(command.spec{name: "hx.line", title: "Hx: Line", keys: "l", at: "hx.diff", run: fun() do
+        \\    var at: int = editor.line()
+        \\    editor.say("on line {at}")
+        \\end})
         \\command.add(command.spec{name: "hx.msg", title: "Hx: Message", run: fun() do
         \\    editor.ask("message", "subject", fun(s: str) do
         \\        editor.say("back in {view.focused()}")
@@ -1688,7 +1691,7 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\side()
         \\command.add(command.spec{name: "hx.again", title: "Hx: Again", run: fun() do
         \\    side()
-        \\    view.columns("hx.log", [view.column{name: "SUBJECT"}, view.column{name: "WHO", width: 4}])
+        \\    view.columns("hx.log", [view.column{name: "SUBJECT"}, view.column{name: "WHO", width: "four".len}])
         \\end})
         \\command.add(command.spec{name: "hx.as_bytes", title: "Hx: As Bytes", run: fun() do editor.open("note.txt", 0, 0, "hx.bytes") end})
         \\editor.opener(editor.file_opener{name: "hx.bad", patterns: ["*.bad"], open: fun(path: str, name: str, asked: bool) do fail "no" end})
@@ -1708,7 +1711,7 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
         \\> open x.bad
         \\show hx.bad.1 focus
         \\unopen hx.bad.1 "its open function failed"
-        \\error "main.mevl:81: no"
+        \\error "main.mevl:84: no"
         \\say "closed hx.bad.1"
         \\> open y.lazy
         \\show hx.lazy.1 focus
