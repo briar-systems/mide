@@ -1,7 +1,7 @@
 [project]
 id = "mide"
 version = "0.12.0"
-mach = "^8.19.1"
+mach = "^8.20.4"
 src = "src"
 work = "out/{target.name}/{profile.name}"
 
@@ -72,8 +72,8 @@ pin = "d0465cced475a6165397b866f91c2fee2e6c771b"
 
 [dep.mevl]
 git = "https://github.com/briar-systems/mevl"
-version = "^0.9.0"
-pin = "1dd96c3f89035349b6264bfb0faee02c17d8d441"
+version = "^0.10.0"
+pin = "609f1fab3d7165b4ff9ddb8fa8ba44e5f6718e0c"
 
 [dep.std]
 git = "https://github.com/briar-systems/mach-std"

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Extensions run faster, on mevl 0.10.0: by mevl's measure, recursive calls take about 30% fewer cycles and loops 10 to 40% fewer. Extensions need no change.
+- Building mide needs mach 8.20.4 or later.
+
 ## [0.12.0] - 2026-12-21
 
 ### Changed
