@@ -269,7 +269,7 @@ fun put_tool(c: *vm.Call, x: *Ext, t: *language.Tool, of: vm.Value, kind: Kind) 
         group = group + 1;
         var k: u64 = 0;
         for (k < vm.len(one)) {
-            mem.push[language.Arg](?t.run, language.Arg{text: mem.dup(read.value_text(vm.item(one, k))), group: group});
+            mem.push[language.Arg](?t.run, language.Arg{text: mem.dup(read.value_text(vm.item(c.vm, one, k))), group: group});
             k = k + 1;
         }
     }
@@ -372,7 +372,7 @@ fun task_texts(c: *vm.Call, of: vm.Value, key: str, out: *Vector[str]) bool {
     }
     var i: u64 = 0;
     for (i < vm.len(list)) {
-        val one: vm.Value = vm.item(list, i);
+        val one: vm.Value = vm.item(c.vm, list, i);
         i = i + 1;
         if (!vm.is_str(one)) {
             vm.fail(c, "a task's command, args and needs are lists of text");
@@ -469,7 +469,7 @@ fun offer(c: *vm.Call) vm.Value {
     var i: u64 = 0;
     for (i < vm.len(of)) {
         var t: Task;
-        if (!offered_task(c, x, vm.item(of, i), ?t)) {
+        if (!offered_task(c, x, vm.item(c.vm, of, i), ?t)) {
             tasks.free(?list);
             ret vm.NIL;
         }

@@ -179,11 +179,11 @@ fun focused() str
 # the cells a row set in no further than the first has in a view, as it was last drawn:
 # what a row of parts may take before it is cut short. 0 until the view is first drawn
 # (api 1.2)
-fun width(name: str) num
+fun width(name: str) int
 
 # the cells a text takes on screen, a wide character two and a tab to the next stop of 4.
 # for a text of several lines, its widest (api 1.2)
-fun measure(text: str) num
+fun measure(text: str) int
 
 # set parts in lines so many cells wide, as prose is: each line takes as much as fits, cut after
 # the last blank that fits and through a word longer than a line, and a "\n" in a part's

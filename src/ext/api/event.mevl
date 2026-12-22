@@ -22,10 +22,10 @@
 fun on(what: str, then: fun(str))
 
 # call a function again and again, every so many seconds. gives the timer's number
-fun every(seconds: num, then: fun()) num
+fun every(seconds: num, then: fun()) int
 
 # call a function once, so many seconds from now. gives the timer's number
-fun after(seconds: num, then: fun()) num
+fun after(seconds: num, then: fun()) int
 
 # end a timer before it is next due
 fun stop(timer: num)

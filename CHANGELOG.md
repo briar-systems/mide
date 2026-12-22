@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Extensions run on mevl 0.9.0, which has `int`, a whole number that is never `nil`, and changes what some programs mean: `text.find` and `list.find` give `0` where they gave `nil`, the positions and counts `std.text` and `std.list` take are `int`s, and `v as T` fails on a value that is not a `T`. An extension that no longer fits is refused as it loads, with the lines that need a change, so update your extensions after updating mide. The Git, Hex and Markdown extensions have releases for this version (#153).
+- `editor.line`, `editor.column`, `event.every`, `event.after`, `process.run`, `view.width` and `view.measure` give an `int`, which goes wherever a `num` does (#153).
+
+### Fixed
+
+- A column's width in `view.column` can be an `int`, as a length is (#153).
+
 ## [0.11.0] - 2026-12-21
 
 ### Changed

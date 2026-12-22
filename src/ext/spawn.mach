@@ -75,7 +75,7 @@ fun run(c: *vm.Call) vm.Value {
     if (!host.may_start(x, read.item_text(m, of, "run", 0))) {
         ret vm.fail(c, "an extension starts only the programs its manifest lists in `runs`, or one a setting it declared with mine names in their place");
     }
-    if (host.editor == nil) { ret vm.num(0.0); }
+    if (host.editor == nil) { ret vm.int(c.vm, 0); }
     if (jobs.a == nil)      { jobs = mem.list[*Job](); }
     var mine: usize = 0;
     var i:    usize = 0;
@@ -113,7 +113,7 @@ fun run(c: *vm.Call) vm.Value {
     j.line  = host.hold(x, vm.at(m, of, "line"));
     j.user  = host.user;
     mem.push[*Job](?jobs, j);
-    ret vm.num(j.id::f64);
+    ret vm.int(c.vm, j.id::i64);
 }
 
 # let go of texts and the list of them
