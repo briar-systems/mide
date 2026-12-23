@@ -165,6 +165,43 @@ pub fun give_back(a: *App) {
     app.focus(a, leaf);
 }
 
+# close a document, whose last tab is closed or which had none
+# ---
+# a: the app
+# d: the document, freed with its views and its undo
+pub fun let_go(a: *App, d: *Doc) {
+    # lines asked for that are closed unsaved are backed out of
+    if (d == a.asked.draft) { a.asked.draft = nil; }
+    servers.closed(a, d);
+    var i: usize = 0;
+    for (i < a.docs.len) {
+        if (a.docs.data[i] == d) { mem.cut[*Doc](?a.docs, i, 1); }
+        or                       { i = i + 1; }
+    }
+    app.guests_left(a, d);
+    calls.event(calls.CLOSE, d.path);
+    doc.free(d);
+    mem.del[Doc](d);
+}
+
+# whether some pane has a tab for a document, shown or not
+pub fun tabbed(a: *App, d: *Doc) bool {
+    var i:   usize = 0;
+    var tab: usize = 0;
+    for (i < d.views.len) {
+        if (panes.find(?a.lay, app.DOC, d.views.data[i], ?tab) != panes.NONE) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# the view of a document for a new tab of it: the one it was made with while no tab has it,
+# so that a document's views are its tabs, else another
+pub fun view_of(a: *App, d: *Doc) *doc.View {
+    if (tabbed(a, d)) { ret doc.view(d); }
+    ret d.v;
+}
+
 # end what a tab shows that no pane shows any more: a document's view, the document with its
 # last, or the thing of a kind with things of its own
 pub fun end(a: *App, t: panes.Tab) {
@@ -172,20 +209,7 @@ pub fun end(a: *App, t: panes.Tab) {
         val v: *doc.View = t.item;
         val d: *Doc      = v.doc;
         if (d.views.len > 1) { doc.unview(d, v); }
-        or {
-            # lines asked for that are closed unsaved are backed out of
-            if (d == a.asked.draft) { a.asked.draft = nil; }
-            servers.closed(a, d);
-            var i: usize = 0;
-            for (i < a.docs.len) {
-                if (a.docs.data[i] == d) { mem.cut[*Doc](?a.docs, i, 1); }
-                or                       { i = i + 1; }
-            }
-            app.guests_left(a, d);
-            calls.event(calls.CLOSE, d.path);
-            doc.free(d);
-            mem.del[Doc](d);
-        }
+        or                   { let_go(a, d); }
     }
     if (OWN[t.kind].end != nil) { OWN[t.kind].end(t.item); }
     # an extension's view is told it closed, and a view of a file goes with its tab

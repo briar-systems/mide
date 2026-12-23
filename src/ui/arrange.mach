@@ -203,7 +203,7 @@ pub fun view(a: *App, arg: i64) {
 
 # what follows a tab's closing: an editor opened on a file ends with its last one
 pub fun closed(a: *App) {
-    if (!a.folder && a.docs.len == 0 && panes.shown(?a.lay, a.lay.root) == nil && panes.leaf(?a.lay, a.lay.root)) { a.quit = true; }
+    if (!a.folder && panes.shown(?a.lay, a.lay.root) == nil && panes.leaf(?a.lay, a.lay.root)) { a.quit = true; }
 }
 
 # close a tab, asking first when that would lose something

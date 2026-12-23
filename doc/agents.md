@@ -53,6 +53,8 @@ The rest work by name and need no screen.
 
 `search` finds text as it's written, or with `regex` a pattern in [RE2's syntax](https://github.com/briar-systems/mach-regex/blob/main/doc/guide/syntax.md), a line at a time. It searches open files as the editor holds them, unsaved changes and all. It and `files` stay out of folders whose names start with a dot unless `hidden` is set, and never go into `.git`.
 
+`replace` takes one `old` and `new`, or a list of them as `edits`, made as one undo step or not at all. A file that isn't open is opened in a tab behind what you're looking at. With `tab` false and `save`, the change is made and saved with no tab left, which suits a change across many files. Its undo is there when you open the file, for the last 64 changed this way. A file with unsaved changes always has a tab.
+
 Changes carry the document version they were read at, and a stale one is refused. Lines and columns in documents count from 1.
 
 To keep an agent working where you can see it, start it with its own file and shell tools off. For Claude Code that is `claude --disallowedTools "Read,Edit,Write,Glob,Grep,Bash"`.

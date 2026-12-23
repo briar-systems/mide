@@ -37,6 +37,8 @@ use std.types.string.str;
 use std.types.string.str_equals;
 use std.types.string.str_len;
 
+val BARE: usize = 64;  # the documents with no tab that are kept
+
 # a new empty document in no tab yet, its one view for the tab that will show it
 pub fun make(a: *App) *Doc {
     val d: *Doc = mem.new[Doc]();
@@ -182,6 +184,37 @@ pub fun doc_at(a: *App, path: str) *Doc {
     ret nil;
 }
 
+# give a document with no tab one where documents open, behind what is shown there
+fun tuck(a: *App, d: *Doc) {
+    val leaf: usize = views.home(a);
+    val was:  usize = panes.at(?a.lay, leaf).tab;
+    views.add(a, leaf, app.DOC, views.view_of(a, d));
+    if (panes.at(?a.lay, leaf).tabs.len > 1) { panes.at(?a.lay, leaf).tab = was; }
+}
+
+# look after the documents that have no tab, which an agent left so
+#
+# the user sees what is unsaved, and a project keeps it, by its tab, so one with changes not
+# on disk is given one. the others are kept for their undo, the newest BARE of them, and one
+# whose file is gone is let go of, as there is nothing left it is a copy of.
+# ---
+# a: the app
+pub fun tend(a: *App) {
+    var bare: usize = 0;
+    var i:    usize = a.docs.len;
+    for (i > 0) {
+        i = i - 1;
+        val d: *Doc = a.docs.data[i];
+        if (views.tabbed(a, d)) { cnt; }
+        if (doc.dirty(d)) {
+            tuck(a, d);
+            cnt;
+        }
+        bare = bare + 1;
+        if (bare > BARE || !d.disk.there) { views.let_go(a, d); }
+    }
+}
+
 # have a file open in a tab, reading it when it is not, without showing it
 #
 # a path that names no file opens empty, and the file is made when it is saved.
@@ -191,7 +224,10 @@ pub fun doc_at(a: *App, path: str) *Doc {
 # ret:  its document, or nil when it is there and cannot be read
 pub fun hold(a: *App, path: str) *Doc {
     val has: *Doc = doc_at(a, path);
-    if (has != nil) { ret has; }
+    if (has != nil) {
+        if (!views.tabbed(a, has)) { tuck(a, has); }
+        ret has;
+    }
 
     var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
     if (sel got.err) {
@@ -252,7 +288,7 @@ pub fun seen(a: *App, d: *Doc) usize {
 pub fun show(a: *App, d: *Doc) usize {
     val leaf: usize = views.home(a);
     val tab:  usize = tab_of(a, d, leaf);
-    if (tab == panes.NONE) { views.add(a, leaf, app.DOC, doc.view(d)); }
+    if (tab == panes.NONE) { views.add(a, leaf, app.DOC, views.view_of(a, d)); }
     or                     { panes.at(?a.lay, leaf).tab = tab; }
     ret leaf;
 }

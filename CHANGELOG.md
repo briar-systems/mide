@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `search` takes `regex`, which has an agent look for a pattern in RE2's syntax, in files as the editor holds them. A search takes time in proportion to what it reads whatever the pattern, and a pattern that is not one is refused with what is wrong and where (#158).
 - `files` and `search` take `hidden`, which goes into folders whose names start with a dot, all but `.git` (#158).
+- `replace` takes `edits`, several replacements in one file found in it as it is, made as one undo step or not at all, with the one at fault named (#159).
+- `replace`, `edit` and `write` take `tab`, which when false changes and saves a file that is not open without leaving a tab for it. Its undo is kept, the language server follows it, and a file left unsaved is given a tab all the same (#159).
 
 ## [0.12.2] - 2026-12-23
 

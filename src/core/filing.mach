@@ -230,8 +230,12 @@ pub fun named(a: *App, kind: usize, text: str) {
     or                                      { make(a, text, kind == app.Q_NEW_FOLDER); }
 }
 
-# close every tab of a document that holds nothing unsaved
+# close a document that holds nothing unsaved, with every tab it has
 fun shut(a: *App, d: *Doc) {
+    if (!views.tabbed(a, d)) {
+        views.let_go(a, d);
+        ret;
+    }
     for (d.views.len > 0) {
         var tab:  usize = 0;
         val leaf: usize = panes.find(?a.lay, app.DOC, d.views.data[d.views.len - 1]::ptr, ?tab);
