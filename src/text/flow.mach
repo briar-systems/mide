@@ -23,6 +23,15 @@ use std.types.view.View;
 # the cells between tab stops
 pub val TAB: usize = 4;
 
+# a part of a run
+# ---
+# text: what it says
+# pad:  the cells it is drawn with past those of its text, on each line it has a piece on
+pub rec Part {
+    text: View;
+    pad:  i32;
+}
+
 # a piece of a line: bytes of the set text that one part gave
 # ---
 # part: the part, by its place in the run
@@ -47,24 +56,27 @@ pub rec Line {
 # ---
 # text:   the parts' texts one after another, tabs made blanks
 # starts: where each part begins in text, and one past the last where the text ends
+# pads:   the cells each part takes past its text
 # pieces: the lines' pieces
 # lines:  the lines
 pub rec Flow {
     text:   Bytes;
     starts: Vector[usize];
+    pads:   Vector[i32];
     pieces: Vector[Piece];
     lines:  Vector[Line];
 }
 
 # an empty flow
 pub fun make() Flow {
-    ret Flow{text: mem.list[u8](), starts: mem.list[usize](), pieces: mem.list[Piece](), lines: mem.list[Line]()};
+    ret Flow{text: mem.list[u8](), starts: mem.list[usize](), pads: mem.list[i32](), pieces: mem.list[Piece](), lines: mem.list[Line]()};
 }
 
 # let go of what a flow holds
 pub fun drop(f: *Flow) {
     mem.drop[u8](?f.text);
     mem.drop[usize](?f.starts);
+    mem.drop[i32](?f.pads);
     mem.drop[Piece](?f.pieces);
     mem.drop[Line](?f.lines);
 }
@@ -108,9 +120,15 @@ fun line(f: *Flow, from: usize, room: i32) usize {
     var i:  usize  = from;
     var x:  i32    = 0;
     var at: usize  = from;
+    # the parts before this one have what they take past their text counted on this line
+    var k: usize = 0;
     for (i < t.len && t.data[i] != '\n') {
         var took: usize = 0;
-        val w:    i32   = cells(t, i, ?took);
+        var w:    i32   = cells(t, i, ?took);
+        for (k < f.pads.len && f.starts.data[k] <= i) {
+            if (f.starts.data[k + 1] > i) { w = w + f.pads.data[k]; }
+            k = k + 1;
+        }
         # a line takes one character at least
         # a blank that does not fit is where the line is cut, and needs no room
         if (x + w > room && i > from) {
@@ -148,20 +166,22 @@ fun pieces(f: *Flow, from: usize, to: usize) {
 # set a run of parts in lines
 # ---
 # f:     the flow, which holds them after, what it held before gone
-# parts: each part's text
+# parts: the parts
 # n:     how many parts there are
 # first: the cells the first line has
 # rest:  the cells each line after it has
-pub fun set(f: *Flow, parts: *View, n: usize, first: i32, rest: i32) {
+pub fun set(f: *Flow, parts: *Part, n: usize, first: i32, rest: i32) {
     f.text.len   = 0;
     f.starts.len = 0;
+    f.pads.len   = 0;
     f.pieces.len = 0;
     f.lines.len  = 0;
     var col: usize = 0;
     var k:   usize = 0;
     for (k < n) {
         mem.push[usize](?f.starts, f.text.len);
-        col = take(f, parts[k], col);
+        mem.push[i32](?f.pads, parts[k].pad);
+        col = take(f, parts[k].text, col);
         k   = k + 1;
     }
     mem.push[usize](?f.starts, f.text.len);
@@ -229,6 +249,11 @@ fun v(s: str) View {
     ret View{data: s, len: str_len(s)};
 }
 
+#[testing]
+fun pt(s: str) Part {
+    ret Part{text: v(s)};
+}
+
 # whether a line's pieces say a text, each piece's part given in order
 #[testing]
 fun says(f: *Flow, at: usize, want: str, parts: str) bool {
@@ -262,7 +287,7 @@ test set__cuts_after_the_last_blank_that_fits_and_keeps_each_parts_pieces {
     if (!alloc(?al)) { ret 1; }
     var f: Flow = make();
     fin { drop(?f); }
-    var ps: [3]View = [3]View{v("one "), v("two three"), v(" four")};
+    var ps: [3]Part = [3]Part{pt("one "), pt("two three"), pt(" four")};
     set(?f, ?ps[0], 3, 10, 10);
     if (f.lines.len != 2)                 { ret 2; }
     if (!says(?f, 0, "one two", "01"))    { ret 3; }
@@ -273,7 +298,7 @@ test set__cuts_after_the_last_blank_that_fits_and_keeps_each_parts_pieces {
     if (!says(?f, 0, "one", "0"))             { ret 6; }
     if (!says(?f, 1, "two three four", "12")) { ret 7; }
     # a word that fills its line to the last cell stays on it
-    var full: [1]View = [1]View{v("bold words and")};
+    var full: [1]Part = [1]Part{pt("bold words and")};
     set(?f, ?full[0], 1, 10, 10);
     if (f.lines.len != 2 || !says(?f, 0, "bold words", "0") || !says(?f, 1, "and", "0")) { ret 9; }
     # all of it fits one line
@@ -286,7 +311,7 @@ test set__a_word_longer_than_a_line_is_cut_and_no_line_is_empty {
     if (!alloc(?al)) { ret 1; }
     var f: Flow = make();
     fin { drop(?f); }
-    var ps: [1]View = [1]View{v("ab abcdefgh")};
+    var ps: [1]Part = [1]Part{pt("ab abcdefgh")};
     set(?f, ?ps[0], 1, 4, 4);
     if (f.lines.len != 3)          { ret 2; }
     if (!says(?f, 0, "ab", "0"))   { ret 3; }
@@ -302,15 +327,15 @@ test set__a_lines_end_ends_a_line_and_wide_characters_count_two {
     if (!alloc(?al)) { ret 1; }
     var f: Flow = make();
     fin { drop(?f); }
-    var ps: [2]View = [2]View{v("a\n  b"), v("\n")};
+    var ps: [2]Part = [2]Part{pt("a\n  b"), pt("\n")};
     set(?f, ?ps[0], 2, 10, 10);
     # the blanks after a line's end are kept, and a last line's end leaves an empty line
     if (f.lines.len != 3 || !says(?f, 0, "a", "0") || !says(?f, 1, "  b", "0") || !says(?f, 2, "", "")) { ret 2; }
     # each of these takes two cells
-    var wide: [1]View = [1]View{v("\xe4\xb8\x80\xe4\xba\x8c \xe4\xb8\x89")};
+    var wide: [1]Part = [1]Part{pt("\xe4\xb8\x80\xe4\xba\x8c \xe4\xb8\x89")};
     set(?f, ?wide[0], 1, 4, 4);
     if (f.lines.len != 2 || !says(?f, 0, "\xe4\xb8\x80\xe4\xba\x8c", "0")) { ret 3; }
-    var none: [1]View = [1]View{v("")};
+    var none: [1]Part = [1]Part{pt("")};
     set(?f, ?none[0], 1, 4, 4);
     if (f.lines.len != 1 || f.lines.data[0].n != 0) { ret 4; }
 }
@@ -320,7 +345,7 @@ test set__tabs_become_blanks_to_the_next_stop {
     if (!alloc(?al)) { ret 1; }
     var f: Flow = make();
     fin { drop(?f); }
-    var ps: [2]View = [2]View{v("ab"), v("\tc")};
+    var ps: [2]Part = [2]Part{pt("ab"), pt("\tc")};
     set(?f, ?ps[0], 2, 20, 20);
     if (!says(?f, 0, "ab  c", "01")) { ret 2; }
 }
@@ -333,4 +358,21 @@ test measure__counts_cells_of_the_widest_line {
     if (measure(v("a\tb")) != 5)          { ret 3; }
     if (measure(v("ab\nabcd\nc")) != 4)   { ret 4; }
     if (measure(v("")) != 0)              { ret 5; }
+}
+
+test set__counts_what_a_part_takes_past_its_text {
+    var al: A.Allocator;
+    if (!alloc(?al)) { ret 1; }
+    var f: Flow = make();
+    fin { drop(?f); }
+    # two labels of five cells and the blank between them
+    var ps: [3]Part = [3]Part{Part{text: v("abc"), pad: 2}, pt(" "), Part{text: v("def"), pad: 2}};
+    set(?f, ?ps[0], 3, 11, 11);
+    if (f.lines.len != 1 || !says(?f, 0, "abc def", "012")) { ret 2; }
+    set(?f, ?ps[0], 3, 10, 10);
+    if (f.lines.len != 2 || !says(?f, 0, "abc", "0") || !says(?f, 1, "def", "2")) { ret 3; }
+    # one cut across lines takes them on each
+    var long: [1]Part = [1]Part{Part{text: v("abcdef"), pad: 2}};
+    set(?f, ?long[0], 1, 5, 5);
+    if (f.lines.len != 2 || !says(?f, 0, "abc", "0") || !says(?f, 1, "def", "0")) { ret 4; }
 }

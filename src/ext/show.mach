@@ -395,8 +395,11 @@ fun add(c: *vm.Call) vm.Value {
     p.restore = host.hold(x, vm.at(m, of, "restore"));
     if (vm.is_fun(vm.at(m, of, "resized")) && !host.needs(c, x, host.V1_2, "a view's resized")) { ret vm.NIL; }
     p.resized = host.hold(x, vm.at(m, of, "resized"));
-    # a view drawn already is told its width at once
+    if (vm.is_fun(vm.at(m, of, "detail_resized")) && !host.needs(c, x, host.V1_5, "a view's detail_resized")) { ret vm.NIL; }
+    p.dresized = host.hold(x, vm.at(m, of, "detail_resized"));
+    # a view drawn already is told its widths at once
     panels.resized(p);
+    panels.detail_resized(p);
     p.stops = str_equals(cursor, "part");
     p.fill  = host.hold(x, fill);
     if (p.fill != calls.NONE) { panels.demand(p, ask, read.count(m, of, "count", 1 << 40)); }
@@ -622,6 +625,14 @@ fun width(c: *vm.Call) vm.Value {
     ret vm.int(c.vm, p.width::i64);
 }
 
+fun detail_width(c: *vm.Call) vm.Value {
+    val x: *Ext = vm.host(c);
+    if (!host.needs(c, x, host.V1_5, "view.detail_width")) { ret vm.NIL; }
+    val p: *panels.Panel = panel(c, x);
+    if (p == nil) { ret vm.NIL; }
+    ret vm.int(c.vm, p.dwidth::i64);
+}
+
 fun measure(c: *vm.Call) vm.Value {
     if (!host.needs(c, vm.host(c), host.V1_2, "view.measure")) { ret vm.NIL; }
     ret vm.int(c.vm, flow.measure(vm.as_str(vm.arg(c, 0)))::i64);
@@ -632,7 +643,7 @@ fun led(store: *Bytes, gs: *Vector[Given]) i32 {
     var w: i32   = 0;
     var i: usize = 0;
     for (i < gs.len) {
-        w = w + flow.measure(View{data: ?store.data[gs.data[i].at], len: gs.data[i].n});
+        w = w + flow.measure(View{data: ?store.data[gs.data[i].at], len: gs.data[i].n}) + panels.pad(gs.data[i].tone);
         i = i + 1;
     }
     ret w;
@@ -655,24 +666,24 @@ fun wrap(c: *vm.Call) vm.Value {
     val wide: f64    = vm.as_num(vm.arg(c, 1));
     if (!(wide >= 1.0) || wide > WIDEST_LINE) { ret vm.fail(c, "a width is from 1 to 100000 cells"); }
     # every text is copied out of the vm before anything is made in it
-    var store: Bytes         = mem.list[u8]();
-    var parts: Vector[Given] = mem.list[Given]();
-    var first: Vector[Given] = mem.list[Given]();
-    var rest:  Vector[Given] = mem.list[Given]();
-    var f:     flow.Flow     = flow.make();
-    var texts: Vector[View]  = mem.list[View]();
+    var store: Bytes             = mem.list[u8]();
+    var parts: Vector[Given]     = mem.list[Given]();
+    var first: Vector[Given]     = mem.list[Given]();
+    var rest:  Vector[Given]     = mem.list[Given]();
+    var f:     flow.Flow         = flow.make();
+    var texts: Vector[flow.Part] = mem.list[flow.Part]();
     fin {
         mem.drop[u8](?store);
         mem.drop[Given](?parts);
         mem.drop[Given](?first);
         mem.drop[Given](?rest);
-        mem.drop[View](?texts);
+        mem.drop[flow.Part](?texts);
         flow.drop(?f);
     }
     if (!givens(c, x, m, vm.arg(c, 0), ?store, ?parts) || !givens(c, x, m, vm.arg(c, 2), ?store, ?first) || !givens(c, x, m, vm.arg(c, 3), ?store, ?rest)) { ret vm.NIL; }
     var i: usize = 0;
     for (i < parts.len) {
-        mem.push[View](?texts, View{data: ?store.data[parts.data[i].at], len: parts.data[i].n});
+        mem.push[flow.Part](?texts, flow.Part{text: View{data: ?store.data[parts.data[i].at], len: parts.data[i].n}, pad: panels.pad(parts.data[i].tone)});
         i = i + 1;
     }
     flow.set(?f, texts.data, texts.len, wide::i32 - led(?store, ?first), wide::i32 - led(?store, ?rest));
@@ -804,6 +815,7 @@ pub fun bind(m: *vm.Vm) {
     vm.native(m, "mide.view.state", state);
     vm.native(m, "mide.view.focused", focused);
     vm.native(m, "mide.view.width", width);
+    vm.native(m, "mide.view.detail_width", detail_width);
     vm.native(m, "mide.view.measure", measure);
     vm.native(m, "mide.view.wrap", wrap);
     vm.native(m, "mide.view.color", color);

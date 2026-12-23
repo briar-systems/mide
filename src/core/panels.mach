@@ -61,6 +61,12 @@ pub fun badge(t: Tone) bool {
     ret t >= REF && t < CODE;
 }
 
+# the cells a part of a tone is drawn with past its text: a badge has a blank either side
+pub fun pad(t: Tone) i32 {
+    if (badge(t)) { ret 2; }
+    ret 0;
+}
+
 # whether a tone is a class of code
 pub fun coded(t: Tone) bool {
     ret t >= CODE && t::usize < CODE::usize + CODES;
@@ -201,6 +207,8 @@ pub def Source: fun(*Panel, usize, usize);
 # buttons:  the detail's buttons
 # inside:   the keyboard is in the detail, not the rows
 # dat:      the detail's row the cursor is on
+# dof:      the id of the row its detail was last given for, owned
+# dtop:     the detail is of another row than before, and is to be shown from its top
 # seen_dat: that row was in view when the detail was last drawn, and can be chosen
 # dpick:    the function called with a detail row's id when it is chosen
 # dmoved:   the function called as the detail's cursor moves
@@ -214,6 +222,8 @@ pub def Source: fun(*Panel, usize, usize);
 # reveal:   the cursor's row is to be scrolled into view
 # width:    the cells a row set in no further has, as it was last drawn, 0 until it is
 # resized:  the function called with the width as it changes
+# dwidth:   the cells a row of its detail has, beside the rows or in a box, 0 until it is drawn
+# dresized: the function called with that as it changes
 pub rec Panel {
     name:     str;
     title:    str;
@@ -247,6 +257,8 @@ pub rec Panel {
     buttons:  Vector[Button];
     inside:   bool;
     dat:      usize;
+    dof:      str;
+    dtop:     bool;
     seen_dat: bool;
     dpick:    u32;
     dmoved:   u32;
@@ -259,6 +271,8 @@ pub rec Panel {
     reveal:   bool;
     width:    usize;
     resized:  u32;
+    dwidth:   usize;
+    dresized: u32;
 }
 
 # the most rows a panel filled on demand keeps filled
@@ -351,6 +365,7 @@ pub fun named(name: str) *Panel {
     serials    = serials + 1;
     p.name     = mem.dup(name);
     p.title    = mem.dup(name);
+    p.dof      = mem.dup("");
     p.empty    = mem.dup("");
     p.family   = mem.dup(name);
     p.serial   = serials;
@@ -369,6 +384,7 @@ pub fun named(name: str) *Panel {
     p.dmoved   = calls.NONE;
     p.restore  = calls.NONE;
     p.resized  = calls.NONE;
+    p.dresized = calls.NONE;
     p.handed   = false;
     p.told[0]  = NONE;
     p.dtold    = NONE;
@@ -401,6 +417,7 @@ pub fun remove(p: *Panel) {
     if (i < all.len) { mem.cut[*Panel](?all, i, 1); }
     mem.free(p.name);
     mem.free(p.title);
+    mem.free(p.dof);
     mem.free(p.empty);
     mem.free(p.family);
     mem.free(p.path);
@@ -868,6 +885,22 @@ pub fun resized(p: *Panel) {
     calls.post(c);
 }
 
+# a panel's detail is drawn, or would be, with rows so many cells wide, which its program is
+# told when it changed
+pub fun detail_resize(p: *Panel, width: usize) {
+    if (width == p.dwidth) { ret; }
+    p.dwidth = width;
+    detail_resized(p);
+}
+
+# tell a panel's program the width its detail is drawn at, once it has been drawn
+pub fun detail_resized(p: *Panel) {
+    if (p.owner == 0 || p.dresized == calls.NONE || p.dwidth == 0) { ret; }
+    var c: calls.Call = calls.to(p.owner, p.dresized, false);
+    calls.num(?c, p.dwidth::f64);
+    calls.post(c);
+}
+
 # whether a panel owes its program where the cursor went: it moved to a row not filled yet,
 # and is told once the fill brings it in. a person's calls to the program wait on it while
 # the panel has the keyboard
@@ -936,6 +969,11 @@ pub fun tell_detail(p: *Panel) {
 # id it was on
 pub fun detail_settle(p: *Panel, kept: str) {
     p.rev = p.rev + 1;
+    if (!str_equals(p.dof, picked(p))) {
+        mem.free(p.dof);
+        p.dof  = mem.dup(picked(p));
+        p.dtop = true;
+    }
     var i: usize = 0;
     for (kept[0] != 0 && i < p.detail.rows.len) {
         if (str_equals(said(?p.detail, p.detail.rows.data[i].id), kept)) {
@@ -1111,23 +1149,24 @@ pub fun orphan(owner: u16) {
         val p: *Panel = all.data[i];
         i = i + 1;
         if (p.owner != owner) { cnt; }
-        p.owner   = 0;
-        p.pick    = calls.NONE;
-        p.fill    = calls.NONE;
-        p.moved   = calls.NONE;
-        p.dpick   = calls.NONE;
-        p.dmoved  = calls.NONE;
-        p.restore = calls.NONE;
-        p.resized = calls.NONE;
-        p.source  = nil;
-        p.count   = 0;
-        p.stops   = false;
-        p.made    = false;
-        p.inside  = false;
-        p.told[0] = NONE;
-        p.retell  = false;
-        p.failed  = false;
-        p.dtold   = NONE;
+        p.owner    = 0;
+        p.pick     = calls.NONE;
+        p.fill     = calls.NONE;
+        p.moved    = calls.NONE;
+        p.dpick    = calls.NONE;
+        p.dmoved   = calls.NONE;
+        p.restore  = calls.NONE;
+        p.resized  = calls.NONE;
+        p.dresized = calls.NONE;
+        p.source   = nil;
+        p.count    = 0;
+        p.stops    = false;
+        p.made     = false;
+        p.inside   = false;
+        p.told[0]  = NONE;
+        p.retell   = false;
+        p.failed   = false;
+        p.dtold    = NONE;
         wipe(?p.list);
         wipe(?p.detail);
         p.buttons.len = 0;

@@ -31,6 +31,7 @@ Source: [`src/core/panels.mach`](../../../src/core/panels.mach)
 | :--- | :--- |
 | [`tone_of`](#tone_of) | the tone of a name, or TONES for a name that is none |
 | [`badge`](#badge) | whether a tone is drawn as a filled label |
+| [`pad`](#pad) | the cells a part of a tone is drawn with past its text: a badge has a blank either side |
 | [`coded`](#coded) | whether a tone is a class of code |
 | [`sheet`](#sheet-1) | an empty sheet |
 | [`wipe`](#wipe) | empty a sheet, keeping its storage |
@@ -76,6 +77,8 @@ Source: [`src/core/panels.mach`](../../../src/core/panels.mach)
 | [`tell`](#tell) | tell the program where the cursor moved, once for each place it comes to rest on, from a panel with the keyboard |
 | [`resize`](#resize) | a panel is drawn at a width, and its program is told when that is not the width it was |
 | [`resized`](#resized) | tell a panel's program the width it has, when it has one and the program asked to be told |
+| [`detail_resize`](#detail_resize) | a panel's detail is drawn, or would be, with rows so many cells wide, which its program is told when it changed |
+| [`detail_resized`](#detail_resized) | tell a panel's program the width its detail is drawn at, once it has been drawn |
 | [`owes`](#owes) | whether a panel owes its program where the cursor went: it moved to a row not filled yet, and is told once the fill brings it in |
 | [`choose_detail`](#choose_detail) | the detail's row the cursor is on, a chosen one's id going to the program |
 | [`header_at`](#header_at) | where the header of a sheet's columns goes: before its first row set in them, or NONE when it has none or no columns |
@@ -323,6 +326,8 @@ pub rec Panel {
     buttons:  Vector[Button];
     inside:   bool;
     dat:      usize;
+    dof:      str;
+    dtop:     bool;
     seen_dat: bool;
     dpick:    u32;
     dmoved:   u32;
@@ -335,6 +340,8 @@ pub rec Panel {
     reveal:   bool;
     width:    usize;
     resized:  u32;
+    dwidth:   usize;
+    dresized: u32;
 }
 ```
 
@@ -374,6 +381,8 @@ a panel
 | `buttons` | `Vector[Button]` | the detail's buttons |
 | `inside` | `bool` | the keyboard is in the detail, not the rows |
 | `dat` | `usize` | the detail's row the cursor is on |
+| `dof` | `str` | the id of the row its detail was last given for, owned |
+| `dtop` | `bool` | the detail is of another row than before, and is to be shown from its top |
 | `seen_dat` | `bool` | that row was in view when the detail was last drawn, and can be chosen |
 | `dpick` | `u32` | the function called with a detail row's id when it is chosen |
 | `dmoved` | `u32` | the function called as the detail's cursor moves |
@@ -386,6 +395,8 @@ a panel
 | `reveal` | `bool` | the cursor's row is to be scrolled into view |
 | `width` | `usize` | the cells a row set in no further has, as it was last drawn, 0 until it is |
 | `resized` | `u32` | the function called with the width as it changes |
+| `dwidth` | `usize` | the cells a row of its detail has, beside the rows or in a box, 0 until it is drawn |
+| `dresized` | `u32` | the function called with that as it changes |
 
 ## Functions
 
@@ -404,6 +415,14 @@ pub fun badge(t: Tone) bool
 ```
 
 whether a tone is drawn as a filled label
+
+### pad
+
+```mach
+pub fun pad(t: Tone) i32
+```
+
+the cells a part of a tone is drawn with past its text: a badge has a blank either side
 
 ### coded
 
@@ -803,6 +822,23 @@ pub fun resized(p: *Panel)
 ```
 
 tell a panel's program the width it has, when it has one and the program asked to be told
+
+### detail_resize
+
+```mach
+pub fun detail_resize(p: *Panel, width: usize)
+```
+
+a panel's detail is drawn, or would be, with rows so many cells wide, which its program is
+told when it changed
+
+### detail_resized
+
+```mach
+pub fun detail_resized(p: *Panel)
+```
+
+tell a panel's program the width its detail is drawn at, once it has been drawn
 
 ### owes
 

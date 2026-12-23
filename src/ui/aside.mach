@@ -58,6 +58,11 @@ pub fun split(r: geom.Rect, list: *geom.Rect, rest: *geom.Rect) bool {
     ret false;
 }
 
+# the width of the body of the box
+pub fun box_width(u: *ui.Ui) i32 {
+    ret geom.min(BOX_W, u.screen.w) - 4;
+}
+
 # offer the detail of what a narrow view's list is on: a button on the foot opens it
 # ---
 # a:     the app
@@ -149,11 +154,14 @@ pub fun over(a: *App) {
         esc:   "Close",
         keys:  c.card.keys,
         look:  a.cfg.part[config.P_KEY],
-        w:     geom.min(BOX_W, u.screen.w) - 4,
+        w:     box_width(u),
         h:     geom.max(tall - 4, 1),
         place: popup.Place.over{u.screen}
     };
+    # the key bar was drawn before the box, so one that is not what it showed is owed a frame
+    val had: usize = c.keys.n;
     popup.all(?h, ?c.keys);
+    if (c.keys.n != had) { ui.redraw(u); }
     var p: popup.Popup = popup.begin(u, ?h);
     app.holding(a, c.leaf, app.LIST);
     c.within = true;
