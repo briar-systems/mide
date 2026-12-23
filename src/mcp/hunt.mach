@@ -2,8 +2,8 @@
 #
 # a hunt is taken a little a frame, so neither a large folder nor a slow pattern holds the
 # editor up: its test reads directories and files, and looks through the lines of one, until
-# a few milliseconds are gone, and says it has more to do. one line is the least it does, so
-# how much a pattern can take over one is bounded. a file that is open is looked at as the
+# a few milliseconds are gone, and says it has more to do. a stretch of whole lines is the
+# least it does, so how much a pattern can take over one is bounded. a file that is open is looked at as the
 # editor held it when the hunt came to it, saved or not.
 
 use mide.base.clock;
@@ -38,6 +38,8 @@ use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_compare;
+#[testing]
+use std.types.string.str_ends_with;
 use std.types.string.str_len;
 #[testing]
 use std.types.string.str_starts_with;
@@ -50,36 +52,25 @@ val HITS:  usize = 200;      # the lines a search shows
 val WIDE:  usize = 240;      # the bytes of a line it shows
 val LARGE: usize = 4194304;  # a file past this is not looked in
 val PARTS: usize = 20000;    # the instructions a pattern may compile to
-val REACH: usize = 32768;    # a line past this is not matched against a pattern
+val REACH: usize = 32768;    # the bytes of whole lines looked through at once, and the longest line a pattern is matched against
 
-# text looked for as it is written
+# what is looked for in lines
 # ---
-# text: the text, owned
-# n:    its length
-# fold: a letter matches whatever its case
-rec Literal {
-    text: str;
-    n:    usize;
-    fold: bool;
-}
-
-# a pattern looked for, matched against a line at a time
-# ---
-# re:    the pattern, compiled
+# re:    the pattern, compiled to take each line as a text of its own
 # cache: what its searches work in, made for re
+# plain: it is text as it is written, which takes no longer over a long line than over short ones
 rec Pattern {
     re:    regex.Regex;
     cache: regex.Cache;
+    plain: bool;
 }
 
 # what a hunt looks for in the files it finds
 # ---
 # names:   nothing: the files are named and not read
-# text:    some text
-# pattern: what a pattern matches
+# pattern: the lines a pattern matches
 tag Sought: u8 {
     names;
-    text:    Literal;
     pattern: Pattern;
 }
 
@@ -93,7 +84,8 @@ tag Sought: u8 {
 # rel:   the file being looked through, owned, or nil between files
 # text:  what it holds, a newline between its lines
 # from:  where the next of its lines starts
-# line:  which line that is, from 0
+# line:  which line starts at seen, from 0
+# seen:  how far the lines are counted, which is only done when one is found
 # hits:  what was found and shown
 # over:  what was found past what is shown
 # read:  the files looked in
@@ -108,39 +100,14 @@ rec Hunt {
     text:  Bytes;
     from:  usize;
     line:  usize;
+    seen:  usize;
     hits:  usize;
     over:  usize;
     read:  usize;
     past:  usize;
 }
 
-fun lower(c: u8) u8 {
-    if (c >= 'A' && c <= 'Z') { ret c + 32; }
-    ret c;
-}
-
-# where some text first is in a run of bytes, or len when it is not
-fun find(p: *u8, len: usize, what: str, n: usize, fold: bool) usize {
-    if (n == 0 || n > len) { ret len; }
-    var i: usize = 0;
-    for (i + n <= len) {
-        var j: usize = 0;
-        for (j < n && (p[i + j] == what[j] || fold && lower(p[i + j]) == lower(what[j]))) { j = j + 1; }
-        if (j == n) { ret i; }
-        i = i + 1;
-    }
-    ret len;
-}
-
-# whether a line holds what is looked for
-fun holds(what: *Sought, p: *u8, len: usize) bool {
-    if (sel what.text)    { ret find(p, len, what.text.text, what.text.n, what.text.fold) < len; }
-    if (sel what.pattern) { ret regex.is_match(?what.pattern.re, ?what.pattern.cache, view(p, len)); }
-    ret false;
-}
-
 fun sought_free(what: *Sought) {
-    if (sel what.text) { mem.free(what.text.text); }
     if (sel what.pattern) {
         regex.cache_dnit(?what.pattern.cache);
         regex.dnit(?what.pattern.re);
@@ -264,6 +231,22 @@ fun text_of(a: *App, path: str, out: *Bytes) bool {
     ret is_text;
 }
 
+# end each line of a text with a newline alone
+fun unreturned(b: *Bytes) {
+    var i: usize = 0;
+    for (i < b.len && b.data[i] != '\r') { i = i + 1; }
+    var to: usize = i;
+    for (i < b.len) {
+        val c: u8 = b.data[i];
+        i = i + 1;
+        if (c != '\r' || i < b.len && b.data[i] != '\n') {
+            b.data[to] = c;
+            to         = to + 1;
+        }
+    }
+    b.len = to;
+}
+
 # take the next file found: name it, or have its lines be what is looked through next
 fun one(a: *App, h: *Hunt, out: *Bytes) {
     val rel: str = h.found.data[h.at];
@@ -288,33 +271,62 @@ fun one(a: *App, h: *Hunt, out: *Bytes) {
     paths.append(?path, rel);
     h.text.len = 0;
     if (text_of(a, mem.z(?path), ?h.text)) {
+        unreturned(?h.text);
         h.rel  = rel;
         h.from = 0;
         h.line = 0;
+        h.seen = 0;
         h.read = h.read + 1;
     }
     or { mem.free(rel); }
     mem.drop[u8](?path);
 }
 
+# where the stretch of whole lines to look through next ends: at a newline, or the text's end
+# ---
+# text: the text
+# from: where the stretch starts, a line's start
+# ret:  its end, past REACH from its start only when its one line is longer than that
+fun stretch(text: *Bytes, from: usize) usize {
+    if (text.len - from <= REACH) { ret text.len; }
+    var end: usize = from + REACH;
+    for (end > from && text.data[end] != '\n') { end = end - 1; }
+    if (text.data[end] == '\n') { ret end; }
+    end = from + REACH;
+    for (end < text.len && text.data[end] != '\n') { end = end + 1; }
+    ret end;
+}
+
 # look through the lines of the file taken, from where that was left, until they are done or
 # the time is
 # ---
-# h:   the hunt, its file let go of once its last line is looked at
-# out: receives the lines found
-# end: when to stop, on the clock that only runs forward
-fun look(h: *Hunt, out: *Bytes, end: i64) {
+# h:    the hunt, its file let go of once its last line is looked at
+# what: the pattern the hunt is for
+# out:  receives the lines found
+# end:  when to stop, on the clock that only runs forward
+fun look(h: *Hunt, what: *Pattern, out: *Bytes, end: i64) {
     for (h.from <= h.text.len) {
-        val p:    *u8   = ?h.text.data[h.from];
-        val left: usize = h.text.len - h.from;
-        var len:  usize = 0;
-        for (len < left && p[len] != '\n') { len = len + 1; }
-        h.from = h.from + len + 1;
-        if (len > 0 && p[len - 1] == '\r') { len = len - 1; }
-
-        if (sel h.what.pattern && len > REACH) { h.past = h.past + 1; }
-        or (holds(?h.what, p, len))            { hit(h, out, h.rel, h.line, p, len); }
-        h.line = h.line + 1;
+        val data: *u8   = h.text.data;
+        val from: usize = h.from;
+        val stop: usize = stretch(?h.text, from);
+        h.from = stop + 1;
+        if (!what.plain && stop - from > REACH) { h.past = h.past + 1; }
+        or {
+            val got: opt[usize] = regex.reach(?what.re, ?what.cache, view(?data[from], stop - from), 0);
+            if (sel got.some) {
+                # the line it is in, the first of the stretch to match, and on from the one after
+                var first: usize = from + got.some;
+                var last:  usize = first;
+                for (first > from && data[first - 1] != '\n') { first = first - 1; }
+                for (last < stop && data[last] != '\n') { last = last + 1; }
+                h.from = last + 1;
+                for (h.seen < first) {
+                    if (data[h.seen] == '\n') { h.line = h.line + 1; }
+                    h.seen = h.seen + 1;
+                }
+                hit(h, out, h.rel, h.line, ?data[first], last - first);
+            }
+        }
         if (clock.now() >= end) { ret; }
     }
     mem.free(h.rel);
@@ -365,7 +377,7 @@ fun hunted(a: *App, k: *Ask, late: bool) bool {
     val t0: i64   = clock.now();
     for (!late && clock.now() - t0 < SLICE) {
         if (h.rel != nil) {
-            look(h, ?k.out, t0 + SLICE);
+            if (sel h.what.pattern) { look(h, ?h.what.pattern, ?k.out, t0 + SLICE); }
             cnt;
         }
         if (h.at < h.found.len) {
@@ -416,26 +428,32 @@ fun begin(a: *App, args: *js.Value, k: *Ask, glob: str, what: Sought) {
     k.until = clock.now() + LONG;
 }
 
-# compile a pattern to look for
+# compile what to look for
 # ---
-# text: the pattern
-# fold: a letter matches whatever its case
-# why:  receives what is wrong with the pattern, and where, when it is not one
-# ret:  the pattern, or none
-fun pattern(text: str, fold: bool, why: *Bytes) opt[Pattern] {
+# text:  the text or the pattern
+# plain: it is text as it is written, and not a pattern
+# fold:  a letter matches whatever its case
+# why:   receives what is wrong with it, and where, when it is no pattern
+# ret:   the pattern, or none
+fun pattern(text: str, plain: bool, fold: bool, why: *Bytes) opt[Pattern] {
     var how: regex.Options;
     how.case_insensitive = fold;
+    how.literal          = plain;
+    how.lines            = true;
     var re: res[regex.Regex, regex.Error] = regex.compile_with(mem.a, view(text, str_len(text)), how);
     if (sel re.err) {
-        mem.puts(why, "text is not a pattern: ");
+        if (plain) { mem.puts(why, "text cannot be looked for: "); }
+        or         { mem.puts(why, "text is not a pattern: "); }
         mem.puts(why, regex.error_text(re.err));
         mem.puts(why, ", at byte ");
         mem.puti(why, re.err.offset::i64 + 1);
-        mem.puts(why, " of it. patterns are in RE2's syntax, which has no lookaround and no backreferences. leave regex out to find text as it is written");
+        mem.puts(why, " of it");
+        if (!plain) { mem.puts(why, ". patterns are in RE2's syntax, which has no lookaround and no backreferences. leave regex out to find text as it is written"); }
         ret opt[Pattern].none{};
     }
     if (re.ok.prog.insts.len > PARTS) {
-        mem.puts(why, "text is too large a pattern to look for: repeat less in it");
+        if (plain) { mem.puts(why, "text is too long to look for: a part of it finds the line"); }
+        or         { mem.puts(why, "text is too large a pattern to look for: repeat less in it"); }
         regex.dnit(?re.ok);
         ret opt[Pattern].none{};
     }
@@ -446,7 +464,7 @@ fun pattern(text: str, fold: bool, why: *Bytes) opt[Pattern] {
         regex.dnit(?re.ok);
         ret opt[Pattern].none{};
     }
-    ret opt[Pattern].some{Pattern{re: re.ok, cache: cache.ok}};
+    ret opt[Pattern].some{Pattern{re: re.ok, cache: cache.ok, plain: plain}};
 }
 
 pub fun list(a: *App, args: *js.Value, k: *Ask) {
@@ -460,14 +478,8 @@ pub fun search(a: *App, args: *js.Value, k: *Ask) {
         ask.refuse(k, "text is what to look for, as it is written, or with regex as a pattern", nil);
         ret;
     }
-    val fold: bool = ask.flag(args, "any_case", false);
-    if (!ask.flag(args, "regex", false)) {
-        begin(a, args, k, ask.text_of(args, "in"), Sought.text{Literal{text: text, n: str_len(text), fold: fold}});
-        ret;
-    }
-
     var why: Bytes        = mem.list[u8]();
-    val got: opt[Pattern] = pattern(text, fold, ?why);
+    val got: opt[Pattern] = pattern(text, !ask.flag(args, "regex", false), ask.flag(args, "any_case", false), ?why);
     if (sel got.some) { begin(a, args, k, ask.text_of(args, "in"), Sought.pattern{got.some}); }
     or                { ask.refuse(k, mem.z(?why), nil); }
     mem.drop[u8](?why);
@@ -482,35 +494,111 @@ test named__matches_a_part_of_a_path_or_a_pattern_over_the_whole_of_it {
         if (!named("src/*.mach", "src\\agent.mach") || !named("mcp/hunt", "src\\mcp\\hunt.mach")) { ret 5; }
     }
     if (!named("*", "") || !named("", "x") || !named("a*b*c", "aXbXbc") || named("a*b*c", "aXbXb")) { ret 4; }
-    if (find("Hello", 5, "LL", 2, true) != 2 || find("Hello", 5, "LL", 2, false) != 5)              { ret 5; }
 }
 
-test pattern__matches_a_line_and_says_what_is_wrong_with_one_that_is_none {
+# what looking through a text for a pattern says, compared with what it should
+#[testing]
+fun finds(text: str, plain: bool, fold: bool, in: str, want: str) bool {
+    var why: Bytes        = mem.list[u8]();
+    val got: opt[Pattern] = pattern(text, plain, fold, ?why);
+    mem.drop[u8](?why);
+    if (sel got.none) { ret false; }
+    var h:   Hunt;
+    var out: Bytes = mem.list[u8]();
+    h.what = Sought.pattern{got.some};
+    h.text = mem.list[u8]();
+    h.rel  = mem.dup("f");
+    mem.puts(?h.text, in);
+    unreturned(?h.text);
+    # no time at all, so it is left and come back to after each step
+    for (h.rel != nil) {
+        if (sel h.what.pattern) { look(?h, ?h.what.pattern, ?out, 0); }
+    }
+    val same: bool = str_compare(mem.z(?out), want) == 0;
+    mem.drop[u8](?out);
+    mem.drop[u8](?h.text);
+    sought_free(?h.what);
+    ret same;
+}
+
+test look__takes_each_line_by_itself {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    if (!finds("^pub fun \\w+\\(", false, false, "pub fun a(b)\n pub fun c()\nPUB fun d()\npub fun e(", "f:1: pub fun a(b)\nf:4: pub fun e(\n")) { ret 2; }
+    if (!finds("^PUB|^$", false, true, "pub fun\n\na pub\n", "f:1: pub fun\nf:2: \nf:4: \n"))                                                    { ret 3; }
+    if (!finds("^$", false, false, "", "f:1: \n") || !finds("a", false, false, "", ""))                                                          { ret 4; }
+    # a match ends with its line, whichever way that ends
+    if (!finds("b$", false, false, "ab\r\nb\rc\r\nb\r", "f:1: ab\nf:3: b\n")) { ret 5; }
+    if (!finds("a\\s+b", false, false, "a\nb\na b\n", "f:3: a b\n"))          { ret 6; }
+    if (!finds("[^x]b\\z", false, false, "b\nab\nxb", "f:2: ab\n"))           { ret 7; }
+    # text as it is written
+    if (!finds("a.b(", true, false, "axb(\n a.b(c)\n", "f:2:  a.b(c)\n"))     { ret 8; }
+    if (!finds("HELLO", true, true, "say hello\nhell\n", "f:1: say hello\n")) { ret 9; }
+    if (!finds("a\nb", true, false, "a\nb\n", ""))                            { ret 10; }
+}
+
+test look__goes_over_long_texts_a_stretch_at_a_time {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    # lines up to the longest a pattern is matched against, one past it, and the mark after them
+    var text: Bytes = mem.list[u8]();
+    var n:    usize = REACH - 1;
+    for (n <= REACH + 1) {
+        var i: usize = 1;
+        for (i < n) {
+            mem.putc(?text, '.');
+            i = i + 1;
+        }
+        mem.puts(?text, "q\n\n");
+        n = n + 1;
+    }
+    for (n < REACH + 9000) {
+        mem.puts(?text, "a line of it\n");
+        n = n + 1;
+    }
+    mem.puts(?text, "the q\n");
+
+    var why: Bytes = mem.list[u8]();
+    var k:   usize = 0;
+    for (k < 2) {
+        val got: opt[Pattern] = pattern("q", k == 1, false, ?why);
+        if (sel got.none) { ret 2; }
+        var h:   Hunt;
+        var out: Bytes = mem.list[u8]();
+        h.what = Sought.pattern{got.some};
+        h.rel  = mem.dup("f");
+        h.text = text;
+        for (h.rel != nil) {
+            if (sel h.what.pattern) { look(?h, ?h.what.pattern, ?out, 0); }
+        }
+        # the long line is passed over by a pattern alone, and the lines are counted all the same
+        if (h.hits != 3 + k || h.past != 1 - k)               { ret 3; }
+        if (!str_ends_with(mem.z(?out), "\nf:9005: the q\n")) { ret 4; }
+        mem.drop[u8](?out);
+        sought_free(?h.what);
+        k = k + 1;
+    }
+    mem.drop[u8](?text);
+    mem.drop[u8](?why);
+}
+
+test pattern__says_what_is_wrong_with_one_that_is_none {
     var al:   A.Allocator;
     val made: err[A.Error] = page.make(?al);
     if (sel made.err) { ret 1; }
     mem.a = ?al;
 
     var why: Bytes        = mem.list[u8]();
-    val got: opt[Pattern] = pattern("^pub fun \\w+\\(", false, ?why);
-    if (sel got.none) { ret 2; }
-    var what: Sought = Sought.pattern{got.some};
-    if (!holds(?what, "pub fun list(a)", 15) || holds(?what, "PUB fun list(a)", 15) || holds(?what, " pub fun list(a)", 16)) { ret 3; }
-    # an empty line is one like any other
-    if (holds(?what, nil, 0)) { ret 4; }
-    sought_free(?what);
-
-    val any: opt[Pattern] = pattern("^PUB|^$", true, ?why);
-    if (sel any.none) { ret 5; }
-    what = Sought.pattern{any.some};
-    if (!holds(?what, "pub fun", 7) || !holds(?what, nil, 0) || holds(?what, "a pub", 5)) { ret 6; }
-    sought_free(?what);
-
-    if (why.len != 0) { ret 7; }
-    val bad: opt[Pattern] = pattern("a(b", false, ?why);
-    if (sel bad.some || !str_starts_with(mem.z(?why), "text is not a pattern: missing closing ), at byte 2")) { ret 8; }
+    val bad: opt[Pattern] = pattern("a(b", false, false, ?why);
+    if (sel bad.some || !str_starts_with(mem.z(?why), "text is not a pattern: missing closing ), at byte 2 of it. ")) { ret 2; }
     why.len = 0;
-    val vast: opt[Pattern] = pattern("((x{100}){100}){100}", false, ?why);
-    if (sel vast.some || !str_starts_with(mem.z(?why), "text is too large a pattern")) { ret 9; }
+    val vast: opt[Pattern] = pattern("((x{100}){100}){100}", false, false, ?why);
+    if (sel vast.some || !str_starts_with(mem.z(?why), "text is too large a pattern")) { ret 3; }
     mem.drop[u8](?why);
 }

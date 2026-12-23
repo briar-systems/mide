@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `search` looks through whole lines together rather than one after another, some fifteen times as fast where few of them match. With `any_case`, text as it is written matches letters past ASCII in either case too, as a pattern did (#174).
+
 ## [0.14.0] - 2026-12-23
 
 ### Changed
