@@ -42,6 +42,7 @@ use mide.ui.extensions;
 use mide.ui.panes;
 use mide.ui.prompt;
 use taskview: mide.ui.tasks;
+use mide.ui.views;
 use std.collections.vector.Vector;
 use fs:       std.filesystem;
 use io_error: std.io.error;
@@ -127,17 +128,40 @@ pub fun path_of(a: *App, args: *js.Value) str {
     ret whole;
 }
 
+# what is done with a file an ask names that is not open
+pub def Opening: u8;
+pub val OPEN_NOT:  Opening = 0;  # the ask is refused
+pub val OPEN_TAB:  Opening = 1;  # it is opened in a tab, which is not shown
+pub val OPEN_BARE: Opening = 2;  # it is opened in no tab, until it is left unsaved
+
+# how an ask that changes a file has it opened: in a tab, unless it says otherwise
+pub fun opening(args: *js.Value) Opening {
+    if (ask.flag(args, "tab", true)) { ret OPEN_TAB; }
+    ret OPEN_BARE;
+}
+
+# have a file's document, one that is open left in the tabs it has
+# ---
+# a:    the app
+# path: the file's whole path, which need not exist yet
+# how:  OPEN_TAB or OPEN_BARE
+# ret:  the document, or nil when the file is there and cannot be read
+pub fun opened(a: *App, path: str, how: Opening) *Doc {
+    if (how == OPEN_BARE) { ret docs.loaded(a, path); }
+    ret docs.hold(a, path);
+}
+
 # the document an ask names: by `doc`, by `path`, or with neither the one shown
 #
-# a path that is a file and not open yet is opened in a tab, without showing it, when the
-# ask is to change it, so what an agent touches is there for the user to see.
+# a path that is a file and not open yet is opened when the ask is to change it: in a tab,
+# without showing it, so what an agent touches is there for the user to see, or in none.
 # ---
 # a:    the app
 # args: the ask's arguments
 # k:    the ask, refused when it names none
-# hold: open a file that is not open
+# how:  what is done with a file that is not open: OPEN_NOT, OPEN_TAB or OPEN_BARE
 # ret:  the document, or nil
-pub fun doc_for(a: *App, args: *js.Value, k: *Ask, hold: bool) *Doc {
+pub fun doc_for(a: *App, args: *js.Value, k: *Ask, how: Opening) *Doc {
     val named: *js.Value = js.get(args, "doc");
     if (named != nil) {
         val d: *Doc = doc_named(a, js.int(named));
@@ -151,9 +175,9 @@ pub fun doc_for(a: *App, args: *js.Value, k: *Ask, hold: bool) *Doc {
         ret d;
     }
     var d: *Doc = docs.doc_at(a, path);
-    if (d == nil && hold) {
+    if (d == nil && how != OPEN_NOT) {
         val there: res[bool, io_error.Error] = fs.exists(path);
-        if (sel there.ok && there.ok) { d = docs.hold(a, path); }
+        if (sel there.ok && there.ok) { d = opened(a, path, how); }
         if (d == nil)                 { ask.refuse(k, "no file to read there, and `open` makes a new one: ", app.name(a, path)); }
     }
     or (d == nil) { ask.refuse(k, "that file is not open: ", app.name(a, path)); }
@@ -355,6 +379,10 @@ pub fun state(a: *App, args: *js.Value, k: *Ask) {
         js.num(b, tb.count(?d.buf)::i64);
         js.key(b, "unsaved");
         js.flag(b, doc.dirty(d));
+        if (!views.tabbed(a, d)) {
+            js.key(b, "tab");
+            js.flag(b, false);
+        }
         js.close(b, '}');
         i = i + 1;
     }
@@ -739,7 +767,9 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
     }
     if (path != nil) { mem.free(path); }
 
-    val d: *Doc = doc_for(a, args, k, a.follow);
+    var how: Opening = OPEN_NOT;
+    if (a.follow) { how = OPEN_TAB; }
+    val d: *Doc = doc_for(a, args, k, how);
     if (d == nil) { ret; }
     header(a, d, ?k.out);
     mem.putc(?k.out, '\n');
@@ -900,7 +930,7 @@ pub fun code_ask(a: *App, args: *js.Value, k: *Ask) {
         ask.refuse(k, "what is hover, definition or references, each of a line and col, or symbols, of a whole file", nil);
         ret;
     }
-    val d: *Doc = doc_for(a, args, k, true);
+    val d: *Doc = doc_for(a, args, k, OPEN_TAB);
     if (d == nil) { ret; }
     var at: Pos = Pos{line: 0, col: 0};
     if (q != lsp.SYMBOLS) {

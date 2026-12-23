@@ -978,7 +978,7 @@ fun file_save_as(a: *App, arg: i64) {
 # c:    the choice
 pub fun give(a: *App, leaf: usize, c: *choices.Choice) {
     if (sel c.act.doc) {
-        views.add(a, leaf, app.DOC, doc.view(c.act.doc));
+        views.add(a, leaf, app.DOC, views.view_of(a, c.act.doc));
         app.focus(a, leaf);
     }
     or (sel c.act.command) {

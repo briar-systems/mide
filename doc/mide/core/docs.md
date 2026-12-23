@@ -21,6 +21,7 @@ Uses types from [`mide.core.panels`](panels.md).
 | [`repath`](#repath) | give a document another path, as when it is saved under a new name or its file is moved |
 | [`moved`](#moved) | follow a file or a folder to where it was moved: the documents open from it, and the breakpoints set in it |
 | [`doc_at`](#doc_at) | the open document with a path, or nil |
+| [`tend`](#tend) | look after the documents that have no tab, which an agent left so |
 | [`hold`](#hold) | have a file open in a tab, reading it when it is not, without showing it |
 | [`seen`](#seen) | a pane that shows a document now, the one documents open in before any other |
 | [`show`](#show) | have a document be the tab shown where documents open, the keyboard left where it is |
@@ -132,6 +133,22 @@ pub fun doc_at(a: *App, path: str) *Doc
 ```
 
 the open document with a path, or nil
+
+### tend
+
+```mach
+pub fun tend(a: *App)
+```
+
+look after the documents that have no tab, which an agent left so
+
+the user sees what is unsaved, and a project keeps it, by its tab, so one with changes not
+on disk is given one. the others are kept for their undo, the newest BARE of them, and one
+whose file is gone is let go of, as there is nothing left it is a copy of.
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
 
 ### hold
 

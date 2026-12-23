@@ -19,6 +19,10 @@ Source: [`src/mcp/sight.mach`](../../../src/mcp/sight.mach)
 
 Uses types from [`mide.base.js`](../base/js.md).
 
+| Type | | |
+| :--- | :--- | :--- |
+| [`Opening`](#opening) | `def` | what is done with a file an ask names that is not open |
+
 | Functions | |
 | :--- | :--- |
 | [`col_of`](#col_of) | the column of a place in a line, counted in characters from 1 |
@@ -26,12 +30,32 @@ Uses types from [`mide.base.js`](../base/js.md).
 | [`place`](#place) | the place in a document of a line and a column, each from 1, kept inside the text |
 | [`doc_named`](#doc_named) | the document with a name, or nil |
 | [`path_of`](#path_of) | the whole path an ask's argument names, owned, or nil when it gives none |
+| [`opening`](#opening-1) | how an ask that changes a file has it opened: in a tab, unless it says otherwise |
+| [`opened`](#opened) | have a file's document, one that is open left in the tabs it has |
 | [`doc_for`](#doc_for) | the document an ask names: by `doc`, by `path`, or with neither the one shown |
 | [`header`](#header) | write the line that says which document some text is of, and at which version |
 | [`waiting`](#waiting) | write what has the keyboard over the panes and waits to be answered, or null |
 | [`state`](#state), [`commands_list`](#commands_list), [`read`](#read), [`problems_list`](#problems_list), [`user`](#user), [`code_ask`](#code_ask) | |
 
 ---
+
+## Constants
+
+| Name | Type | Value | |
+| :--- | :--- | :--- | :--- |
+| `OPEN_NOT` | `Opening` | `0` | the ask is refused |
+| `OPEN_TAB` | `Opening` | `1` | it is opened in a tab, which is not shown |
+| `OPEN_BARE` | `Opening` | `2` | it is opened in no tab, until it is left unsaved |
+
+## Types
+
+### Opening
+
+```mach
+pub def Opening: u8
+```
+
+what is done with a file an ask names that is not open
 
 ## Functions
 
@@ -94,23 +118,46 @@ pub fun path_of(a: *App, args: *mide.base.js.Value) str
 
 the whole path an ask's argument names, owned, or nil when it gives none
 
+### opening
+
+```mach
+pub fun opening(args: *mide.base.js.Value) Opening
+```
+
+how an ask that changes a file has it opened: in a tab, unless it says otherwise
+
+### opened
+
+```mach
+pub fun opened(a: *App, path: str, how: Opening) *Doc
+```
+
+have a file's document, one that is open left in the tabs it has
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `path` | the file's whole path, which need not exist yet |
+| `how` | OPEN_TAB or OPEN_BARE |
+| **returns** | the document, or nil when the file is there and cannot be read |
+
 ### doc_for
 
 ```mach
-pub fun doc_for(a: *App, args: *mide.base.js.Value, k: *Ask, hold: bool) *Doc
+pub fun doc_for(a: *App, args: *mide.base.js.Value, k: *Ask, how: Opening) *Doc
 ```
 
 the document an ask names: by `doc`, by `path`, or with neither the one shown
 
-a path that is a file and not open yet is opened in a tab, without showing it, when the
-ask is to change it, so what an agent touches is there for the user to see.
+a path that is a file and not open yet is opened when the ask is to change it: in a tab,
+without showing it, so what an agent touches is there for the user to see, or in none.
 
 | Parameter | |
 | :--- | :--- |
 | `a` | the app |
 | `args` | the ask's arguments |
 | `k` | the ask, refused when it names none |
-| `hold` | open a file that is not open |
+| `how` | what is done with a file that is not open: OPEN_NOT, OPEN_TAB or OPEN_BARE |
 | **returns** | the document, or nil |
 
 ### header

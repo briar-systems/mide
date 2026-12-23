@@ -26,14 +26,23 @@ use mide.text.diff;
 use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.ui.views;
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+use std.collections.sort;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
+#[testing]
+use std.types.error.err;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
 use std.types.string.str_len;
+#[testing]
+use std.types.string.str_starts_with;
 
 # say what a command left: what the status bar says, and what now waits to be answered
 fun told(a: *App, k: *Ask) {
@@ -165,85 +174,217 @@ fun changed(a: *App, d: *Doc, args: *js.Value, k: *Ask, at: Pos) {
     sight.header(a, d, ?k.out);
     mem.putc(?k.out, '\n');
     if (saved) { mem.puts(?k.out, "saved\n"); }
+    # the user is never left with changes there is no tab for
+    if (doc.dirty(d) && !views.tabbed(a, d)) { mem.puts(?k.out, "given a tab, as it is unsaved: set save too for a change that leaves none\n"); }
+}
+
+# one replacement asked for
+# ---
+# old: the text to find, owned
+# new: what goes in its place, owned
+# all: every place old is, and not the only one
+rec Swap {
+    old: str;
+    new: str;
+    all: bool;
+}
+
+# a place in a document that a replacement changes
+# ---
+# at:   where it starts, in the bytes of the text
+# n:    how many bytes it is
+# from: where it starts
+# to:   where it ends
+# swap: which replacement it is of
+rec Spot {
+    at:   usize;
+    n:    usize;
+    from: Pos;
+    to:   Pos;
+    swap: usize;
+}
+
+fun earlier(x: *Spot, y: *Spot) i64 {
+    if (x.at < y.at) { ret -1; }
+    if (x.at > y.at) { ret 1; }
+    ret 0;
+}
+
+# read the replacements an ask gives: those of edits, or the one of old and new
+# ---
+# args:  the ask's arguments
+# k:     the ask, refused when they are not whole
+# swaps: receives them
+fun swaps_of(args: *js.Value, k: *Ask, swaps: *Vector[Swap]) {
+    val list: *js.Value = js.get(args, "edits");
+    val lone: bool      = js.get(args, "old") != nil || js.get(args, "new") != nil;
+    if (list != nil && lone) {
+        ask.refuse(k, "give edits, or old and new, and not both", nil);
+        ret;
+    }
+    if (list != nil && (!js.is_list(list) || js.count(list) == 0)) {
+        ask.refuse(k, "edits is a list of replacements, each with old and new, as [{\"old\": \"a\", \"new\": \"b\"}]", nil);
+        ret;
+    }
+
+    var n: usize = 1;
+    if (list != nil) { n = js.count(list); }
+    var i: usize = 0;
+    for (i < n && !k.failed) {
+        var from: *js.Value = args;
+        if (list != nil) { from = js.at(list, i); }
+        val s: Swap = Swap{old: ask.text_of(from, "old"), new: ask.text_of(from, "new"), all: ask.flag(from, "all", false)};
+        mem.push[Swap](swaps, s);
+        if (s.old == nil || s.old[0] == 0 || s.new == nil) { blame(k, i, n, "old is the text to find, which is not empty, and new is what goes in its place"); }
+        i = i + 1;
+    }
+}
+
+fun swaps_free(swaps: *Vector[Swap]) {
+    var i: usize = 0;
+    for (i < swaps.len) {
+        if (swaps.data[i].old != nil) { mem.free(swaps.data[i].old); }
+        if (swaps.data[i].new != nil) { mem.free(swaps.data[i].new); }
+        i = i + 1;
+    }
+    mem.drop[Swap](swaps);
+}
+
+# refuse an ask for what is wrong with one of its replacements, which is named when there are
+# several, as none of them is made
+# ---
+# k:   the ask
+# i:   which replacement
+# n:   how many there are
+# why: what is wrong with it
+fun blame(k: *Ask, i: usize, n: usize, why: str) {
+    var text: Bytes = mem.list[u8]();
+    if (n > 1) {
+        mem.puts(?text, "edit ");
+        mem.puti(?text, i::i64 + 1);
+        mem.puts(?text, " of ");
+        mem.puti(?text, n::i64);
+        mem.puts(?text, ": ");
+    }
+    mem.puts(?text, why);
+    if (n > 1) { mem.puts(?text, ". nothing was changed"); }
+    ask.refuse(k, mem.z(?text), nil);
+    mem.drop[u8](?text);
+}
+
+# find every place a text is in another, none over the one before it
+# ---
+# text:  what is looked in
+# old:   the text to find
+# swap:  the replacement it is of, which each place is marked with
+# spots: receives the places, in order
+fun spots_of(text: *Bytes, old: str, swap: usize, spots: *Vector[Spot]) {
+    val n:  usize = str_len(old);
+    var at: Pos   = Pos{line: 0, col: 0};
+    var i:  usize = 0;
+    for (i < text.len) {
+        var j: usize = 0;
+        for (j < n && i + j < text.len && text.data[i + j] == old[j]) { j = j + 1; }
+        val from: Pos   = at;
+        var step: usize = 1;
+        if (j == n) { step = n; }
+
+        # past the text found, or past one byte of what is not it
+        var s: usize = 0;
+        for (s < step) {
+            if (text.data[i + s] == '\n') { at = Pos{line: at.line + 1, col: 0}; }
+            or                            { at.col = at.col + 1; }
+            s = s + 1;
+        }
+        if (j == n) { mem.push[Spot](spots, Spot{at: i, n: n, from: from, to: at, swap: swap}); }
+        i = i + step;
+    }
+}
+
+# find the places every replacement changes, all in the text as it is before any is made
+# ---
+# d:     the document
+# k:     the ask, refused when a replacement's text is not there, or is there more than once
+#        and not meant to be, or is over another's
+# swaps: the replacements
+# spots: receives the places, in the order they are in the text
+fun spots_all(d: *Doc, k: *Ask, swaps: *Vector[Swap], spots: *Vector[Spot]) {
+    var text: Bytes = mem.list[u8]();
+    var why:  Bytes = mem.list[u8]();
+    tb.copy(?d.buf, Pos{line: 0, col: 0}, tb.end(?d.buf), ?text);
+    var i: usize = 0;
+    for (i < swaps.len && !k.failed) {
+        val first: usize = spots.len;
+        spots_of(?text, swaps.data[i].old, i, spots);
+        val n: usize = spots.len - first;
+        if (n == 0) { blame(k, i, swaps.len, "old is not in the document as it was given. `read` what is there and give it exactly"); }
+        or (n > 1 && !swaps.data[i].all) {
+            mem.puts(?why, "old is there ");
+            mem.puti(?why, n::i64);
+            mem.puts(?why, " times, the first at lines");
+            var s: usize = first;
+            for (s < spots.len && s < first + 8) {
+                mem.putc(?why, ' ');
+                mem.puti(?why, spots.data[s].from.line::i64 + 1);
+                s = s + 1;
+            }
+            mem.puts(?why, ". give more of what is around the one meant, or set all to change every one");
+            blame(k, i, swaps.len, mem.z(?why));
+        }
+        i = i + 1;
+    }
+
+    sort.sort_by[Spot](spots.data, spots.len, earlier);
+    i = 1;
+    for (i < spots.len && !k.failed) {
+        val was: *Spot = ?spots.data[i - 1];
+        val now: *Spot = ?spots.data[i];
+        if (was.at + was.n > now.at) {
+            why.len = 0;
+            mem.puts(?why, "its old is over that of edit ");
+            mem.puti(?why, was.swap::i64 + 1);
+            mem.puts(?why, " at line ");
+            mem.puti(?why, now.from.line::i64 + 1);
+            mem.puts(?why, ", and each is found in the document as it is before any is made. make one edit of the two");
+            blame(k, now.swap, swaps.len, mem.z(?why));
+        }
+        i = i + 1;
+    }
+    mem.drop[u8](?why);
+    mem.drop[u8](?text);
 }
 
 pub fun replace(a: *App, args: *js.Value, k: *Ask) {
-    val old: str  = ask.text_of(args, "old");
-    val new: str  = ask.text_of(args, "new");
-    var d:   *Doc = nil;
-    if (old == nil || old[0] == 0 || new == nil) { ask.refuse(k, "old is the text to find, which is not empty, and new is what goes in its place", nil); }
-    or                                           { d = sight.doc_for(a, args, k, true); }
-    if (d != nil && fresh(d, args, k)) {
-        # every place old is, found in the text as one run of bytes
-        var text: Bytes = mem.list[u8]();
-        tb.copy(?d.buf, Pos{line: 0, col: 0}, tb.end(?d.buf), ?text);
-        val n:    usize       = str_len(old);
-        var from: Vector[Pos] = mem.list[Pos]();
-        var at:   Pos         = Pos{line: 0, col: 0};
-        var i:    usize       = 0;
-        for (i < text.len) {
-            var j: usize = 0;
-            for (j < n && i + j < text.len && text.data[i + j] == old[j]) { j = j + 1; }
-            var step: usize = 1;
-            if (j == n) {
-                mem.push[Pos](?from, at);
-                step = n;
-            }
-            var s: usize = 0;
-            for (s < step) {
-                if (text.data[i + s] == '\n') { at = Pos{line: at.line + 1, col: 0}; }
-                or                            { at.col = at.col + 1; }
-                s = s + 1;
-            }
-            i = i + step;
-        }
-        mem.drop[u8](?text);
-
-        if (from.len == 0) { ask.refuse(k, "old is not in the document as it was given. `read` what is there and give it exactly", nil); }
-        or (from.len > 1 && !ask.flag(args, "all", false)) {
-            var why: Bytes = mem.list[u8]();
-            mem.puts(?why, "old is there ");
-            mem.puti(?why, from.len::i64);
-            mem.puts(?why, " times, the first at lines");
-            i = 0;
-            for (i < from.len && i < 8) {
-                mem.putc(?why, ' ');
-                mem.puti(?why, from.data[i].line::i64 + 1);
-                i = i + 1;
-            }
-            mem.puts(?why, ". give more of what is around the one meant, or set all to change every one");
-            ask.refuse(k, mem.z(?why), nil);
-            mem.drop[u8](?why);
-        }
-        or {
-            # from the last to the first, so a place found is still where it was
-            begin(a, d, k, from.data[0]);
-            var at: Pos = from.data[0];
-            i = from.len;
-            for (i > 0) {
-                i = i - 1;
-                var to: Pos   = from.data[i];
-                var s:  usize = 0;
-                for (s < n) {
-                    if (old[s] == '\n') { to = Pos{line: to.line + 1, col: 0}; }
-                    or                  { to.col = to.col + 1; }
-                    s = s + 1;
-                }
-                at = doc.edit(d, from.data[i], to, new, str_len(new));
-            }
-            changed(a, d, args, k, at);
-            if (!k.failed) {
-                mem.puts(?k.out, "changed ");
-                mem.counted(?k.out, from.len, "place");
-                mem.puts(?k.out, ", the first at line ");
-                mem.puti(?k.out, from.data[0].line::i64 + 1);
-                mem.putc(?k.out, '\n');
-            }
-        }
-        mem.drop[Pos](?from);
+    var swaps: Vector[Swap] = mem.list[Swap]();
+    var spots: Vector[Spot] = mem.list[Spot]();
+    fin {
+        swaps_free(?swaps);
+        mem.drop[Spot](?spots);
     }
-    if (old != nil) { mem.free(old); }
-    if (new != nil) { mem.free(new); }
+    swaps_of(args, k, ?swaps);
+    if (k.failed) { ret; }
+    val d: *Doc = sight.doc_for(a, args, k, sight.opening(args));
+    if (d == nil || !fresh(d, args, k)) { ret; }
+    spots_all(d, k, ?swaps, ?spots);
+    if (k.failed) { ret; }
+
+    # from the last to the first, so a place found is still where it was
+    begin(a, d, k, spots.data[0].from);
+    var at: Pos   = spots.data[0].from;
+    var i:  usize = spots.len;
+    for (i > 0) {
+        i = i - 1;
+        val s:   *Spot = ?spots.data[i];
+        val new: str   = swaps.data[s.swap].new;
+        at = doc.edit(d, s.from, s.to, new, str_len(new));
+    }
+    changed(a, d, args, k, at);
+    if (k.failed) { ret; }
+    mem.puts(?k.out, "changed ");
+    mem.counted(?k.out, spots.len, "place");
+    mem.puts(?k.out, ", the first at line ");
+    mem.puti(?k.out, spots.data[0].from.line::i64 + 1);
+    mem.putc(?k.out, '\n');
 }
 
 pub fun edit(a: *App, args: *js.Value, k: *Ask) {
@@ -253,7 +394,7 @@ pub fun edit(a: *App, args: *js.Value, k: *Ask) {
         if (text != nil) { mem.free(text); }
         ret;
     }
-    val d: *Doc = sight.doc_for(a, args, k, true);
+    val d: *Doc = sight.doc_for(a, args, k, sight.opening(args));
     if (d != nil && fresh(d, args, k)) {
         var col: i64 = js.int(js.get(args, "col"));
         if (col < 1) { col = 1; }
@@ -278,7 +419,7 @@ pub fun cursor(a: *App, args: *js.Value, k: *Ask) {
         ask.refuse(k, "line is where the cursor goes, and col. to_line and to_col select from there to them", nil);
         ret;
     }
-    val d: *Doc = sight.doc_for(a, args, k, true);
+    val d: *Doc = sight.doc_for(a, args, k, sight.OPEN_TAB);
     if (d == nil) { ret; }
     var col: i64 = js.int(js.get(args, "col"));
     if (col < 1) { col = 1; }
@@ -296,7 +437,7 @@ pub fun cursor(a: *App, args: *js.Value, k: *Ask) {
 }
 
 pub fun save(a: *App, args: *js.Value, k: *Ask) {
-    val d: *Doc = sight.doc_for(a, args, k, false);
+    val d: *Doc = sight.doc_for(a, args, k, sight.OPEN_NOT);
     if (d == nil || !store(a, d, k)) { ret; }
     sight.header(a, d, ?k.out);
     mem.puts(?k.out, "\nsaved\n");
@@ -313,10 +454,10 @@ pub fun write(a: *App, args: *js.Value, k: *Ask) {
     var d:    *Doc = nil;
     val path: str  = sight.path_of(a, args);
     if (path != nil && js.get(args, "doc") == nil) {
-        d = docs.hold(a, path);
+        d = sight.opened(a, path, sight.opening(args));
         if (d == nil) { ask.refuse(k, "it is there and cannot be read: ", app.name(a, path)); }
     }
-    or               { d = sight.doc_for(a, args, k, true); }
+    or               { d = sight.doc_for(a, args, k, sight.OPEN_TAB); }
     if (path != nil) { mem.free(path); }
 
     val held: bool = d != nil && (tb.count(?d.buf) > 1 || tb.line(?d.buf, 0).len > 0);
@@ -327,4 +468,60 @@ pub fun write(a: *App, args: *js.Value, k: *Ask) {
         changed(a, d, args, k, Pos{line: 0, col: 0});
     }
     mem.free(text);
+}
+
+#[testing]
+# find the places some replacements change in a text, giving how many or 0 when refused, why
+# left in the ask
+fun tried(text: str, edits: str, k: *Ask, spots: *Vector[Spot]) usize {
+    var d: Doc;
+    doc.init(?d);
+    tb.load(?d.buf, text, str_len(text));
+    var tree:  js.Doc;
+    var swaps: Vector[Swap] = mem.list[Swap]();
+    k.failed  = !js.read(edits, str_len(edits), ?tree);
+    k.out.len = 0;
+    spots.len = 0;
+    if (!k.failed) {
+        swaps_of(js.root(?tree), k, ?swaps);
+        if (!k.failed) { spots_all(?d, k, ?swaps, spots); }
+        js.free(?tree);
+    }
+    swaps_free(?swaps);
+    doc.free(?d);
+    if (k.failed) { ret 0; }
+    ret spots.len;
+}
+
+test spots_all__finds_each_edit_in_the_text_as_it_was_or_names_the_one_at_fault {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var k:     Ask;
+    var spots: Vector[Spot] = mem.list[Spot]();
+    k.out = mem.list[u8]();
+    val text: str = "one two\ntwo three\nfour";
+
+    # in the order of the text whatever the order given, a text over two lines among them
+    if (tried(text, "{\"edits\":[{\"old\":\"four\",\"new\":\"4\"},{\"old\":\"two\\ntwo\",\"new\":\"2\"}]}", ?k, ?spots) != 2) { ret 2; }
+    if (spots.data[0].swap != 1 || spots.data[0].from.col != 4 || spots.data[0].to.line != 1 || spots.data[0].to.col != 3)    { ret 3; }
+    if (spots.data[1].swap != 0 || spots.data[1].from.line != 2)                                                              { ret 4; }
+
+    # what one puts in is not found by another, and ones that touch are not over each other
+    if (tried(text, "{\"edits\":[{\"old\":\"one\",\"new\":\"six\"},{\"old\":\"six\",\"new\":\"x\"}]}", ?k, ?spots) != 0) { ret 5; }
+    if (!str_starts_with(mem.z(?k.out), "edit 2 of 2: old is not in the document"))                                      { ret 6; }
+    if (tried(text, "{\"edits\":[{\"old\":\"one\",\"new\":\"\"},{\"old\":\" two\\n\",\"new\":\"\"}]}", ?k, ?spots) != 2) { ret 7; }
+
+    if (tried(text, "{\"edits\":[{\"old\":\"two\",\"new\":\"2\",\"all\":true},{\"old\":\"two three\",\"new\":\"\"}]}", ?k, ?spots) != 0)                                                      { ret 8; }
+    if (!str_starts_with(mem.z(?k.out), "edit 2 of 2: its old is over that of edit 1 at line 2") && !str_starts_with(mem.z(?k.out), "edit 1 of 2: its old is over that of edit 2 at line 2")) { ret 9; }
+    if (tried(text, "{\"old\":\"two\",\"new\":\"2\"}", ?k, ?spots) != 0 || !str_starts_with(mem.z(?k.out), "old is there 2 times, the first at lines 1 2"))                                   { ret 10; }
+    if (tried(text, "{\"old\":\"two\",\"new\":\"2\",\"all\":true}", ?k, ?spots) != 2)                                                                                                         { ret 11; }
+
+    # what is not whole is refused
+    if (tried(text, "{\"edits\":[],\"path\":\"x\"}", ?k, ?spots) != 0 || !k.failed)                                 { ret 12; }
+    if (tried(text, "{\"edits\":[{\"old\":\"one\"}]}", ?k, ?spots) != 0 || !k.failed)                               { ret 13; }
+    if (tried(text, "{\"old\":\"one\",\"new\":\"\",\"edits\":[{\"old\":\"four\",\"new\":\"\"}]}", ?k, ?spots) != 0) { ret 14; }
+    mem.drop[Spot](?spots);
+    mem.drop[u8](?k.out);
 }

@@ -1452,8 +1452,9 @@ fun hover(a: *App) {
 }
 
 # what each document changed goes to those that follow it, then is forgotten: the one
-# place the queue is emptied
+# place the queue is emptied. one left with no tab is looked after first
 fun changes(a: *App) {
+    docs.tend(a);
     var i: usize = 0;
     for (i < a.docs.len) {
         debug.follow(a, a.docs.data[i]);
