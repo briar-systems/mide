@@ -42,7 +42,7 @@ Source: [`src/term/vt.mach`](../../../src/term/vt.mach)
 
 ```mach
 pub rec Glyph {
-    cp: u32;
+    ch: u32;
     st: loom.core.cell.Style;
 }
 ```
@@ -51,7 +51,7 @@ one cell
 
 | Field | Type | |
 | :--- | :--- | :--- |
-| `cp` | `u32` | its code point, a blank for none and 0 for the second half of a wide one |
+| `ch` | `u32` | its character, as chars numbers it, a blank for none and 0 for the second half of a wide one |
 | `st` | `loom.core.cell.Style` | its style |
 
 ### Vt
@@ -77,6 +77,8 @@ pub rec Vt {
     app:     bool;
     paste:   bool;
     last:    u32;
+    last_x:  i32;
+    last_y:  i32;
     state:   State;
     was_esc: bool;
     param:   [PARAMS]i32;
@@ -115,6 +117,8 @@ the emulator
 | `app` | `bool` | the arrow keys are sent in their application form |
 | `paste` | `bool` | a paste is sent between brackets |
 | `last` | `u32` | the last character written, for a repeat |
+| `last_x` | `i32` | the column it was written at, or -1 for nowhere |
+| `last_y` | `i32` | and the row |
 | `state` | `State` | where the parser is |
 | `was_esc` | `bool` | an escape came inside a string, which a backslash would end |
 | `param` | `[PARAMS]i32` | the numbers of the sequence being read |

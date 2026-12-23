@@ -12,6 +12,7 @@
 # what a kind of view holds as text is a row of TEXT, so a new kind is read by adding one.
 
 use loom.core.io;
+use mide.base.chars;
 use mide.base.clock;
 use mide.base.js;
 use mide.base.mem;
@@ -46,7 +47,6 @@ use mide.ui.views;
 use std.collections.vector.Vector;
 use fs:       std.filesystem;
 use io_error: std.io.error;
-use std.text.utf8;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
@@ -86,14 +86,8 @@ pub fun col_of(ln: *Bytes, at: usize) i64 {
 # col: the column
 # ret: the place, in bytes
 pub fun byte_of(ln: *Bytes, col: i64) usize {
-    var left: i64   = col - 1;
-    var i:    usize = 0;
-    for (i < ln.len && left > 0) {
-        i = i + 1;
-        for (i < ln.len && (ln.data[i] & 0xC0) == 0x80) { i = i + 1; }
-        left = left - 1;
-    }
-    ret i;
+    if (col <= 1) { ret 0; }
+    ret tb.past(ln, (col - 1)::usize);
 }
 
 # the place in a document of a line and a column, each from 1, kept inside the text
@@ -550,11 +544,10 @@ fun disk_line(ctx: ptr, l: usize, out: *Bytes) {
 
 fun glyphs(out: *Bytes, g: *vt.Glyph, n: usize) {
     var end: usize = n;
-    for (end > 0 && (g[end - 1].cp == ' ' || g[end - 1].cp == 0)) { end = end - 1; }
+    for (end > 0 && (g[end - 1].ch == ' ' || g[end - 1].ch == 0)) { end = end - 1; }
     var i: usize = 0;
     for (i < end) {
-        var enc: [4]u8;
-        if (g[i].cp != 0) { mem.put(out, ?enc[0], utf8.encode(g[i].cp, ?enc[0], 4)); }
+        if (g[i].ch != 0) { chars.put(out, g[i].ch); }
         i = i + 1;
     }
 }
@@ -575,8 +568,8 @@ fun term_text(t: *Terminal, from: i64, count: i64, runs: bool, out: *Bytes) {
         var blank: bool = true;
         var x:     i32  = 0;
         for (x < t.vt.cols) {
-            val cp: u32 = vt.at(?t.vt, x, (rows - 1)::i32).cp;
-            if (cp != ' ' && cp != 0) { blank = false; }
+            val ch: u32 = vt.at(?t.vt, x, (rows - 1)::i32).ch;
+            if (ch != ' ' && ch != 0) { blank = false; }
             x = x + 1;
         }
         if (!blank) { brk; }

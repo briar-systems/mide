@@ -17,6 +17,7 @@ use loom.core.io;
 use loom.core.layout;
 use th: loom.core.theme;
 use loom.core.ui;
+use loom.core.width;
 use loom.widgets.field;
 use loom.widgets.rows;
 use tw: loom.widgets.tree;
@@ -251,9 +252,8 @@ fun strip(a: *App, leaf: usize, r: geom.Rect) {
         if (leaf == a.lay.focus && i == p.tab) { st = a.cfg.part[config.P_TAB_ACTIVE]; }
         var k: usize = 0;
         for (k < name.len && y < r.y + r.h) {
-            # one character a row, its continuation bytes with it
-            var n: usize = 1;
-            for (k + n < name.len && (name.data[k + n] & 0xC0) == 0x80) { n = n + 1; }
+            # one character a row
+            val n: usize = width.next(?name.data[k], name.len - k).len;
             ui.print_n(u, r.x, y, ?name.data[k], n, st);
             y = y + 1;
             k = k + n;

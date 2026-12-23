@@ -63,7 +63,7 @@ Uses types from [`mide.base.js`](../base/js.md).
 
 ```mach
 pub rec Cell {
-    cp: u32;
+    ch: u32;
     st: loom.core.cell.Style;
 }
 ```
@@ -72,7 +72,7 @@ one cell
 
 | Field | Type | |
 | :--- | :--- | :--- |
-| `cp` | `u32` | its character, a blank for none and 0 for the second half of a wide one |
+| `ch` | `u32` | its character, as chars numbers it, a blank for none and 0 for the second half of a wide one |
 | `st` | `loom.core.cell.Style` | the colors it is drawn in, the theme's own where it has none, and how it is styled |
 
 ### Canvas
