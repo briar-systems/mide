@@ -24,6 +24,7 @@ use loom.core.io;
 use loom.core.ui;
 use loom.core.width;
 use mide.base.b64;
+use mide.base.chars;
 use mide.base.js;
 use mide.base.mem;
 use mide.base.mem.Bytes;
@@ -64,10 +65,10 @@ val SIZE: u8 = 3;
 
 # one cell
 # ---
-# cp: its character, a blank for none and 0 for the second half of a wide one
+# ch: its character, as chars numbers it, a blank for none and 0 for the second half of a wide one
 # st: the colors it is drawn in, the theme's own where it has none, and how it is styled
 pub rec Cell {
-    cp: u32;
+    ch: u32;
     st: cell.Style;
 }
 
@@ -174,7 +175,7 @@ pub fun end(c: *Canvas) {
 
 fun blank() Cell {
     var b: Cell;
-    b.cp = ' ';
+    b.ch = ' ';
     ret b;
 }
 
@@ -198,29 +199,29 @@ fun spot(c: *Canvas, x: i32, y: i32) *Cell {
 fun mend(c: *Canvas, x: i32, y: i32) {
     val here:  Cell = peek(c, x, y);
     var other: i32  = x;
-    if (here.cp == 0)                { other = x - 1; }
-    or (width.of(here.cp)::i32 == 2) { other = x + 1; }
-    if (other == x)                  { ret; }
+    if (here.ch == 0)              { other = x - 1; }
+    or (chars.cells(here.ch) == 2) { other = x + 1; }
+    if (other == x)                { ret; }
     val at: *Cell = spot(c, other, y);
-    if (at != nil) { at.cp = ' '; }
+    if (at != nil) { at.ch = ' '; }
 }
 
 # put a character at a place, a wide one taking the cell after it too
 # ---
 # ret: the cells it takes, 0 for a character that takes none
-fun set(c: *Canvas, x: i32, y: i32, cp: u32, st: cell.Style) i32 {
-    val w: i32 = width.of(cp)::i32;
+fun set(c: *Canvas, x: i32, y: i32, given: u32, st: cell.Style) i32 {
+    val w: i32 = chars.cells(given);
     if (w == 0) { ret 0; }
-    var ch: u32 = cp;
+    var ch: u32 = given;
     if (w == 2 && x + 1 >= WIDE) { ch = ' '; }
     mend(c, x, y);
     var at: *Cell = spot(c, x, y);
     if (at == nil) { ret w; }
-    @at = Cell{cp: ch, st: st};
+    @at = Cell{ch: ch, st: st};
     if (w == 2 && ch != ' ') {
         mend(c, x + 1, y);
         at  = spot(c, x + 1, y);
-        @at = Cell{cp: 0, st: st};
+        @at = Cell{ch: 0, st: st};
     }
     ret w;
 }
@@ -334,22 +335,18 @@ fun text(c: *Canvas, v: *js.Value, out: *Bytes) bool {
     var y: i32   = at[1];
     var i: usize = 0;
     for (i < s.len) {
-        var cp:   utf8.Codepoint = 0;
-        var took: usize          = utf8.decode(?s.data[i], s.len - i, ?cp);
-        if (took == 0) {
-            cp   = utf8.REPLACEMENT;
-            took = 1;
-        }
-        i = i + took;
-        if (cp == '\n') {
+        val one: width.Char = width.next(?s.data[i], s.len - i);
+        var ch:  u32        = chars.of(?s.data[i], one.len);
+        i = i + one.len;
+        if (ch == '\n') {
             x = at[0];
             y = y + 1;
             cnt;
         }
-        if (cp == '\t')           { cp = ' '; }
-        if (width.is_control(cp)) { cnt; }
-        if (keeps)                { st.bg = peek(c, x, y).st.bg; }
-        x = x + set(c, x, y, cp, st);
+        if (one.width == 0) { cnt; }
+        if (ch == '\t')     { ch = ' '; }
+        if (keeps)          { st.bg = peek(c, x, y).st.bg; }
+        x = x + set(c, x, y, ch, st);
     }
     mem.drop[u8](?s);
     ret true;
@@ -362,16 +359,17 @@ fun fill(c: *Canvas, v: *js.Value, out: *Bytes) bool {
     var keeps: bool = false;
     if (!numbers(js.get(v, "fill"), 4, ?r[0])) { ret no(out, "fill is [x, y, w, h], the cells to make the same: a blank, or ch, in fg on bg"); }
     if (!dress(v, ?st, ?keeps))                { ret no(out, COLOR); }
-    var cp: utf8.Codepoint = ' ';
-    var s:  Bytes          = mem.list[u8]();
+    var ch: u32   = ' ';
+    var s:  Bytes = mem.list[u8]();
     js.text(js.get(v, "ch"), ?s);
-    if (s.len > 0 && (utf8.decode(s.data, s.len, ?cp) == 0 || width.of(cp)::i32 != 1)) { cp = ' '; }
+    val one: width.Char = width.next(s.data, s.len);
+    if (one.width == 1 && s.data[0] != '\t') { ch = chars.of(s.data, one.len); }
     mem.drop[u8](?s);
     var y: i32 = geom.max(r[1], 0);
     for (y < r[1] + r[3] && y < TALL) {
         var x: i32 = geom.max(r[0], 0);
         for (x < r[0] + r[2] && x < WIDE) {
-            set(c, x, y, cp, st);
+            set(c, x, y, ch, st);
             x = x + 1;
         }
         y = y + 1;
@@ -385,9 +383,9 @@ fun plot(c: *Canvas, px: i32, py: i32, col: color.Color) {
     mend(c, px, py / 2);
     val at: *Cell = spot(c, px, py / 2);
     if (at == nil) { ret; }
-    if (at.cp != HALF) {
+    if (at.ch != HALF) {
         # a cell that was not pixels is two of its background
-        at.cp       = HALF;
+        at.ch       = HALF;
         at.st.fg    = at.st.bg;
         at.st.attrs = 0;
     }
@@ -460,17 +458,12 @@ fun cells(c: *Canvas, v: *js.Value, out: *Bytes) bool {
     for (ok && y < dim[1]) {
         var x: i32 = 0;
         for (x < dim[0] && i < s.len) {
-            var cp:   utf8.Codepoint = 0;
-            var took: usize          = utf8.decode(?s.data[i], s.len - i, ?cp);
-            if (took == 0) {
-                cp   = utf8.REPLACEMENT;
-                took = 1;
-            }
-            i = i + took;
-            val w: i32 = width.of(cp)::i32;
-            if (w == 0)                    { cnt; }
-            if (w == 2 && x + 1 >= dim[0]) { cp = ' '; }
-            x = x + set(c, at[0] + x, at[1] + y, cp, peek(c, at[0] + x, at[1] + y).st);
+            val one: width.Char = width.next(?s.data[i], s.len - i);
+            var ch:  u32        = chars.of(?s.data[i], one.len);
+            i = i + one.len;
+            if (one.width == 0)                                  { cnt; }
+            if (one.width == 2 && x + 1 >= dim[0] || ch == '\t') { ch = ' '; }
+            x = x + set(c, at[0] + x, at[1] + y, ch, peek(c, at[0] + x, at[1] + y).st);
         }
         y = y + 1;
     }
@@ -551,14 +544,11 @@ fun drawn(c: *Canvas, r: *i32, out: *Bytes) {
         var x: i32 = 0;
         for (x < r[2]) {
             val g:  Cell = peek(c, r[0] + x, r[1] + y);
-            var cp: u32  = g.cp;
+            var ch: u32  = g.ch;
             # half of a wide character whose other half is outside is a blank
-            if (cp == 0 && x == 0)                                  { cp = ' '; }
-            if (cp != 0 && width.of(cp)::i32 == 2 && x + 1 >= r[2]) { cp = ' '; }
-            if (cp != 0) {
-                var enc: [4]u8;
-                mem.put(?s, ?enc[0], utf8.encode(cp, ?enc[0], 4));
-            }
+            if (ch == 0 && x == 0)                     { ch = ' '; }
+            if (chars.cells(ch) == 2 && x + 1 >= r[2]) { ch = ' '; }
+            if (ch != 0)                               { chars.put(?s, ch); }
             ink(?fg, g.st.fg);
             ink(?bg, g.st.bg);
             mem.putc(?attrs, g.st.attrs);
@@ -683,13 +673,10 @@ pub fun line(c: *Canvas, y: usize, out: *Bytes) {
     if (y >= c.rows.len) { ret; }
     val row: *Row  = ?c.rows.data[y];
     var n:   usize = row.len;
-    for (n > 0 && (row.data[n - 1].cp == ' ' || row.data[n - 1].cp == 0)) { n = n - 1; }
+    for (n > 0 && (row.data[n - 1].ch == ' ' || row.data[n - 1].ch == 0)) { n = n - 1; }
     var x: usize = 0;
     for (x < n) {
-        if (row.data[x].cp != 0) {
-            var enc: [4]u8;
-            mem.put(out, ?enc[0], utf8.encode(row.data[x].cp, ?enc[0], 4));
-        }
+        if (row.data[x].ch != 0) { chars.put(out, row.data[x].ch); }
         x = x + 1;
     }
 }
@@ -916,15 +903,15 @@ pub fun view(u: *ui.Ui, id: u64, r: geom.Rect, c: *Canvas) ui.Response {
             var g: Cell = row.data[x::usize];
             x = x + 1;
             val bare: bool = sel g.st.bg.none;
-            if (g.cp == HALF && sel g.st.fg.none) {
+            if (g.ch == HALF && sel g.st.fg.none) {
                 # an upper pixel with no color shows what is behind, which only a lower block lets it
                 if (bare) { cnt; }
-                g.cp    = LOW;
+                g.ch    = LOW;
                 g.st.fg = g.st.bg;
                 g.st.bg = color.DEFAULT;
             }
-            if (g.cp == 0 || g.cp == ' ' && bare && (g.st.attrs & (cell.REVERSE | cell.UNDERLINE | cell.STRIKE)) == 0) { cnt; }
-            buffer.put(?u.buf, r.x + x - 1, r.y + y, g.cp, g.st);
+            if (g.ch == 0 || g.ch == ' ' && bare && (g.st.attrs & (cell.REVERSE | cell.UNDERLINE | cell.STRIKE)) == 0) { cnt; }
+            chars.draw(?u.buf, r.x + x - 1, r.y + y, g.ch, g.st);
         }
         y = y + 1;
     }
@@ -957,7 +944,7 @@ test apply__draws_text_fills_and_pixels_and_a_read_written_back_is_the_same {
     val c:   *Canvas = make(8, 4);
     var out: Bytes   = mem.list[u8]();
     if (!say(c, "[{\"fill\":[0,0,6,2],\"bg\":\"#102030\"},{\"text\":\"hi\\nyo\",\"at\":[1,0],\"fg\":\"#ff00ff\",\"bold\":true}]", ?out)) { ret 2; }
-    if (peek(c, 1, 0).cp != 'h' || peek(c, 2, 1).cp != 'o' || peek(c, 0, 0).cp != ' ')                                                   { ret 3; }
+    if (peek(c, 1, 0).ch != 'h' || peek(c, 2, 1).ch != 'o' || peek(c, 0, 0).ch != ' ')                                                   { ret 3; }
     # text keeps the background it is written over, and takes the colors and style it is given
     val h: Cell = peek(c, 1, 0);
     if (hue(h.st.bg) != 0x102030 || hue(h.st.fg) != 0xff00ff || h.st.attrs != cell.BOLD) { ret 4; }
@@ -965,7 +952,7 @@ test apply__draws_text_fills_and_pixels_and_a_read_written_back_is_the_same {
     # a pixel in the lower half of a cell leaves its upper half the color the cell had
     if (!say(c, "{\"px\":\"AAD/\",\"at\":[4,1],\"size\":[1,1]}", ?out)) { ret 6; }
     val p: Cell = peek(c, 4, 0);
-    if (p.cp != HALF || hue(p.st.fg) != 0x102030 || hue(p.st.bg) != 0x0000ff) { ret 7; }
+    if (p.ch != HALF || hue(p.st.fg) != 0x102030 || hue(p.st.bg) != 0x0000ff) { ret 7; }
 
     # what is read of a canvas draws another the same
     out.len = 0;
@@ -998,21 +985,21 @@ test apply__keeps_what_is_past_the_pane_cuts_at_the_bound_and_never_leaves_half_
     val c:   *Canvas = make(4, 2);
     var out: Bytes   = mem.list[u8]();
     # past the pane is kept, past the bound is not, and neither is refused
-    if (!say(c, "{\"text\":\"far\",\"at\":[40,9]}", ?out) || peek(c, 41, 9).cp != 'a')       { ret 2; }
+    if (!say(c, "{\"text\":\"far\",\"at\":[40,9]}", ?out) || peek(c, 41, 9).ch != 'a')       { ret 2; }
     if (!say(c, "{\"text\":\"abcdef\",\"at\":[509,255]}", ?out))                             { ret 3; }
-    if (peek(c, 511, 255).cp != 'c' || c.rows.data[255].len != 512)                          { ret 4; }
+    if (peek(c, 511, 255).ch != 'c' || c.rows.data[255].len != 512)                          { ret 4; }
     if (!say(c, "{\"fill\":[-5,-5,100000,100000],\"ch\":\".\"}", ?out) || c.rows.len != 256) { ret 5; }
     if (!say(c, "{\"text\":\"gone\",\"at\":[-2,300]}", ?out) || c.rows.len != 256)           { ret 6; }
 
     # a wide character takes two cells, and writing over either half blanks the other
     if (!say(c, "{\"clear\":true}", ?out) || c.rows.len != 0)                           { ret 7; }
     if (!say(c, "{\"text\":\"\xe4\xb8\x96x\"}", ?out))                                  { ret 8; }
-    if (peek(c, 0, 0).cp != 0x4e16 || peek(c, 1, 0).cp != 0 || peek(c, 2, 0).cp != 'x') { ret 9; }
+    if (peek(c, 0, 0).ch != 0x4e16 || peek(c, 1, 0).ch != 0 || peek(c, 2, 0).ch != 'x') { ret 9; }
     if (!say(c, "{\"text\":\"a\",\"at\":[1,0]}", ?out))                                 { ret 10; }
-    if (peek(c, 0, 0).cp != ' ' || peek(c, 1, 0).cp != 'a')                             { ret 11; }
+    if (peek(c, 0, 0).ch != ' ' || peek(c, 1, 0).ch != 'a')                             { ret 11; }
     if (!say(c, "{\"text\":\"\xe4\xb8\x96\",\"at\":[1,0]}", ?out))                      { ret 12; }
     if (!say(c, "{\"px\":\"AAD/\",\"at\":[1,0],\"size\":[1,1]}", ?out))                 { ret 13; }
-    if (peek(c, 1, 0).cp != HALF || peek(c, 2, 0).cp != ' ')                            { ret 14; }
+    if (peek(c, 1, 0).ch != HALF || peek(c, 2, 0).ch != ' ')                            { ret 14; }
 
     # read cut through a wide character says a blank for the half it has
     if (!say(c, "{\"text\":\"\xe4\xb8\x96\",\"at\":[0,1]}", ?out)) { ret 15; }

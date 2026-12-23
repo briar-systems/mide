@@ -5,6 +5,7 @@
 # text and reports where the text it put in ends, so undo, the cursors and the language
 # server all follow the same edits.
 
+use loom.core.width;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 #[testing]
@@ -264,20 +265,39 @@ pub fun moved(p: Pos, from: Pos, to: Pos, stop: Pos) Pos {
     ret Pos{line: p.line + stop.line - to.line, col: p.col};
 }
 
-# the byte offset of the character before col in a line, utf-8 aware
+# the byte offset of the character before col in a line, as a reader sees characters
 pub fun prev(ln: *Bytes, col: usize) usize {
     if (col == 0) { ret 0; }
+    # ascii always starts a character, so the nearest is far enough back to go on from
     var c: usize = col - 1;
-    for (c > 0 && (ln.data[c] & 0xC0) == 0x80) { c = c - 1; }
-    ret c;
+    for (c > 0 && ln.data[c] >= 0x80) { c = c - 1; }
+    for {
+        val to: usize = next(ln, c);
+        if (to >= col) { ret c; }
+        c = to;
+    }
 }
 
-# the byte offset after the character at col in a line, utf-8 aware
+# the byte offset after the character at col in a line, as a reader sees characters
 pub fun next(ln: *Bytes, col: usize) usize {
     if (col >= ln.len) { ret ln.len; }
-    var c: usize = col + 1;
-    for (c < ln.len && (ln.data[c] & 0xC0) == 0x80) { c = c + 1; }
-    ret c;
+    ret col + width.next(?ln.data[col], ln.len - col).len;
+}
+
+# the byte offset past so many code points of a line, which is how a column is given from outside
+# ---
+# ln:  the line
+# n:   how many
+# ret: the offset, the line's end when it has fewer
+pub fun past(ln: *Bytes, n: usize) usize {
+    var left: usize = n;
+    var i:    usize = 0;
+    for (i < ln.len && left > 0) {
+        i = i + 1;
+        for (i < ln.len && (ln.data[i] & 0xC0) == 0x80) { i = i + 1; }
+        left = left - 1;
+    }
+    ret i;
 }
 
 # whether a line holds exactly these bytes
@@ -285,6 +305,27 @@ pub fun next(ln: *Bytes, col: usize) usize {
 fun is(b: *Buffer, l: usize, s: *u8, n: usize) bool {
     val ln: *Bytes = line(b, l);
     ret ln.len == n && (n == 0 || memory.equal[u8](ln.data, s, n));
+}
+
+test prev_next__step_over_a_whole_character {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    # a, 👍🏽, é of two code points, 中 and b
+    var ln: Bytes = mem.list[u8]();
+    mem.puts(?ln, "a\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBDe\xCC\x81\xE4\xB8\xADb");
+    val stops: [6]usize = [6]usize{0, 1, 9, 12, 15, 16};
+    var i:     usize    = 0;
+    for (i < 5) {
+        if (next(?ln, stops[i]) != stops[i + 1]) { ret 2; }
+        if (prev(?ln, stops[i + 1]) != stops[i]) { ret 3; }
+        i = i + 1;
+    }
+    # a column from outside counts each code point
+    if (past(?ln, 2) != 5 || past(?ln, 99) != 16) { ret 4; }
+    mem.drop[u8](?ln);
 }
 
 test replace__inserts_splits_joins_and_reports_the_end {

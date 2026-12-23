@@ -9,6 +9,7 @@ use loom.core.buffer;
 use loom.core.geom;
 use loom.core.io;
 use loom.core.ui;
+use mide.base.chars;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.pairs.Pair;
@@ -305,7 +306,7 @@ pub fun paint(u: *ui.Ui, r: geom.Rect, t: *Terminal, turn: i32) {
         or { cells = vt.at(?t.vt, 0, y - t.back::i32); }
         var x: i32 = 0;
         for (x < n) {
-            if (cells[x].cp != 0) { buffer.put(?u.buf, r.x + x, r.y + y, cells[x].cp, cells[x].st); }
+            if (cells[x].ch != 0) { chars.draw(?u.buf, r.x + x, r.y + y, cells[x].ch, cells[x].st); }
             x = x + 1;
         }
         y = y + 1;

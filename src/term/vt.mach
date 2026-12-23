@@ -11,7 +11,7 @@
 use loom.core.cell;
 use loom.core.color;
 use loom.core.io;
-use loom.core.width;
+use mide.base.chars;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 #[testing]
@@ -38,10 +38,10 @@ val PARAMS: usize = 16;
 
 # one cell
 # ---
-# cp: its code point, a blank for none and 0 for the second half of a wide one
+# ch: its character, as chars numbers it, a blank for none and 0 for the second half of a wide one
 # st: its style
 pub rec Glyph {
-    cp: u32;
+    ch: u32;
     st: cell.Style;
 }
 
@@ -85,6 +85,8 @@ rec Kept {
 # app:     the arrow keys are sent in their application form
 # paste:   a paste is sent between brackets
 # last:    the last character written, for a repeat
+# last_x:  the column it was written at, or -1 for nowhere
+# last_y:  and the row
 # state:   where the parser is
 # was_esc: an escape came inside a string, which a backslash would end
 # param:   the numbers of the sequence being read
@@ -117,6 +119,8 @@ pub rec Vt {
     app:     bool;
     paste:   bool;
     last:    u32;
+    last_x:  i32;
+    last_y:  i32;
     state:   State;
     was_esc: bool;
     param:   [PARAMS]i32;
@@ -135,7 +139,7 @@ pub rec Vt {
 fun blank(v: *Vt) Glyph {
     var st: cell.Style;
     st.bg = v.st.bg;
-    ret Glyph{cp: ' ', st: st};
+    ret Glyph{ch: ' ', st: st};
 }
 
 fun fill(l: *Line, n: usize, g: Glyph) {
@@ -181,6 +185,7 @@ fun reset(v: *Vt) {
     v.app     = false;
     v.paste   = false;
     v.last    = ' ';
+    v.last_x  = -1;
     v.state   = GROUND;
     v.npart   = 0;
 }
@@ -210,7 +215,7 @@ fun remember(v: *Vt, y: i32) {
     var n: i32 = v.cols;
     for (n > 0) {
         val g: *Glyph = at(v, n - 1, y);
-        if (g.cp != ' ' || !sel g.st.bg.none) { brk; }
+        if (g.ch != ' ' || !sel g.st.bg.none) { brk; }
         n = n - 1;
     }
     var l: Line = mem.list[Glyph]();
@@ -262,8 +267,49 @@ fun reverse_feed(v: *Vt) {
     or (v.y > 0)      { v.y = v.y - 1; }
 }
 
-fun put(v: *Vt, cp: u32) {
-    val w: i32 = width.of(cp)::i32;
+# the cursor goes past a character of w cells that was written at x
+fun pass(v: *Vt, x: i32, w: i32) {
+    v.x       = x + w;
+    v.pending = v.x >= v.cols;
+    if (v.pending) { v.x = v.cols - 1; }
+}
+
+# add a code point to the character before the cursor, when it was the last written and the
+# two are one: a mark on a letter, or what makes an emoji of another
+# ---
+# ret: whether it was
+fun join(v: *Vt, cp: u32) bool {
+    if (v.last_x < 0 || v.y != v.last_y) { ret false; }
+    val g: *Glyph = at(v, v.last_x, v.last_y);
+    if (g.ch == 0) { ret false; }
+    var past: i32 = v.x;
+    if (v.pending) { past = v.cols; }
+    val was: i32 = chars.cells(g.ch);
+    var ch:  u32 = 0;
+    if (past != v.last_x + was || !chars.join(g.ch, cp, ?ch)) { ret false; }
+
+    val w: i32 = chars.cells(ch);
+    if (w > was) {
+        # with no cell to grow into, a mark is let go and anything else is written after it
+        if (v.last_x + w > v.cols) { ret chars.cells(cp) == 0; }
+        if (v.insert && v.last_x + w < v.cols) {
+            memory.move[Glyph](at(v, v.last_x + w, v.y), at(v, v.last_x + was, v.y), (v.cols - v.last_x - w)::usize);
+        }
+        @at(v, v.last_x + 1, v.y) = Glyph{ch: 0, st: g.st};
+        pass(v, v.last_x, w);
+    }
+    g.ch   = ch;
+    v.last = ch;
+    ret true;
+}
+
+fun put(v: *Vt, ch: u32) {
+    if (join(v, ch)) { ret; }
+    write(v, ch);
+}
+
+fun write(v: *Vt, ch: u32) {
+    val w: i32 = chars.cells(ch);
     if (w == 0) { ret; }
     if (v.pending && v.wrap) {
         v.x = 0;
@@ -281,14 +327,12 @@ fun put(v: *Vt, cp: u32) {
     if (v.insert && v.x + w < v.cols) {
         memory.move[Glyph](at(v, v.x + w, v.y), at(v, v.x, v.y), (v.cols - v.x - w)::usize);
     }
-    @at(v, v.x, v.y) = Glyph{cp: cp, st: v.st};
-    if (w == 2) { @at(v, v.x + 1, v.y) = Glyph{cp: 0, st: v.st}; }
-    v.last = cp;
-    v.x    = v.x + w;
-    if (v.x >= v.cols) {
-        v.x       = v.cols - 1;
-        v.pending = true;
-    }
+    @at(v, v.x, v.y) = Glyph{ch: ch, st: v.st};
+    if (w == 2) { @at(v, v.x + 1, v.y) = Glyph{ch: 0, st: v.st}; }
+    v.last   = ch;
+    v.last_x = v.x;
+    v.last_y = v.y;
+    pass(v, v.x, w);
 }
 
 fun clamp(n: i32, lo: i32, hi: i32) i32 {
@@ -473,7 +517,7 @@ fun control(v: *Vt, final: u8) {
     or (final == 'b') {
         var k: i32 = clamp(n, 1, v.cols * v.rows);
         for (k > 0) {
-            put(v, v.last);
+            write(v, v.last);
             k = k - 1;
         }
     }
@@ -646,7 +690,7 @@ pub fun resize(v: *Vt, rows: i32, cols: i32) {
     var s:    usize    = 0;
     for (s < 2) {
         var fresh: Line = mem.list[Glyph]();
-        fill(?fresh, (rows * cols)::usize, Glyph{cp: ' ', st: cell.Style{}});
+        fill(?fresh, (rows * cols)::usize, Glyph{ch: ' ', st: cell.Style{}});
         var from: i32 = 0;
         if (s == 0) { from = drop; }
         var y: i32 = 0;
@@ -662,10 +706,11 @@ pub fun resize(v: *Vt, rows: i32, cols: i32) {
         @both[s] = fresh;
         s        = s + 1;
     }
-    v.rows = rows;
-    v.cols = cols;
-    v.top  = 0;
-    v.bot  = rows - 1;
+    v.rows   = rows;
+    v.cols   = cols;
+    v.top    = 0;
+    v.bot    = rows - 1;
+    v.last_x = -1;
     move_to(v, v.x, v.y - drop);
 }
 
@@ -754,10 +799,10 @@ pub fun encode(v: *Vt, k: io.Key, out: *Bytes) {
 fun row_is(v: *Vt, y: i32, want: str) bool {
     var x: i32 = 0;
     for (want[x] != 0) {
-        if (at(v, x, y).cp != want[x]::u32) { ret false; }
+        if (at(v, x, y).ch != want[x]::u32) { ret false; }
         x = x + 1;
     }
-    ret x >= v.cols || at(v, x, y).cp == ' ';
+    ret x >= v.cols || at(v, x, y).ch == ' ';
 }
 
 #[testing]
@@ -796,12 +841,38 @@ test feed__writes_moves_colors_scrolls_and_answers {
     # a character cut across two feeds is one character
     say(?v, "\x1b[1;1H\xc3");
     say(?v, "\xa9");
-    if (at(?v, 0, 0).cp != 0xE9) { ret 8; }
+    if (at(?v, 0, 0).ch != 0xE9) { ret 8; }
 
     # a shorter screen keeps the rows nearest the cursor and sends the rest to history
     say(?v, "\x1b[4;1H");
     resize(?v, 2, 6);
     if (v.rows != 2 || v.y != 1 || v.history.len != 4 || !row_is(?v, 1, "last")) { ret 9; }
+    free(?v);
+}
+
+test feed__a_character_of_several_code_points_is_one {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var v: Vt;
+    init(?v, 2, 6);
+    # é of two code points, and 👍🏽 in two feeds, then x after them
+    say(?v, "e\xCC\x81\xF0\x9F\x91\x8D");
+    say(?v, "\xF0\x9F\x8F\xBDx");
+    if (at(?v, 0, 0).ch != chars.of("e\xCC\x81", 3))                        { ret 2; }
+    if (at(?v, 1, 0).ch != chars.of("\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD", 8)) { ret 3; }
+    if (at(?v, 2, 0).ch != 0 || at(?v, 3, 0).ch != 'x' || v.x != 4)         { ret 4; }
+
+    # ⚠ grows into the cell after it, and in the last column does not
+    say(?v, "\x1b[2;1H\xE2\x9A\xA0\xEF\xB8\x8Fy\x1b[2;6H\xE2\x9A\xA0\xEF\xB8\x8F");
+    if (at(?v, 1, 1).ch != 0 || at(?v, 2, 1).ch != 'y') { ret 5; }
+    if (at(?v, 5, 1).ch != 0x26A0 || !v.pending)        { ret 6; }
+
+    # a mark after the cursor moved is on nothing
+    say(?v, "\x1b[1;1Ha\x1b[1;4H\xCC\x81");
+    if (at(?v, 0, 0).ch != 'a' || at(?v, 2, 0).ch != 0 || v.x != 3) { ret 7; }
     free(?v);
 }
 

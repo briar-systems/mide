@@ -1,0 +1,194 @@
+# a character as one number, as a cell of a grid holds it
+#
+# what a reader sees as one character is mostly one code point, and is that number. one of
+# several, as a letter with a mark set on it or an emoji joined from others, is kept here
+# once however often it is written, and its number says which it is. so a grid stays small,
+# and two cells hold the same character when their numbers are the same.
+#
+# where a character ends and the cells it takes are loom's to say, by width.next.
+
+use loom.core.buffer;
+use loom.core.cell;
+use loom.core.width;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use std.collections.vector.Vector;
+use std.text.utf8;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+
+pub val SIZE: usize = cell.GLYPH;  # the bytes a character has at the most, what is past them left out
+
+val KEPT: u32   = 0x80000000;  # the bit that marks a number as one kept here
+val MOST: usize = 16384;       # how many are kept, a character past them being its first code point
+val DOOR: usize = 32768;       # the places they are found by, a power of two and never all taken
+
+var text:  Bytes;          # what is kept, one after another
+var ends:  Vector[usize];  # where each ends
+var doors: [32768]u32;     # by what a character hashes to, its place among them from 1, or 0
+
+fun start(i: usize) usize {
+    if (i == 0) { ret 0; }
+    ret ends.data[i - 1];
+}
+
+fun is(i: usize, s: *u8, n: usize) bool {
+    val from: usize = start(i);
+    if (ends.data[i] - from != n) { ret false; }
+    var k: usize = 0;
+    for (k < n) {
+        if (text.data[from + k] != s[k]) { ret false; }
+        k = k + 1;
+    }
+    ret true;
+}
+
+# the number of a character
+# ---
+# s:   its utf-8
+# n:   how many bytes, all of them one character's
+# ret: its number, the replacement character's for bytes that are none
+pub fun of(s: *u8, n: usize) u32 {
+    var cp:   utf8.Codepoint = 0;
+    val took: usize          = utf8.decode(s, n, ?cp);
+    if (took == 0) { ret utf8.REPLACEMENT; }
+    if (took == n) { ret cp; }
+
+    var len: usize = n;
+    if (len > SIZE) {
+        len = SIZE;
+        for ((s[len] & 0xc0) == 0x80) { len = len - 1; }
+    }
+    var h: u32   = 2166136261;
+    var i: usize = 0;
+    for (i < len) {
+        h = (h ^ s[i]::u32) * 16777619;
+        i = i + 1;
+    }
+    var d: usize = h::usize % DOOR;
+    for (doors[d] != 0) {
+        if (is((doors[d] - 1)::usize, s, len)) { ret KEPT | (doors[d] - 1); }
+        d = (d + 1) % DOOR;
+    }
+    if (ends.len >= MOST) { ret cp; }
+    if (ends.len == 0) {
+        text = mem.list[u8]();
+        ends = mem.list[usize]();
+    }
+    mem.put(?text, s, len);
+    mem.push[usize](?ends, text.len);
+    doors[d] = ends.len::u32;
+    ret KEPT | (doors[d] - 1);
+}
+
+# append a character's utf-8
+# ---
+# out: receives it
+# ch:  its number
+pub fun put(out: *Bytes, ch: u32) {
+    if ((ch & KEPT) != 0) {
+        val i: usize = (ch & ~KEPT)::usize;
+        mem.put(out, ?text.data[start(i)], ends.data[i] - start(i));
+        ret;
+    }
+    var enc: [4]u8;
+    mem.put(out, ?enc[0], utf8.encode(ch, ?enc[0], 4));
+}
+
+# a character's utf-8 and the cells it takes
+# ---
+# ch:  its number
+# enc: 4 bytes of room for one that is a code point
+# c:   receives its bytes and cells
+# ret: the bytes, which hold until another character is kept
+fun seen(ch: u32, enc: *u8, c: *width.Char) *u8 {
+    if ((ch & KEPT) != 0) {
+        val i: usize = (ch & ~KEPT)::usize;
+        val s: *u8   = ?text.data[start(i)];
+        @c = width.next(s, ends.data[i] - start(i));
+        ret s;
+    }
+    @c = width.next(enc, utf8.encode(ch, enc, 4));
+    ret enc;
+}
+
+# the cells a character takes, 0 for one that is drawn as nothing
+pub fun cells(ch: u32) i32 {
+    if (ch >= 0x20 && ch < 0x7f) { ret 1; }
+    var enc: [4]u8;
+    var c:   width.Char;
+    seen(ch, ?enc[0], ?c);
+    ret c.width::i32;
+}
+
+# draw a character
+# ---
+# b:  what to draw it in
+# x:  the column
+# y:  the row
+# ch: its number
+# st: how it is drawn
+pub fun draw(b: *buffer.Buffer, x: i32, y: i32, ch: u32, st: cell.Style) {
+    var enc: [4]u8;
+    var c:   width.Char;
+    val s:   *u8 = seen(ch, ?enc[0], ?c);
+    buffer.char(b, x, y, s, c, st);
+}
+
+# the number of a character with a code point added, as a program writes one bit by bit
+# ---
+# ch:  the character
+# cp:  the code point that came after it
+# to:  receives the number of the two as one
+# ret: whether they are one character
+pub fun join(ch: u32, cp: u32, to: *u32) bool {
+    # nothing under U+0300 combines with what is before it
+    if (cp < 0x300) { ret false; }
+    var enc:  [4]u8;
+    var c:    width.Char;
+    var both: [44]u8;
+    val s:    *u8   = seen(ch, ?enc[0], ?c);
+    var i:    usize = 0;
+    for (i < c.len) {
+        both[i] = s[i];
+        i       = i + 1;
+    }
+    val n: usize = i + utf8.encode(cp, ?both[i], 4);
+    if (width.next(?both[0], n).len != n) { ret false; }
+    @to = ch;
+    if (n <= SIZE) { @to = of(?both[0], n); }
+    ret true;
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+
+test of__one_number_for_one_character {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    # a code point is its own number, and é of two is kept once
+    if (of("a", 1) != 'a' || of("\xC3\xA9", 2) != 0xE9) { ret 2; }
+    val acute: u32 = of("e\xCC\x81", 3);
+    if (acute < KEPT || of("e\xCC\x81", 3) != acute || of("a\xCC\x81", 3) == acute) { ret 3; }
+    if (cells(acute) != 1 || cells(0x4E2D) != 2 || cells(7) != 0)                   { ret 4; }
+    var out: Bytes = mem.list[u8]();
+    put(?out, acute);
+    put(?out, 0xE9);
+    if (out.len != 5 || out.data[1] != 0xCC || out.data[3] != 0xC3) { ret 5; }
+
+    # 👍 then 🏽 is one, and two letters are not
+    var thumb: u32 = 0;
+    if (!join(0x1F44D, 0x1F3FD, ?thumb) || cells(thumb) != 2)   { ret 6; }
+    if (thumb != of("\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD", 8))     { ret 7; }
+    if (join('a', 'b', ?thumb) || join(0x4E2D, 0x4E2D, ?thumb)) { ret 8; }
+    mem.drop[u8](?out);
+}

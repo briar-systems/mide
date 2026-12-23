@@ -1,6 +1,6 @@
 [project]
 id = "mide"
-version = "0.16.0"
+version = "0.16.1"
 mach = "^8.24.0"
 src = "src"
 work = "out/{target.name}/{profile.name}"
@@ -67,8 +67,8 @@ pin = "d87fa232990220ab5e2e53bee523dcf8f2b30d1c"
 
 [dep.loom]
 git = "https://github.com/briar-systems/loom"
-version = "^0.3.0"
-pin = "e53611c5afeaf7558b5f9c295f325683a02dc69e"
+version = "^0.4.0"
+pin = "6c01fa4db15c80ab4dbf29b76c6c513d00f53ae4"
 
 [dep.mevl]
 git = "https://github.com/briar-systems/mevl"

@@ -37,30 +37,26 @@ pub rec Row {
 
 # the character at an offset as it is drawn
 # ---
-# ln:   the line
-# i:    the offset
-# x:    the display column it starts at, which a tab's width depends on
-# tab:  the columns of a tab stop
-# cp:   receives what is drawn for it, a tab for a tab
-# took: receives its bytes
-# ret:  the columns it takes
-pub fun glyph(ln: *Bytes, i: usize, x: i32, tab: i32, cp: *utf8.Codepoint, took: *usize) i32 {
+# ln:  the line
+# i:   the offset
+# x:   the display column it starts at, which a tab's width depends on
+# tab: the columns of a tab stop
+# c:   receives its bytes and cells
+# as:  receives what is drawn in its place, a tab for a tab and a dot for a control, or 0 for itself
+# ret: the columns it takes
+pub fun glyph(ln: *Bytes, i: usize, x: i32, tab: i32, c: *width.Char, as: *u32) i32 {
+    @c  = width.next(?ln.data[i], ln.len - i);
+    @as = 0;
     if (ln.data[i] == '\t') {
-        @cp   = '\t';
-        @took = 1;
+        @as = '\t';
         ret (x / tab + 1) * tab - x;
     }
-    var c: utf8.Codepoint = 0;
-    var n: usize          = utf8.decode(?ln.data[i], ln.len - i, ?c);
-    # a byte that is no character is drawn as one that says so
-    if (n == 0) {
-        n = 1;
-        c = utf8.REPLACEMENT;
+    var cp: utf8.Codepoint = 0;
+    if (c.width == 0 && utf8.decode(?ln.data[i], ln.len - i, ?cp) != 0 && width.is_control(cp)) {
+        @as = 0xB7;
+        ret 1;
     }
-    if (width.is_control(c)) { c = 0xB7; }
-    @cp   = c;
-    @took = n;
-    ret width.of(c)::i32;
+    ret c.width::i32;
 }
 
 fun blank(c: u8) bool {
@@ -72,10 +68,10 @@ fun hang(ln: *Bytes, tab: i32, wide: i32) i32 {
     var x: i32   = 0;
     var i: usize = 0;
     for (i < ln.len && blank(ln.data[i])) {
-        var cp:   utf8.Codepoint = 0;
-        var took: usize          = 0;
-        x = x + glyph(ln, i, x, tab, ?cp, ?took);
-        i = i + took;
+        var c:  width.Char;
+        var as: u32 = 0;
+        x = x + glyph(ln, i, x, tab, ?c, ?as);
+        i = i + c.len;
     }
     if (i == ln.len)  { ret 0; }
     if (x > wide / 2) { ret wide / 2; }
@@ -94,9 +90,9 @@ fun cut(ln: *Bytes, tab: i32, wide: i32, r: *Row) {
     var at:   usize = r.from;
     var at_x: i32   = r.x;
     for (i < ln.len) {
-        var cp:   utf8.Codepoint = 0;
-        var took: usize          = 0;
-        val w:    i32            = glyph(ln, i, x, tab, ?cp, ?took);
+        var c:  width.Char;
+        var as: u32 = 0;
+        val w:  i32 = glyph(ln, i, x, tab, ?c, ?as);
         # a row takes one character at least, however little room there is
         if (x + w - r.x > room && i > r.from) {
             if (at > r.from) {
@@ -106,7 +102,7 @@ fun cut(ln: *Bytes, tab: i32, wide: i32, r: *Row) {
             brk;
         }
         x = x + w;
-        i = i + took;
+        i = i + c.len;
         if (blank(ln.data[i - 1])) {
             at   = i;
             at_x = x;
@@ -173,10 +169,10 @@ pub fun x_in(ln: *Bytes, tab: i32, r: *Row, col: usize) i32 {
     var x: i32   = r.x;
     var i: usize = r.from;
     for (i < col && i < ln.len) {
-        var cp:   utf8.Codepoint = 0;
-        var took: usize          = 0;
-        x = x + glyph(ln, i, x, tab, ?cp, ?took);
-        i = i + took;
+        var c:  width.Char;
+        var as: u32 = 0;
+        x = x + glyph(ln, i, x, tab, ?c, ?as);
+        i = i + c.len;
     }
     ret r.pad + x - r.x;
 }
@@ -189,14 +185,14 @@ pub fun col_in(ln: *Bytes, tab: i32, r: *Row, x: i32) usize {
     var i:    usize = r.from;
     var last: usize = r.from;
     for (i < r.to) {
-        var cp:   utf8.Codepoint = 0;
-        var took: usize          = 0;
-        val w:    i32            = glyph(ln, i, cx, tab, ?cp, ?took);
+        var c:  width.Char;
+        var as: u32 = 0;
+        val w:  i32 = glyph(ln, i, cx, tab, ?c, ?as);
         if (x < at + w) { ret i; }
         last = i;
         at   = at + w;
         cx   = cx + w;
-        i    = i + took;
+        i    = i + c.len;
     }
     if (r.to >= ln.len) { ret ln.len; }
     ret last;

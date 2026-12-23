@@ -5,6 +5,7 @@
 | Module | |
 | :--- | :--- |
 | [`b64`](b64.md) | base64 in the standard alphabet: bytes as text a json string carries whole |
+| [`chars`](chars.md) | a character as one number, as a cell of a grid holds it |
 | [`clock`](clock.md) |  |
 | [`ids`](ids.md) | the words extensions are named by, and the entries of the list of folders being written |
 | [`js`](js.md) | json as the editor speaks it: reading a parsed message and writing one |

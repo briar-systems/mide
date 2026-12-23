@@ -9,11 +9,11 @@
 # what is drawn. blanks a line is cut at are not on either line, and every line takes one
 # character at least, however little room it has.
 
+use loom.core.width;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.text.wrap;
 use std.collections.vector.Vector;
-use std.text.utf8;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
@@ -90,9 +90,10 @@ fun take(f: *Flow, s: View, col: usize) usize {
     var at: usize = col;
     var i:  usize = 0;
     for (i < s.len) {
-        val c: u8 = s.data[i];
-        i = i + 1;
-        if (c == '\t') {
+        val c: width.Char = width.next(?s.data[i], s.len - i);
+        val b: u8         = s.data[i];
+        if (b == '\t') {
+            i = i + 1;
             var k: usize = TAB - at % TAB;
             at = at + k;
             for (k > 0) {
@@ -101,17 +102,21 @@ fun take(f: *Flow, s: View, col: usize) usize {
             }
             cnt;
         }
-        mem.putc(?f.text, c);
-        if (c == '\n')          { at = 0; }
-        or ((c & 0xc0) != 0x80) { at = at + 1; }
+        mem.put(?f.text, ?s.data[i], c.len);
+        i  = i + c.len;
+        at = at + c.width::usize;
+        if (b == '\n') { at = 0; }
     }
     ret at;
 }
 
 # the cells the character at an offset takes, and its bytes
 fun cells(t: *Bytes, i: usize, took: *usize) i32 {
-    var cp: utf8.Codepoint = 0;
-    ret wrap.glyph(t, i, 0, TAB::i32, ?cp, took);
+    var c:  width.Char;
+    var as: u32 = 0;
+    val w:  i32 = wrap.glyph(t, i, 0, TAB::i32, ?c, ?as);
+    @took = c.len;
+    ret w;
 }
 
 # set a line from an offset in a room, and give where the next begins

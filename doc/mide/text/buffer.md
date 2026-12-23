@@ -35,8 +35,9 @@ Source: [`src/text/buffer.mach`](../../../src/text/buffer.mach)
 | [`replace`](#replace) | replace the text between two positions, the one way a buffer changes |
 | [`load`](#load) | set the whole text from a file's bytes, noting its line endings |
 | [`moved`](#moved) | where a position lands after a replace of from..to whose text ended at stop |
-| [`prev`](#prev) | the byte offset of the character before col in a line, utf-8 aware |
-| [`next`](#next) | the byte offset after the character at col in a line, utf-8 aware |
+| [`prev`](#prev) | the byte offset of the character before col in a line, as a reader sees characters |
+| [`next`](#next) | the byte offset after the character at col in a line, as a reader sees characters |
+| [`past`](#past) | the byte offset past so many code points of a line, which is how a column is given from outside |
 
 ---
 
@@ -251,7 +252,7 @@ where a position lands after a replace of from..to whose text ended at stop
 pub fun prev(ln: *Bytes, col: usize) usize
 ```
 
-the byte offset of the character before col in a line, utf-8 aware
+the byte offset of the character before col in a line, as a reader sees characters
 
 ### next
 
@@ -259,5 +260,19 @@ the byte offset of the character before col in a line, utf-8 aware
 pub fun next(ln: *Bytes, col: usize) usize
 ```
 
-the byte offset after the character at col in a line, utf-8 aware
+the byte offset after the character at col in a line, as a reader sees characters
+
+### past
+
+```mach
+pub fun past(ln: *Bytes, n: usize) usize
+```
+
+the byte offset past so many code points of a line, which is how a column is given from outside
+
+| Parameter | |
+| :--- | :--- |
+| `ln` | the line |
+| `n` | how many |
+| **returns** | the offset, the line's end when it has fewer |
 

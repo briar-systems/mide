@@ -31,7 +31,6 @@ use mide.text.syntax;
 use mide.text.wrap;
 use mide.ui.scrollbar;
 use std.collections.vector.Vector;
-use std.text.utf8;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
@@ -429,19 +428,22 @@ fun draw_row(
 
         var st: cell.Style = look.syntax[classes.data[i]];
         if (picked) { st.bg = look.selection; }
-        var cp:   utf8.Codepoint = 0;
-        var took: usize          = 0;
-        val w:    i32            = wrap.glyph(ln, i, x, tab, ?cp, ?took);
-        if (cp == '\t') {
-            var c: i32 = 0;
-            for (c < w) {
-                if (base + x + c >= text.x && base + x + c < edge) { buffer.put(?u.buf, base + x + c, y, ' ', st); }
-                c = c + 1;
+        var c:  width.Char;
+        var as: u32 = 0;
+        val w:  i32 = wrap.glyph(ln, i, x, tab, ?c, ?as);
+        if (as == '\t') {
+            var k: i32 = 0;
+            for (k < w) {
+                if (base + x + k >= text.x && base + x + k < edge) { buffer.put(?u.buf, base + x + k, y, ' ', st); }
+                k = k + 1;
             }
         }
-        or (base + x >= text.x && base + x + w <= edge) { buffer.put(?u.buf, base + x, y, cp, st); }
+        or (base + x >= text.x && base + x + w <= edge) {
+            if (as != 0) { buffer.put(?u.buf, base + x, y, as, st); }
+            or           { buffer.char(?u.buf, base + x, y, ?ln.data[i], c, st); }
+        }
         x = x + w;
-        i = i + took;
+        i = i + c.len;
     }
 }
 

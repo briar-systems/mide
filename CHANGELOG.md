@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- What is seen as one character is one character everywhere: a letter and its marks, a flag, or an emoji such as a warning sign, a thumb with a skin tone or a family. What follows one on a line is in its place, the caret steps over it and `Backspace` takes it whole, and lines are not cut inside it (#184).
+- A terminal and a canvas show them too, where they showed a letter without its marks and an emoji as its parts (#184).
+
 ## [0.16.0] - 2026-12-23
 
 ### Added

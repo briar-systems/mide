@@ -185,12 +185,7 @@ fun open(ctx: ptr, said: str, line: usize, column: usize, grab: bool, with: str)
     if (d != nil && line >= 1) {
         var at: Pos = Pos{line: line - 1, col: 0};
         at = tb.clamp(?d.buf, at);
-        val ln:   *Bytes = tb.line(?d.buf, at.line);
-        var left: usize  = column;
-        for (left > 1 && at.col < ln.len) {
-            at.col = tb.next(ln, at.col);
-            left   = left - 1;
-        }
+        if (column > 1) { at.col = tb.past(tb.line(?d.buf, at.line), column - 1); }
         docs.jump(a, d, at);
     }
     ui.redraw(a.u);

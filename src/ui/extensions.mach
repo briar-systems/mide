@@ -13,6 +13,7 @@ use loom.core.io;
 use loom.core.layout;
 use th: loom.core.theme;
 use loom.core.ui;
+use loom.core.width;
 use loom.widgets.field;
 use loom.widgets.paint;
 use loom.widgets.rows;
@@ -443,19 +444,26 @@ fun line(a: *App, r: geom.Rect, y: *i32, label: str, text: str) {
     block(a, r, y, label, text, str_len(text), false);
 }
 
-# where a piece of a line ends that fits in a width of bytes: after its last blank, unless
-# that leaves half of the width, and never inside a character
+# where a piece of a line ends that fits in a width: after its last blank, unless that leaves
+# half of the width, and never inside a character
 fun piece(text: *u8, i: usize, e: usize, cols: usize) usize {
-    if (e - i <= cols) { ret e; }
-    var k: usize = i + cols;
-    if (text[k] == ' ') { ret k + 1; }
-    for (k > i + cols / 2) {
-        if (text[k - 1] == ' ') { ret k; }
-        k = k - 1;
+    var k:  usize = i;
+    var x:  usize = 0;
+    var at: usize = i;
+    for (k < e) {
+        val c: width.Char = width.next(?text[k], e - k);
+        if (x + c.width::usize > cols) {
+            # a blank that does not fit is where the line is cut, and needs no room
+            if (text[k] == ' ') { ret k + 1; }
+            if (at > i)         { ret at; }
+            if (k == i)         { ret k + c.len; }
+            ret k;
+        }
+        x = x + c.width::usize;
+        k = k + c.len;
+        if (text[k - 1] == ' ' && x > cols / 2) { at = k; }
     }
-    k = i + cols;
-    for (k > i + 1 && (text[k] & 0xc0) == 0x80) { k = k - 1; }
-    ret k;
+    ret e;
 }
 
 # the rows a line of text takes, broken to a width
@@ -936,5 +944,7 @@ test piece__breaks_after_a_blank_or_inside_a_long_word {
     if (piece(t, 0, 13, 7) != 8 || piece(t, 0, 13, 10) != 8 || piece(t, 8, 13, 7) != 13) { ret 1; }
     if (piece("abcdefghij", 0, 10, 4) != 4 || piece("a bcdefghij", 0, 11, 6) != 6)       { ret 2; }
     # a character of two bytes is kept whole
-    if (piece("abc\xc3\xa9d", 0, 6, 4) != 3) { ret 3; }
+    if (piece("abc\xc3\xa9d", 0, 6, 4) != 5) { ret 3; }
+    # a wide one that does not fit whole starts the next piece
+    if (piece("abc\xe4\xb8\xadd", 0, 7, 4) != 3) { ret 4; }
 }

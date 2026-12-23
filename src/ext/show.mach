@@ -1,5 +1,6 @@
 # what a script does with views: mide.view
 use mevl.vm;
+use cells: loom.core.width;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.core.calls;
@@ -723,9 +724,9 @@ fun run(m: *vm.Vm, line: vm.Value, s: *u8, n: usize, class: syntax.Class, tab: u
     buf.len = 0;
     var i: usize = 0;
     for (i < n) {
-        val b: u8 = s[i];
-        i = i + 1;
-        if (b == '\t') {
+        val c: cells.Char = cells.next(?s[i], n - i);
+        if (s[i] == '\t') {
+            i = i + 1;
             var k: usize = tab - @col % tab;
             @col = @col + k;
             for (k > 0) {
@@ -734,8 +735,9 @@ fun run(m: *vm.Vm, line: vm.Value, s: *u8, n: usize, class: syntax.Class, tab: u
             }
             cnt;
         }
-        mem.putc(buf, b);
-        if ((b & 0xc0) != 0x80) { @col = @col + 1; }
+        mem.put(buf, ?s[i], c.len);
+        i    = i + c.len;
+        @col = @col + c.width::usize;
     }
     vm.push(m, line, made(m, View{data: buf.data, len: buf.len}, coded(class), false, 0));
 }

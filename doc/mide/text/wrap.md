@@ -65,7 +65,7 @@ one row of a line
 ### glyph
 
 ```mach
-pub fun glyph(ln: *Bytes, i: usize, x: i32, tab: i32, cp: *std.text.utf8.Codepoint, took: *usize) i32
+pub fun glyph(ln: *Bytes, i: usize, x: i32, tab: i32, c: *loom.core.width.Char, as: *u32) i32
 ```
 
 the character at an offset as it is drawn
@@ -76,8 +76,8 @@ the character at an offset as it is drawn
 | `i` | the offset |
 | `x` | the display column it starts at, which a tab's width depends on |
 | `tab` | the columns of a tab stop |
-| `cp` | receives what is drawn for it, a tab for a tab |
-| `took` | receives its bytes |
+| `c` | receives its bytes and cells |
+| `as` | receives what is drawn in its place, a tab for a tab and a dot for a control, or 0 for itself |
 | **returns** | the columns it takes |
 
 ### first
