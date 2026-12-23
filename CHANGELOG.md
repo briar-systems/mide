@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-23
+
 ### Added
 
 - Extensions: a view is told how wide its detail is, beside its rows or in a box, with `detail_resized` and `view.detail_width`, so it can set a text there in lines that fit (api 1.5) (#180).
@@ -300,7 +302,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/briar-systems/mide/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/briar-systems/mide/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/briar-systems/mide/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/briar-systems/mide/compare/v0.13.0...v0.14.0
