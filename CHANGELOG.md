@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-23
+
 ### Changed
 
 - A view under 100 columns wide gives its list the whole height, where the detail of what the list is on took half of it. A line under the list says what that is in short, and `Tab`, or `Enter` in Extensions, opens the detail in a box over the screen, as does a press on the line. The view's own keys work in the box, and `Esc` closes it. This is so in Tasks, in Extensions and in the views of extensions (#178).
@@ -289,7 +291,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/briar-systems/mide/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/briar-systems/mide/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/briar-systems/mide/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/briar-systems/mide/compare/v0.12.2...v0.13.0
