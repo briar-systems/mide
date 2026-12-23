@@ -195,6 +195,8 @@ pub def Source: fun(*Panel, usize, usize);
 # told:     where the cursor was when moved was last called, its row and its stop
 # retell:   moved is called again where the cursor is, as rows filled anew come in
 # detail:   the rows of the area beside the rows
+# brief:    what is said of the picked row where there is no room for its detail, a row of parts
+#           in the detail's sheet that is none of its rows
 # dcolumns: the columns the detail's rows of cells are set in
 # buttons:  the detail's buttons
 # inside:   the keyboard is in the detail, not the rows
@@ -239,6 +241,7 @@ pub rec Panel {
     told:     [2]usize;
     retell:   bool;
     detail:   Sheet;
+    brief:    Row;
     dcolumns: Vector[Column];
     buttons:  Vector[Button];
     inside:   bool;
@@ -1126,6 +1129,7 @@ pub fun orphan(owner: u16) {
         wipe(?p.list);
         wipe(?p.detail);
         p.buttons.len = 0;
+        p.brief       = Row{};
         p.seen.len    = 0;
         columns_clear(?p.columns);
         columns_clear(?p.dcolumns);

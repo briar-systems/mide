@@ -5,7 +5,7 @@
 # on screen and a page either side as it is drawn, and draws a row not filled yet as
 # nothing until it comes. the cursor moves by rows, or in a panel whose cursor is "part"
 # among the parts of its rows that are stops. tab moves the keyboard between the rows and
-# the detail, which is beside them or under them as aside parts a view.
+# the detail beside them, and in a narrow view opens it in aside's box.
 
 use loom.core.cell;
 use loom.core.geom;
@@ -26,6 +26,7 @@ use mide.ui.aside;
 use mide.ui.buttons;
 use mide.ui.columns;
 use mide.ui.panes;
+use mide.ui.popup;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -283,6 +284,81 @@ fun press(a: *App, p: *panels.Panel, name: str) {
     if (to != keymap.NONE) { commands.want(a, commands.all.data[to].name); }
 }
 
+# the line a row of a detail is drawn on, the header of its columns taking line h
+fun line_of(h: usize, row: usize) usize {
+    if (h != panels.NONE && row >= h) { ret row + 1; }
+    ret row;
+}
+
+# the row of a detail drawn on a line that is not the header's
+fun row_at(h: usize, line: usize) usize {
+    if (h != panels.NONE && line > h) { ret line - 1; }
+    ret line;
+}
+
+# whether the cursor can rest on a line of a detail: a row with an id is there
+fun stop_at(s: *panels.Sheet, h: usize, line: usize) bool {
+    if (line == h) { ret false; }
+    val at: usize = row_at(h, line);
+    ret at < s.rows.len && s.rows.data[at].id != 0;
+}
+
+# where the keys take the cursor of a detail. it goes to the next row it can rest on when
+# that is no further than the keys scroll, else the text scrolls and it stays
+# ---
+# s:     the detail's rows
+# h:     the line of its columns' header, or panels.NONE
+# cur:   the line the cursor is on
+# first: the first line in view
+# last:  one past the last
+# step:  the lines to move by, negative for up
+# jump:  1 for the start, 2 for the end, else 0
+# to:    receives the line to bring into view
+# ret:   the line the cursor is on now
+fun read_on(s: *panels.Sheet, h: usize, cur: usize, first: usize, last: usize, step: i64, jump: u8, to: *usize) usize {
+    val end: i64 = line_of(h, s.rows.len)::i64;
+    var way: i64 = 1;
+    var by:  i64 = step;
+    var at:  i64 = cur::i64;
+    # a cursor out of view goes on from what is in view
+    if (at < first::i64 || at >= last::i64) {
+        at = first::i64 - 1;
+        if (step < 0) { at = last::i64; }
+    }
+    if (jump == 1) {
+        at = end;
+        by = 0 - end;
+    }
+    if (jump == 2) {
+        at = -1;
+        by = end;
+    }
+    if (by < 0) { way = -1; }
+
+    # the furthest line that is no further than the keys go, or the edge
+    var edge: i64 = last::i64 - 1 + by;
+    if (by < 0)      { edge = first::i64 + by; }
+    if (jump != 0)   { edge = at + by; }
+    if (edge < 0)    { edge = 0; }
+    if (edge >= end) { edge = end - 1; }
+    @to = edge::usize;
+
+    var went: i64 = at;
+    var i:    i64 = at + way;
+    for (i >= 0 && i < end && (edge - i) * way >= 0) {
+        if (stop_at(s, h, i::usize)) {
+            # past what the keys ask for, the nearest is enough
+            if ((i - at) * way > by * way && went != at) { brk; }
+            went = i;
+            if ((i - at) * way >= by * way) { brk; }
+        }
+        i = i + way;
+    }
+    if (went == at) { ret cur; }
+    if (jump == 0)  { @to = went::usize; }
+    ret went::usize;
+}
+
 # the detail: its buttons, and its rows under them
 fun detail(a: *App, leaf: usize, p: *panels.Panel, r: geom.Rect) {
     val u: *ui.Ui = a.u;
@@ -303,8 +379,14 @@ fun detail(a: *App, leaf: usize, p: *panels.Panel, r: geom.Rect) {
         }
         val hit: usize = buttons.draw(a, r, ?y, ?bs[0], n);
         if (hit != buttons.NONE) {
-            app.focus(a, leaf);
-            app.holding(a, leaf, app.LIST);
+            if (a.aside.within) {
+                aside.close(a);
+                p.inside = false;
+            }
+            or {
+                app.focus(a, leaf);
+                app.holding(a, leaf, app.LIST);
+            }
             if (bs[hit].command[0] != 0) { commands.want(a, bs[hit].command); }
             or                           { press(a, p, bs[hit].key); }
         }
@@ -317,17 +399,23 @@ fun detail(a: *App, leaf: usize, p: *panels.Panel, r: geom.Rect) {
     # is set among the prose of the detail, so lines from it on are one further down
     val h:   usize = panels.header_at(?p.detail, p.dcolumns.len);
     var all: usize = p.detail.rows.len;
-    var cur: usize = p.dat;
-    if (h != panels.NONE) {
-        all = all + 1;
-        if (cur >= h) { cur = cur + 1; }
-    }
+    var cur: usize = line_of(h, p.dat);
+    if (h != panels.NONE) { all = all + 1; }
     var go: usize = panels.NONE;
     layout.push(u, rest, ui.Axis.column{}, 0);
     var list: rows.Rows = rows.begin_id(u, detail_id(a, p), all, layout.fill());
     if (list.focused) {
         app.holding(a, leaf, app.LIST);
         p.inside = true;
+    }
+    # the keys read on through its text and stop at its rows with an id
+    if (list.step != 0 || list.jump != 0) {
+        var shown: usize = all;
+        cur = read_on(?p.detail, h, cur, list.first, list.last, list.step, list.jump, ?shown);
+        rows.reveal(u, ?list, shown);
+        list.step = 0;
+        list.jump = 0;
+        ui.redraw(u);
     }
     for (rows.next(u, ?list)) {
         if (list.index == h) {
@@ -350,18 +438,29 @@ fun detail(a: *App, leaf: usize, p: *panels.Panel, r: geom.Rect) {
     }
     rows.end(u, ?list);
     layout.pop(u);
-    # the header is no row: the cursor moved onto it goes on past it the way it moved
-    if (h != panels.NONE && cur == h) {
-        if (list.step < 0 && h > 0) { cur = h - 1; }
-        or                          { cur = h + 1; }
+    # a press on its text leaves the cursor where it was
+    if (stop_at(?p.detail, h, cur)) { p.dat = row_at(h, cur); }
+    if (list.focused)               { panels.tell_detail(p); }
+    if (go != panels.NONE) {
+        panels.choose_detail(p, go);
+        if (a.aside.within) { aside.close(a); }
     }
-    if (h != panels.NONE && cur > h) { cur = cur - 1; }
-    p.dat = geom.min(cur::i32, (p.detail.rows.len - 1)::i32)::usize;
-    # the cursor rests only on rows with an id
-    for (p.dat < p.detail.rows.len && p.detail.rows.data[p.dat].id == 0 && p.dat + 1 < p.detail.rows.len && list.step >= 0) { p.dat = p.dat + 1; }
-    for (p.dat > 0 && p.detail.rows.data[p.dat].id == 0 && list.step < 0) { p.dat = p.dat - 1; }
-    if (list.focused)      { panels.tell_detail(p); }
-    if (go != panels.NONE) { panels.choose_detail(p, go); }
+}
+
+# the detail of the panel a pane shows, in a box
+fun boxed(a: *App, leaf: usize, r: geom.Rect) {
+    detail(a, leaf, panes_item(a, leaf), r);
+}
+
+# the foot of a narrow panel: what its program says in brief of the row the cursor is on
+fun foot(a: *App, leaf: usize, p: *panels.Panel, r: geom.Rect, opens: bool) {
+    var card: app.Card = app.Card{title: p.title, body: boxed};
+    popup.add(?card.keys, "Up/Down", "Choose", popup.NONE);
+    popup.add(?card.keys, "Enter", "Open", popup.NONE);
+    val room: geom.Rect = aside.offer(a, leaf, r, "Tab", ?card, opens);
+    if (p.brief.n == 0 || room.w <= 1) { ret; }
+    var l: Line = Line{a: a, s: ?p.detail, r: ?p.brief, box: room, st: th.muted(?a.u.theme), stop: panels.NONE, hit: -1};
+    line(?l, false);
 }
 
 # a panel an extension fills: its rows, enter or a double press choosing one, and the
@@ -371,17 +470,20 @@ fun detail(a: *App, leaf: usize, p: *panels.Panel, r: geom.Rect) {
 # leaf: the pane it is in
 # r:    where it is drawn
 pub fun view(a: *App, leaf: usize, r: geom.Rect) {
-    val u:      *ui.Ui        = a.u;
-    val p:      *panels.Panel = panes_item(a, leaf);
-    val id:     u64           = app.widget(a, leaf);
-    val beside: bool          = p.detail.rows.len > 0 || p.buttons.len > 0;
-    var lr:     geom.Rect     = r;
+    val u:  *ui.Ui        = a.u;
+    val p:  *panels.Panel = panes_item(a, leaf);
+    val id: u64           = app.widget(a, leaf);
+    # it has a detail, and the detail is beside the rows
+    val more:   bool      = p.detail.rows.len > 0 || p.buttons.len > 0;
+    var beside: bool      = false;
+    var opens:  bool      = false;
+    var lr:     geom.Rect = r;
     var dr:     geom.Rect;
-    if (beside) { aside.split(r, ?lr, ?dr); }
+    if (more) { beside = aside.split(r, ?lr, ?dr); }
     # the width a row has, told as the view is drawn with no rows too: a row starts a cell
     # in, and a cell is kept at the right for the scroll bar
     panels.resize(p, geom.max(lr.w - 2, 0)::usize);
-    if (panels.total(p) == 0 && !beside) {
+    if (panels.total(p) == 0 && !more) {
         var says: str = p.empty;
         if (!panels.live(p)) { says = "the extension this is of is not running"; }
         ui.print_in(u, geom.rect(r.x + 1, r.y, r.w - 1, 1), says, th.muted(?u.theme));
@@ -390,8 +492,9 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
         ret;
     }
 
-    # tab moves the keyboard between the rows and the detail
+    # tab moves the keyboard between the rows and the detail, or opens it
     val mine: bool = ui.active(u) && (ui.focused(u, id) || ui.focused(u, detail_id(a, p)));
+    if (mine && more && !beside && ui.take(u, io.KEY_TAB)) { opens = true; }
     if (mine && beside && ui.take(u, io.KEY_TAB)) {
         p.inside = !p.inside;
         if (p.inside) { ui.focus(u, detail_id(a, p)); }
@@ -472,6 +575,7 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     panels.nudge(p, list.step < 0);
     if (list.focused)      { panels.tell(p); }
     if (beside)            { detail(a, leaf, p, geom.pad(dr, geom.Edges{top: 0, right: 0, bottom: 0, left: 1})); }
+    or (more)              { foot(a, leaf, p, dr, opens); }
     if (go == panels.NONE) { ret; }
     if (p.run != nil)      { commands.want(a, p.run); }
     or                     { panels.choose(p, go); }
@@ -503,4 +607,45 @@ test styled__each_style_sets_its_attribute {
     if (st.attrs != (cell.BOLD | cell.STRIKE | cell.DIM))                                               { ret 1; }
     if (styled(cell.Style{}, panels.ITALIC | panels.UNDERLINE).attrs != (cell.ITALIC | cell.UNDERLINE)) { ret 2; }
     if (styled(cell.Style{}, 0).attrs != 0)                                                             { ret 3; }
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+
+test read_on__scrolls_through_text_and_stops_at_rows_with_an_id {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 99; }
+    mem.a = ?al;
+    var s: panels.Sheet = panels.sheet();
+    # twenty lines of text, then two rows that can be chosen
+    var i: usize = 0;
+    for (i < 22) {
+        var row: panels.Row;
+        if (i >= 20) { row.id = 1; }
+        mem.push[panels.Row](?s.rows, row);
+        i = i + 1;
+    }
+    var to:   usize = 0;
+    val none: usize = panels.NONE;
+    # the text scrolls by a line while the cursor's row is far off, and then it is reached
+    if (read_on(?s, none, 20, 0, 10, 1, 0, ?to) != 20 || to != 10)  { ret 1; }
+    if (read_on(?s, none, 20, 10, 20, 1, 0, ?to) != 20 || to != 20) { ret 2; }
+    if (read_on(?s, none, 20, 11, 21, 1, 0, ?to) != 21 || to != 21) { ret 3; }
+    # and back up through all of it
+    if (read_on(?s, none, 21, 12, 22, -1, 0, ?to) != 20 || to != 20) { ret 4; }
+    if (read_on(?s, none, 20, 12, 22, -1, 0, ?to) != 20 || to != 11) { ret 5; }
+    if (read_on(?s, none, 20, 12, 22, -9, 0, ?to) != 20 || to != 3)  { ret 6; }
+    if (read_on(?s, none, 20, 3, 13, -9, 0, ?to) != 20 || to != 0)   { ret 7; }
+    # the ends
+    if (read_on(?s, none, 21, 12, 22, 0, 1, ?to) != 20 || to != 0) { ret 8; }
+    if (read_on(?s, none, 20, 0, 10, 0, 2, ?to) != 21 || to != 21) { ret 9; }
+    # a header takes a line, and is none to rest on
+    if (read_on(?s, 21, 20, 13, 23, 1, 0, ?to) != 22 || to != 22)             { ret 10; }
+    if (stop_at(?s, 21, 21) || row_at(21, 22) != 21 || line_of(21, 20) != 20) { ret 11; }
+    mem.drop[panels.Row](?s.rows);
 }

@@ -18,7 +18,7 @@ Source: [`src/ui/buttons.mach`](../../../src/ui/buttons.mach)
 | :--- | :--- |
 | [`key_name`](#key_name) | the name of the key a button names, appended |
 | [`width`](#width) | the cells a button's face takes: its key, a blank when it has one, and what it does, with a blank either side |
-| [`draw`](#draw) | draw buttons in rows from a line down, each its key and what it does, a row of them and the line under it for why one cannot be pressed |
+| [`draw`](#draw) | draw buttons in rows from a line down, each its key and what it does, with a line under a row of them for why one of it cannot be pressed |
 | [`line`](#line) | draw buttons in lines from a line down, with no line under them, for those whose why need not be said: one that cannot be pressed is greyed, and its why is not shown |
 
 ---
@@ -84,8 +84,8 @@ a blank either side
 pub fun draw(a: *App, r: loom.core.geom.Rect, y: *i32, bs: *Button, n: usize) usize
 ```
 
-draw buttons in rows from a line down, each its key and what it does, a row of them and
-the line under it for why one cannot be pressed
+draw buttons in rows from a line down, each its key and what it does, with a line under a
+row of them for why one of it cannot be pressed
 
 | Parameter | |
 | :--- | :--- |

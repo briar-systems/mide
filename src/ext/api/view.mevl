@@ -7,7 +7,7 @@
 #
 # what is marked (api 1.1) came in mide 0.2.0, and is there for an extension whose manifest
 # says mide = "0.2.0" or later, and refused one that names an older mide. what is marked
-# (api 1.2) came in mide 0.5.0 the same way.
+# (api 1.2) came in mide 0.5.0 the same way, and (api 1.4) in 0.15.0.
 #
 # a view's rows are given as a list with rows, or on demand: a count, and a fill function
 # the editor calls for the rows on screen alone, so a view of millions of rows costs what
@@ -158,13 +158,15 @@ fun columns(name: str, list: []column)
 # the cursor stays on its index, within the count (api 1.1)
 fun count(name: str, n: num)
 
-# fill the area beside a view's rows, or under them where the view is narrower than 100
-# columns: its rows, which the cursor moves in once tab or a press takes it there, and the
-# buttons over them. its rows of cells are set in its own columns, with a header of their
+# fill the area beside a view's rows: its rows, which the cursor moves in once tab or a press
+# takes it there, and the buttons over them. a view narrower than 100 columns has no room for
+# it, and opens it in a box over the screen on tab, with a line under its rows that says what
+# brief holds, cut short with …, for what is worth knowing of the row without opening it (brief
+# is api 1.4). the detail's rows of cells are set in its own columns, with a header of their
 # names on a line of its own just over the first of them, as a table among the rows of text
 # around it. called again, as from moved, it puts these in place of the ones it
 # had, the cursor kept on the row of the id it was on (api 1.1)
-fun detail(name: str, list: []row, buttons: []button, detail_columns: []column = [])
+fun detail(name: str, list: []row, buttons: []button, detail_columns: []column = [], brief: []part = [])
 
 # keep a text for a view, as where its cursor was or what it was showing, which its restore
 # is handed when the project opens again. 64 KiB at the most, and kept only in a project

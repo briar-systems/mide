@@ -451,8 +451,14 @@ fun detail(c: *vm.Call) vm.Value {
     fin { mem.drop[u8](?kept); }
     if (p.dat < p.detail.rows.len) { mem.puts(?kept, panels.said(?p.detail, p.detail.rows.data[p.dat].id)); }
     panels.wipe(?p.detail);
+    p.brief       = panels.Row{};
     p.buttons.len = 0;
     if (!columns(c, m, vm.arg(c, 3), p, ?p.dcolumns)) { ret vm.NIL; }
+    val brief: vm.Value = vm.arg(c, 4);
+    if (vm.is_array(brief) && vm.len(brief) > 0) {
+        if (!host.needs(c, x, host.V1_4, "a detail's brief"))   { ret vm.NIL; }
+        if (!add_parts(c, x, m, brief, ?p.detail, ?p.brief, 0)) { ret vm.NIL; }
+    }
     take_rows(c, x, m, vm.arg(c, 1), ?p.detail, p.dcolumns.len);
     val list: vm.Value = vm.arg(c, 2);
     var n:    usize    = 0;

@@ -31,6 +31,7 @@ use mide.ext.manage.Item;
 use mide.ui.aside;
 use mide.ui.buttons;
 use mide.ui.columns;
+use mide.ui.popup;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -377,8 +378,8 @@ fun widest(which: u8, lo: i32, hi: i32) i32 {
     ret geom.min(w, hi);
 }
 
-# the list, its columns' names over it
-fun listed(a: *App, leaf: usize, r: geom.Rect) {
+# the list, its columns' names over it, and whether one was chosen by enter or a double press
+fun listed(a: *App, leaf: usize, r: geom.Rect) bool {
     val u:   *ui.Ui     = a.u;
     var box: geom.Rect  = r;
     val top: geom.Rect  = geom.cut_top(?box, 1);
@@ -395,6 +396,7 @@ fun listed(a: *App, leaf: usize, r: geom.Rect) {
     layout.push(u, box, ui.Axis.column{}, 0);
     var list: rows.Rows = rows.begin_id(u, app.widget(a, leaf), shown.len, layout.fill());
     if (list.focused) { app.holding(a, leaf, app.LIST); }
+    var went: bool  = false;
     var text: Bytes = mem.list[u8]();
     for (rows.next(u, ?list)) {
         val it:   *Item       = ?manage.items.data[shown.data[list.index]];
@@ -415,7 +417,8 @@ fun listed(a: *App, leaf: usize, r: geom.Rect) {
             look.bg = st.bg;
         }
         columns.text(u, geom.rect(at[3], y, geom.min(wide[3], geom.max(list.rect.x + list.rect.w - at[3], 0)), 1), mem.z(?text), look, false);
-        if (rs.clicked) { ui.focus(u, app.widget(a, leaf)); }
+        if (rs.clicked)   { ui.focus(u, app.widget(a, leaf)); }
+        if (rs.activated) { went = true; }
     }
     rows.end(u, ?list);
     layout.pop(u);
@@ -426,6 +429,7 @@ fun listed(a: *App, leaf: usize, r: geom.Rect) {
         or (manage.reading()) { says = "the indexes are being read"; }
         ui.print_in(u, geom.rect(box.x + 1, box.y, geom.max(box.w - 1, 0), 1), says, th.muted(?u.theme));
     }
+    ret went;
 }
 
 # a line of the detail: what it is, then what it says, cut to the width
@@ -555,8 +559,7 @@ fun detail(a: *App, leaf: usize, r: geom.Rect) {
     }
     val hit: usize = buttons.draw(a, r, ?y, ?bs[0], n);
     if (hit != buttons.NONE) {
-        ui.focus(u, app.widget(a, leaf));
-        app.holding(a, leaf, app.LIST);
+        aside.leave(a, leaf);
         commands.want(a, bs[hit].command);
     }
     i = 0;
@@ -658,6 +661,30 @@ fun detail(a: *App, leaf: usize, r: geom.Rect) {
     }
 }
 
+# add a piece to a line of pieces, or nothing where it says nothing
+fun joined(out: *Bytes, piece: str) {
+    if (piece == nil || piece[0] == 0) { ret; }
+    if (out.len > 0)                   { mem.puts(out, " · "); }
+    mem.puts(out, piece);
+}
+
+# the foot of a narrow view: what the extension the list is on is, first what the list may
+# have no room for
+fun foot(a: *App, leaf: usize, it: *Item, r: geom.Rect, opens: bool) {
+    var card: app.Card  = app.Card{title: "Extension", body: detail};
+    val room: geom.Rect = aside.offer(a, leaf, r, "Enter", ?card, opens);
+    var is:   Bytes     = mem.list[u8]();
+    var text: Bytes     = mem.list[u8]();
+    state(it, ?is);
+    if (is.len == 0 && it.x == nil) { mem.puts(?is, "not installed"); }
+    joined(?text, bare(it.version));
+    joined(?text, mem.z(?is));
+    joined(?text, it.about);
+    ui.print_in(a.u, geom.rect(room.x + 1, room.y, geom.max(room.w - 1, 0), 1), mem.z(?text), th.muted(?a.u.theme));
+    mem.drop[u8](?is);
+    mem.drop[u8](?text);
+}
+
 # the extensions view
 # ---
 # a:    the app
@@ -694,15 +721,16 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     var body: geom.Rect = r;
     geom.cut_top(?body, geom.min(y + 1 - r.y, r.h));
     relist();
-    var lr: geom.Rect;
-    var dr: geom.Rect;
-    aside.split(body, ?lr, ?dr);
-    listed(a, leaf, lr);
+    var lr:     geom.Rect;
+    var dr:     geom.Rect;
+    val beside: bool = aside.split(body, ?lr, ?dr);
+    val opens:  bool = listed(a, leaf, lr);
     if (row >= shown.len && shown.len > 0) { row = shown.len - 1; }
     val it: *Item = at();
     if (it != nil) { manage.pick(it.id); }
     or             { manage.pick(""); }
-    detail(a, leaf, geom.pad(dr, geom.Edges{top: 0, right: 0, bottom: 0, left: 1}));
+    if (beside)    { detail(a, leaf, geom.pad(dr, geom.Edges{top: 0, right: 0, bottom: 0, left: 1})); }
+    or (it != nil) { foot(a, leaf, it, dr, opens); }
 }
 
 # the list as text, a row for each extension as it reads: its name, its owner, its version

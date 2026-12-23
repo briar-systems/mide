@@ -318,6 +318,7 @@ pub rec Panel {
     told:     [2]usize;
     retell:   bool;
     detail:   Sheet;
+    brief:    Row;
     dcolumns: Vector[Column];
     buttons:  Vector[Button];
     inside:   bool;
@@ -367,6 +368,7 @@ a panel
 | `told` | `[2]usize` | where the cursor was when moved was last called, its row and its stop |
 | `retell` | `bool` | moved is called again where the cursor is, as rows filled anew come in |
 | `detail` | `Sheet` | the rows of the area beside the rows |
+| `brief` | `Row` | what is said of the picked row where there is no room for its detail, a row of parts in the detail's sheet that is none of its rows |
 | `dcolumns` | `Vector[Column]` | the columns the detail's rows of cells are set in |
 | `buttons` | `Vector[Button]` | the detail's buttons |
 | `inside` | `bool` | the keyboard is in the detail, not the rows |

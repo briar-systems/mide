@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A view under 100 columns wide gives its list the whole height, where the detail of what the list is on took half of it. A line under the list says what that is in short, and `Tab`, or `Enter` in Extensions, opens the detail in a box over the screen, as does a press on the line. The view's own keys work in the box, and `Esc` closes it. This is so in Tasks, in Extensions and in the views of extensions (#178).
+- The arrows and page keys scroll through the text of an extension's detail, up as well as down, where they went past it to the next row that can be chosen (#178).
+- Buttons take a line less where none of a row of them says why it is off (#178).
+
+### Added
+
+- Extensions: `view.detail` takes `brief`, what the line under a narrow view says of the row its cursor is on (api 1.4) (#178).
+
 ## [0.14.1] - 2026-12-23
 
 ### Changed

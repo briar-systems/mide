@@ -340,6 +340,7 @@ pub fun waiting(a: *App, b: *Bytes) {
     if (a.menu.open)                  { kind = "menu"; }
     or (a.set.mode != app.SET_NONE)   { kind = "setting"; }
     or (a.tview.mode != app.SET_NONE) { kind = "task"; }
+    or (a.aside.open)                 { kind = "detail"; }
     or (a.comp.open)                  { kind = "completion"; }
     if (kind == nil) {
         js.raw(b, "null");

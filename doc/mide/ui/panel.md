@@ -9,7 +9,7 @@ the rows are drawn from what the panel keeps. a panel filled on demand asks for 
 on screen and a page either side as it is drawn, and draws a row not filled yet as
 nothing until it comes. the cursor moves by rows, or in a panel whose cursor is "part"
 among the parts of its rows that are stops. tab moves the keyboard between the rows and
-the detail, which is beside them or under them as aside parts a view.
+the detail beside them, and in a narrow view opens it in aside's box.
 
 Source: [`src/ui/panel.mach`](../../../src/ui/panel.mach)
 
