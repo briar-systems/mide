@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-23
+
 ### Changed
 
 - `search` looks through whole lines together rather than one after another, some fifteen times as fast where few of them match. With `any_case`, text as it is written matches letters past ASCII in either case too, as a pattern did (#174).
@@ -276,7 +278,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/briar-systems/mide/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/briar-systems/mide/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/briar-systems/mide/compare/v0.12.2...v0.13.0
 [0.12.2]: https://github.com/briar-systems/mide/compare/v0.12.1...v0.12.2
