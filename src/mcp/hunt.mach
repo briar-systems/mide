@@ -1,8 +1,10 @@
 # the tools that look through the folder's files: for the ones of a name, and for text in them
 #
-# a hunt is taken a little a frame, so a large folder never holds the editor up: its test reads
-# directories and files until a few milliseconds are gone, and says it has more to do. a file
-# that is open is looked at as the editor holds it, saved or not.
+# a hunt is taken a little a frame, so neither a large folder nor a slow pattern holds the
+# editor up: its test reads directories and files, and looks through the lines of one, until
+# a few milliseconds are gone, and says it has more to do. one line is the least it does, so
+# how much a pattern can take over one is bounded. a file that is open is looked at as the
+# editor held it when the hunt came to it, saved or not.
 
 use mide.base.clock;
 use mide.base.js;
@@ -17,6 +19,11 @@ use mide.mcp.ask;
 use mide.mcp.ask.Ask;
 use tb: mide.text.buffer;
 use mide.text.doc.Doc;
+use regex.lib.regex;
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
 use std.collections.sort;
 use std.collections.vector.Vector;
 use fs:       std.filesystem;
@@ -24,11 +31,17 @@ use io_error: std.io.error;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
+#[testing]
+use std.types.error.err;
+use std.types.option.opt;
 use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_compare;
 use std.types.string.str_len;
+#[testing]
+use std.types.string.str_starts_with;
+use std.types.view.view;
 
 val SLICE: i64   = 6;        # the milliseconds of a frame a hunt takes
 val LONG:  i64   = 30000;    # how long one goes on before it stops where it is
@@ -36,6 +49,39 @@ val PATHS: usize = 500;      # the files a listing names
 val HITS:  usize = 200;      # the lines a search shows
 val WIDE:  usize = 240;      # the bytes of a line it shows
 val LARGE: usize = 4194304;  # a file past this is not looked in
+val PARTS: usize = 20000;    # the instructions a pattern may compile to
+val REACH: usize = 32768;    # a line past this is not matched against a pattern
+
+# text looked for as it is written
+# ---
+# text: the text, owned
+# n:    its length
+# fold: a letter matches whatever its case
+rec Literal {
+    text: str;
+    n:    usize;
+    fold: bool;
+}
+
+# a pattern looked for, matched against a line at a time
+# ---
+# re:    the pattern, compiled
+# cache: what its searches work in, made for re
+rec Pattern {
+    re:    regex.Regex;
+    cache: regex.Cache;
+}
+
+# what a hunt looks for in the files it finds
+# ---
+# names:   nothing: the files are named and not read
+# text:    some text
+# pattern: what a pattern matches
+tag Sought: u8 {
+    names;
+    text:    Literal;
+    pattern: Pattern;
+}
 
 # one hunt
 # ---
@@ -43,23 +89,29 @@ val LARGE: usize = 4194304;  # a file past this is not looked in
 # found: the files found and not looked at yet, each freed as it is
 # at:    the next of them
 # glob:  which files, owned, or nil for all
-# text:  what to find in them, owned, or nil to name them
-# n:     its length
-# fold:  a letter matches whatever its case
+# what:  what to find in them
+# rel:   the file being looked through, owned, or nil between files
+# text:  what it holds, a newline between its lines
+# from:  where the next of its lines starts
+# line:  which line that is, from 0
 # hits:  what was found and shown
 # over:  what was found past what is shown
 # read:  the files looked in
+# past:  the lines passed over as too long for a pattern
 rec Hunt {
     walk:  files.Walk;
     found: Vector[str];
     at:    usize;
     glob:  str;
-    text:  str;
-    n:     usize;
-    fold:  bool;
+    what:  Sought;
+    rel:   str;
+    text:  Bytes;
+    from:  usize;
+    line:  usize;
     hits:  usize;
     over:  usize;
     read:  usize;
+    past:  usize;
 }
 
 fun lower(c: u8) u8 {
@@ -78,6 +130,21 @@ fun find(p: *u8, len: usize, what: str, n: usize, fold: bool) usize {
         i = i + 1;
     }
     ret len;
+}
+
+# whether a line holds what is looked for
+fun holds(what: *Sought, p: *u8, len: usize) bool {
+    if (sel what.text)    { ret find(p, len, what.text.text, what.text.n, what.text.fold) < len; }
+    if (sel what.pattern) { ret regex.is_match(?what.pattern.re, ?what.pattern.cache, view(p, len)); }
+    ret false;
+}
+
+fun sought_free(what: *Sought) {
+    if (sel what.text) { mem.free(what.text.text); }
+    if (sel what.pattern) {
+        regex.cache_dnit(?what.pattern.cache);
+        regex.dnit(?what.pattern.re);
+    }
 }
 
 # whether a character of a pattern names one of a path, any separator the host reads naming any
@@ -169,7 +236,35 @@ fun plain(path: str) bool {
     ret got.ok.kind == fs.KIND_FILE && got.ok.size <= LARGE;
 }
 
-# look at the next file found
+# read a file to look through, as the editor holds it when it is open
+# ---
+# a:    the app
+# path: its whole path
+# out:  receives its text, a newline between its lines
+# ret:  whether it is text, and small enough to look in when it is only on disk
+fun text_of(a: *App, path: str, out: *Bytes) bool {
+    val d: *Doc = docs.doc_at(a, path);
+    if (d != nil) {
+        tb.copy(?d.buf, tb.Pos{line: 0, col: 0}, tb.end(?d.buf), out);
+        ret true;
+    }
+    if (!plain(path)) { ret false; }
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
+    if (sel got.err) { ret false; }
+
+    # text only: a file with a zero byte near its start is something else
+    var is_text: bool  = true;
+    var i:       usize = 0;
+    for (is_text && i < got.ok.len && i < 1024) {
+        if (got.ok.data[i] == 0) { is_text = false; }
+        i = i + 1;
+    }
+    if (is_text) { mem.put(out, got.ok.data, got.ok.len); }
+    mem.drop[u8](?got.ok);
+    ret is_text;
+}
+
+# take the next file found: name it, or have its lines be what is looked through next
 fun one(a: *App, h: *Hunt, out: *Bytes) {
     val rel: str = h.found.data[h.at];
     h.at = h.at + 1;
@@ -177,7 +272,7 @@ fun one(a: *App, h: *Hunt, out: *Bytes) {
         mem.free(rel);
         ret;
     }
-    if (h.text == nil) {
+    if (sel h.what.names) {
         if (h.hits < PATHS) {
             mem.puts(out, rel);
             mem.putc(out, '\n');
@@ -191,45 +286,39 @@ fun one(a: *App, h: *Hunt, out: *Bytes) {
     var path: Bytes = mem.list[u8]();
     mem.puts(?path, h.walk.root);
     paths.append(?path, rel);
-    val d: *Doc = docs.doc_at(a, mem.z(?path));
-    if (d != nil) {
+    h.text.len = 0;
+    if (text_of(a, mem.z(?path), ?h.text)) {
+        h.rel  = rel;
+        h.from = 0;
+        h.line = 0;
         h.read = h.read + 1;
-        var i: usize = 0;
-        for (i < tb.count(?d.buf)) {
-            val ln: *Bytes = tb.line(?d.buf, i);
-            if (find(ln.data, ln.len, h.text, h.n, h.fold) < ln.len) { hit(h, out, rel, i, ln.data, ln.len); }
-            i = i + 1;
-        }
     }
-    or (plain(mem.z(?path))) {
-        var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, mem.z(?path));
-        if (sel got.ok) {
-            # text only: a file with a zero byte near its start is something else
-            var is_text: bool  = true;
-            var i:       usize = 0;
-            for (is_text && i < got.ok.len && i < 1024) {
-                if (got.ok.data[i] == 0) { is_text = false; }
-                i = i + 1;
-            }
-            if (is_text) { h.read = h.read + 1; }
-            var from: usize = 0;
-            var line: usize = 0;
-            i = 0;
-            for (is_text && i <= got.ok.len) {
-                if (i == got.ok.len || got.ok.data[i] == '\n') {
-                    var len: usize = i - from;
-                    if (len > 0 && got.ok.data[i - 1] == '\r')                    { len = len - 1; }
-                    if (find(?got.ok.data[from], len, h.text, h.n, h.fold) < len) { hit(h, out, rel, line, ?got.ok.data[from], len); }
-                    from = i + 1;
-                    line = line + 1;
-                }
-                i = i + 1;
-            }
-            mem.drop[u8](?got.ok);
-        }
-    }
+    or { mem.free(rel); }
     mem.drop[u8](?path);
-    mem.free(rel);
+}
+
+# look through the lines of the file taken, from where that was left, until they are done or
+# the time is
+# ---
+# h:   the hunt, its file let go of once its last line is looked at
+# out: receives the lines found
+# end: when to stop, on the clock that only runs forward
+fun look(h: *Hunt, out: *Bytes, end: i64) {
+    for (h.from <= h.text.len) {
+        val p:    *u8   = ?h.text.data[h.from];
+        val left: usize = h.text.len - h.from;
+        var len:  usize = 0;
+        for (len < left && p[len] != '\n') { len = len + 1; }
+        h.from = h.from + len + 1;
+        if (len > 0 && p[len - 1] == '\r') { len = len - 1; }
+
+        if (sel h.what.pattern && len > REACH) { h.past = h.past + 1; }
+        or (holds(?h.what, p, len))            { hit(h, out, h.rel, h.line, p, len); }
+        h.line = h.line + 1;
+        if (clock.now() >= end) { ret; }
+    }
+    mem.free(h.rel);
+    h.rel = nil;
 }
 
 fun unhunt(p: ptr) {
@@ -241,13 +330,15 @@ fun unhunt(p: ptr) {
     mem.drop[str](?h.found);
     files.walk_end(?h.walk);
     if (h.glob != nil) { mem.free(h.glob); }
-    if (h.text != nil) { mem.free(h.text); }
+    if (h.rel != nil)  { mem.free(h.rel); }
+    mem.drop[u8](?h.text);
+    sought_free(?h.what);
     mem.del[Hunt](h);
 }
 
 # say how a hunt came out
 fun sum(h: *Hunt, out: *Bytes, whole: bool) {
-    if (h.text == nil) { mem.counted(out, h.hits + h.over, "file"); }
+    if (sel h.what.names) { mem.counted(out, h.hits + h.over, "file"); }
     or {
         mem.counted(out, h.hits + h.over, "line");
         mem.puts(out, " in ");
@@ -259,6 +350,11 @@ fun sum(h: *Hunt, out: *Bytes, whole: bool) {
         mem.puti(out, h.over::i64);
         mem.puts(out, " not shown: narrow it");
     }
+    if (h.past > 0) {
+        mem.puts(out, ", ");
+        mem.counted(out, h.past, "line");
+        mem.puts(out, " passed over as too long for a pattern");
+    }
     if (!whole) { mem.puts(out, ". stopped there, the time being up: narrow it to look through the rest"); }
     mem.putc(out, '\n');
 }
@@ -268,6 +364,10 @@ fun hunted(a: *App, k: *Ask, late: bool) bool {
     val h:  *Hunt = k.hold;
     val t0: i64   = clock.now();
     for (!late && clock.now() - t0 < SLICE) {
+        if (h.rel != nil) {
+            look(h, ?k.out, t0 + SLICE);
+            cnt;
+        }
         if (h.at < h.found.len) {
             one(a, h, ?k.out);
             cnt;
@@ -289,39 +389,89 @@ fun hunted(a: *App, k: *Ask, late: bool) bool {
     ret false;
 }
 
-fun begin(a: *App, k: *Ask, glob: str, text: str, fold: bool) {
+# start a hunt for an ask, which is answered once the folder has been gone through
+# ---
+# a:    the app
+# args: the ask's arguments
+# k:    the ask, refused when no folder is open
+# glob: which files, or nil for all, taken whatever comes of it
+# what: what to find in them, taken whatever comes of it
+fun begin(a: *App, args: *js.Value, k: *Ask, glob: str, what: Sought) {
     # a lone file was opened, and the folder it lies in is not a place to go through
     if (!app.based(a)) {
         ask.refuse(k, "no folder is open, only a file. `shell` runs a command where it lies, and `read` reads a file by its whole path", nil);
         if (glob != nil) { mem.free(glob); }
-        if (text != nil) { mem.free(text); }
+        sought_free(?what);
         ret;
     }
     val h: *Hunt = mem.new[Hunt]();
-    h.walk  = files.walk_begin(a.here);
+    h.walk  = files.walk_begin(a.here, ask.flag(args, "hidden", false));
     h.found = mem.list[str]();
     h.glob  = glob;
-    h.text  = text;
-    h.fold  = fold;
-    if (text != nil) { h.n = str_len(text); }
+    h.what  = what;
+    h.text  = mem.list[u8]();
     k.hold  = h;
     k.free  = unhunt;
     k.done  = hunted;
     k.until = clock.now() + LONG;
 }
 
+# compile a pattern to look for
+# ---
+# text: the pattern
+# fold: a letter matches whatever its case
+# why:  receives what is wrong with the pattern, and where, when it is not one
+# ret:  the pattern, or none
+fun pattern(text: str, fold: bool, why: *Bytes) opt[Pattern] {
+    var how: regex.Options;
+    how.case_insensitive = fold;
+    var re: res[regex.Regex, regex.Error] = regex.compile_with(mem.a, view(text, str_len(text)), how);
+    if (sel re.err) {
+        mem.puts(why, "text is not a pattern: ");
+        mem.puts(why, regex.error_text(re.err));
+        mem.puts(why, ", at byte ");
+        mem.puti(why, re.err.offset::i64 + 1);
+        mem.puts(why, " of it. patterns are in RE2's syntax, which has no lookaround and no backreferences. leave regex out to find text as it is written");
+        ret opt[Pattern].none{};
+    }
+    if (re.ok.prog.insts.len > PARTS) {
+        mem.puts(why, "text is too large a pattern to look for: repeat less in it");
+        regex.dnit(?re.ok);
+        ret opt[Pattern].none{};
+    }
+
+    val cache: res[regex.Cache, regex.Error] = regex.cache(mem.a, ?re.ok);
+    if (sel cache.err) {
+        mem.puts(why, "that pattern takes more memory than there is");
+        regex.dnit(?re.ok);
+        ret opt[Pattern].none{};
+    }
+    ret opt[Pattern].some{Pattern{re: re.ok, cache: cache.ok}};
+}
+
 pub fun list(a: *App, args: *js.Value, k: *Ask) {
-    begin(a, k, ask.text_of(args, "match"), nil, false);
+    begin(a, args, k, ask.text_of(args, "match"), Sought.names{});
 }
 
 pub fun search(a: *App, args: *js.Value, k: *Ask) {
     val text: str = ask.text_of(args, "text");
     if (text == nil || text[0] == 0) {
         if (text != nil) { mem.free(text); }
-        ask.refuse(k, "text is what to look for, as it is written: no pattern is read in it", nil);
+        ask.refuse(k, "text is what to look for, as it is written, or with regex as a pattern", nil);
         ret;
     }
-    begin(a, k, ask.text_of(args, "in"), text, ask.flag(args, "any_case", false));
+    val fold: bool = ask.flag(args, "any_case", false);
+    if (!ask.flag(args, "regex", false)) {
+        begin(a, args, k, ask.text_of(args, "in"), Sought.text{Literal{text: text, n: str_len(text), fold: fold}});
+        ret;
+    }
+
+    var why: Bytes        = mem.list[u8]();
+    val got: opt[Pattern] = pattern(text, fold, ?why);
+    if (sel got.some) { begin(a, args, k, ask.text_of(args, "in"), Sought.pattern{got.some}); }
+    or                { ask.refuse(k, mem.z(?why), nil); }
+    mem.drop[u8](?why);
+    mem.free(text);
 }
 
 test named__matches_a_part_of_a_path_or_a_pattern_over_the_whole_of_it {
@@ -333,4 +483,34 @@ test named__matches_a_part_of_a_path_or_a_pattern_over_the_whole_of_it {
     }
     if (!named("*", "") || !named("", "x") || !named("a*b*c", "aXbXbc") || named("a*b*c", "aXbXb")) { ret 4; }
     if (find("Hello", 5, "LL", 2, true) != 2 || find("Hello", 5, "LL", 2, false) != 5)              { ret 5; }
+}
+
+test pattern__matches_a_line_and_says_what_is_wrong_with_one_that_is_none {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var why: Bytes        = mem.list[u8]();
+    val got: opt[Pattern] = pattern("^pub fun \\w+\\(", false, ?why);
+    if (sel got.none) { ret 2; }
+    var what: Sought = Sought.pattern{got.some};
+    if (!holds(?what, "pub fun list(a)", 15) || holds(?what, "PUB fun list(a)", 15) || holds(?what, " pub fun list(a)", 16)) { ret 3; }
+    # an empty line is one like any other
+    if (holds(?what, nil, 0)) { ret 4; }
+    sought_free(?what);
+
+    val any: opt[Pattern] = pattern("^PUB|^$", true, ?why);
+    if (sel any.none) { ret 5; }
+    what = Sought.pattern{any.some};
+    if (!holds(?what, "pub fun", 7) || !holds(?what, nil, 0) || holds(?what, "a pub", 5)) { ret 6; }
+    sought_free(?what);
+
+    if (why.len != 0) { ret 7; }
+    val bad: opt[Pattern] = pattern("a(b", false, ?why);
+    if (sel bad.some || !str_starts_with(mem.z(?why), "text is not a pattern: missing closing ), at byte 2")) { ret 8; }
+    why.len = 0;
+    val vast: opt[Pattern] = pattern("((x{100}){100}){100}", false, ?why);
+    if (sel vast.some || !str_starts_with(mem.z(?why), "text is too large a pattern")) { ret 9; }
+    mem.drop[u8](?why);
 }

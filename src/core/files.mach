@@ -314,20 +314,34 @@ pub fun source(t: *Tree) tw.Source {
 
 # a walk of the files under a folder, a directory at a time
 # ---
-# root: the folder, owned
-# dirs: the directories found, as paths below the root, the first the root itself
-# at:   the next of them to read
+# root:   the folder, owned
+# hidden: directories whose names start with a dot are entered, all but GIT
+# dirs:   the directories found, as paths below the root, the first the root itself
+# at:     the next of them to read
 pub rec Walk {
-    root: str;
-    dirs: Vector[str];
-    at:   usize;
+    root:   str;
+    hidden: bool;
+    dirs:   Vector[str];
+    at:     usize;
 }
 
+val GIT: str = ".git";  # the directory of git's own files, which no walk enters
+
 # start a walk of a folder
-pub fun walk_begin(root: str) Walk {
-    var w: Walk = Walk{root: mem.dup(root), dirs: mem.list[str](), at: 0};
+# ---
+# root:   the folder
+# hidden: enter the directories whose names start with a dot, all but git's own
+# ret:    the walk, ended with walk_end
+pub fun walk_begin(root: str, hidden: bool) Walk {
+    var w: Walk = Walk{root: mem.dup(root), hidden: hidden, dirs: mem.list[str](), at: 0};
     mem.push[str](?w.dirs, mem.dup(""));
     ret w;
+}
+
+# whether a walk goes into a directory by whether its name starts with a dot
+fun entered(w: *Walk, name: str) bool {
+    if (name[0] != '.') { ret true; }
+    ret w.hidden && !str_equals(name, GIT);
 }
 
 # read the next directory of a walk
@@ -357,7 +371,7 @@ pub fun walk_step(w: *Walk, skip: str, out: *Vector[str]) bool {
                 paths.append(?full, name);
                 val dir: res[bool, io_error.Error] = fs.is_dir(mem.z(?full));
                 if (sel dir.ok && dir.ok) {
-                    if (name[0] != '.' && !skipped(skip, name)) { mem.push[str](?w.dirs, mem.dup(mem.z(?rel))); }
+                    if (entered(w, name) && !skipped(skip, name)) { mem.push[str](?w.dirs, mem.dup(mem.z(?rel))); }
                 }
                 or { mem.push[str](out, mem.dup(mem.z(?rel))); }
                 mem.drop[u8](?rel);
@@ -390,7 +404,7 @@ pub fun walk_end(w: *Walk) {
 # out:   receives one owned path a file
 # limit: stop once this many are found
 pub fun walk(t: *Tree, skip: str, out: *Vector[str], limit: usize) {
-    var w: Walk = walk_begin(t.entries.data[0].path);
+    var w: Walk = walk_begin(t.entries.data[0].path, false);
     for (out.len < limit && walk_step(?w, skip, out)) {}
     walk_end(?w);
 }

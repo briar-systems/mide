@@ -75,6 +75,11 @@ git = "https://github.com/briar-systems/mevl"
 version = "^0.11.0"
 pin = "97f871366018c7bfaf8d3366dc19a8f8aa828766"
 
+[dep.regex]
+git = "https://github.com/briar-systems/mach-regex"
+version = "^0.3.0"
+pin = "0097c612a417b5b5a8426a7b455ea010b00f66b3"
+
 [dep.std]
 git = "https://github.com/briar-systems/mach-std"
 version = "^11.0.0"
