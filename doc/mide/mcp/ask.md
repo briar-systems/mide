@@ -42,6 +42,7 @@ Uses types from [`mide.base.js`](../base/js.md).
 | `PASTE` | `u8` | `2` |  |
 | `SAY` | `u8` | `0` | what an ask is answered with once it is done |
 | `SCREEN` | `u8` | `1` | that, and the screen as it then is |
+| `NEVER_UP` | `i64` | `0x7FFFFFFFFFFFFFFF` | a test is given as long as it takes |
 
 ## Types
 
@@ -54,6 +55,7 @@ pub rec Tool {
     props: str;
     needs: str;
     shows: u8;
+    apart: str;
     run:   fun(*App, *mide.base.js.Value, *Ask);
 }
 ```
@@ -67,6 +69,7 @@ one thing an agent can ask
 | `props` | `str` | its arguments, as the members of a json schema's properties |
 | `needs` | `str` | the names of the ones it cannot do without, as the items of a json array |
 | `shows` | `u8` | whether it answers with the screen: NEVER, SHOWN unless told not to, or ASKED for |
+| `apart` | `str` | the argument that, given as true, has it answered whenever that is, holding up no call the client makes after it, or nil for a tool with none |
 | `run` | `fun(*App, *mide.base.js.Value, *Ask)` | does it in a running editor, or nil for one the bridge answers itself |
 
 ### Event
@@ -129,7 +132,7 @@ other ask up. one with none of these is answered at once.
 | `styles` | `bool` | the screen is to come with how each run of it is drawn |
 | `tell` | `fun(*App, *Ask)` | writes what it has to say once it is done, for what is not known until then, or nil |
 | `done` | `fun(*App, *Ask, bool) bool` | its test: whether it is done, called a frame at a time, and with late set once its time is up, when it says what it has to and is done. nil for an ask with no test |
-| `until` | `i64` | when its test's time is up, on the clock that only runs forward |
+| `until` | `i64` | when its test's time is up, on the clock that only runs forward, or NEVER_UP |
 | `hold` | `ptr` | what its tool keeps for its test, or nil |
 | `free` | `fun(ptr)` | frees that |
 | `fed` | `i64` | when it last changed the editor |

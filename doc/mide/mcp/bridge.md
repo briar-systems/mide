@@ -10,6 +10,11 @@ input and output. this is that server: a small process the client starts, which 
 model context protocol on its own input and output, a json message a line, and carries each
 call to an editor's socket and its answer back.
 
+calls are carried one at a time, in the order they came, so one that follows from another
+finds it done. a call that waits for as long as something takes is set apart: the ones
+after it go on, and it is answered when it is done. so nothing here waits on one thing
+alone: the client's input and each editor are read by threads, which wake this up.
+
 it holds nothing between calls but the connections it has made. which editor a call goes
 to is said by the call, or found from the folder this was started in, so it does not
 matter which editors come and go while it runs. what tools there are is the table in tools.

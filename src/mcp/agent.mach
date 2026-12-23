@@ -172,6 +172,35 @@ fun answer(a: *App, k: *Ask) {
     ask.drop(k);
 }
 
+# forget an ask its client gave up on, unanswered
+#
+# one that was begun and is not set aside is left to finish: input may be half fed, and it
+# is soon done.
+# ---
+# who: the client
+# id:  the number the client gave the ask
+fun cancel(who: usize, id: i64) {
+    var i: usize = 0;
+    for (i < waits.len) {
+        if (waits.data[i].who == who && waits.data[i].id == id) {
+            ask.drop(?waits.data[i]);
+            mem.cut[Ask](?waits, i, 1);
+            ret;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    if (begun) { i = 1; }
+    for (i < asks.len) {
+        if (asks.data[i].who == who && asks.data[i].id == id) {
+            ask.drop(?asks.data[i]);
+            mem.cut[Ask](?asks, i, 1);
+            ret;
+        }
+        i = i + 1;
+    }
+}
+
 # take a line a client sent as an ask
 fun take(a: *App, who: usize, line: *Bytes) {
     var k: Ask;
@@ -203,6 +232,12 @@ fun take(a: *App, who: usize, line: *Bytes) {
         ret;
     }
     k.id = js.int(js.get(v, "id"));
+    if (js.truth(js.get(v, "cancel"))) {
+        cancel(who, k.id);
+        js.free(?tree);
+        ask.drop(?k);
+        ret;
+    }
     # who asks is a guest from its first ask, under the name it gives
     val g: *app.Guest = app.guest(a, who);
     if (g.name == nil && js.is_text(js.get(v, "from"))) { g.name = js.dup(js.get(v, "from")); }

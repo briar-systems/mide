@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `files` and `search` take `hidden`, which goes into folders whose names start with a dot, all but `.git` (#158).
 - `replace` takes `edits`, several replacements in one file found in it as it is, made as one undo step or not at all, with the one at fault named (#159).
 - `replace`, `edit` and `write` take `tab`, which when false changes and saves a file that is not open without leaving a tab for it. Its undo is kept, the language server follows it, and a file left unsaved is given a tab all the same (#159).
+- `shell` takes `until_exit`, which waits for a command, or a run started before, until it ends, however long that is, and answers with its exit code and the output not given yet. Calls made meanwhile are answered as they come, so another can end it (#160).
+- An agent's client can give up on a call, and one that asks to be told of a call's progress is told every ten seconds that it is still going. A ping is answered while a call is waited on (#160).
 
 ## [0.12.2] - 2026-12-23
 

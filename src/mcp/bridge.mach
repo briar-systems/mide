@@ -6,6 +6,11 @@
 # model context protocol on its own input and output, a json message a line, and carries each
 # call to an editor's socket and its answer back.
 #
+# calls are carried one at a time, in the order they came, so one that follows from another
+# finds it done. a call that waits for as long as something takes is set apart: the ones
+# after it go on, and it is answered when it is done. so nothing here waits on one thing
+# alone: the client's input and each editor are read by threads, which wake this up.
+#
 # it holds nothing between calls but the connections it has made. which editor a call goes
 # to is said by the call, or found from the folder this was started in, so it does not
 # matter which editors come and go while it runs. what tools there are is the table in tools.
@@ -14,6 +19,7 @@
 # canvas, and from there is a pipe: the messages on its input go to the canvas, and what the
 # canvas answers and what the user does in it come out, a line each.
 
+use mide.base.clock;
 use mide.base.js;
 use mide.base.mem;
 use mide.base.mem.Bytes;
@@ -21,7 +27,10 @@ use mide.base.paths;
 use mide.mcp.ask.Tool;
 use mide.mcp.link;
 use mide.mcp.tools;
+use mide.sys.proc;
 use A: std.allocator;
+#[testing]
+use std.allocator.page;
 use std.collections.vector.Vector;
 use fs:       std.filesystem;
 use io_error: std.io.error;
@@ -58,6 +67,7 @@ val INSTANCE: str = "\"instance\":{\"type\":\"integer\",\"description\":\"The id
 # root:   the folder it has open, owned
 # socket: its socket's path, owned
 # stream: the connection to it
+# in:     what reads the connection once a call was carried over it, or nil
 # raw:    what it sent that is not a whole line yet
 # live:   the connection is open
 # seen:   its card was there at the last look
@@ -67,16 +77,42 @@ rec Peer {
     root:   str;
     socket: str;
     stream: local.Stream;
+    in:     *proc.Pipe;
     raw:    Bytes;
     live:   bool;
     seen:   bool;
 }
 
+# a call carried to an editor and not answered yet
+# ---
+# num:   its number, which the editor sends back with the answer
+# pid:   the editor
+# id:    the id the client gave it, as json, owned
+# token: what the client wants told of its progress under, as json, or nil, owned
+# apart: the calls after it do not wait for it
+# began: when it was carried
+# told:  when the client is next told it is still going
+rec Call {
+    num:   i64;
+    pid:   i64;
+    id:    str;
+    token: str;
+    apart: bool;
+    began: i64;
+    told:  i64;
+}
+
+val TELL_MS: i64 = 10000;  # how often a client that asked is told a call is still going
+
 # peers:  the editors known
-# calls:  how many calls were carried, the last one's number
+# open:   the calls carried and not answered
+# last:   the number of the last one carried
+# lines:  the messages the client sent whose turn has not come, each owned
 # client: what the agent's client calls itself
 var peers:  Vector[Peer];
-var calls:  i64;
+var open:   Vector[Call];
+var last:   i64;
+var lines:  Vector[Bytes];
 var client: Bytes;
 
 fun write_out(b: *Bytes) {
@@ -89,23 +125,34 @@ fun write_out(b: *Bytes) {
     }
 }
 
+# a message's id, or a token, as the json it is sent back as, owned
+fun json_of(v: *js.Value) str {
+    var out: Bytes = mem.list[u8]();
+    if (js.is_text(v)) {
+        val name: str = js.dup(v);
+        js.string(?out, name);
+        mem.free(name);
+    }
+    or { js.num(?out, js.int(v)); }
+    val s: str = mem.dup_n(out.data, out.len);
+    mem.drop[u8](?out);
+    ret s;
+}
+
 # begin an answer to a message: its envelope, up to where the result or the error goes
-fun reply(out: *Bytes, id: *js.Value) {
+# ---
+# out: receives it, in place of what it holds
+# id:  the message's id, as json
+fun reply(out: *Bytes, id: str) {
     out.len = 0;
     js.open(out, '{');
     js.key(out, "jsonrpc");
     js.string(out, "2.0");
     js.key(out, "id");
-    if (js.is_text(id)) {
-        var name: Bytes = mem.list[u8]();
-        js.text(id, ?name);
-        js.string(out, mem.z(?name));
-        mem.drop[u8](?name);
-    }
-    or { js.num(out, js.int(id)); }
+    js.raw(out, id);
 }
 
-fun fail(out: *Bytes, id: *js.Value, code: i64, why: str) {
+fun fail(out: *Bytes, id: str, code: i64, why: str) {
     reply(out, id);
     js.key(out, "error");
     js.open(out, '{');
@@ -119,7 +166,7 @@ fun fail(out: *Bytes, id: *js.Value, code: i64, why: str) {
 }
 
 # answer a call with text, as what a tool said or as its refusal
-fun say(out: *Bytes, id: *js.Value, text: *Bytes, refused: bool) {
+fun say(out: *Bytes, id: str, text: *Bytes, refused: bool) {
     reply(out, id);
     js.key(out, "result");
     js.open(out, '{');
@@ -141,8 +188,42 @@ fun say(out: *Bytes, id: *js.Value, text: *Bytes, refused: bool) {
 
 fun hang_up(p: *Peer) {
     if (!p.live) { ret; }
-    val shut: err[io_error.Error] = local.stream_close(?p.stream, lifecycle.GRACEFUL);
-    p.live = false;
+    p.live    = false;
+    p.raw.len = 0;
+    if (p.in == nil) {
+        val shut: err[io_error.Error] = local.stream_close(?p.stream, lifecycle.GRACEFUL);
+        ret;
+    }
+    # the editor hangs up on one that is done, which ends the thread that reads it
+    val told: err[io_error.Error] = local.stream_shutdown_write(?p.stream);
+    proc.hang_up(p.in);
+    p.in = nil;
+}
+
+# forget a call, answered or not
+fun close(i: usize) {
+    mem.free(open.data[i].id);
+    if (open.data[i].token != nil) { mem.free(open.data[i].token); }
+    mem.cut[Call](?open, i, 1);
+}
+
+# hang up on an editor that has gone, saying so to every call it had yet to answer
+fun lose(p: *Peer) {
+    hang_up(p);
+    var out:  Bytes = mem.list[u8]();
+    var text: Bytes = mem.list[u8]();
+    mem.puts(?text, "that mide went away before it answered, or shut agents out. ask again, or see `instances`.");
+    var i: usize = 0;
+    for (i < open.len) {
+        if (open.data[i].pid != p.pid) {
+            i = i + 1;
+            cnt;
+        }
+        say(?out, open.data[i].id, ?text, true);
+        close(i);
+    }
+    mem.drop[u8](?text);
+    mem.drop[u8](?out);
 }
 
 fun known(pid: i64) *Peer {
@@ -175,6 +256,7 @@ fun reach(p: *Peer, dead: *bool) {
         ret;
     }
     p.stream = made.ok;
+    p.in     = nil;
     p.live   = true;
 }
 
@@ -246,7 +328,8 @@ fun look() {
     mem.drop[u8](?dir);
     i = 0;
     for (i < peers.len) {
-        if (peers.data[i].seen) {
+        # one still connected to is there, whatever became of its card
+        if (peers.data[i].seen || peers.data[i].live) {
             i = i + 1;
             cnt;
         }
@@ -326,19 +409,25 @@ fun pick(args: *js.Value, why: *Bytes) *Peer {
     ret nil;
 }
 
-# carry a call to an editor and wait for its answer
+# carry a call to an editor, whose answer comes when it does
 # ---
 # p:    the editor
 # line: the call, as the client sent it
-# text: receives what the editor answered
-# ok:   receives whether it did what was asked
-# ret:  whether it answered at all
-fun carry(p: *Peer, line: *Bytes, text: *Bytes, ok: *bool) bool {
-    calls = calls + 1;
+# c:    the call, all but its number and its times, taken when it went
+# ret:  whether it went
+fun carry(p: *Peer, line: *Bytes, c: Call) bool {
+    if (p.in == nil) {
+        p.in = link.listen(?p.stream);
+        if (p.in == nil) {
+            p.live = false;
+            ret false;
+        }
+    }
+    last = last + 1;
     var ask: Bytes = mem.list[u8]();
     js.open(?ask, '{');
     js.key(?ask, "id");
-    js.num(?ask, calls);
+    js.num(?ask, last);
     js.key(?ask, "from");
     js.str_n(?ask, client.data, client.len);
     js.key(?ask, "call");
@@ -346,46 +435,116 @@ fun carry(p: *Peer, line: *Bytes, text: *Bytes, ok: *bool) bool {
     js.raw_n(?ask, line.data, line.len);
     js.close(?ask, '}');
     mem.putc(?ask, '\n');
-    var at:   usize = 0;
-    var sent: bool  = true;
-    for (sent && at < ask.len) {
-        val w: res[usize, io_error.Error] = local.stream_write(?p.stream, ?ask.data[at], ask.len - at);
-        if (sel w.err) {
-            sent = false;
-            cnt;
-        }
-        if (w.ok == 0) { sent = false; }
-        at = at + w.ok;
-    }
+    val sent: bool = put(p, ask.data, ask.len);
     mem.drop[u8](?ask);
+    if (!sent) { ret false; }
 
-    var chunk: [16384]u8;
-    for (sent) {
-        var end: usize = 0;
-        for (end < p.raw.len && p.raw.data[end] != '\n') { end = end + 1; }
-        if (end < p.raw.len) {
-            var tree: js.Doc;
-            var got:  bool = false;
-            if (js.read(p.raw.data, end, ?tree)) {
-                # an answer to a call given up on is passed over
-                if (js.int(js.get(js.root(?tree), "id")) == calls) {
-                    js.text(js.get(js.root(?tree), "text"), text);
-                    @ok = js.truth(js.get(js.root(?tree), "ok"));
-                    got = true;
-                }
-                js.free(?tree);
-            }
-            mem.cut[u8](?p.raw, 0, end + 1);
-            if (got) { ret true; }
-            cnt;
+    var kept: Call = c;
+    kept.num   = last;
+    kept.began = clock.now();
+    kept.told  = kept.began + TELL_MS;
+    mem.push[Call](?open, kept);
+    ret true;
+}
+
+# answer the calls an editor has answered, and notice one that has gone
+fun hear(p: *Peer) {
+    if (p.in == nil) { ret; }
+    proc.take(p.in, ?p.raw);
+    var from: usize = 0;
+    var end:  usize = 0;
+    for (end < p.raw.len) {
+        if (p.raw.data[end] == '\n') {
+            answered(?p.raw.data[from], end - from);
+            from = end + 1;
         }
-        val r: res[usize, io_error.Error] = local.stream_read(?p.stream, ?chunk[0], 16384);
-        if (sel r.err) { brk; }
-        if (r.ok == 0) { brk; }
-        mem.put(?p.raw, ?chunk[0], r.ok);
+        end = end + 1;
     }
-    hang_up(p);
+    mem.cut[u8](?p.raw, 0, from);
+    if (proc.over(p.in)) { lose(p); }
+}
+
+# give the client an editor's answer. one to a call that was cancelled is passed over
+fun answered(data: *u8, n: usize) {
+    var tree: js.Doc;
+    if (!js.read(data, n, ?tree)) { ret; }
+    val num: i64   = js.int(js.get(js.root(?tree), "id"));
+    var i:   usize = 0;
+    for (i < open.len && open.data[i].num != num) { i = i + 1; }
+    if (i < open.len) {
+        var out:  Bytes = mem.list[u8]();
+        var text: Bytes = mem.list[u8]();
+        js.text(js.get(js.root(?tree), "text"), ?text);
+        say(?out, open.data[i].id, ?text, !js.truth(js.get(js.root(?tree), "ok")));
+        mem.drop[u8](?text);
+        mem.drop[u8](?out);
+        close(i);
+    }
+    js.free(?tree);
+}
+
+# give up on a call, as its client did: it is not answered, and its editor lets go of it
+# ---
+# id: the call's id, as json
+fun cancel(id: str) {
+    var i: usize = 0;
+    for (i < open.len && !str_equals(open.data[i].id, id)) { i = i + 1; }
+    if (i == open.len) { ret; }
+    val num: i64   = open.data[i].num;
+    val p:   *Peer = known(open.data[i].pid);
+    close(i);
+    if (p == nil || !p.live) { ret; }
+    var line: Bytes = mem.list[u8]();
+    js.open(?line, '{');
+    js.key(?line, "id");
+    js.num(?line, num);
+    js.key(?line, "cancel");
+    js.flag(?line, true);
+    js.close(?line, '}');
+    mem.putc(?line, '\n');
+    if (!put(p, line.data, line.len)) { lose(p); }
+    mem.drop[u8](?line);
+}
+
+# whether a call is being answered that the ones after it wait for
+fun held() bool {
+    var i: usize = 0;
+    for (i < open.len) {
+        if (!open.data[i].apart) { ret true; }
+        i = i + 1;
+    }
     ret false;
+}
+
+# tell the client of the calls still going that it asked to be told of, which keeps one that
+# waits only so long from giving up on them
+# ---
+# ret: how long until there is one to tell of again, in milliseconds, or -1 for never
+fun progress() i32 {
+    val now:  i64   = clock.now();
+    var next: i64   = -1;
+    var i:    usize = 0;
+    for (i < open.len) {
+        val c: *Call = ?open.data[i];
+        i = i + 1;
+        if (c.token == nil) { cnt; }
+        if (now >= c.told) {
+            val secs: i64 = (now - c.began) / 1000;
+            c.told = now + TELL_MS;
+            var out: Bytes = mem.list[u8]();
+            mem.puts(?out, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":");
+            mem.puts(?out, c.token);
+            mem.puts(?out, ",\"progress\":");
+            mem.puti(?out, secs);
+            mem.puts(?out, ",\"message\":\"still going after ");
+            mem.puti(?out, secs);
+            mem.puts(?out, " s\"}}");
+            write_out(?out);
+            mem.drop[u8](?out);
+        }
+        if (next < 0 || c.told - now < next) { next = c.told - now; }
+    }
+    ret next::i32;
 }
 
 # write all of some bytes to an editor, saying whether they went
@@ -571,7 +730,7 @@ pub fun canvas(name: str, which: str, argv: *str, n: usize) i64 {
     ret 0;
 }
 
-fun initialize(out: *Bytes, id: *js.Value, params: *js.Value, version: str) {
+fun initialize(out: *Bytes, id: str, params: *js.Value, version: str) {
     client.len = 0;
     js.text(js.get(js.get(params, "clientInfo"), "name"), ?client);
     var asked: Bytes = mem.list[u8]();
@@ -606,7 +765,7 @@ fun initialize(out: *Bytes, id: *js.Value, params: *js.Value, version: str) {
     write_out(out);
 }
 
-fun listing(out: *Bytes, id: *js.Value) {
+fun listing(out: *Bytes, id: str) {
     reply(out, id);
     js.key(out, "result");
     js.open(out, '{');
@@ -636,7 +795,7 @@ fun listing(out: *Bytes, id: *js.Value) {
     write_out(out);
 }
 
-fun call(out: *Bytes, id: *js.Value, params: *js.Value, line: *Bytes) {
+fun call(out: *Bytes, id: str, params: *js.Value, line: *Bytes) {
     var name: Bytes = mem.list[u8]();
     js.text(js.get(params, "name"), ?name);
     var t: usize = 0;
@@ -666,11 +825,18 @@ fun call(out: *Bytes, id: *js.Value, params: *js.Value, line: *Bytes) {
         mem.drop[u8](?text);
         ret;
     }
-    var ok: bool = false;
-    if (carry(p, line, ?text, ?ok)) { say(out, id, ?text, !ok); }
-    or {
-        text.len = 0;
-        mem.puts(?text, "that mide went away before it answered, or shut agents out. ask again, or see `instances`.");
+    val args:  *js.Value = js.get(params, "arguments");
+    val token: *js.Value = js.get(js.get(params, "_meta"), "progressToken");
+    var c:     Call;
+    c.pid = p.pid;
+    c.id  = mem.dup_n(id, str_len(id));
+    if (token != nil)                { c.token = json_of(token); }
+    if (tools.TOOLS[t].apart != nil) { c.apart = js.truth(js.get(args, tools.TOOLS[t].apart)); }
+    if (!carry(p, line, c)) {
+        mem.free(c.id);
+        if (c.token != nil) { mem.free(c.token); }
+        lose(p);
+        mem.puts(?text, "that mide went away before it was asked. ask again, or see `instances`.");
         say(out, id, ?text, true);
     }
     mem.drop[u8](?text);
@@ -686,27 +852,97 @@ fun take(line: *Bytes, version: str) {
         mem.drop[u8](?out);
         ret;
     }
-    val id:     *js.Value = js.get(js.root(?tree), "id");
+    val named:  *js.Value = js.get(js.root(?tree), "id");
     val params: *js.Value = js.get(js.root(?tree), "params");
     var method: Bytes     = mem.list[u8]();
     js.text(js.get(js.root(?tree), "method"), ?method);
-    val m: str = mem.z(?method);
-    # a message with no id is a notification, and none of them asks anything of this
-    if (id == nil)                   {}
+    val m:  str = mem.z(?method);
+    val id: str = json_of(named);
+    # a message with no id is a notification, and none left to its turn asks anything of this
+    if (named == nil)                {}
     or (str_equals(m, "initialize")) { initialize(?out, id, params, version); }
-    or (str_equals(m, "ping")) {
+    or (str_equals(m, "tools/list")) { listing(?out, id); }
+    or (str_equals(m, "tools/call")) { call(?out, id, params, line); }
+    or                               { fail(?out, id, -32601, "Method not found"); }
+    mem.free(id);
+    mem.drop[u8](?method);
+    js.free(?tree);
+    mem.drop[u8](?out);
+}
+
+# do at once what does not wait for its turn: answer a ping, and give up on a call
+# ---
+# line: a message
+# ret:  whether it was one of those
+fun prompt(line: *Bytes) bool {
+    var tree: js.Doc;
+    if (!js.read(line.data, line.len, ?tree)) { ret false; }
+    val v:      *js.Value = js.root(?tree);
+    val method: str       = js.dup(js.get(v, "method"));
+    val ping:   bool      = str_equals(method, "ping") && js.get(v, "id") != nil;
+    val gone:   bool      = str_equals(method, "notifications/cancelled");
+    mem.free(method);
+    if (ping) {
+        var out: Bytes = mem.list[u8]();
+        val id:  str   = json_of(js.get(v, "id"));
         reply(?out, id);
         js.key(?out, "result");
         js.raw(?out, "{}");
         js.close(?out, '}');
         write_out(?out);
+        mem.free(id);
+        mem.drop[u8](?out);
     }
-    or (str_equals(m, "tools/list")) { listing(?out, id); }
-    or (str_equals(m, "tools/call")) { call(?out, id, params, line); }
-    or                               { fail(?out, id, -32601, "Method not found"); }
-    mem.drop[u8](?method);
+    if (gone) {
+        val id: str = json_of(js.get(js.get(v, "params"), "requestId"));
+        # one whose turn has not come is never begun
+        var i: usize = 0;
+        for (i < lines.len && !asks_as(?lines.data[i], id)) { i = i + 1; }
+        if (i < lines.len) {
+            mem.drop[u8](?lines.data[i]);
+            mem.cut[Bytes](?lines, i, 1);
+        }
+        or { cancel(id); }
+        mem.free(id);
+    }
     js.free(?tree);
-    mem.drop[u8](?out);
+    ret ping || gone;
+}
+
+# whether a message is a call of a tool with an id
+fun asks_as(line: *Bytes, id: str) bool {
+    var tree: js.Doc;
+    if (!js.read(line.data, line.len, ?tree)) { ret false; }
+    val v:      *js.Value = js.root(?tree);
+    val method: str       = js.dup(js.get(v, "method"));
+    val own:    str       = json_of(js.get(v, "id"));
+    val same:   bool      = js.get(v, "id") != nil && str_equals(method, "tools/call") && str_equals(own, id);
+    mem.free(own);
+    mem.free(method);
+    js.free(?tree);
+    ret same;
+}
+
+# take the whole lines of what the client sent, doing at once what does not wait its turn
+# ---
+# raw: what it sent, from which they are cut
+fun sort(raw: *Bytes) {
+    var from: usize = 0;
+    var end:  usize = 0;
+    for (end < raw.len) {
+        if (raw.data[end] == '\n') {
+            # a line's end may be a carriage return and a newline
+            var n: usize = end - from;
+            if (n > 0 && raw.data[end - 1] == '\r') { n = n - 1; }
+            var line: Bytes = mem.list[u8]();
+            mem.put(?line, ?raw.data[from], n);
+            if (n == 0 || prompt(?line)) { mem.drop[u8](?line); }
+            or                           { mem.push[Bytes](?lines, line); }
+            from = end + 1;
+        }
+        end = end + 1;
+    }
+    mem.cut[u8](raw, 0, from);
 }
 
 # speak the protocol until the client closes this one's input
@@ -717,25 +953,33 @@ pub fun run(version: str) i64 {
     # an editor that ends mid call is a write that fails, not the end of this
     os.ignore_sigpipe();
     peers  = mem.list[Peer]();
+    open   = mem.list[Call]();
+    lines  = mem.list[Bytes]();
     client = mem.list[u8]();
-    var raw:   Bytes = mem.list[u8]();
-    var line:  Bytes = mem.list[u8]();
-    var chunk: [16384]u8;
+    var q: os.IoQueue;
+    if (os.io_queue_create(?q) < 0) { ret 1; }
+    proc.queue = ?q;
+    val in: *proc.Pipe = proc.listen(os.stdin());
+    if (in == nil) { ret 1; }
+
+    var raw: Bytes = mem.list[u8]();
     for {
-        var end: usize = 0;
-        for (end < raw.len && raw.data[end] != '\n') { end = end + 1; }
-        if (end < raw.len) {
-            line.len = 0;
-            mem.put(?line, raw.data, end);
-            mem.cut[u8](?raw, 0, end + 1);
-            # a line's end may be a carriage return and a newline
-            if (line.len > 0 && line.data[line.len - 1] == '\r') { line.len = line.len - 1; }
-            if (line.len > 0)                                    { take(?line, version); }
-            cnt;
+        proc.take(in, ?raw);
+        sort(?raw);
+        var i: usize = 0;
+        for (i < peers.len) {
+            hear(?peers.data[i]);
+            i = i + 1;
         }
-        val n: i64 = os.read(os.stdin(), ?chunk[0], 16384);
-        if (n <= 0) { brk; }
-        mem.put(?raw, ?chunk[0], n::usize);
+        for (lines.len > 0 && !held()) {
+            var line: Bytes = lines.data[0];
+            mem.cut[Bytes](?lines, 0, 1);
+            take(?line, version);
+            mem.drop[u8](?line);
+        }
+        # a client that is gone is not there for what was set apart
+        if (proc.over(in) && lines.len == 0 && !held()) { brk; }
+        os.io_queue_wait(?q, progress());
     }
     var i: usize = 0;
     for (i < peers.len) {
@@ -743,4 +987,44 @@ pub fun run(version: str) i64 {
         i = i + 1;
     }
     ret 0;
+}
+
+test sort__takes_whole_lines_and_a_cancelled_call_that_was_not_begun {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    open  = mem.list[Call]();
+    lines = mem.list[Bytes]();
+    var raw: Bytes = mem.list[u8]();
+
+    mem.puts(?raw, "{\"id\":1,\"method\":\"tools/call\"}\r\n\n{\"id\":\"1\",\"method\":\"tools/call\"}\n{\"id\":2,\"meth");
+    sort(?raw);
+    if (lines.len != 2 || raw.len != 13 || lines.data[0].data[lines.data[0].len - 1] != '}') { ret 2; }
+
+    # an id that is text is not the number it looks like
+    mem.puts(?raw, "od\":\"tools/list\"}\n{\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":\"1\"}}\n");
+    sort(?raw);
+    if (lines.len != 2 || raw.len != 0)                                    { ret 3; }
+    if (!asks_as(?lines.data[0], "1") || asks_as(?lines.data[0], "\"1\"")) { ret 4; }
+
+    # only a call can be given up on, and one that is not there is no matter
+    mem.puts(?raw, "{\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":2}}\n{\"method\":\"notifications/cancelled\"}\n");
+    sort(?raw);
+    if (lines.len != 2) { ret 5; }
+}
+
+test held__is_by_a_call_that_is_not_set_apart {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    open  = mem.list[Call]();
+    if (held()) { ret 2; }
+    mem.push[Call](?open, Call{num: 1, id: mem.dup_n("7", 1), apart: true});
+    if (held()) { ret 3; }
+    mem.push[Call](?open, Call{num: 2, id: mem.dup_n("8", 1)});
+    if (!held()) { ret 4; }
+    cancel("8");
+    if (held() || open.len != 1 || open.data[0].num != 1) { ret 5; }
 }
