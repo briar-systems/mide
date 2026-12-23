@@ -55,6 +55,8 @@ The rest work by name and need no screen.
 
 `replace` takes one `old` and `new`, or a list of them as `edits`, made as one undo step or not at all. A file that isn't open is opened in a tab behind what you're looking at. With `tab` false and `save`, the change is made and saved with no tab left, which suits a change across many files. Its undo is there when you open the file, for the last 64 changed this way. A file with unsaved changes always has a tab.
 
+`shell` waits up to a minute for a command, and one still running then is left to run. With `until_exit` the answer comes when the command ends, however long that is, and the agent can go on asking for other things meanwhile, ending the command among them.
+
 Changes carry the document version they were read at, and a stale one is refused. Lines and columns in documents count from 1.
 
 To keep an agent working where you can see it, start it with its own file and shell tools off. For Claude Code that is `claude --disallowedTools "Read,Edit,Write,Glob,Grep,Bash"`.

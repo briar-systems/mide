@@ -694,7 +694,8 @@ pub fun shell(a: *App, args: *js.Value, k: *Ask) {
     var ms: i64 = WAIT;
     if (js.get(args, "wait") != nil) { ms = js.int(js.get(args, "wait")); }
     if (ms > WAIT_MAX)               { ms = WAIT_MAX; }
-    if (!r.live || ms <= 0) {
+    val whole: bool = ask.flag(args, "until_exit", false);
+    if (!r.live || (ms <= 0 && !whole)) {
         say(a, r, ?k.out);
         ret;
     }
@@ -704,6 +705,7 @@ pub fun shell(a: *App, args: *js.Value, k: *Ask) {
     k.free  = unhold;
     k.done  = ended;
     k.until = clock.now() + ms;
+    if (whole) { k.until = ask.NEVER_UP; }
 }
 
 test clean__keeps_text_and_marks_what_is_not {

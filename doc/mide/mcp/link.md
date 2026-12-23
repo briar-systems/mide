@@ -16,6 +16,8 @@ clients and lines when it runs, and is the only thing that acts on them.
 
 Source: [`src/mcp/link.mach`](../../../src/mcp/link.mach)
 
+Uses types from [`mide.sys.proc`](../sys/proc.md).
+
 | Type | | |
 | :--- | :--- | :--- |
 | [`Link`](#link) | `rec` | the door |
@@ -23,6 +25,7 @@ Source: [`src/mcp/link.mach`](../../../src/mcp/link.mach)
 | Functions | |
 | :--- | :--- |
 | [`home`](#home) | the directory every editor of this user keeps its socket and card in, made if it is not there, or false when no place for it is known |
+| [`listen`](#listen) | start reading a connection by a thread, which wakes who waits on the queue |
 | [`open`](#open) | open the door and say on a card what is behind it |
 | [`next`](#next) | the next whole line a client has sent |
 | [`send`](#send) | send a client a line |
@@ -88,6 +91,19 @@ pub fun home(out: *Bytes) bool
 
 the directory every editor of this user keeps its socket and card in, made if it is not
 there, or false when no place for it is known
+
+### listen
+
+```mach
+pub fun listen(s: *std.net.local.Stream) *mide.sys.proc.Pipe
+```
+
+start reading a connection by a thread, which wakes who waits on the queue
+
+| Parameter | |
+| :--- | :--- |
+| `s` | the connection, whose reading and closing are the pipe's from here |
+| **returns** | the pipe, or nil when no thread could be started, the connection closed |
 
 ### open
 

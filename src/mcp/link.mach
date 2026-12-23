@@ -121,6 +121,14 @@ fun shut_socket(handle: usize) {
     val done: err[io_error.Error] = local.stream_close(?s, lifecycle.ABORTIVE);
 }
 
+# start reading a connection by a thread, which wakes who waits on the queue
+# ---
+# s:   the connection, whose reading and closing are the pipe's from here
+# ret: the pipe, or nil when no thread could be started, the connection closed
+pub fun listen(s: *local.Stream) *proc.Pipe {
+    ret proc.listen_to(s.handle, read_socket, shut_socket);
+}
+
 # the accepting thread: park each connection for the main loop, and refuse one too many
 fun greet(arg: *u8) {
     val l: *Link = arg::*Link;
@@ -282,7 +290,7 @@ fun admit(l: *Link, s: local.Stream) {
         c.nout   = 0;
         c.shut   = false;
         c.gone   = false;
-        c.in     = proc.listen_to(s.handle, read_socket, shut_socket);
+        c.in     = listen(?c.stream);
         if (c.in != nil) {
             var t:       thread.Thread;
             val started: thread.Operation = thread.spawn_with(write, c::*u8, ?t);
@@ -300,7 +308,7 @@ fun admit(l: *Link, s: local.Stream) {
             l.clients[slot] = c;
             ret;
         }
-        # listen_to closed the socket when it could start no thread
+        # listen closed the socket when it could start no thread
         mem.del[Client](c);
         ret;
     }

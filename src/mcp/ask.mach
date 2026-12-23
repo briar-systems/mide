@@ -25,6 +25,8 @@ use std.types.string.str;
 # props: its arguments, as the members of a json schema's properties
 # needs: the names of the ones it cannot do without, as the items of a json array
 # shows: whether it answers with the screen: NEVER, SHOWN unless told not to, or ASKED for
+# apart: the argument that, given as true, has it answered whenever that is, holding up no
+#        call the client makes after it, or nil for a tool with none
 # run:   does it in a running editor, or nil for one the bridge answers itself
 pub rec Tool {
     name:  str;
@@ -32,6 +34,7 @@ pub rec Tool {
     props: str;
     needs: str;
     shows: u8;
+    apart: str;
     run:   fun(*App, *js.Value, *Ask);
 }
 
@@ -60,6 +63,8 @@ pub val PASTE: u8 = 2;
 pub val SAY:    u8 = 0;  # what its tool wrote
 pub val SCREEN: u8 = 1;  # that, and the screen as it then is
 
+pub val NEVER_UP: i64 = 0x7FFFFFFFFFFFFFFF;  # a test is given as long as it takes
+
 # an ask being answered
 #
 # one that fed input or acted is answered when the screen has gone still after it. one with
@@ -77,7 +82,7 @@ pub val SCREEN: u8 = 1;  # that, and the screen as it then is
 # tell:   writes what it has to say once it is done, for what is not known until then, or nil
 # done:   its test: whether it is done, called a frame at a time, and with late set once its
 #         time is up, when it says what it has to and is done. nil for an ask with no test
-# until:  when its test's time is up, on the clock that only runs forward
+# until:  when its test's time is up, on the clock that only runs forward, or NEVER_UP
 # hold:   what its tool keeps for its test, or nil
 # free:   frees that
 # fed:    when it last changed the editor
