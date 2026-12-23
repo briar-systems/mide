@@ -7,7 +7,8 @@
 #
 # what is marked (api 1.1) came in mide 0.2.0, and is there for an extension whose manifest
 # says mide = "0.2.0" or later, and refused one that names an older mide. what is marked
-# (api 1.2) came in mide 0.5.0 the same way, and (api 1.4) in 0.15.0.
+# (api 1.2) came in mide 0.5.0 the same way, (api 1.4) in 0.15.0 and
+# (api 1.5) in 0.16.0.
 #
 # a view's rows are given as a list with rows, or on demand: a count, and a fill function
 # the editor calls for the rows on screen alone, so a view of millions of rows costs what
@@ -110,6 +111,9 @@ def spec as {
     resized: fun(num) = nil    # called with the view's width, as view.width gives it, once it
                                # is drawn and whenever its width changes after, and at once
                                # when it is added drawn already (api 1.2)
+    detail_resized: fun(num) = nil  # called with the width of the view's detail, as
+                               # view.detail_width gives it, when resized would be called for
+                               # the view's own (api 1.5)
     restore: fun(str) = nil    # handed what the view kept with view.state when its project
                                # was last left, once the project opens where it was left off:
                                # at once when it is open already, and not at all in a folder
@@ -182,6 +186,12 @@ fun focused() str
 # what a row of parts may take before it is cut short. 0 until the view is first drawn
 # (api 1.2)
 fun width(name: str) int
+
+# the cells a row of a view's detail has: beside the rows, or in the box a view narrower than
+# 100 columns opens it in, so it changes as the view goes from one to the other. 0 until the
+# view is first drawn. a line longer than that is cut, so a text is set in lines of it with
+# wrap (api 1.5)
+fun detail_width(name: str) int
 
 # the cells a text takes on screen, a wide character two and a tab to the next stop of 4.
 # for a text of several lines, its widest (api 1.2)

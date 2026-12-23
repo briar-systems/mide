@@ -53,6 +53,7 @@ escapes, which is how a word with a blank in it is written.
                        typing would make it
   resize \<view> \<cells>  a view is drawn at a width: the cells its rows have. a view on
                        screen is drawn 80 wide until a resize says otherwise
+  resize_detail \<view> \<cells>  its detail is, as one on screen is 60 wide until then
   | \<text>             a line of the text of the open or save before it
 
 Source: [`src/ext/trial.mach`](../../../src/ext/trial.mach)
@@ -103,6 +104,7 @@ Source: [`src/ext/trial.mach`](../../../src/ext/trial.mach)
 | `CURSOR` | `Act` | `17` |  |
 | `EDIT` | `Act` | `18` |  |
 | `RESIZE` | `Act` | `19` |  |
+| `RESIZE_DETAIL` | `Act` | `20` |  |
 
 ## Types
 

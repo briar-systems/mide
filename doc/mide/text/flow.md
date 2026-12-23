@@ -17,6 +17,7 @@ Source: [`src/text/flow.mach`](../../../src/text/flow.mach)
 
 | Type | | |
 | :--- | :--- | :--- |
+| [`Part`](#part) | `rec` | a part of a run |
 | [`Piece`](#piece) | `rec` | a piece of a line: bytes of the set text that one part gave |
 | [`Line`](#line) | `rec` | a line: pieces in order |
 | [`Flow`](#flow) | `rec` | a run set in lines |
@@ -37,6 +38,22 @@ Source: [`src/text/flow.mach`](../../../src/text/flow.mach)
 | `TAB` | `usize` | `4` | the cells between tab stops |
 
 ## Types
+
+### Part
+
+```mach
+pub rec Part {
+    text: View;
+    pad:  i32;
+}
+```
+
+a part of a run
+
+| Field | Type | |
+| :--- | :--- | :--- |
+| `text` | `View` | what it says |
+| `pad` | `i32` | the cells it is drawn with past those of its text, on each line it has a piece on |
 
 ### Piece
 
@@ -78,6 +95,7 @@ a line: pieces in order
 pub rec Flow {
     text:   Bytes;
     starts: Vector[usize];
+    pads:   Vector[i32];
     pieces: Vector[Piece];
     lines:  Vector[Line];
 }
@@ -89,6 +107,7 @@ a run set in lines
 | :--- | :--- | :--- |
 | `text` | `Bytes` | the parts' texts one after another, tabs made blanks |
 | `starts` | `Vector[usize]` | where each part begins in text, and one past the last where the text ends |
+| `pads` | `Vector[i32]` | the cells each part takes past its text |
 | `pieces` | `Vector[Piece]` | the lines' pieces |
 | `lines` | `Vector[Line]` | the lines |
 
@@ -113,7 +132,7 @@ let go of what a flow holds
 ### set
 
 ```mach
-pub fun set(f: *Flow, parts: *View, n: usize, first: i32, rest: i32)
+pub fun set(f: *Flow, parts: *Part, n: usize, first: i32, rest: i32)
 ```
 
 set a run of parts in lines
@@ -121,7 +140,7 @@ set a run of parts in lines
 | Parameter | |
 | :--- | :--- |
 | `f` | the flow, which holds them after, what it held before gone |
-| `parts` | each part's text |
+| `parts` | the parts |
 | `n` | how many parts there are |
 | `first` | the cells the first line has |
 | `rest` | the cells each line after it has |

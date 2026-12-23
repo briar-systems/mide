@@ -49,6 +49,7 @@
 #                        typing would make it
 #   resize <view> <cells>  a view is drawn at a width: the cells its rows have. a view on
 #                        screen is drawn 80 wide until a resize says otherwise
+#   resize_detail <view> <cells>  its detail is, as one on screen is 60 wide until then
 #   | <text>             a line of the text of the open or save before it
 
 use mide.base.mem;
@@ -64,29 +65,30 @@ use std.types.string.str_len;
 
 # what a step does
 pub def Act: u8;
-pub val SET:     Act = 0;
-pub val RUN:     Act = 1;
-pub val OPEN:    Act = 2;
-pub val SAVE:    Act = 3;
-pub val CLOSE:   Act = 4;
-pub val CHOOSE:  Act = 5;
-pub val HIDE:    Act = 6;
-pub val ANSWER:  Act = 7;
-pub val DISMISS: Act = 8;
-pub val WAIT:    Act = 9;
-pub val CHANGE:  Act = 10;
-pub val SCROLL:  Act = 11;
-pub val MOVE:    Act = 12;
-pub val FOLD:    Act = 13;
-pub val PICK:    Act = 14;
-pub val PRESS:   Act = 15;
-pub val WRITE:   Act = 16;
-pub val CURSOR:  Act = 17;
-pub val EDIT:    Act = 18;
-pub val RESIZE:  Act = 19;
+pub val SET:           Act = 0;
+pub val RUN:           Act = 1;
+pub val OPEN:          Act = 2;
+pub val SAVE:          Act = 3;
+pub val CLOSE:         Act = 4;
+pub val CHOOSE:        Act = 5;
+pub val HIDE:          Act = 6;
+pub val ANSWER:        Act = 7;
+pub val DISMISS:       Act = 8;
+pub val WAIT:          Act = 9;
+pub val CHANGE:        Act = 10;
+pub val SCROLL:        Act = 11;
+pub val MOVE:          Act = 12;
+pub val FOLD:          Act = 13;
+pub val PICK:          Act = 14;
+pub val PRESS:         Act = 15;
+pub val WRITE:         Act = 16;
+pub val CURSOR:        Act = 17;
+pub val EDIT:          Act = 18;
+pub val RESIZE:        Act = 19;
+pub val RESIZE_DETAIL: Act = 20;
 
-val ACTS_N: usize       = 20;
-val ACTS:   [ACTS_N]str = [ACTS_N]str{"set", "run", "open", "save", "close", "choose", "hide", "answer", "dismiss", "wait", "change", "scroll", "move", "fold", "pick", "press", "write", "cursor", "edit", "resize"};
+val ACTS_N: usize       = 21;
+val ACTS:   [ACTS_N]str = [ACTS_N]str{"set", "run", "open", "save", "close", "choose", "hide", "answer", "dismiss", "wait", "change", "scroll", "move", "fold", "pick", "press", "write", "cursor", "edit", "resize", "resize_detail"};
 
 # one step of a script
 # ---
@@ -547,8 +549,8 @@ pub fun parse(src: *u8, n: usize, name: str, out: *Trial, why: *Bytes) bool {
         # how many words each step takes after its own, and how many it may leave off
         var want: usize = 1;
         var may:  usize = 0;
-        if (act == CHOOSE || act == FOLD || act == PICK || act == PRESS || act == RESIZE) { want = 2; }
-        if (act == SCROLL)                                                                { want = 3; }
+        if (act == CHOOSE || act == FOLD || act == PICK || act == PRESS || act == RESIZE || act == RESIZE_DETAIL) { want = 2; }
+        if (act == SCROLL)                                                                                        { want = 3; }
         if (act == MOVE || act == CURSOR) {
             want = 3;
             may  = 1;

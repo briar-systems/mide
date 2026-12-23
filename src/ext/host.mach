@@ -57,12 +57,14 @@ pub rec Api {
 # code on parts, text colored as a language, measured and wrapped, a view's width and its
 # resized, views beside the document, the change event, the text of a document by its path,
 # runs offered for the folder and a reader's outputs by artifact. 1.3: tasks offered for the
-# folder, in place of runs. 1.4: what a narrow view says of the row its detail is of
+# folder, in place of runs. 1.4: what a narrow view says of the row its detail is of. 1.5: the
+# width of a detail and its detail_resized
 pub val V1_0: Api = Api{major: 1, minor: 0};
 pub val V1_1: Api = Api{major: 1, minor: 1};
 pub val V1_2: Api = Api{major: 1, minor: 2};
 pub val V1_3: Api = Api{major: 1, minor: 3};
 pub val V1_4: Api = Api{major: 1, minor: 4};
+pub val V1_5: Api = Api{major: 1, minor: 5};
 
 # the release an api was first given in
 # ---
@@ -75,13 +77,14 @@ rec Level {
 
 # the api each release gives, oldest first. a release gives the api of the last row at or
 # before it, so a release that adds to the mide.* modules is a row here
-val LEVELS_N: usize           = 5;
+val LEVELS_N: usize           = 6;
 val LEVELS:   [LEVELS_N]Level = [LEVELS_N]Level{
     Level{mide: Version{major: 0, minor: 1, patch: 0}, api: V1_0},
     Level{mide: Version{major: 0, minor: 2, patch: 0}, api: V1_1},
     Level{mide: Version{major: 0, minor: 5, patch: 0}, api: V1_2},
     Level{mide: Version{major: 0, minor: 7, patch: 0}, api: V1_3},
-    Level{mide: Version{major: 0, minor: 15, patch: 0}, api: V1_4}
+    Level{mide: Version{major: 0, minor: 15, patch: 0}, api: V1_4},
+    Level{mide: Version{major: 0, minor: 16, patch: 0}, api: V1_5}
 };
 
 # whether one release came before another
@@ -679,10 +682,11 @@ test api_of__a_release_gives_the_api_of_the_last_level_at_or_before_it {
     # every api is given from the release that first gave it, and none past the newest
     if (!satisfies(api_of(Version{major: 0, minor: 7, patch: 0}), V1_3) || satisfies(api_of(Version{major: 0, minor: 6, patch: 9}), V1_3))   { ret 7; }
     if (!satisfies(api_of(Version{major: 0, minor: 15, patch: 0}), V1_4) || satisfies(api_of(Version{major: 0, minor: 14, patch: 9}), V1_4)) { ret 8; }
-    if (!satisfies(api(), V1_4))                                                                                                             { ret 3; }
+    if (!satisfies(api_of(Version{major: 0, minor: 16, patch: 0}), V1_5) || satisfies(api_of(Version{major: 0, minor: 15, patch: 9}), V1_5)) { ret 9; }
+    if (!satisfies(api(), V1_5))                                                                                                             { ret 3; }
     var from: Version;
-    if (!given_from(V1_0, ?from) || from.minor != 1 || !given_from(V1_1, ?from) || from.minor != 2 || !given_from(V1_2, ?from) || from.minor != 5 || !given_from(V1_3, ?from) || from.minor != 7 || !given_from(V1_4, ?from) || from.minor != 15) { ret 4; }
-    if (given_from(Api{major: 1, minor: 9}, ?from) || given_from(Api{major: 2, minor: 0}, ?from))                                                                                                                                                 { ret 5; }
+    if (!given_from(V1_0, ?from) || from.minor != 1 || !given_from(V1_1, ?from) || from.minor != 2 || !given_from(V1_2, ?from) || from.minor != 5 || !given_from(V1_3, ?from) || from.minor != 7 || !given_from(V1_4, ?from) || from.minor != 15 || !given_from(V1_5, ?from) || from.minor != 16) { ret 4; }
+    if (given_from(Api{major: 1, minor: 9}, ?from) || given_from(Api{major: 2, minor: 0}, ?from))                                                                                                                                                                                                 { ret 5; }
 }
 
 test version_read__takes_major_minor_patch_and_orders_them {

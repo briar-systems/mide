@@ -21,6 +21,7 @@ Uses types from [`mide.core.app`](../core/app.md).
 | :--- | :--- |
 | [`wide`](#wide) | whether a view is wide enough to show the detail beside the list |
 | [`split`](#split) | part a view's body into the list and what goes with it: the detail beside it when the view is wide, else the foot under it |
+| [`box_width`](#box_width) | the width of the body of the box |
 | [`offer`](#offer) | offer the detail of what a narrow view's list is on: a button on the foot opens it |
 | [`close`](#close) | close the box, the keyboard going back to the list |
 | [`leave`](#leave) | what a press on something of a detail does to where the keyboard is: the box closes, or beside the list the list has the keyboard |
@@ -60,6 +61,14 @@ is wide, else the foot under it
 | `list` | receives the list's part |
 | `rest` | receives the detail's part, or the foot's line |
 | **returns** | whether the detail has its part |
+
+### box_width
+
+```mach
+pub fun box_width(u: *loom.core.ui.Ui) i32
+```
+
+the width of the body of the box
 
 ### offer
 

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Extensions: a view is told how wide its detail is, beside its rows or in a box, with `detail_resized` and `view.detail_width`, so it can set a text there in lines that fit (api 1.5) (#180).
+
+### Fixed
+
+- Extensions: `view.wrap` counts the blanks either side of a badge, which it left out, so a line of badges was longer than the width it was set in (#180).
+
 ## [0.15.0] - 2026-12-23
 
 ### Changed

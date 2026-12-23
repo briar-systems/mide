@@ -84,11 +84,9 @@ pub fun styled(st: cell.Style, style: panels.Style) cell.Style {
     ret out;
 }
 
-# the width a part takes: a badge has a blank either side
+# the width a part takes
 fun part_width(s: *panels.Sheet, part: *panels.Part) i32 {
-    var w: i32 = ui.text_width(panels.said(s, part.text));
-    if (panels.badge(part.tone)) { w = w + 2; }
-    ret w;
+    ret ui.text_width(panels.said(s, part.text)) + panels.pad(part.tone);
 }
 
 # the place a press of this frame landed at in a rect, its x, or -1
@@ -487,6 +485,12 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     var lr:     geom.Rect = r;
     var dr:     geom.Rect;
     if (more) { beside = aside.split(r, ?lr, ?dr); }
+    # the width its detail has or would have, told before there is one so the first is right
+    var dl: geom.Rect;
+    var dd: geom.Rect;
+    var dw: i32 = aside.box_width(u);
+    if (aside.split(r, ?dl, ?dd)) { dw = dd.w - 1; }
+    panels.detail_resize(p, geom.max(dw - 2, 0)::usize);
     # the detail had the keyboard and has gone from beside the rows, which take it
     if (!beside && !a.aside.open && ui.active(u) && ui.focused(u, detail_id(a, p))) { ui.focus(u, id); }
     # the width a row has, told as the view is drawn with no rows too: a row starts a cell
