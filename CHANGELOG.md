@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The view of the commands agents ran is named Agents rather than Runs, and `read` takes it as view `agents` (#168).
+
 ## [0.13.0] - 2026-12-23
 
 ### Added
