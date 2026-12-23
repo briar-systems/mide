@@ -93,7 +93,7 @@ pub fun line(a: *App, r: geom.Rect, y: *i32, bs: *Button, n: usize) usize {
 }
 
 # draw buttons in rows, each row a line of them and, when why is said, a line under it where
-# one of them cannot be pressed, and a blank line after
+# one of them cannot be pressed, and a blank line after, which in a box only the last row has
 # ---
 # a:    the app
 # r:    where they may go
@@ -104,13 +104,14 @@ pub fun line(a: *App, r: geom.Rect, y: *i32, bs: *Button, n: usize) usize {
 # ret:  the one pressed, or NONE
 fun lay(a: *App, r: geom.Rect, y: *i32, bs: *Button, n: usize, says: bool) usize {
     val u: *ui.Ui = a.u;
-    # the lines a row takes so far
-    var step: i32 = 1;
-    if (says) { step = 2; }
-    var x:   i32   = r.x;
-    var key: Bytes = mem.list[u8]();
-    var hit: usize = NONE;
-    var i:   usize = 0;
+    # the blank lines between rows, and the lines a row takes so far
+    var air: i32 = 0;
+    if (says && !a.aside.within) { air = 1; }
+    var step: i32   = 1 + air;
+    var x:    i32   = r.x;
+    var key:  Bytes = mem.list[u8]();
+    var hit:  usize = NONE;
+    var i:    usize = 0;
     for (i < n) {
         val b: *Button = ?bs[i];
         i       = i + 1;
@@ -124,14 +125,14 @@ fun lay(a: *App, r: geom.Rect, y: *i32, bs: *Button, n: usize, says: bool) usize
         if (says && !b.ok) { w = geom.max(w, ui.text_width(b.why)); }
         # a row that has no room for it goes on to the next, and a line form never cuts one
         if (x + w > r.x + r.w && (x > r.x || !says)) {
-            x  = r.x;
-            @y = @y + step;
-            if (says) { step = 2; }
+            x    = r.x;
+            @y   = @y + step;
+            step = 1 + air;
         }
         var under: i32 = 0;
         if (says && !b.ok && b.why != nil && b.why[0] != 0) {
             under = 1;
-            step  = 3;
+            step  = 2 + air;
         }
         if (@y + under >= r.y + r.h) { brk; }
         val box: geom.Rect = geom.rect(x, @y, geom.min(face, geom.max(r.x + r.w - x, 0)), 1);
@@ -148,7 +149,8 @@ fun lay(a: *App, r: geom.Rect, y: *i32, bs: *Button, n: usize, says: bool) usize
         }
         x = x + w + 2;
     }
-    if (n > 0) { @y = @y + step; }
+    if (n > 0)                     { @y = @y + step; }
+    if (n > 0 && says && air == 0) { @y = @y + 1; }
     mem.drop[u8](?key);
     ret hit;
 }

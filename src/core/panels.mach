@@ -201,6 +201,7 @@ pub def Source: fun(*Panel, usize, usize);
 # buttons:  the detail's buttons
 # inside:   the keyboard is in the detail, not the rows
 # dat:      the detail's row the cursor is on
+# seen_dat: that row was in view when the detail was last drawn, and can be chosen
 # dpick:    the function called with a detail row's id when it is chosen
 # dmoved:   the function called as the detail's cursor moves
 # restore:  the function handed what the view kept, as a project opens where it was left off
@@ -246,6 +247,7 @@ pub rec Panel {
     buttons:  Vector[Button];
     inside:   bool;
     dat:      usize;
+    seen_dat: bool;
     dpick:    u32;
     dmoved:   u32;
     restore:  u32;

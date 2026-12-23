@@ -719,6 +719,8 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
         v.to_keys = false;
     }
     if (v.mode == app.SET_NONE && ui.active(u)) {
+        # the keys have gone from beside the list, which takes the keyboard
+        if (!beside && !a.aside.open && ui.focused(u, keys)) { ui.focus(u, list); }
         if (ui.focused(u, list) && all.len > 0 && (ui.take(u, io.KEY_TAB) || ui.take(u, io.KEY_RIGHT) || ui.take(u, io.KEY_ENTER))) {
             if (beside) { ui.focus(u, keys); }
             or          { opens = true; }

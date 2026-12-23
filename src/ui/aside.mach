@@ -31,6 +31,7 @@ use std.types.string.str;
 pub val WIDE: i32 = 100;
 
 val BOX_W: i32 = 104;  # the most columns the box takes
+val BOX_H: i32 = 24;   # the lines it takes before it leaves any of the screen
 
 # whether a view is wide enough to show the detail beside the list
 pub fun wide(w: i32) bool {
@@ -140,14 +141,16 @@ pub fun over(a: *App) {
         close(a);
         ret;
     }
-    var h: popup.Head = popup.Head{
+    # most of the screen, and all but the bars of a short one
+    val tall: i32        = geom.min(geom.max(u.screen.h * 4 / 5, BOX_H), u.screen.h - 2);
+    var h:    popup.Head = popup.Head{
         key:   "aside",
         title: c.card.title,
         esc:   "Close",
         keys:  c.card.keys,
         look:  a.cfg.part[config.P_KEY],
         w:     geom.min(BOX_W, u.screen.w) - 4,
-        h:     u.screen.h * 4 / 5 - 4,
+        h:     geom.max(tall - 4, 1),
         place: popup.Place.over{u.screen}
     };
     popup.all(?h, ?c.keys);

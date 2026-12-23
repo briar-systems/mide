@@ -323,6 +323,7 @@ pub rec Panel {
     buttons:  Vector[Button];
     inside:   bool;
     dat:      usize;
+    seen_dat: bool;
     dpick:    u32;
     dmoved:   u32;
     restore:  u32;
@@ -373,6 +374,7 @@ a panel
 | `buttons` | `Vector[Button]` | the detail's buttons |
 | `inside` | `bool` | the keyboard is in the detail, not the rows |
 | `dat` | `usize` | the detail's row the cursor is on |
+| `seen_dat` | `bool` | that row was in view when the detail was last drawn, and can be chosen |
 | `dpick` | `u32` | the function called with a detail row's id when it is chosen |
 | `dmoved` | `u32` | the function called as the detail's cursor moves |
 | `restore` | `u32` | the function handed what the view kept, as a project opens where it was left off |
