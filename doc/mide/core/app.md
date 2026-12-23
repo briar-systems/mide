@@ -34,6 +34,8 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | [`Group`](#group) | `rec` | a category of the settings view, and how many of its rows the search leaves |
 | [`TasksView`](#tasksview) | `rec` | the tasks view |
 | [`Settings`](#settings) | `rec` | the settings view |
+| [`Card`](#card) | `rec` | what a view gives of the detail its list has no room beside it for |
+| [`Aside`](#aside) | `rec` | the detail of a narrow view, open in a box over the screen |
 | [`Place`](#place) | `def` | what a press of the right button landed on, which says whose menu opens |
 | [`Asked`](#asked) | `rec` | what an extension asked a person, whose answer goes to a function it left |
 | [`Menu`](#menu) | `rec` | the menu a press of the right button opened |
@@ -52,8 +54,8 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | [`base`](#base) | the folder tools run in: the project, else the folder opened, else the working directory |
 | [`based`](#based) | whether the root is a place to work in, a folder that was opened or a project, and not just whatever folder a lone file happens to lie in |
 | [`running`](#running) | whether a program the editor ran is going: the run terminal's, or a task's in its own |
-| [`boxed`](#boxed) | whether anything the editor ran is under way: the run terminal's program, or a task of a whether a popup is open over a view, which has the keys |
-| [`busy`](#busy) | chain, past background tasks that are ready and run on until they are stopped |
+| [`boxed`](#boxed) | whether a popup is open over a view, which has the keys |
+| [`busy`](#busy) | whether anything the editor ran is under way: the run terminal's program, or a task of a chain, past background tasks that are ready and run on until they are stopped |
 | [`building`](#building) | whether a task runs quietly, as a build that reads its records does |
 | [`tasks_all`](#tasks_all) | every task: the language's own, those extensions offer and the settings', made again when any of them changed |
 | [`chose_in`](#chose_in) | the name the user chose in a group, or nil |
@@ -599,6 +601,52 @@ the settings view
 | `stamp` | `u64` | the reading of the settings under is of, 0 for none |
 | `drawn` | `bool` | the view was drawn this frame |
 
+### Card
+
+```mach
+pub rec Card {
+    title: str;
+    keys:  mide.ui.popup.Keys;
+    body:  fun(*App, usize, loom.core.geom.Rect);
+}
+```
+
+what a view gives of the detail its list has no room beside it for
+
+| Field | Type | |
+| :--- | :--- | :--- |
+| `title` | `str` | what the box is headed |
+| `keys` | `mide.ui.popup.Keys` | the keys the detail takes |
+| `body` | `fun(*App, usize, loom.core.geom.Rect)` | draws the detail of the view a pane shows in a rect |
+
+### Aside
+
+```mach
+pub rec Aside {
+    open:   bool;
+    leaf:   usize;
+    kind:   Kind;
+    item:   ptr;
+    card:   Card;
+    keys:   mide.ui.popup.Keys;
+    drawn:  bool;
+    within: bool;
+}
+```
+
+the detail of a narrow view, open in a box over the screen
+
+| Field | Type | |
+| :--- | :--- | :--- |
+| `open` | `bool` | it is |
+| `leaf` | `usize` | the pane of the view it is of |
+| `kind` | `Kind` | that view's kind |
+| `item` | `ptr` | and its tab's item |
+| `card` | `Card` | what the view gave this frame |
+| `keys` | `mide.ui.popup.Keys` | every key the box takes, for the key bar |
+| `drawn` | `bool` | the view was drawn narrow this frame, so the detail still has no place beside it |
+| `within` | `bool` | its body is being drawn now |
+
 ### Place
 
 ```mach
@@ -802,6 +850,7 @@ pub rec App {
     acted:      u64;
     set:        Settings;
     tview:      TasksView;
+    aside:      Aside;
     filing:     Filing;
     menu:       Menu;
     loaded:     u64;
@@ -893,6 +942,7 @@ everything the editor is
 | `acted` | `u64` | how many frames the user has moved or changed something in, for what waits on them |
 | `set` | `Settings` | the settings view |
 | `tview` | `TasksView` | the tasks view |
+| `aside` | `Aside` | the detail of a narrow view, open over the screen |
 | `filing` | `Filing` | what the tree's file commands are asking about |
 | `menu` | `Menu` | the menu a press of the right button opened |
 | `loaded` | `u64` | how many times the settings have been read |
@@ -982,7 +1032,6 @@ whether a program the editor ran is going: the run terminal's, or a task's in it
 pub fun boxed(a: *App) bool
 ```
 
-whether anything the editor ran is under way: the run terminal's program, or a task of a
 whether a popup is open over a view, which has the keys
 
 ### busy
@@ -991,6 +1040,7 @@ whether a popup is open over a view, which has the keys
 pub fun busy(a: *App) bool
 ```
 
+whether anything the editor ran is under way: the run terminal's program, or a task of a
 chain, past background tasks that are ready and run on until they are stopped
 
 ### building

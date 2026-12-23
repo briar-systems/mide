@@ -119,7 +119,7 @@ pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_EXT, command: "pane.left", label: "Panes"},
     Hint{at: AT_EXT, command: "pane.close_tab", label: "Close"},
     Hint{at: AT_EXT, command: "app.palette", label: "Palette"},
-    Hint{at: AT_TASKS, key: "Tab", label: "Keys"},
+    Hint{at: AT_TASKS, key: "Tab", label: "Details"},
     Hint{at: AT_TASKS, key: "Enter", label: "Change"},
     Hint{at: AT_TASKS, key: "Delete", label: "Take Away"},
     Hint{at: AT_TASKS, command: "pane.left", label: "Panes"},

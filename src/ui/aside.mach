@@ -1,46 +1,187 @@
 # aside: a view's body parted into its list and the detail of what the list is on
 #
-# the detail is beside the list where the view is at least WIDE columns, and under it where
-# it is narrower.
+# the detail is beside the list where the view is at least WIDE columns. a narrower view
+# gives its list the whole height but for a line, the foot, that says what the list is on, and
+# its detail opens over the screen in a box, where there is more room than in the view.
+#
+# a view parts its body each frame, and when that leaves no room for the detail it offers it
+# with a card: what draws it and what keys it takes. the box is drawn by over once every pane
+# is, for as long as the view goes on offering. in it the view's own commands keep their keys,
+# and one of them being run, or anything of the detail being chosen, closes it.
 
 use loom.core.geom;
+use loom.core.io;
+use loom.core.ui;
+use mide.base.mem;
+use mide.core.app;
+use mide.core.app.App;
+use mide.core.commands;
+use mide.core.config;
+use mide.core.keymap;
+use mide.ui.buttons;
+use mide.ui.panes;
+use mide.ui.popup;
 use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
 
 # the columns a view needs to show the detail beside the list
 pub val WIDE: i32 = 100;
+
+val BOX_W: i32 = 104;  # the most columns the box takes
+val BOX_H: i32 = 24;   # the lines it takes before it leaves any of the screen
 
 # whether a view is wide enough to show the detail beside the list
 pub fun wide(w: i32) bool {
     ret w >= WIDE;
 }
 
-# part a view's body into the list and the detail: side by side when it is wide, else the
-# list over the detail
+# part a view's body into the list and what goes with it: the detail beside it when the view
+# is wide, else the foot under it
 # ---
-# r:      the body
-# list:   receives the list's part
-# detail: receives the detail's part
-pub fun split(r: geom.Rect, list: *geom.Rect, detail: *geom.Rect) {
-    var rest: geom.Rect = r;
+# r:    the body
+# list: receives the list's part
+# rest: receives the detail's part, or the foot's line
+# ret:  whether the detail has its part
+pub fun split(r: geom.Rect, list: *geom.Rect, rest: *geom.Rect) bool {
+    var left: geom.Rect = r;
     if (wide(r.w)) {
-        @list = geom.cut_left(?rest, r.w * 11 / 20);
-        geom.cut_left(?rest, 2);
+        @list = geom.cut_left(?left, r.w * 11 / 20);
+        geom.cut_left(?left, 2);
+        @rest = left;
+        ret true;
     }
-    or {
-        @list = geom.cut_top(?rest, geom.max(r.h / 2, geom.min(r.h, 4)));
-        geom.cut_top(?rest, 1);
+    @rest = geom.cut_bottom(?left, 1);
+    @list = left;
+    ret false;
+}
+
+# offer the detail of what a narrow view's list is on: a button on the foot opens it
+# ---
+# a:     the app
+# leaf:  the pane the view is in
+# foot:  the foot's line
+# key:   the key the view opens it on, as the button names it
+# card:  the detail
+# opens: the view was asked for it this frame
+# ret:   what the button leaves of the foot, for a word on what the list is on
+pub fun offer(a: *App, leaf: usize, foot: geom.Rect, key: str, card: *app.Card, opens: bool) geom.Rect {
+    val c:    *app.Aside     = ?a.aside;
+    val t:    *panes.Tab     = panes.shown(?a.lay, leaf);
+    var b:    buttons.Button = buttons.Button{label: "Details", key: key, ok: true};
+    val w:    i32            = geom.min(buttons.width(a, ?b), foot.w);
+    var y:    i32            = foot.y;
+    var open: bool           = opens;
+    if (buttons.line(a, geom.rect(foot.x + foot.w - w, foot.y, w, foot.h), ?y, ?b, 1) != buttons.NONE) { open = true; }
+    if (open && !c.open && t != nil) {
+        c.open = true;
+        c.leaf = leaf;
+        c.kind = t.kind;
+        c.item = t.item;
+        app.focus(a, leaf);
+        ui.redraw(a.u);
     }
-    @detail = rest;
+    if (c.open && c.leaf == leaf && t != nil && c.kind == t.kind && c.item == t.item) {
+        c.card  = @card;
+        c.drawn = true;
+    }
+    ret geom.rect(foot.x, foot.y, geom.max(foot.w - w - 2, 0), foot.h);
+}
+
+# close the box, the keyboard going back to the list
+pub fun close(a: *App) {
+    a.aside.open  = false;
+    a.aside.drawn = false;
+    ui.redraw(a.u);
+}
+
+# what a press on something of a detail does to where the keyboard is: the box closes, or
+# beside the list the list has the keyboard
+# ---
+# a:    the app
+# leaf: the pane of the view
+pub fun leave(a: *App, leaf: usize) {
+    if (a.aside.within) {
+        close(a);
+        ret;
+    }
+    ui.focus(a.u, app.widget(a, leaf));
+    app.holding(a, leaf, app.LIST);
+}
+
+# run the command a key of this frame has in the view, which the box is over
+fun command(a: *App) {
+    val u: *ui.Ui = a.u;
+    var i: usize  = 0;
+    for (i < u.in.nkeys) {
+        val k: *io.Key = ui.key_at(u, i);
+        i = i + 1;
+        if (k == nil) { cnt; }
+        val at: usize = commands.bound(a, @k);
+        if (at == keymap.NONE) { cnt; }
+        val c: *commands.Command = ?commands.all.data[at];
+        if (c.scope != commands.PANEL && c.scope != commands.KIND) { cnt; }
+        ui.take_at(u, i - 1);
+        commands.want(a, c.name);
+        close(a);
+        ret;
+    }
+}
+
+# draw the box open over the screen. it goes when its view was not drawn narrow this frame
+pub fun over(a: *App) {
+    val u:    *ui.Ui     = a.u;
+    val c:    *app.Aside = ?a.aside;
+    val seen: bool       = c.drawn;
+    c.drawn = false;
+    if (!c.open) { ret; }
+    if (!seen) {
+        close(a);
+        ret;
+    }
+    # most of the screen, and all but the bars of a short one
+    val tall: i32        = geom.min(geom.max(u.screen.h * 4 / 5, BOX_H), u.screen.h - 2);
+    var h:    popup.Head = popup.Head{
+        key:   "aside",
+        title: c.card.title,
+        esc:   "Close",
+        keys:  c.card.keys,
+        look:  a.cfg.part[config.P_KEY],
+        w:     geom.min(BOX_W, u.screen.w) - 4,
+        h:     geom.max(tall - 4, 1),
+        place: popup.Place.over{u.screen}
+    };
+    popup.all(?h, ?c.keys);
+    var p: popup.Popup = popup.begin(u, ?h);
+    app.holding(a, c.leaf, app.LIST);
+    c.within = true;
+    c.card.body(a, c.leaf, p.body);
+    c.within = false;
+    if (c.open && ui.active(u)) {
+        # the key that goes to the detail beside a list comes back from it too
+        if (ui.take(u, io.KEY_TAB)) { close(a); }
+        or                          { command(a); }
+    }
+    val out: popup.Outcome = popup.end(u, ?p);
+    if (!sel out.open) { close(a); }
+}
+
+# draw the keys of the open box on the key bar
+pub fun bar(a: *App, r: geom.Rect) {
+    popup.bar(a.u, ?a.aside.keys, r, a.cfg.part[config.P_KEY], a.cfg.part[config.P_KEY_LABEL]);
 }
 
 test split__puts_the_detail_beside_the_list_only_when_wide {
     var l: geom.Rect;
     var d: geom.Rect;
-    if (wide(99) || !wide(100)) { ret 1; }
-    split(geom.rect(0, 0, 120, 40), ?l, ?d);
-    if (l.y != d.y || d.x <= l.x + l.w - 1 || l.h != 40 || d.h != 40) { ret 2; }
-    if (l.w + d.w + 2 != 120)                                         { ret 3; }
-    split(geom.rect(0, 0, 90, 40), ?l, ?d);
-    if (l.x != d.x || l.w != 90 || d.w != 90 || d.y <= l.y + l.h - 1) { ret 4; }
-    if (l.h + d.h + 1 != 40)                                          { ret 5; }
+    if (wide(99) || !wide(100))                                       { ret 1; }
+    if (!split(geom.rect(0, 0, 120, 40), ?l, ?d))                     { ret 2; }
+    if (l.y != d.y || d.x <= l.x + l.w - 1 || l.h != 40 || d.h != 40) { ret 3; }
+    if (l.w + d.w + 2 != 120)                                         { ret 4; }
+    # a narrow one keeps a line, under all the rest
+    if (split(geom.rect(3, 2, 90, 40), ?l, ?d))         { ret 5; }
+    if (l.x != 3 || d.x != 3 || l.w != 90 || d.w != 90) { ret 6; }
+    if (l.y != 2 || l.h != 39 || d.y != 41 || d.h != 1) { ret 7; }
 }

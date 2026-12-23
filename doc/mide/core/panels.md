@@ -318,10 +318,12 @@ pub rec Panel {
     told:     [2]usize;
     retell:   bool;
     detail:   Sheet;
+    brief:    Row;
     dcolumns: Vector[Column];
     buttons:  Vector[Button];
     inside:   bool;
     dat:      usize;
+    seen_dat: bool;
     dpick:    u32;
     dmoved:   u32;
     restore:  u32;
@@ -367,10 +369,12 @@ a panel
 | `told` | `[2]usize` | where the cursor was when moved was last called, its row and its stop |
 | `retell` | `bool` | moved is called again where the cursor is, as rows filled anew come in |
 | `detail` | `Sheet` | the rows of the area beside the rows |
+| `brief` | `Row` | what is said of the picked row where there is no room for its detail, a row of parts in the detail's sheet that is none of its rows |
 | `dcolumns` | `Vector[Column]` | the columns the detail's rows of cells are set in |
 | `buttons` | `Vector[Button]` | the detail's buttons |
 | `inside` | `bool` | the keyboard is in the detail, not the rows |
 | `dat` | `usize` | the detail's row the cursor is on |
+| `seen_dat` | `bool` | that row was in view when the detail was last drawn, and can be chosen |
 | `dpick` | `u32` | the function called with a detail row's id when it is chosen |
 | `dmoved` | `u32` | the function called as the detail's cursor moves |
 | `restore` | `u32` | the function handed what the view kept, as a project opens where it was left off |

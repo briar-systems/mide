@@ -542,8 +542,8 @@ fun widest(all: *Vector[Task], which: u8, lo: i32, hi: i32) i32 {
     ret geom.min(w, hi);
 }
 
-# the list of tasks, its columns' names over it
-fun listed(a: *App, leaf: usize, all: *Vector[Task], r: geom.Rect) {
+# the list of tasks, its columns' names over it, and whether one was chosen by a double press
+fun listed(a: *App, leaf: usize, all: *Vector[Task], r: geom.Rect) bool {
     val u:     *ui.Ui         = a.u;
     val v:     *app.TasksView = ?a.tview;
     var box:   geom.Rect      = r;
@@ -559,6 +559,7 @@ fun listed(a: *App, leaf: usize, all: *Vector[Task], r: geom.Rect) {
     val chose: usize = tasks.chosen(all, tasks.RUN, app.chose_in(a, tasks.RUN));
     val test:  usize = tasks.chosen(all, tasks.TEST, app.chose_in(a, tasks.TEST));
     var text:  Bytes = mem.list[u8]();
+    var went:  bool  = false;
     layout.push(u, box, ui.Axis.column{}, 0);
     var list: rows.Rows = rows.begin_id(u, app.widget(a, leaf), all.len, layout.fill());
     if (list.focused) { app.holding(a, leaf, app.LIST); }
@@ -578,12 +579,14 @@ fun listed(a: *App, leaf: usize, all: *Vector[Task], r: geom.Rect) {
         text.len = 0;
         choosing.from(t, ?text);
         columns.text(u, geom.rect(at[2], y, geom.min(wide[2], geom.max(list.rect.x + list.rect.w - at[2], 0)), 1), mem.z(?text), dim, false);
-        if (rs.clicked) { ui.focus(u, app.widget(a, leaf)); }
+        if (rs.clicked)   { ui.focus(u, app.widget(a, leaf)); }
+        if (rs.activated) { went = true; }
     }
     rows.end(u, ?list);
     layout.pop(u);
     mem.drop[u8](?text);
     if (all.len == 0) { ui.print_in(u, geom.rect(box.x + 1, box.y, geom.max(box.w - 1, 0), 1), "no tasks: open a file of a language, or n begins one", th.muted(?u.theme)); }
+    ret went;
 }
 
 # the picked task: what it starts, what can be done with it, and its keys
@@ -617,8 +620,7 @@ fun detail(a: *App, leaf: usize, t: *Task, r: geom.Rect) {
     bs[5] = buttons.Button{label: "New", command: "tasks.new", ok: a.folder, why: "no folder is open"};
     val hit: usize = buttons.draw(a, r, ?y, ?bs[0], 6);
     if (hit != buttons.NONE) {
-        ui.focus(u, app.widget(a, leaf));
-        app.holding(a, leaf, app.LIST);
+        aside.leave(a, leaf);
         commands.want(a, bs[hit].command);
     }
 
@@ -662,6 +664,26 @@ fun detail(a: *App, leaf: usize, t: *Task, r: geom.Rect) {
     }
 }
 
+# the detail of the picked task, in a box
+fun boxed(a: *App, leaf: usize, r: geom.Rect) {
+    val t: *Task = picked(a);
+    if (t != nil) { detail(a, leaf, t, r); }
+}
+
+# the foot of a narrow view: what the picked task starts
+fun foot(a: *App, leaf: usize, t: *Task, r: geom.Rect, opens: bool) {
+    var card: app.Card = app.Card{title: "Task", body: boxed};
+    popup.add(?card.keys, "Up/Down", "Choose", popup.NONE);
+    popup.add(?card.keys, "Enter", "Change", popup.NONE);
+    popup.add(?card.keys, "Delete", "Take Away", popup.NONE);
+    val room: geom.Rect = aside.offer(a, leaf, r, "Tab", ?card, opens);
+    var text: Bytes     = mem.list[u8]();
+    mem.puts(?text, "starts ");
+    choosing.starts(a, t, ?text);
+    ui.print_in(a.u, geom.rect(room.x + 1, room.y, geom.max(room.w - 1, 0), 1), mem.z(?text), th.muted(?a.u.theme));
+    mem.drop[u8](?text);
+}
+
 # the tasks view
 # ---
 # a:    the app
@@ -681,30 +703,40 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     }
     if (v.row >= all.len && all.len > 0) { v.row = all.len - 1; }
 
-    # tab goes between the list and the keys
+    var body:   geom.Rect = geom.pad(r, geom.Edges{top: 1, right: 0, bottom: 0, left: 0});
+    var lr:     geom.Rect;
+    var dr:     geom.Rect;
+    val beside: bool      = aside.split(body, ?lr, ?dr);
+
+    # tab goes between the list and the keys, or opens them
     val list: u64 = app.widget(a, leaf);
     val keys: u64 = ui.id(u, "tasks.keys");
     # once the popup that named a new task has closed, which gives the keyboard back as it was
+    var opens: bool = false;
     if (v.to_keys && v.mode == app.SET_NONE) {
-        ui.focus(u, keys);
+        if (beside) { ui.focus(u, keys); }
+        or          { opens = true; }
         v.to_keys = false;
     }
     if (v.mode == app.SET_NONE && ui.active(u)) {
-        if (ui.focused(u, list) && all.len > 0 && (ui.take(u, io.KEY_TAB) || ui.take(u, io.KEY_RIGHT) || ui.take(u, io.KEY_ENTER))) { ui.focus(u, keys); }
-        or (ui.focused(u, keys) && (ui.take(u, io.KEY_TAB) || ui.take(u, io.KEY_LEFT) || ui.take(u, io.KEY_ESCAPE)))                { ui.focus(u, list); }
+        # the keys have gone from beside the list, which takes the keyboard
+        if (!beside && !a.aside.open && ui.focused(u, keys)) { ui.focus(u, list); }
+        if (ui.focused(u, list) && all.len > 0 && (ui.take(u, io.KEY_TAB) || ui.take(u, io.KEY_RIGHT) || ui.take(u, io.KEY_ENTER))) {
+            if (beside) { ui.focus(u, keys); }
+            or          { opens = true; }
+        }
+        or (ui.focused(u, keys) && (ui.take(u, io.KEY_TAB) || ui.take(u, io.KEY_LEFT) || ui.take(u, io.KEY_ESCAPE))) { ui.focus(u, list); }
     }
 
-    var body: geom.Rect = geom.pad(r, geom.Edges{top: 1, right: 0, bottom: 0, left: 0});
-    var lr:   geom.Rect;
-    var dr:   geom.Rect;
-    aside.split(body, ?lr, ?dr);
-    listed(a, leaf, all, lr);
-    if (v.row < all.len) { pick(a, all.data[v.row].name); }
-    or                   { pick(a, nil); }
+    if (listed(a, leaf, all, lr) && !beside) { opens = true; }
+    if (v.row < all.len)                     { pick(a, all.data[v.row].name); }
+    or                                       { pick(a, nil); }
     val t:    *Task     = picked(a);
     val side: geom.Rect = geom.pad(dr, geom.Edges{top: 0, right: 0, bottom: 0, left: 1});
-    if (t != nil) { detail(a, leaf, t, side); }
-    or            { begin_one(a, leaf, side); }
+    if (t != nil && beside) { detail(a, leaf, t, side); }
+    or (t != nil)           { foot(a, leaf, t, dr, opens); }
+    or (beside)             { begin_one(a, leaf, side); }
+    or                      { begin_one(a, leaf, geom.pad(lr, geom.Edges{top: 3, right: 0, bottom: 0, left: 1})); }
 }
 
 # with no task picked, a button to begin one

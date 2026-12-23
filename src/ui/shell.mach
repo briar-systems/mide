@@ -52,6 +52,7 @@ use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.text.edit;
 use mide.ui.arrange;
+use mide.ui.aside;
 use mide.ui.body.yesno;
 use mide.ui.buttons;
 use mide.ui.canvas;
@@ -1288,6 +1289,10 @@ fun keybar(a: *App, r: geom.Rect) {
         taskview.bar(a, bar);
         ret;
     }
+    if (a.aside.open) {
+        aside.bar(a, bar);
+        ret;
+    }
     if (a.dbg.state == app.DEBUG_STOPPED)                 { x = named(a, hints.AT_PAUSED, r, x); }
     or (debug.on(a) || app.running(a) || app.building(a)) { x = named(a, hints.AT_RUNNING, r, x); }
     var at: u8 = hints.AT_EDITOR;
@@ -1546,6 +1551,7 @@ pub fun frame(a: *App) {
 
     # what lies over the panes is drawn after all of them
     settings.over(a);
+    aside.over(a);
     taskview.over(a);
     menu.view(a);
 

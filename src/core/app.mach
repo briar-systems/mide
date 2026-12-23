@@ -484,6 +484,38 @@ pub rec Settings {
     drawn:   bool;
 }
 
+# what a view gives of the detail its list has no room beside it for
+# ---
+# title: what the box is headed
+# keys:  the keys the detail takes
+# body:  draws the detail of the view a pane shows in a rect
+pub rec Card {
+    title: str;
+    keys:  popup.Keys;
+    body:  fun(*App, usize, geom.Rect);
+}
+
+# the detail of a narrow view, open in a box over the screen
+# ---
+# open:   it is
+# leaf:   the pane of the view it is of
+# kind:   that view's kind
+# item:   and its tab's item
+# card:   what the view gave this frame
+# keys:   every key the box takes, for the key bar
+# drawn:  the view was drawn narrow this frame, so the detail still has no place beside it
+# within: its body is being drawn now
+pub rec Aside {
+    open:   bool;
+    leaf:   usize;
+    kind:   Kind;
+    item:   ptr;
+    card:   Card;
+    keys:   popup.Keys;
+    drawn:  bool;
+    within: bool;
+}
+
 # what a press of the right button landed on, which says whose menu opens
 pub def Place: u8;
 
@@ -643,6 +675,7 @@ pub rec Where {
 # acted:      how many frames the user has moved or changed something in, for what waits on them
 # set:        the settings view
 # tview:      the tasks view
+# aside:      the detail of a narrow view, open over the screen
 # filing:     what the tree's file commands are asking about
 # menu:       the menu a press of the right button opened
 # loaded:     how many times the settings have been read
@@ -731,6 +764,7 @@ pub rec App {
     acted:      u64;
     set:        Settings;
     tview:      TasksView;
+    aside:      Aside;
     filing:     Filing;
     menu:       Menu;
     loaded:     u64;
@@ -915,12 +949,12 @@ pub fun running(a: *App) bool {
     ret false;
 }
 
-# whether anything the editor ran is under way: the run terminal's program, or a task of a
 # whether a popup is open over a view, which has the keys
 pub fun boxed(a: *App) bool {
-    ret a.set.mode != SET_NONE || a.tview.mode != SET_NONE;
+    ret a.set.mode != SET_NONE || a.tview.mode != SET_NONE || a.aside.open;
 }
 
+# whether anything the editor ran is under way: the run terminal's program, or a task of a
 # chain, past background tasks that are ready and run on until they are stopped
 pub fun busy(a: *App) bool {
     if (a.runner.live) { ret true; }
