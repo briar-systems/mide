@@ -536,7 +536,7 @@ pub fun write(l: *panes.Layout, editor: usize, out: *Bytes) {
 # ret: 0 for not kept, which is what an agent's runs are, 1 for by its view's name, 2
 #      numbered. a view of a file an extension opened is numbered as a file is
 fun kept_as(t: *panes.Tab) u8 {
-    if (t.kind == app.RUNS)                                     { ret 0; }
+    if (t.kind == app.AGENTS)                                   { ret 0; }
     if (t.kind == app.PANEL && panels.of_file(t.item))          { ret 2; }
     if (t.kind == app.PANEL || app.VIEWS[t.kind].widget != nil) { ret 1; }
     ret 2;

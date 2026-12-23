@@ -684,7 +684,7 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
         for (kind < app.KINDS && !str_equals(app.VIEWS[kind].name, view)) { kind = kind + 1; }
         mem.free(view);
         if (kind == app.KINDS || kind == app.DOC::usize || TEXT[kind] == nil) {
-            ask.refuse(k, "view is output, problems, terminal, extensions, canvas or runs. a document is read by `path` or `doc`, and the rest from the `screen`", nil);
+            ask.refuse(k, "view is output, problems, terminal, extensions, canvas or agents. a document is read by `path` or `doc`, and the rest from the `screen`", nil);
             ret;
         }
         var tab: panes.Tab = panes.Tab{kind: kind::u8, item: nil};

@@ -155,7 +155,7 @@ fun heard(a: *App, who: u64, p: *u8, n: usize) {
 # the tape the runs are shown on, or nil when its tab was closed
 fun screen(a: *App) *tape.Tape {
     var tab:  usize = 0;
-    val leaf: usize = panes.find(?a.lay, app.RUNS, nil, ?tab);
+    val leaf: usize = panes.find(?a.lay, app.AGENTS, nil, ?tab);
     if (leaf == panes.NONE) { ret nil; }
     ret panes.at(?a.lay, leaf).tabs.data[tab].item;
 }
@@ -359,7 +359,7 @@ fun begin(a: *App, argv: *str, n: usize, env: *str, dir: str, said: str, canvas:
     if (screen(a) == nil) {
         val t: *tape.Tape = tape.make();
         # a run that draws is watched on its canvas, which its output does not come in front of
-        val leaf: usize = views.lodge(a, panes.NONE, app.RUNS, t, canvas != 0);
+        val leaf: usize = views.lodge(a, panes.NONE, app.AGENTS, t, canvas != 0);
         # a pane that was there has a width for it already, and a row at least when it is folded,
         # so that what is written to it is read whether or not it has been looked at
         val r: geom.Rect = panes.at(?a.lay, leaf).r;
