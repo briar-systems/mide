@@ -326,6 +326,8 @@ pub rec Panel {
     buttons:  Vector[Button];
     inside:   bool;
     dat:      usize;
+    dof:      str;
+    dtop:     bool;
     seen_dat: bool;
     dpick:    u32;
     dmoved:   u32;
@@ -379,6 +381,8 @@ a panel
 | `buttons` | `Vector[Button]` | the detail's buttons |
 | `inside` | `bool` | the keyboard is in the detail, not the rows |
 | `dat` | `usize` | the detail's row the cursor is on |
+| `dof` | `str` | the id of the row its detail was last given for, owned |
+| `dtop` | `bool` | the detail is of another row than before, and is to be shown from its top |
 | `seen_dat` | `bool` | that row was in view when the detail was last drawn, and can be chosen |
 | `dpick` | `u32` | the function called with a detail row's id when it is chosen |
 | `dmoved` | `u32` | the function called as the detail's cursor moves |

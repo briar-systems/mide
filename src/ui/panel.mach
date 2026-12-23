@@ -302,7 +302,8 @@ fun stop_at(s: *panels.Sheet, h: usize, line: usize) bool {
 }
 
 # where the keys take the cursor of a detail. it goes to the next row it can rest on when
-# that is no further than the keys scroll, else the text scrolls and it stays
+# that is no further than the keys scroll, else the text scrolls and it stays. a page always
+# scrolls by one, the cursor going to the furthest row in view then
 # ---
 # s:     the detail's rows
 # h:     the line of its columns' header, or panels.NONE
@@ -332,6 +333,8 @@ fun read_on(s: *panels.Sheet, h: usize, cur: usize, first: usize, last: usize, s
         by = end;
     }
     if (by < 0) { way = -1; }
+    val shown: i64  = last::i64 - first::i64;
+    val page:  bool = jump == 0 && shown > 2 && by * way >= shown - 1;
 
     # the furthest line that is no further than the keys go, or the edge
     var edge: i64 = last::i64 - 1 + by;
@@ -346,14 +349,14 @@ fun read_on(s: *panels.Sheet, h: usize, cur: usize, first: usize, last: usize, s
     for (i >= 0 && i < end && (edge - i) * way >= 0) {
         if (stop_at(s, h, i::usize)) {
             # past what the keys ask for, the nearest is enough
-            if ((i - at) * way > by * way && went != at) { brk; }
+            if (!page && (i - at) * way > by * way && went != at) { brk; }
             went = i;
-            if ((i - at) * way >= by * way) { brk; }
+            if (!page && (i - at) * way >= by * way) { brk; }
         }
         i = i + way;
     }
-    if (went == at) { ret cur; }
-    if (jump == 0)  { @to = went::usize; }
+    if (went == at || page && (edge - went) * way >= shown) { ret cur; }
+    if (jump == 0 && !page)                                 { @to = went::usize; }
     ret went::usize;
 }
 
@@ -402,6 +405,11 @@ fun detail(a: *App, leaf: usize, p: *panels.Panel, r: geom.Rect) {
     var go: usize = panels.NONE;
     layout.push(u, rest, ui.Axis.column{}, 0);
     var list: rows.Rows = rows.begin_id(u, detail_id(a, p), all, layout.fill());
+    # the detail of another row is read from its top
+    if (p.dtop) {
+        rows.reveal(u, ?list, 0);
+        p.dtop = false;
+    }
     if (list.focused) {
         app.holding(a, leaf, app.LIST);
         p.inside = true;
@@ -654,6 +662,9 @@ test read_on__scrolls_through_text_and_stops_at_rows_with_an_id {
     if (read_on(?s, none, 20, 12, 22, -1, 0, ?to) != 20 || to != 11) { ret 5; }
     if (read_on(?s, none, 20, 12, 22, -9, 0, ?to) != 20 || to != 3)  { ret 6; }
     if (read_on(?s, none, 20, 3, 13, -9, 0, ?to) != 20 || to != 0)   { ret 7; }
+    # a page scrolls by one with a row in view or without, and takes the cursor to the last of it
+    if (read_on(?s, none, 20, 5, 15, 9, 0, ?to) != 21 || to != 21)  { ret 12; }
+    if (read_on(?s, none, 21, 12, 22, -9, 0, ?to) != 21 || to != 3) { ret 13; }
     # the ends
     if (read_on(?s, none, 21, 12, 22, 0, 1, ?to) != 20 || to != 0) { ret 8; }
     if (read_on(?s, none, 20, 0, 10, 0, 2, ?to) != 21 || to != 21) { ret 9; }
