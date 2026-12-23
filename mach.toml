@@ -1,7 +1,7 @@
 [project]
 id = "mide"
 version = "0.12.1"
-mach = "^8.20.4"
+mach = "^8.24.0"
 src = "src"
 work = "out/{target.name}/{profile.name}"
 
@@ -57,55 +57,55 @@ simd = "scalarize"
 
 [dep.json]
 git = "https://github.com/briar-systems/mach-json"
-version = "^0.4.0"
-pin = "34dd7d8dfaf39d7813b910ffbf006edbdf254dea"
+version = "^0.5.0"
+pin = "06c6205c680a0edf0b1515aef97b3260d2f4ac62"
 
 [dep.toml]
 git = "https://github.com/briar-systems/mach-toml"
-version = "^0.1.2"
-pin = "72add30933391e6b4392577661c3c698781e8e21"
+version = "^0.2.0"
+pin = "d87fa232990220ab5e2e53bee523dcf8f2b30d1c"
 
 [dep.loom]
 git = "https://github.com/briar-systems/loom"
-version = "^0.2.1"
-pin = "d0465cced475a6165397b866f91c2fee2e6c771b"
+version = "^0.3.0"
+pin = "e53611c5afeaf7558b5f9c295f325683a02dc69e"
 
 [dep.mevl]
 git = "https://github.com/briar-systems/mevl"
-version = "^0.10.0"
-pin = "609f1fab3d7165b4ff9ddb8fa8ba44e5f6718e0c"
+version = "^0.11.0"
+pin = "97f871366018c7bfaf8d3366dc19a8f8aa828766"
 
 [dep.std]
 git = "https://github.com/briar-systems/mach-std"
-version = "^10.22.0"
-pin = "fe1aec8331f201aec30eb7d1cd0222c314160e0c"
+version = "^11.0.0"
+pin = "e0f0c11ebc45d0d873631be79ccfefc2a09d21bf"
 
 [dep.git]
 git = "https://github.com/briar-systems/mach-git"
-version = "^0.6.0"
-pin = "925179c3a4d4e51fce9e955f5cb0fd89eedca82e"
+version = "^0.7.0"
+pin = "23ab34f4593b00d7e21ccba6e32a4e06493e1654"
 
 [dep.deflate]
-pin = "17e3551bd76d44895fb709ea6ab3cbe5da11752d"
+pin = "09260e1c617a64dd5c800f061bbd66e0e4ec15a4"
 
 [dep.fetch]
-pin = "3e4166ae94cbbec85fbea27eaca6cda59810d93d"
+pin = "b2628226a04ef6cf20dcf01fc14ba31611040d1b"
 
 [dep.http]
-pin = "cec723bee5a91c3848c8d3b32eb8161a834ca376"
+pin = "799930006e289c883de6fa9f5b79454b01e1dca1"
 
 [dep.pki]
-pin = "00aa1ce6594b9d8c4cc835d1e956403d955f4c19"
+pin = "6117a5b39808402d57b71076533798c2bae0281d"
 
 [dep.encoding]
-pin = "09e0bd52ce75b1321651c0fd80cbacafa1744626"
+pin = "db176959068e4957d39ab71e1c5a6d84bc6b63bd"
 
 [dep.tls]
 git = "https://github.com/briar-systems/mach-tls"
-version = "^0.19.3"
-pin = "c63a340973e4bdaf12e5edf72c23666a0b8fb2e8"
+version = "^0.20.0"
+pin = "5aa1616b52ba98aa34afaac08b7678e6abfa44d6"
 
 [dep.crypto]
 git = "https://github.com/briar-systems/mach-crypto"
-version = "^0.30.3"
-pin = "a3da4113ff069871980f95919679f1d7b2fa6c7c"
+version = "^0.31.0"
+pin = "7dbb0693d7af86083b498649c33697486bc247f9"

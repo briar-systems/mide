@@ -25,6 +25,7 @@ use mide.text.syntax;
 use std.collections.vector.Vector;
 use fs:       std.filesystem;
 use io_error: std.io.error;
+use std.io.stream;
 use std.print;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -96,7 +97,7 @@ fun home(file: str) str {
 
 # what a program run from the command line writes, put on stdout as it is written
 fun shout(ctx: ptr, text: View) {
-    whole(fs.STDOUT, text);
+    whole(stream.STDOUT, text);
 }
 
 # write every byte of a text to a file, a NUL among them, as a program wrote it
@@ -104,10 +105,10 @@ fun shout(ctx: ptr, text: View) {
 # f:    the file
 # text: the bytes
 # ret:  whether all of them were written
-fun whole(f: fs.File, text: View) bool {
+fun whole(f: stream.File, text: View) bool {
     var at: usize = 0;
     for (at < text.len) {
-        val wrote: res[usize, io_error.Error] = fs.write(f, ?text.data[at], text.len - at);
+        val wrote: res[usize, io_error.Error] = stream.write(f, ?text.data[at], text.len - at);
         if (sel wrote.err) { ret false; }
         if (wrote.ok == 0) { ret false; }
         at = at + wrote.ok;
@@ -383,11 +384,11 @@ test whole__a_program_s_output_is_written_with_its_nul_bytes {
         fs.remove_all(mem.a, dir);
         mem.free(dir);
     }
-    val file:   str                          = paths.absolute(dir, "out");
-    var opened: res[fs.File, io_error.Error] = fs.create(file, 0o644);
+    val file:   str                              = paths.absolute(dir, "out");
+    var opened: res[stream.File, io_error.Error] = fs.create(file, 0o644);
     if (sel opened.err) { ret 2; }
     val wrote: bool = whole(opened.ok, View{data: "a\0b\n", len: 4});
-    fs.close(?opened.ok);
+    stream.close(?opened.ok);
     if (!wrote) { ret 3; }
 
     var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, file);

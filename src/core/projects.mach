@@ -533,8 +533,6 @@ use A: std.allocator;
 #[testing]
 use std.allocator.page;
 #[testing]
-use std.filesystem.native;
-#[testing]
 use std.memory;
 #[testing]
 use std.system.os;
@@ -591,7 +589,7 @@ test projects__are_added_found_renamed_and_deleted {
 #[testing]
 fun scratch() str {
     var temp: [512]u8;
-    if (native.temp_dir(?temp[0], 400) <= 0) { ret nil; }
+    if (os.temp_dir(?temp[0], 400) <= 0) { ret nil; }
     var seed: [8]u8;
     os.random_fill(?seed[0], 8);
     var name: Bytes = mem.list[u8]();
