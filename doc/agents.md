@@ -46,10 +46,12 @@ The rest work by name and need no screen.
 | `replace`, `edit`, `write`, `save` | change a document by text or by place, give a file all its text, save it |
 | `cursor` | put the agent's cursor somewhere, or select with it |
 | `user` | where you are and what you've selected, and with `wait` your next move |
-| `files`, `search` | the folder's files, and the lines that hold some text |
+| `files`, `search` | the folder's files, and the lines that hold some text or match a pattern |
 | `problems`, `code` | the errors and warnings, and what the language server knows of a name |
 | `shell` | run a command line and get its output, or leave it running in the Runs view |
 | `canvas`, `canvas_input` | draw in a canvas pane, and read what you did there |
+
+`search` finds text as it's written, or with `regex` a pattern in [RE2's syntax](https://github.com/briar-systems/mach-regex/blob/main/doc/guide/syntax.md), a line at a time. It searches open files as the editor holds them, unsaved changes and all. It and `files` stay out of folders whose names start with a dot unless `hidden` is set, and never go into `.git`.
 
 Changes carry the document version they were read at, and a stale one is refused. Lines and columns in documents count from 1.
 
@@ -85,5 +87,4 @@ That opens a canvas and runs the command in it, the way the banner was made. `mi
 ## Not there yet
 
 - An agent has one cursor, where you can have many.
-- `search` finds plain text, not patterns.
 - `mide canvas` reaches an editor only while MCP is on.

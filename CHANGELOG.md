@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `search` takes `regex`, which has an agent look for a pattern in RE2's syntax, in files as the editor holds them. A search takes time in proportion to what it reads whatever the pattern, and a pattern that is not one is refused with what is wrong and where (#158).
+- `files` and `search` take `hidden`, which goes into folders whose names start with a dot, all but `.git` (#158).
+
 ## [0.12.2] - 2026-12-23
 
 ### Changed

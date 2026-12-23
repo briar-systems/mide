@@ -89,9 +89,10 @@ a directory and what was read of it
 
 ```mach
 pub rec Walk {
-    root: str;
-    dirs: Vector[str];
-    at:   usize;
+    root:   str;
+    hidden: bool;
+    dirs:   Vector[str];
+    at:     usize;
 }
 ```
 
@@ -100,6 +101,7 @@ a walk of the files under a folder, a directory at a time
 | Field | Type | |
 | :--- | :--- | :--- |
 | `root` | `str` | the folder, owned |
+| `hidden` | `bool` | directories whose names start with a dot are entered, all but GIT |
 | `dirs` | `Vector[str]` | the directories found, as paths below the root, the first the root itself |
 | `at` | `usize` | the next of them to read |
 
@@ -191,10 +193,16 @@ the tree as the tree widget reads it
 ### walk_begin
 
 ```mach
-pub fun walk_begin(root: str) Walk
+pub fun walk_begin(root: str, hidden: bool) Walk
 ```
 
 start a walk of a folder
+
+| Parameter | |
+| :--- | :--- |
+| `root` | the folder |
+| `hidden` | enter the directories whose names start with a dot, all but git's own |
+| **returns** | the walk, ended with walk_end |
 
 ### walk_step
 

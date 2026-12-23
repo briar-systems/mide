@@ -19,4 +19,4 @@ Version 0.12.2.
 | [`text/`](text/README.md) |  |
 | [`ui/`](ui/README.md) |  |
 
-Depends on `json`, `toml`, `loom`, `mevl`, `std`, `git`, `tls`, `crypto`.
+Depends on `json`, `toml`, `loom`, `mevl`, `regex`, `std`, `git`, `tls`, `crypto`.
