@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-23
+
 ### Added
 
 - `search` takes `regex`, which has an agent look for a pattern in RE2's syntax, in files as the editor holds them. A search takes time in proportion to what it reads whatever the pattern, and a pattern that is not one is refused with what is wrong and where (#158).
@@ -259,7 +261,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.12.2...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/briar-systems/mide/compare/v0.12.2...v0.13.0
 [0.12.2]: https://github.com/briar-systems/mide/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/briar-systems/mide/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/briar-systems/mide/compare/v0.11.0...v0.12.0
