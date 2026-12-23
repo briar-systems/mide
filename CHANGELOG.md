@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-23
+
 ### Changed
 
 - mide builds on mach-std 11, with mevl 0.11.0 and the releases of its other libraries that do. Extensions need no change (#161).
@@ -248,7 +250,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.12.2...HEAD
+[0.12.2]: https://github.com/briar-systems/mide/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/briar-systems/mide/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/briar-systems/mide/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/briar-systems/mide/compare/v0.10.0...v0.11.0
