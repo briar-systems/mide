@@ -413,8 +413,6 @@ use A: std.allocator;
 #[testing]
 use std.allocator.page;
 #[testing]
-use std.filesystem.native;
-#[testing]
 use std.system.os;
 #[testing]
 use std.types.error.err;
@@ -450,7 +448,7 @@ test tend__reads_one_directory_again_and_keeps_what_it_held {
     mem.a = ?al;
 
     var temp: [512]u8;
-    val n:    i64 = native.temp_dir(?temp[0], 400);
+    val n:    i64 = os.temp_dir(?temp[0], 400);
     if (n <= 0) { ret 77; }
     var seed: [8]u8;
     os.random_fill(?seed[0], 8);

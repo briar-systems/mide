@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- mide builds on mach-std 11, with mevl 0.11.0 and the releases of its other libraries that do. Extensions need no change (#161).
+- Building mide needs mach 8.24.0 or later, which fixes wrong code in optimized builds (#161).
+
+### Fixed
+
+- A program the editor runs, outside a terminal, no longer starts with SIGPIPE ignored on Linux and macOS, so one that writes to a pipe nobody reads ends as it does from a shell (#161).
+
 ## [0.12.1] - 2026-12-22
 
 ### Changed
