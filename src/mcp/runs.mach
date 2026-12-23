@@ -2,8 +2,9 @@
 # writes kept and shown as it comes
 #
 # a run is nobody's terminal. its output is kept as the bytes they were, to be given back
-# whole whatever the width of a pane, and is written as it comes to a tape the user
-# watches. it has no input: what reads its input finds the end at once.
+# whole whatever the width of a pane, and is written as it comes to a shell the user watches:
+# the one of the agent that asked, or of the name it gave, so that what two agents run is not
+# mixed. it has no input: what reads its input finds the end at once.
 #
 # a run given a canvas is the program of that canvas. each line it writes that is a message
 # for a canvas is done to that one, and is no part of its output. what the user does in the
@@ -34,6 +35,8 @@ use mide.text.doc;
 use mide.text.doc.Doc;
 use grid: mide.ui.canvas;
 use mide.ui.panes;
+use mide.ui.shells;
+use mide.ui.shells.Shell;
 use mide.ui.views;
 use A: std.allocator;
 use std.allocator.page;
@@ -44,7 +47,6 @@ use std.types.bool.true;
 use std.types.error.err;
 use std.types.size.usize;
 use std.types.string.str;
-#[testing]
 use std.types.string.str_equals;
 use std.types.string.str_len;
 
@@ -54,6 +56,7 @@ val KEPT:     usize = 8;        # the runs remembered after they end
 val WAIT:     i64   = 10000;    # how long an ask waits on a run when it does not say
 val WAIT_MAX: i64   = 60000;
 val EXITED:   i64   = 1;        # a run that ended of itself, whose code is said
+val TITLE:    usize = 40;       # the longest name of a shell
 val LINE:     usize = 4194304;  # the longest line of a run that draws is looked at as a message
 
 # what a command line is given to
@@ -74,6 +77,7 @@ $or {
 # told:   how many of the bytes it wrote have been given in an answer
 # live:   it has not ended
 # code:   its exit code once it has
+# shell:  the shell it is shown in
 # canvas: the canvas it draws on, or 0
 # raw:    what it wrote that is not a whole line yet, when it draws
 # deaf:   how many messages it was not given, having left too much unread
@@ -86,15 +90,18 @@ rec Run {
     told:   usize;
     live:   bool;
     code:   i32;
+    shell:  u64;
     canvas: u64;
     raw:    Bytes;
     deaf:   usize;
 }
 
-# list: the runs, oldest first
-# born: how many there have been
-var list: Vector[*Run];
-var born: u64;
+# list:   the runs, oldest first
+# born:   how many there have been
+# opened: how many shells there have been
+var list:   Vector[*Run];
+var born:   u64;
+var opened: u64;
 
 fun find(id: u64) *Run {
     var i: usize = 0;
@@ -152,29 +159,110 @@ fun heard(a: *App, who: u64, p: *u8, n: usize) {
     if (r != nil) { tell_lines(r, p, n); }
 }
 
-# the tape the runs are shown on, or nil when its tab was closed
-fun screen(a: *App) *tape.Tape {
-    var tab:  usize = 0;
-    val leaf: usize = panes.find(?a.lay, app.AGENTS, nil, ?tab);
-    if (leaf == panes.NONE) { ret nil; }
-    ret panes.at(?a.lay, leaf).tabs.data[tab].item;
+# the shell of some number, or nil when its tab was closed
+fun shell_at(a: *App, id: u64) *Shell {
+    var i: usize = 0;
+    for {
+        val s: *Shell = nth_shell(a, i);
+        if (s == nil || s.id == id) { ret s; }
+        i = i + 1;
+    }
 }
 
-# write on the tape the runs are shown on, when it is still there
-fun show(a: *App, p: *u8, n: usize) {
-    val t: *tape.Tape = screen(a);
-    if (t == nil || n == 0) { ret; }
-    tape.write(t, p, n);
+# one of the shells there are, by its place among them as the panes hold them, or nil past
+# the last
+fun nth_shell(a: *App, at: usize) *Shell {
+    var seen: usize = 0;
+    var i:    usize = 0;
+    for (i < a.lay.nodes.len) {
+        var k: usize = 0;
+        for (panes.leaf(?a.lay, i) && k < panes.at(?a.lay, i).tabs.len) {
+            val t: *panes.Tab = ?panes.at(?a.lay, i).tabs.data[k];
+            if (t.kind == app.SHELL) {
+                if (seen == at) { ret t.item; }
+                seen = seen + 1;
+            }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    ret nil;
+}
+
+# whether a shell is anybody's to take: its agent has gone, and nothing runs in it
+fun spare(a: *App, s: *Shell) bool {
+    var i: usize = 0;
+    for (i < a.guests.len) {
+        if (a.guests.data[i].who == s.who) { ret false; }
+        i = i + 1;
+    }
+    i = 0;
+    for (i < list.len) {
+        if (list.data[i].live && list.data[i].shell == s.id) { ret false; }
+        i = i + 1;
+    }
+    ret true;
+}
+
+# the shell a command is to be shown in: the client's own of that name, else one of that
+# name nobody has any more, else a new one
+# ---
+# a:      the app
+# who:    the client, or 0 when no agent asked
+# name:   what the shell is called, or nil
+# behind: leave the pane a new one goes in as it is
+# ret:    the shell's number
+fun place(a: *App, who: usize, name: str, behind: bool) u64 {
+    var free: *Shell = nil;
+    var nth:  usize  = 1;
+    var i:    usize  = 0;
+    var s:    *Shell = nth_shell(a, 0);
+    for (s != nil) {
+        if (str_equals(mem.z(?s.name), name)) {
+            if (s.who == who)               { ret s.id; }
+            if (free == nil && spare(a, s)) { free = s; }
+        }
+        # the least number no other with no name has
+        if (name == nil && s.nth == nth) {
+            nth = nth + 1;
+            i   = 0;
+        }
+        or { i = i + 1; }
+        s = nth_shell(a, i);
+    }
+    if (free != nil) {
+        free.who = who;
+        ret free.id;
+    }
+
+    if (name != nil) { nth = 0; }
+    opened = opened + 1;
+    s      = shells.make(opened, who, name, nth);
+    val leaf: usize = views.lodge(a, panes.NONE, app.SHELL, s, behind);
+    # a pane that was there has a width for it already, and a row at least when it is folded,
+    # so that what is written to it is read whether or not it has been looked at
+    val r: geom.Rect = panes.at(?a.lay, leaf).r;
+    var h: i32       = r.h - 1;
+    if (h < 1)                               { h = 1; }
+    if (panes.at(?a.lay, leaf).tabs.len > 1) { tape.size(s.tape, r.w, h); }
+    ret s.id;
+}
+
+# write in a shell, when it is still there
+fun show(a: *App, id: u64, p: *u8, n: usize) {
+    val s: *Shell = shell_at(a, id);
+    if (s == nil || n == 0) { ret; }
+    tape.write(s.tape, p, n);
     ui.redraw(a.u);
 }
 
-fun note(a: *App, text: str, n: i64) {
+fun note(a: *App, id: u64, text: str, n: i64) {
     var line: Bytes = mem.list[u8]();
     mem.puts(?line, "\x1b[0;2m");
     mem.puts(?line, text);
     if (n >= 0) { mem.puti(?line, n); }
     mem.puts(?line, "]\x1b[0m\n");
-    show(a, line.data, line.len);
+    show(a, id, line.data, line.len);
     mem.drop[u8](?line);
 }
 
@@ -187,7 +275,7 @@ fun keep(a: *App, r: *Run, p: *u8, n: usize) {
         mem.cut[u8](?r.out, 0, over);
         r.gone = r.gone + over;
     }
-    show(a, p, n);
+    show(a, r.shell, p, n);
 }
 
 # one line of a run that draws: a message is done to its canvas, and anything else is output
@@ -249,9 +337,9 @@ fun over(a: *App, r: *Run, why: str, code: i64) {
     r.code = r.child.code;
     r.live = false;
     paint.part(a, r.id, heard, r.code);
-    if (r.out.len > 0 && r.out.data[r.out.len - 1] != '\n') { show(a, "\n", 1); }
-    if (code == EXITED)                                     { note(a, why, r.code::i64); }
-    or                                                      { note(a, why, -1); }
+    if (r.out.len > 0 && r.out.data[r.out.len - 1] != '\n') { show(a, r.shell, "\n", 1); }
+    if (code == EXITED)                                     { note(a, r.shell, why, r.code::i64); }
+    or                                                      { note(a, r.shell, why, -1); }
 }
 
 # whether any run has not ended
@@ -272,7 +360,7 @@ pub fun tick(a: *App) {
         if (c == nil) { brk; }
         var why: Bytes = mem.list[u8]();
         mem.puts(?why, "the program of the canvas was not run again: ");
-        if (draws(a, c.how.data, c.how.len, c.id, ?why) == nil) { app.say(a, app.WARNING, mem.z(?why), nil); }
+        if (draws(a, c.how.data, c.how.len, c.id, 0, nil, ?why) == nil) { app.say(a, app.WARNING, mem.z(?why), nil); }
         mem.drop[u8](?why);
     }
     var got: Bytes = mem.list[u8]();
@@ -319,8 +407,10 @@ pub fun end(a: *App) {
 # dir:    the directory it runs in
 # said:   the command as it is shown, which the run takes when it starts
 # canvas: the canvas it draws on, or 0
+# who:    the client that asked, or 0 for no agent
+# name:   the name of the shell it is shown in, or nil for the client's own
 # ret:    the run, or nil when it could not be started
-fun begin(a: *App, argv: *str, n: usize, env: *str, dir: str, said: str, canvas: u64) *Run {
+fun begin(a: *App, argv: *str, n: usize, env: *str, dir: str, said: str, canvas: u64, who: usize, name: str) *Run {
     if (list.a == nil) { list = mem.list[*Run](); }
     val r: *Run = mem.new[Run]();
     if (!proc.start(?r.child, argv, n, env, dir, canvas == 0)) {
@@ -355,23 +445,13 @@ fun begin(a: *App, argv: *str, n: usize, env: *str, dir: str, said: str, canvas:
     }
     mem.push[*Run](?list, r);
 
-    # shown where the last was, or on a tape made for it when that one was closed
-    if (screen(a) == nil) {
-        val t: *tape.Tape = tape.make();
-        # a run that draws is watched on its canvas, which its output does not come in front of
-        val leaf: usize = views.lodge(a, panes.NONE, app.AGENTS, t, canvas != 0);
-        # a pane that was there has a width for it already, and a row at least when it is folded,
-        # so that what is written to it is read whether or not it has been looked at
-        val r: geom.Rect = panes.at(?a.lay, leaf).r;
-        var h: i32       = r.h - 1;
-        if (h < 1)                               { h = 1; }
-        if (panes.at(?a.lay, leaf).tabs.len > 1) { tape.size(t, r.w, h); }
-    }
+    # one that draws is watched on its canvas, which its output does not come in front of
+    r.shell = place(a, who, name, canvas != 0);
     var line: Bytes = mem.list[u8]();
     mem.puts(?line, "\x1b[0;1m$ ");
     mem.puts(?line, said);
     mem.puts(?line, "\x1b[0m\n");
-    show(a, line.data, line.len);
+    show(a, r.shell, line.data, line.len);
     mem.drop[u8](?line);
     ret r;
 }
@@ -437,9 +517,11 @@ pub fun lasting(how: *u8, n: usize, out: *Bytes) {
 # how:    the message
 # n:      its length
 # canvas: the canvas, or 0 to make one for it
+# who:    the client that asked, or 0 for no agent
+# name:   the name of the shell it is shown in, or nil for the client's own
 # why:    receives why not
 # ret:    the run, or nil
-fun draws(a: *App, how: *u8, n: usize, canvas: u64, why: *Bytes) *Run {
+fun draws(a: *App, how: *u8, n: usize, canvas: u64, who: usize, name: str, why: *Bytes) *Run {
     # what is parsed points into its text, and the text given may be the canvas's own, which
     # is written anew from this as the program joins it
     var text: Bytes = mem.list[u8]();
@@ -498,7 +580,7 @@ fun draws(a: *App, how: *u8, n: usize, canvas: u64, why: *Bytes) *Run {
         }
         var in: str = dir;
         if (in == nil) { in = a.here; }
-        r = begin(a, argv.data, argv.len, envp, in, mem.dup(mem.z(?said)), id);
+        r = begin(a, argv.data, argv.len, envp, in, mem.dup(mem.z(?said)), id, who, name);
         if (r == nil) {
             mem.puts(why, "it could not be started: ");
             mem.puts(why, argv.data[0]);
@@ -530,7 +612,7 @@ fun draws(a: *App, how: *u8, n: usize, canvas: u64, why: *Bytes) *Run {
 # out:    receives the answer, a message: the canvas and the run, or why not
 pub fun launch(a: *App, how: *u8, n: usize, canvas: u64, out: *Bytes) {
     var why: Bytes = mem.list[u8]();
-    val r:   *Run  = draws(a, how, n, canvas, ?why);
+    val r:   *Run  = draws(a, how, n, canvas, 0, nil, ?why);
     if (r == nil) { grid.no(out, mem.z(?why)); }
     or {
         js.open(out, '{');
@@ -639,6 +721,16 @@ fun ended(a: *App, k: *Ask, late: bool) bool {
     ret true;
 }
 
+# whether a text can be the title of a shell
+fun titles(s: str) bool {
+    var n: usize = 0;
+    for (s[n] != 0) {
+        if (s[n] < 0x20 || s[n] == 0x7F || n == TITLE) { ret false; }
+        n = n + 1;
+    }
+    ret n > 0;
+}
+
 pub fun shell(a: *App, args: *js.Value, k: *Ask) {
     var r: *Run = nil;
     if (js.get(args, "run") != nil) {
@@ -665,6 +757,13 @@ pub fun shell(a: *App, args: *js.Value, k: *Ask) {
             mem.free(cmd);
             ret;
         }
+        val name: str = ask.text_of(args, "name");
+        if (name != nil && !titles(name)) {
+            ask.refuse(k, "name is the title of a tab: 1 to 40 bytes of text on one line", nil);
+            mem.free(name);
+            mem.free(cmd);
+            ret;
+        }
         var why: Bytes = mem.list[u8]();
         # one that draws is the program of its canvas, asked for as any such is
         if (canvas != 0) {
@@ -673,20 +772,21 @@ pub fun shell(a: *App, args: *js.Value, k: *Ask) {
             js.key(?how, "sh");
             js.str_n(?how, cmd, str_len(cmd));
             js.close(?how, '}');
-            r = draws(a, how.data, how.len, canvas, ?why);
+            r = draws(a, how.data, how.len, canvas, k.who, name, ?why);
             mem.drop[u8](?how);
             mem.free(cmd);
         }
         or {
             var argv: [3]str = [3]str{SHELL[0], SHELL[1], cmd};
-            r = begin(a, ?argv[0], 3, nil, a.here, cmd, 0);
+            r = begin(a, ?argv[0], 3, nil, a.here, cmd, 0, k.who, name);
             if (r == nil) {
                 mem.puts(?why, "it could not be started: ");
                 mem.puts(?why, SHELL[0]);
                 mem.free(cmd);
             }
         }
-        if (r == nil) { ask.refuse(k, mem.z(?why), nil); }
+        if (name != nil) { mem.free(name); }
+        if (r == nil)    { ask.refuse(k, mem.z(?why), nil); }
         mem.drop[u8](?why);
         if (r == nil) { ret; }
     }

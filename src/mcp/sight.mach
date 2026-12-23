@@ -28,7 +28,6 @@ use mide.lang.lsp;
 use mide.lang.problems;
 use mide.mcp.ask;
 use mide.mcp.ask.Ask;
-use mide.term.tape;
 use mide.term.terminal;
 use mide.term.terminal.Terminal;
 use mide.term.vt;
@@ -41,6 +40,7 @@ use mide.ui.canvas;
 use mide.ui.extensions;
 use mide.ui.panes;
 use mide.ui.prompt;
+use mide.ui.shells;
 use taskview: mide.ui.tasks;
 use mide.ui.views;
 use std.collections.vector.Vector;
@@ -245,6 +245,18 @@ fun tab_out(a: *App, t: *panes.Tab, b: *Bytes) {
             js.key(b, "program");
             if (c.prog == canvas.LIVE) { js.string(b, "running"); }
             or                         { js.string(b, "ended"); }
+        }
+    }
+    if (t.kind == app.SHELL) {
+        val s:     *shells.Shell = t.item;
+        var title: Bytes         = mem.list[u8]();
+        shells.label(s, ?title);
+        js.key(b, "title");
+        js.str_n(b, title.data, title.len);
+        mem.drop[u8](?title);
+        if (s.who != 0) {
+            js.key(b, "agent");
+            js.num(b, s.who::i64);
         }
     }
     js.close(b, '}');
@@ -619,8 +631,8 @@ fun canvas_line(ctx: ptr, l: usize, out: *Bytes) {
 }
 
 fun runs_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
-    val tp: *tape.Tape = t.item;
-    term_text(?tp.term, from, count, false, out);
+    val s: *shells.Shell = t.item;
+    term_text(?s.tape.term, from, count, false, out);
 }
 
 # a panel's rows, each as it reads: its mark, its text and what is said after it
@@ -665,6 +677,11 @@ val TEXT: [app.KINDS]fun(*App, *panes.Tab, i64, i64, *Bytes) = [app.KINDS]fun(*A
     runs_text
 };
 
+# whether a shell shows the commands of a client
+fun owned(s: *shells.Shell, who: usize) bool {
+    ret s.who == who;
+}
+
 pub fun read(a: *App, args: *js.Value, k: *Ask) {
     val from:  i64 = js.int(js.get(args, "from"));
     val count: i64 = js.int(js.get(args, "count"));
@@ -684,20 +701,27 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
         for (kind < app.KINDS && !str_equals(app.VIEWS[kind].name, view)) { kind = kind + 1; }
         mem.free(view);
         if (kind == app.KINDS || kind == app.DOC::usize || TEXT[kind] == nil) {
-            ask.refuse(k, "view is output, problems, terminal, extensions, canvas or agents. a document is read by `path` or `doc`, and the rest from the `screen`", nil);
+            ask.refuse(k, "view is output, problems, terminal, extensions, canvas or shell. a document is read by `path` or `doc`, and the rest from the `screen`", nil);
             ret;
         }
         var tab: panes.Tab = panes.Tab{kind: kind::u8, item: nil};
         if (app.VIEWS[kind].widget == nil) {
-            # a kind there can be several of: the first there is, as the panes lie
+            # a kind there can be several of: the first there is, as the panes lie, but for a
+            # shell the first of the one who asks when it has any
+            var own:    bool          = false;
             var leaves: Vector[usize] = mem.list[usize]();
             panes.leaves(?a.lay, a.lay.root, ?leaves);
             var i: usize = 0;
-            for (i < leaves.len && tab.item == nil) {
+            for (i < leaves.len && !own) {
                 val p: *panes.Node = panes.at(?a.lay, leaves.data[i]);
                 var j: usize       = 0;
-                for (j < p.tabs.len && tab.item == nil) {
-                    if (p.tabs.data[j].kind == kind::u8) { tab.item = p.tabs.data[j].item; }
+                for (j < p.tabs.len && !own) {
+                    val t: *panes.Tab = ?p.tabs.data[j];
+                    if (t.kind == kind::u8) {
+                        own = true;
+                        if (t.kind == app.SHELL)    { own = owned(t.item, k.who); }
+                        if (own || tab.item == nil) { tab.item = t.item; }
+                    }
                     j = j + 1;
                 }
                 i = i + 1;

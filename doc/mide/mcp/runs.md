@@ -6,8 +6,9 @@ the commands the editor runs for an agent or for a canvas: each a child on pipes
 writes kept and shown as it comes
 
 a run is nobody's terminal. its output is kept as the bytes they were, to be given back
-whole whatever the width of a pane, and is written as it comes to a tape the user
-watches. it has no input: what reads its input finds the end at once.
+whole whatever the width of a pane, and is written as it comes to a shell the user watches:
+the one of the agent that asked, or of the name it gave, so that what two agents run is not
+mixed. it has no input: what reads its input finds the end at once.
 
 a run given a canvas is the program of that canvas. each line it writes that is a message
 for a canvas is done to that one, and is no part of its output. what the user does in the

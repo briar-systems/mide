@@ -1,0 +1,65 @@
+# an agent's shell: the tab the commands an agent runs are watched in
+#
+# it is a tape with whose it is and what it is called. an agent has one, and one more for
+# each name it gives, which is how the agents that share a client's connection are told
+# apart. what is run and where it is written is the caller's.
+
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.term.tape;
+use std.types.size.usize;
+use std.types.string.str;
+
+val TITLE: str = "Agent Shell";
+
+# one shell
+# ---
+# id:   its number, never given twice in a run, which what writes to it holds
+# who:  the client whose commands it shows, or 0 for those no agent asked for
+# name: what the agent called it, empty for one it did not name
+# nth:  which it is of those with no name, from 1, or 0 for one with a name
+# tape: what the commands wrote
+pub rec Shell {
+    id:   u64;
+    who:  usize;
+    name: Bytes;
+    nth:  usize;
+    tape: *tape.Tape;
+}
+
+# a new shell with nothing on it, which the tab that shows it owns
+# ---
+# id:   its number
+# who:  the client, or 0
+# name: what it is called, which is copied, or nil
+# nth:  which it is of those with no name
+pub fun make(id: u64, who: usize, name: str, nth: usize) *Shell {
+    val s: *Shell = mem.new[Shell]();
+    s.id   = id;
+    s.who  = who;
+    s.name = mem.list[u8]();
+    s.nth  = nth;
+    s.tape = tape.make();
+    if (name != nil) { mem.puts(?s.name, name); }
+    ret s;
+}
+
+# end a shell and free it
+pub fun end(s: *Shell) {
+    tape.end(s.tape);
+    mem.drop[u8](?s.name);
+    mem.del[Shell](s);
+}
+
+# append what a shell's tab says
+pub fun label(s: *Shell, out: *Bytes) {
+    if (s.name.len > 0) {
+        mem.put(out, s.name.data, s.name.len);
+        ret;
+    }
+    mem.puts(out, TITLE);
+    if (s.nth > 1) {
+        mem.putc(out, ' ');
+        mem.puti(out, s.nth::i64);
+    }
+}
