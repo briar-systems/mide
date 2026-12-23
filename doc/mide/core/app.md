@@ -105,7 +105,7 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | `PANEL` | `Kind` | `9` | a list an extension fills, which one its item says |
 | `TASKS` | `Kind` | `10` |  |
 | `CANVAS` | `Kind` | `11` |  |
-| `AGENTS` | `Kind` | `12` |  |
+| `SHELL` | `Kind` | `12` |  |
 | `KINDS` | `usize` | `13` |  |
 | `OPENED` | `usize` | `11` | the kinds a user opens and an arrangement names: the rest are an agent's |
 | `CHOOSE_CAP` | `usize` | `128` | bytes of an empty pane's search |

@@ -48,12 +48,14 @@ The rest work by name and need no screen.
 | `user` | where you are and what you've selected, and with `wait` your next move |
 | `files`, `search` | the folder's files, and the lines that hold some text or match a pattern |
 | `problems`, `code` | the errors and warnings, and what the language server knows of a name |
-| `shell` | run a command line and get its output, or leave it running in the Agents view |
+| `shell` | run a command line and get its output, or leave it running in a tab |
 | `canvas`, `canvas_input` | draw in a canvas pane, and read what you did there |
 
 `search` finds text as it's written, or with `regex` a pattern in [RE2's syntax](https://github.com/briar-systems/mach-regex/blob/main/doc/guide/syntax.md), a line at a time. It searches open files as the editor holds them, unsaved changes and all. It and `files` stay out of folders whose names start with a dot unless `hidden` is set, and never go into `.git`.
 
 `replace` takes one `old` and `new`, or a list of them as `edits`, made as one undo step or not at all. A file that isn't open is opened in a tab behind what you're looking at. With `tab` false and `save`, the change is made and saved with no tab left, which suits a change across many files. Its undo is there when you open the file, for the last 64 changed this way. A file with unsaved changes always has a tab.
+
+Each agent's commands show in an Agent Shell tab of its own. An agent can give `shell` a `name`, and those commands show in a tab with that title, which is how to tell apart the agents that work through one client. When an agent leaves, the next one takes over its tab.
 
 `shell` waits up to a minute for a command, and one still running then is left to run. With `until_exit` the answer comes when the command ends, however long that is, and the agent can go on asking for other things meanwhile, ending the command among them.
 

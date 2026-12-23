@@ -83,7 +83,7 @@ pub val EXTENSIONS: Kind  = 8;
 pub val PANEL:      Kind  = 9;  # a list an extension fills, which one its item says
 pub val TASKS:      Kind  = 10;
 pub val CANVAS:     Kind  = 11;
-pub val AGENTS:     Kind  = 12;
+pub val SHELL:      Kind  = 12;
 pub val KINDS:      usize = 13;
 pub val OPENED:     usize = 11;  # the kinds a user opens and an arrangement names: the rest are an agent's
 
@@ -141,7 +141,7 @@ pub val VIEWS: [KINDS]Info = [KINDS]Info{
     Info{name: "panel", title: "Panel", zone: LIST, dock: DOCK_LEFT, group: 1},
     Info{name: "tasks", title: "Tasks", widget: "tasks", zone: LIST, dock: DOCK_NONE, group: 0, about: "what builds, runs and tests, to read and change", shows: "view.tasks"},
     Info{name: "canvas", title: "Canvas", zone: DRAWN, dock: DOCK_BOTTOM, group: 3},
-    Info{name: "agents", title: "Agents", zone: DRAWN, dock: DOCK_BOTTOM, group: 3, about: "the commands agents ran"}
+    Info{name: "shell", title: "Agent Shell", zone: DRAWN, dock: DOCK_BOTTOM, group: 3, about: "the commands agents ran"}
 };
 
 # what follows a build that succeeds

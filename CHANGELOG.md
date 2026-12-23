@@ -9,7 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The view of the commands agents ran is named Agents rather than Runs, and `read` takes it as view `agents` (#168).
+- The view of the commands agents ran is named Agent Shell rather than Runs, and `read` takes it as view `shell` (#168).
+- Each agent has an Agent Shell of its own, where all of them shared one and their output was mixed. One whose agent has gone is taken over by the next (#171).
+
+### Added
+
+- `shell` takes `name`, the title of the tab the command is shown in, which is used again for the same name (#171).
 
 ## [0.13.0] - 2026-12-23
 

@@ -66,6 +66,7 @@ use mide.ui.popup;
 use mide.ui.prompt;
 use mide.ui.search;
 use mide.ui.settings;
+use mide.ui.shells;
 use taskview: mide.ui.tasks;
 use mide.ui.views;
 use std.collections.vector.Vector;
@@ -95,6 +96,10 @@ fun label(a: *App, t: *panes.Tab, out: *Bytes) {
             mem.put(out, c.title.data, c.title.len);
             ret;
         }
+    }
+    if (t.kind == app.SHELL) {
+        shells.label(t.item, out);
+        ret;
     }
     mem.puts(out, app.info(t).title);
     if (t.kind == app.PROBLEMS && a.problems.len > 0) {
@@ -683,8 +688,8 @@ fun canvas_view(a: *App, leaf: usize, r: geom.Rect) {
 
 # what the commands an agent runs write, as it comes
 fun runs_view(a: *App, leaf: usize, r: geom.Rect) {
-    val t:  *tape.Tape  = panes.shown(?a.lay, leaf).item;
-    val rs: ui.Response = tape.view(a.u, app.widget(a, leaf), r, t);
+    val s:  *shells.Shell = panes.shown(?a.lay, leaf).item;
+    val rs: ui.Response   = tape.view(a.u, app.widget(a, leaf), r, s.tape);
     if (rs.focused) { app.holding(a, leaf, app.DRAWN); }
 }
 
