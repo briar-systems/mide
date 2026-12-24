@@ -26,6 +26,7 @@ use mide.core.commands;
 use mide.core.disk;
 use mide.core.docs;
 use mide.core.files;
+use mide.core.folders;
 use mide.core.kept;
 use mide.core.panels;
 use mide.core.projects;
@@ -425,7 +426,7 @@ fun remake(a: *App, t: *kept.Tab, made: *Vector[panes.Tab], gone: *Bytes) panes.
         ret panes.Tab{kind: app.DOC, item: v, preview: t.preview};
     }
     if (t.kind == kept.TERMINAL) {
-        val sh: *terminal.Terminal = views.shell(a, app.base(a), 24, 80);
+        val sh: *terminal.Terminal = views.shell(a, app.base(a, 0), 24, 80);
         ret panes.Tab{kind: app.TERMINAL, item: sh};
     }
     if (t.kind == kept.CANVAS) {
@@ -502,7 +503,7 @@ fun restore(a: *App, s: *kept.State) bool {
     val tid: u64 = tree_id();
     i = 0;
     for (i < s.views.open.len) {
-        if (paths.within(a.root, s.views.open.data[i])) { tw.set_open(a.u, tid, files.key(s.views.open.data[i]), true); }
+        if (folders.of(?a.folders, s.views.open.data[i]) != folders.NONE) { tw.set_open(a.u, tid, files.key(s.views.open.data[i]), true); }
         i = i + 1;
     }
     a.set.filter.len = 0;
@@ -568,7 +569,7 @@ fun took_file(a: *App) {
 pub fun open(a: *App, fresh: bool) bool {
     begin();
     var p: projects.Project;
-    if (fresh || !projects.of_folder(a.root, ?p)) { ret false; }
+    if (fresh || !projects.of_folder(folders.first(?a.folders).path, ?p)) { ret false; }
     keep(a, p);
     val file: str = projects.state_path(?keeping.project);
     if (file == nil) { ret false; }
@@ -591,7 +592,7 @@ pub fun open(a: *App, fresh: bool) bool {
 fun named(a: *App, answer: str) {
     var p:   projects.Project;
     var why: Bytes = mem.list[u8]();
-    if (!projects.keep(answer, a.root, ?p, ?why)) {
+    if (!projects.keep(answer, folders.first(?a.folders).path, ?p, ?why)) {
         app.say(a, app.WARNING, "not made a project: ", mem.z(?why));
         mem.drop[u8](?why);
         ret;
@@ -609,9 +610,9 @@ fun named(a: *App, answer: str) {
 # ---
 # ret: whether it is a project now
 fun adopt(a: *App) bool {
-    if (keeping.on) { ret true; }
-    if (!a.folder)  { ret false; }
-    named(a, paths.leaf(a.root));
+    if (keeping.on)        { ret true; }
+    if (!a.folders.opened) { ret false; }
+    named(a, paths.leaf(folders.first(?a.folders).path));
     ret keeping.on;
 }
 
@@ -625,11 +626,11 @@ pub fun declare() {
 
 # Project: Save This Folder as a Project, asking its name, the folder's own by default
 fun save_as(a: *App, arg: i64) {
-    if (!a.folder) {
+    if (!a.folders.opened) {
         app.say(a, app.INFO, "a project is a folder: open one as mide <folder> to make it one", nil);
         ret;
     }
-    var start: str = paths.leaf(a.root);
+    var start: str = paths.leaf(folders.first(?a.folders).path);
     if (keeping.on) { start = keeping.project.name; }
     app.asking(a, named, nil);
     prompt.ask(?a.prompt, app.Q_EXT, "save this folder as a project, named", start, true);

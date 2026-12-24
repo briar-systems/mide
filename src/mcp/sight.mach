@@ -22,6 +22,7 @@ use mide.core.app;
 use mide.core.app.App;
 use mide.core.commands;
 use mide.core.docs;
+use mide.core.folders;
 use mide.core.keymap;
 use mide.core.panels;
 use mide.lang.code;
@@ -120,7 +121,7 @@ pub fun doc_named(a: *App, id: i64) *Doc {
 pub fun path_of(a: *App, args: *js.Value) str {
     val given: str = ask.text_of(args, "path");
     if (given == nil) { ret nil; }
-    val whole: str = paths.absolute(a.here, given);
+    val whole: str = folders.whole(?a.folders, given, 0);
     mem.free(given);
     ret whole;
 }
@@ -361,7 +362,7 @@ pub fun state(a: *App, args: *js.Value, k: *Ask) {
     val b: *Bytes = ?k.out;
     js.open(b, '{');
     js.key(b, "folder");
-    js.string(b, a.here);
+    js.string(b, folders.dir(?a.folders, 0));
     js.key(b, "focus");
     js.num(b, panes.at(?a.lay, a.lay.focus).id::i64);
     js.key(b, "keyboard");

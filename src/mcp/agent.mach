@@ -21,6 +21,7 @@ use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.core.app;
 use mide.core.app.App;
+use mide.core.folders;
 use mide.mcp.ask;
 use mide.mcp.ask.Ask;
 use mide.mcp.ask.Event;
@@ -313,7 +314,7 @@ fun sync(a: *App) {
         waits   = mem.list[Ask]();
         streams = mem.list[Stream]();
     }
-    if (!link.open(?door, a.root)) { app.say(a, app.WARNING, "MCP could not be turned on: the socket could not be made", nil); }
+    if (!link.open(?door, folders.first(?a.folders).path)) { app.say(a, app.WARNING, "MCP could not be turned on: the socket could not be made", nil); }
 }
 
 # whether mcp is on, and agents can connect

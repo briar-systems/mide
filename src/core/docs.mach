@@ -12,6 +12,7 @@ use mide.core.app;
 use mide.core.app.App;
 use mide.core.calls;
 use mide.core.disk;
+use mide.core.folders;
 use mide.core.openers;
 use mide.core.panels;
 use mide.lang.language;
@@ -90,22 +91,28 @@ pub fun loaded(a: *App, path: str) *Doc {
     ret d;
 }
 
-# find the project the folder is in, and the language it is a project of
+# find the project a folder is in, and the language it is a project of
 # ---
 # a:      the app
+# at:     the folder's place
 # prefer: the language it is rather of where its folder holds the marks of several, or NONE
-pub fun place(a: *App, prefer: usize) {
-    if (a.project != nil) { mem.free(a.project); }
-    a.speaks  = language.NONE;
-    a.project = language.project(a.root, ?a.speaks, prefer);
+pub fun place(a: *App, at: usize, prefer: usize) {
+    val f: *folders.Folder = ?a.folders.list.data[at];
+    mem.free(f.project);
+    f.speaks  = language.NONE;
+    f.project = language.project(f.path, ?f.speaks, prefer);
 }
 
-# find every document's language again once the languages have changed, and the project
+# find every document's language again once the languages have changed, and the folders' projects
 pub fun respeak(a: *App) {
     if (a.spoken == language.epoch) { ret; }
     a.spoken = language.epoch;
-    place(a, a.speaks);
     var i: usize = 0;
+    for (i < a.folders.list.len) {
+        place(a, i, a.folders.list.data[i].speaks);
+        i = i + 1;
+    }
+    i = 0;
     for (i < a.docs.len) {
         disk.speak(a.docs.data[i]);
         i = i + 1;
@@ -320,7 +327,7 @@ pub fun viewer(a: *App, path: str, with: str, grab: bool) *panels.Panel {
     if (with != nil && str_equals(with, openers.TEXT))                      { ret nil; }
     if (with != nil && with[0] != 0 && openers.named(with) != openers.NONE) { ret openers.take_with(openers.named(with), path, grab); }
     var missing: str           = nil;
-    val p:       *panels.Panel = openers.take(path, peek.binary, ?a.cfg.open_with, ?missing, grab);
+    val p:       *panels.Panel = openers.take(path, peek.binary, ?app.settings_of(a, path).open_with, ?missing, grab);
     if (missing != nil) { passed_over(a, missing); }
     ret p;
 }
@@ -337,7 +344,7 @@ pub fun viewer(a: *App, path: str, with: str, grab: bool) *panels.Panel {
 pub fun reviewer(a: *App, path: str, opener: str) *panels.Panel {
     if (opener != nil) { ret viewer(a, path, opener, false); }
     var missing: str   = nil;
-    val at:      usize = openers.ruled_at(path, ?a.cfg.open_with, ?missing);
+    val at:      usize = openers.ruled_at(path, ?app.settings_of(a, path).open_with, ?missing);
     if (missing != nil)     { passed_over(a, missing); }
     if (at == openers.NONE) { ret nil; }
     ret openers.take_with(at, path, false);
@@ -530,9 +537,9 @@ pub fun save(a: *App, d: *Doc) bool {
         app.say(a, app.WARNING, "not saved, it changed on disk: ", app.name(a, d.path));
         ret false;
     }
-    if (a.cfg.trim_on_save) { trim(d); }
+    if (app.settings_of(a, d.path).trim_on_save) { trim(d); }
     val end: Pos = tb.end(?d.buf);
-    if (a.cfg.final_newline && end.col > 0) {
+    if (app.settings_of(a, d.path).final_newline && end.col > 0) {
         # the cursors stay where they are: nothing before the end moved
         var kept: Vector[Sel] = mem.list[Sel]();
         mem.put_all[Sel](?kept, d.v.sels.data, d.v.sels.len);

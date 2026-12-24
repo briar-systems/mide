@@ -308,7 +308,7 @@ pub fun format(a: *App, save: bool) bool {
     val l: *language.Language = language.at(d.lang);
     if (l != nil && d.path != nil && tools.has(?l.format)) {
         val root: str         = servers.root_of(a, l, d.path);
-        var f:    tools.Fill  = tools.Fill{cfg: ?a.cfg, home: l.home, file: d.path, root: root};
+        var f:    tools.Fill  = tools.Fill{cfg: app.settings_of(a, d.path), home: l.home, file: d.path, root: root};
         var argv: Vector[str] = mem.list[str]();
         var text: Bytes       = mem.list[u8]();
         tb.copy(?d.buf, Pos{line: 0, col: 0}, tb.end(?d.buf), ?text);

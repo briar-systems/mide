@@ -1514,7 +1514,7 @@ fun repository_ask(a: *App, arg: i64) {
 
 # load what a folder holds as dev extensions, as `mide ext dev <path>` does
 fun from_dev(a: *App, answer: str) {
-    val full:  str   = paths.absolute(a.here, answer);
+    val full:  str   = app.whole(a, answer);
     var added: Bytes = mem.list[u8]();
     var why:   Bytes = mem.list[u8]();
     if (dev.set(full, nil, false, ?added, ?why)) {

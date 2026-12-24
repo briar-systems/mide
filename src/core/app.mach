@@ -22,6 +22,7 @@ use mide.base.paths;
 use mide.core.calls;
 use mide.core.config;
 use mide.core.files;
+use mide.core.folders;
 use mide.core.keymap;
 use mide.core.panels;
 use mide.core.tasks;
@@ -604,10 +605,7 @@ pub rec Where {
 # depth:      how many colors the terminal shows, which the look mide starts with is fit to
 # cfg:        the settings
 # keys:       chord to command
-# root:       the folder the tree shows: the one opened, or the project or folder around the file that was
-# folder:     a folder was opened, so the editor stays when its last document closes
-# here:       the folder paths are named under and typed against: the one opened, else the working directory
-# project:    the project around it, the nearest folder up holding a root mark of a language, or nil
+# folders:    the folders the window has open
 # keeps:      the folder is a project mide keeps, so what is unsaved is kept as it quits
 # docs:       the open documents
 # spoken:     the count of changes to the languages the documents' languages were found at
@@ -647,13 +645,13 @@ pub rec Where {
 # outs:       each output the last good build named by its artifact, to its absolute path
 # then:       what the chain under way is for, a THEN_ value
 # tooled:     the place of the language whose tools the chain under way uses
-# speaks:     the place of the language the folder's project is in
 # runner:     the terminal the project's program and its tests run in
 # job_shown:  the job whose terminal the Output view shows, or tasks.NONE for the run terminal
 # chose:      the name of the run task the user chose, owned, or nil for its group's default
 # chose_test: the name of the test task the user chose, the same
 # tasks:      every task, made by tasks_all
 # tasks_at:   the tasks.offered they were made at, 0 when the settings changed since
+# tasks_in:   the place of the folder they are of
 # tasks_of:   the place of the language they were made for
 # tasks_era:  the language.epoch they were made at
 # servers:    every language server started, each at an address and a place it keeps
@@ -690,10 +688,7 @@ pub rec App {
     depth:      color.Depth;
     cfg:        config.Config;
     keys:       keymap.Map;
-    root:       str;
-    folder:     bool;
-    here:       str;
-    project:    str;
+    folders:    folders.Folders;
     keeps:      bool;
     docs:       Vector[*Doc];
     spoken:     usize;
@@ -734,13 +729,13 @@ pub rec App {
     shaper:     shape.Shaper;
     then:       u8;
     tooled:     usize;
-    speaks:     usize;
     runner:     terminal.Terminal;
     job_shown:  usize;
     chose:      str;
     chose_test: str;
     tasks:      Vector[tasks.Task];
     tasks_at:   u64;
+    tasks_in:   usize;
     tasks_of:   usize;
     tasks_era:  usize;
     servers:    Vector[*lsp.Server];
@@ -782,14 +777,11 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.depth    = session.capabilities().depth;
     a.unfolded = panes.NONE;
     a.keys     = mem.list[keymap.Bind]();
-    a.root     = nil;
-    a.folder   = false;
-    a.here     = nil;
-    a.project  = nil;
-    a.keeps    = false;
-    a.page     = 20;
-    a.docs     = mem.list[*Doc]();
-    a.spoken   = language.epoch;
+    folders.init(?a.folders);
+    a.keeps  = false;
+    a.page   = 20;
+    a.docs   = mem.list[*Doc]();
+    a.spoken = language.epoch;
     panes.init(?a.lay);
     a.editor      = a.lay.root;
     a.into        = a.lay.root;
@@ -810,7 +802,6 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.problem  = 0;
     a.then     = THEN_NOTHING;
     a.tooled   = 0 - 1;
-    a.speaks   = 0 - 1;
     a.jobs     = mem.list[Job]();
     a.out      = nil;
     a.outs     = pairs.make();
@@ -821,6 +812,7 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.chose_test   = nil;
     a.tasks        = mem.list[tasks.Task]();
     a.tasks_at     = 0;
+    a.tasks_in     = 0;
     a.tasks_of     = language.NONE;
     a.tasks_era    = 0;
     a.servers      = mem.list[*lsp.Server]();
@@ -891,8 +883,9 @@ pub fun shown(a: *App) *Doc {
 # how a document's text is laid out, from the settings and its language
 pub fun opts(a: *App, d: *Doc) edit.Opts {
     var o: edit.Opts;
-    o.tab     = a.cfg.tab::i32;
-    o.spaces  = a.cfg.spaces;
+    val c: *config.Config = settings_of(a, d.path);
+    o.tab     = c.tab::i32;
+    o.spaces  = c.spaces;
     o.comment = nil;
     val l: *language.Language = language.at(d.lang);
     if (l != nil) {
@@ -920,16 +913,57 @@ pub fun say(a: *App, level: u8, text: str, more: str) {
     ui.redraw(a.u);
 }
 
-# the folder tools run in: the project, else the folder opened, else the working directory
-pub fun base(a: *App) str {
-    if (a.project != nil) { ret a.project; }
-    ret a.here;
+# the folder being worked in: the one the document shown is in, else the first
+pub fun working(a: *App) usize {
+    val d: *Doc = shown(a);
+    if (d != nil) {
+        val at: usize = folders.of(?a.folders, d.path);
+        if (at != folders.NONE) { ret at; }
+    }
+    ret 0;
 }
 
-# whether the root is a place to work in, a folder that was opened or a project, and not
-# just whatever folder a lone file happens to lie in
-pub fun based(a: *App) bool {
-    ret a.folder || a.project != nil;
+# the folder a path is in, else the one being worked in
+pub fun folder_of(a: *App, path: str) usize {
+    val at: usize = folders.of(?a.folders, path);
+    if (at != folders.NONE) { ret at; }
+    ret working(a);
+}
+
+# the folder tools run in for one of the window's: its project, else itself, else, with none
+# opened, the working directory
+pub fun base(a: *App, at: usize) str {
+    val f: *folders.Folder = ?a.folders.list.data[at];
+    if (f.project != nil) { ret f.project; }
+    ret folders.dir(?a.folders, at);
+}
+
+# whether a folder is a place to work in, one that was opened or a project, and not just
+# whatever folder a lone file happens to lie in
+pub fun based(a: *App, at: usize) bool {
+    ret a.folders.opened || a.folders.list.data[at].project != nil;
+}
+
+# the settings of what is in one of the window's folders
+#
+# they are the window's, but for what the folder's own file says of its files, its language's
+# tools and its tasks. how the window looks and which keys it takes are asked of a.cfg.
+pub fun settings(a: *App, at: usize) *config.Config {
+    val own: *config.Config = a.folders.list.data[at].cfg;
+    if (own == nil) { ret ?a.cfg; }
+    ret own;
+}
+
+# the settings of a file, by the folder it is in, the window's for one in none
+pub fun settings_of(a: *App, path: str) *config.Config {
+    val at: usize = folders.of(?a.folders, path);
+    if (at == folders.NONE) { ret ?a.cfg; }
+    ret settings(a, at);
+}
+
+# the whole path of a name in the interface, or of what was typed for one, owned by the caller
+pub fun whole(a: *App, given: str) str {
+    ret folders.whole(?a.folders, given, working(a));
 }
 
 # make the folder opened a project mide keeps, under its own name, when it is not one yet,
@@ -978,16 +1012,18 @@ pub fun building(a: *App) bool {
     ret false;
 }
 
-# every task: the language's own, those extensions offer and the settings', made again when
-# any of them changed
+# every task of a folder: the language's own, those extensions offer and the settings', made
+# again when any of them changed
 # ---
 # a:    the app
+# at:   the folder's place
 # lang: the place of the language whose tools make tasks, or language.NONE
-pub fun tasks_all(a: *App, lang: usize) *Vector[tasks.Task] {
-    if (a.tasks_at != tasks.offered || a.tasks_of != lang || a.tasks_era != language.epoch) {
+pub fun tasks_all(a: *App, at: usize, lang: usize) *Vector[tasks.Task] {
+    if (a.tasks_at != tasks.offered || a.tasks_in != at || a.tasks_of != lang || a.tasks_era != language.epoch) {
         tasks.free(?a.tasks);
-        a.tasks     = tasks.all(language.at(lang), ?a.cfg.tasks);
+        a.tasks     = tasks.all(language.at(lang), ?settings(a, at).tasks);
         a.tasks_at  = tasks.offered;
+        a.tasks_in  = at;
         a.tasks_of  = lang;
         a.tasks_era = language.epoch;
     }
@@ -1109,14 +1145,14 @@ pub fun used(a: *App, leaf: usize) {
     if (t != nil && t.kind == DOC) { a.editor = leaf; }
 }
 
-# a path as the interface names it: under the folder when it is, whole otherwise
+# a path as the interface names it: under its folder when it is in one, whole otherwise
 # ---
 # a:   the app
 # p:   the path, or nil
 # ret: the name, borrowed from p
 pub fun name(a: *App, p: str) str {
     if (p == nil) { ret "untitled"; }
-    ret paths.under(a.here, p);
+    ret folders.name(?a.folders, p);
 }
 
 # note that the editor itself asks the next question, and what its answer goes to

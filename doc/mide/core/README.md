@@ -14,6 +14,7 @@
 | [`editing`](editing.md) | what the commands that act on the shown document do: typing's relatives, the clipboard, undo, and what is asked of the language server about the cursor |
 | [`files`](files.md) | the file tree: a directory read as it is opened, as the tree widget's source |
 | [`filing`](filing.md) | filing: making, renaming, moving and deleting files and folders from the file tree |
+| [`folders`](folders.md) | the folders a window has open, and how the paths in them are named and typed |
 | [`kept`](kept.md) | what a project keeps of the editor, as the text of its state file and back |
 | [`keymap`](keymap.md) | key chords: reading "ctrl+shift+p", showing one, and the table from chord to command |
 | [`openers`](openers.md) | openers: extensions that open files in views of their own, in place of a text document |

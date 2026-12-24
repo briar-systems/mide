@@ -64,7 +64,7 @@ val NAMES: [config.SOURCES]str = [config.SOURCES]str{"yours", "project", "folder
 # ---
 # make: for the project's own, make the folder a project first when it is not one
 fun target(a: *App, make: bool) str {
-    ret commands.settings_file(a, a.set.to, make);
+    ret commands.settings_file(a, a.set.to, 0, make);
 }
 
 # read the settings as they stand under the files before each source, so a row can say
@@ -521,9 +521,9 @@ fun next_place(a: *App, to: config.Source) config.Source {
     var n: config.Source = to;
     for {
         n = ((n::usize + 1) % config.SOURCES)::config.Source;
-        if (n == config.YOURS)                  { ret n; }
-        if (n == config.PROJECT && a.folder)    { ret n; }
-        if (n == config.FOLDER && app.based(a)) { ret n; }
+        if (n == config.YOURS)                       { ret n; }
+        if (n == config.PROJECT && a.folders.opened) { ret n; }
+        if (n == config.FOLDER && app.based(a, 0))   { ret n; }
     }
 }
 
@@ -532,7 +532,7 @@ fun change(a: *App, e: app.Entry, table: *config.Rows) {
     val s: *app.Settings = ?a.set;
     if (e.what == app.ROW_FILE) {
         s.to = next_place(a, s.to);
-        if (s.to == config.YOURS && !app.based(a)) { app.say(a, app.INFO, "no folder is open to keep settings of its own", nil); }
+        if (s.to == config.YOURS && !app.based(a, 0)) { app.say(a, app.INFO, "no folder is open to keep settings of its own", nil); }
         ret;
     }
     s.at = e;

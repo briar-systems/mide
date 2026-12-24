@@ -14,6 +14,7 @@ use mide.core.app;
 use mide.core.app.App;
 use mide.core.docs;
 use mide.core.files;
+use mide.core.folders;
 use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.ui.panes;
@@ -57,6 +58,12 @@ fun is_folder(path: str) bool {
     ret sel got.ok && got.ok && !(sel link.ok && link.ok);
 }
 
+# whether a path is one of the folders the window has open
+fun is_open(a: *App, path: str) bool {
+    val at: usize = folders.of(?a.folders, path);
+    ret at != folders.NONE && str_equals(a.folders.list.data[at].path, path);
+}
+
 # remember what the question about to be asked is about
 fun about(a: *App, path: str, title: str, more: str) {
     mem.free(a.filing.at);
@@ -68,11 +75,12 @@ fun about(a: *App, path: str, title: str, more: str) {
 
 # put the tree's selection on a path and bring it into view, the folders above it open
 fun reach(a: *App, path: str) {
-    val tid:  u64   = ui.id(a.u, app.VIEWS[app.FILES].widget);
-    val root: usize = str_len(a.root);
-    var up:   Bytes = mem.list[u8]();
-    var i:    usize = root + 1;
-    for (paths.within(a.root, path) && i < str_len(path)) {
+    val tid: u64   = ui.id(a.u, app.VIEWS[app.FILES].widget);
+    val in:  usize = folders.of(?a.folders, path);
+    if (in == folders.NONE) { ret; }
+    var up: Bytes = mem.list[u8]();
+    var i:  usize = str_len(a.folders.list.data[in].path) + 1;
+    for (i < str_len(path)) {
         if (paths.is_separator(path[i])) {
             up.len = 0;
             mem.put(?up, path, i);
@@ -98,8 +106,8 @@ fun show(a: *App, path: str) {
 # d: the document being worked on, or nil
 pub fun follow(a: *App, d: *Doc) {
     var now: u64 = 0;
-    if (d != nil && d.path != nil && paths.within(a.root, d.path)) { now = files.key(d.path); }
-    if (now == a.followed)                                         { ret; }
+    if (d != nil && d.path != nil && folders.of(?a.folders, d.path) != folders.NONE) { now = files.key(d.path); }
+    if (now == a.followed)                                                           { ret; }
     a.followed = now;
     if (now != 0 && a.cfg.tree_follow) { reach(a, d.path); }
 }
@@ -114,7 +122,7 @@ pub fun create(a: *App, arg: i64) {
     if (e.dir) { mem.puts(?in, e.path); }
     or         { above(e.path, ?in); }
     var name: str = app.name(a, mem.z(?in));
-    if (str_equals(mem.z(?in), a.root)) { name = paths.leaf(a.root); }
+    if (is_open(a, mem.z(?in))) { name = paths.leaf(mem.z(?in)); }
     if (arg == 1) {
         about(a, mem.z(?in), "New Folder in ", name);
         prompt.ask(?a.prompt, app.Q_NEW_FOLDER, mem.z(?a.filing.title), nil, true);
@@ -129,19 +137,19 @@ pub fun create(a: *App, arg: i64) {
 # ask where the chosen entry is to go: a new name, or a path to another folder
 pub fun rename(a: *App, arg: i64) {
     val e: *files.Entry = chosen(a);
-    if (str_equals(e.path, a.root)) {
+    if (is_open(a, e.path)) {
         app.say(a, app.INFO, "the folder that is open is not renamed from inside it", nil);
         ret;
     }
     about(a, e.path, "Rename or Move To", nil);
-    prompt.ask(?a.prompt, app.Q_MOVE, mem.z(?a.filing.title), paths.under(a.root, e.path), true);
+    prompt.ask(?a.prompt, app.Q_MOVE, mem.z(?a.filing.title), app.name(a, e.path), true);
     prompt.edit(?a.prompt);
 }
 
 # ask whether the chosen entry is to be deleted
 pub fun delete(a: *App, arg: i64) {
     val e: *files.Entry = chosen(a);
-    if (str_equals(e.path, a.root)) {
+    if (is_open(a, e.path)) {
         app.say(a, app.INFO, "the folder that is open is not deleted from inside it", nil);
         ret;
     }
@@ -149,12 +157,12 @@ pub fun delete(a: *App, arg: i64) {
     var text: Bytes = mem.list[u8]();
     if (is_folder(e.path)) {
         mem.puts(?text, "Delete the folder ");
-        mem.puts(?text, paths.under(a.root, e.path));
+        mem.puts(?text, app.name(a, e.path));
         mem.puts(?text, " and everything in it, for good");
     }
     or {
         mem.puts(?text, "Delete ");
-        mem.puts(?text, paths.under(a.root, e.path));
+        mem.puts(?text, app.name(a, e.path));
         mem.puts(?text, " for good");
     }
     app.question(a, app.ASK_DELETE, mem.z(?text), nil);
@@ -196,7 +204,7 @@ fun make(a: *App, text: str, folder: bool) {
 # move the entry asked about to the path that was named
 fun move(a: *App, text: str) {
     val from: str = a.filing.at;
-    val to:   str = paths.absolute(a.root, text);
+    val to:   str = app.whole(a, text);
     if (str_equals(from, to)) {
         mem.free(to);
         ret;
@@ -249,7 +257,7 @@ fun shut(a: *App, d: *Doc) {
 # delete the entry asked about, after a yes
 pub fun agreed(a: *App) {
     val path: str = a.filing.at;
-    if (path == nil || !paths.within(a.root, path) || str_equals(path, a.root)) { ret; }
+    if (path == nil || folders.of(?a.folders, path) == folders.NONE || is_open(a, path)) { ret; }
     # a link is taken away as the one file it is, wherever it leads
     var ok: bool = false;
     if (is_folder(path)) {

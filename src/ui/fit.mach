@@ -12,6 +12,7 @@ use mide.base.paths;
 use mide.core.app;
 use mide.core.app.App;
 use mide.core.files;
+use mide.core.folders;
 use mide.lang.problems;
 use tb: mide.text.buffer;
 use mide.text.doc.Doc;
@@ -47,7 +48,7 @@ fun doc_wide(a: *App, leaf: usize) i32 {
 # the file tree: the folder's name over it, and its widest open row
 fun files_wide(a: *App, leaf: usize) i32 {
     var src: tw.Source = files.source(?a.tree);
-    ret geom.max(tw.width(a.u, "tree", ?src), 1 + ui.text_width(paths.leaf(a.root))) + 1;
+    ret geom.max(tw.width(a.u, "tree", ?src), 1 + ui.text_width(paths.leaf(folders.first(?a.folders).path))) + 1;
 }
 
 # the outline: a symbol's indent, its name and what is said of it

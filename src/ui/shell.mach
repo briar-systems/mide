@@ -32,6 +32,7 @@ use mide.core.config;
 use mide.core.docs;
 use mide.core.files;
 use mide.core.filing;
+use mide.core.folders;
 use mide.core.keymap;
 use mide.core.panels;
 use mide.core.runner;
@@ -279,7 +280,7 @@ fun files_view(a: *App, leaf: usize, r: geom.Rect) {
     val u:    *ui.Ui    = a.u;
     var area: geom.Rect = r;
     val head: geom.Rect = geom.cut_top(?area, 1);
-    ui.print_in(u, geom.rect(head.x + 1, head.y, head.w - 1, 1), paths.leaf(a.root), title(a, leaf));
+    ui.print_in(u, geom.rect(head.x + 1, head.y, head.w - 1, 1), paths.leaf(folders.first(?a.folders).path), title(a, leaf));
 
     val d: *Doc = app.shown(a);
     files.mark(?a.tree, nil);

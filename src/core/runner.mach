@@ -22,6 +22,7 @@ use mide.core.app.Job;
 use mide.core.disk;
 use mide.core.docs;
 use mide.core.files;
+use mide.core.folders;
 use mide.core.tasks;
 use mide.core.tasks.Task;
 use mide.lang.build;
@@ -92,11 +93,13 @@ fun project(a: *App, root: *str) usize {
             ret d.lang;
         }
     }
-    if (a.project != nil && language.at(a.speaks) != nil) {
-        @root = mem.dup(a.project);
-        ret a.speaks;
+    val at: usize           = app.working(a);
+    val in: *folders.Folder = ?a.folders.list.data[at];
+    if (in.project != nil && language.at(in.speaks) != nil) {
+        @root = mem.dup(in.project);
+        ret in.speaks;
     }
-    if (app.based(a)) { @root = mem.dup(app.base(a)); }
+    if (app.based(a, at)) { @root = mem.dup(app.base(a, at)); }
     ret language.NONE;
 }
 
@@ -113,7 +116,7 @@ pub fun list(a: *App) *Vector[Task] {
     var root: str   = nil;
     val lang: usize = project(a, ?root);
     mem.free(root);
-    ret app.tasks_all(a, lang);
+    ret app.tasks_all(a, app.working(a), lang);
 }
 
 # what fills the holes of a command line now
@@ -121,7 +124,7 @@ pub fun list(a: *App) *Vector[Task] {
 # lang: the place of the language whose settings fill a tool's own holes, or language.NONE
 # root: the project's folder
 fun fill(a: *App, lang: usize, root: str) tools.Fill {
-    var f: tools.Fill = tools.Fill{cfg: ?a.cfg, root: root, out: a.out};
+    var f: tools.Fill = tools.Fill{cfg: app.settings(a, app.working(a)), root: root, out: a.out};
     val l: *Language  = language.at(lang);
     if (l != nil) { f.home = l.home; }
     val d: *Doc = app.shown(a);
@@ -364,7 +367,7 @@ pub fun begin(a: *App, group: tasks.Group, then: u8) {
     var root: str   = nil;
     val lang: usize = project(a, ?root);
     fin { mem.free(root); }
-    val all: *Vector[Task] = app.tasks_all(a, lang);
+    val all: *Vector[Task] = app.tasks_all(a, app.working(a), lang);
     val at:  usize         = tasks.chosen(all, group, app.chose_in(a, group));
     if (at == tasks.NONE) {
         app.say(a, app.WARNING, none_in(group), nil);
@@ -378,7 +381,7 @@ pub fun begin_named(a: *App, name: str) {
     var root: str   = nil;
     val lang: usize = project(a, ?root);
     fin { mem.free(root); }
-    val all: *Vector[Task] = app.tasks_all(a, lang);
+    val all: *Vector[Task] = app.tasks_all(a, app.working(a), lang);
     val at:  usize         = tasks.find(all, name);
     if (at == tasks.NONE) {
         app.say(a, app.WARNING, "there is no task called ", name);

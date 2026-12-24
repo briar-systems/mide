@@ -158,15 +158,15 @@ fun choose(a: *App, arg: i64) {
         mem.puts(?id, t.name);
         item(a, t.name, mem.z(?text), mem.z(?id));
     }
-    if (a.folder) { item(a, "New, in This Project's Settings", "kept with the project, yours alone", NEW_PROJECT); }
-    if (a.folder && now != tasks.NONE && all.data[now].from >= tasks.OFFERED) {
+    if (a.folders.opened) { item(a, "New, in This Project's Settings", "kept with the project, yours alone", NEW_PROJECT); }
+    if (a.folders.opened && now != tasks.NONE && all.data[now].from >= tasks.OFFERED) {
         text.len = 0;
         mem.puts(?text, "Keep ");
         mem.puts(?text, all.data[now].name);
         mem.puts(?text, " in This Project's Settings");
         item(a, mem.z(?text), "to change it as yours", KEEP);
     }
-    if (app.based(a)) {
+    if (app.based(a, 0)) {
         item(a, "New, in This Folder's .mide.toml", "goes with the folder, to share", NEW_FOLDER);
         if (now != tasks.NONE && all.data[now].from == config.PROJECT) {
             text.len = 0;
@@ -189,7 +189,7 @@ fun picked(a: *App, id: str) {
 
 # choose a task of the group by name, and keep the choice with the project
 pub fun set(a: *App, name: str) {
-    if (a.folder && !a.keeps && app.adopt != nil) { app.adopt(a); }
+    if (a.folders.opened && !a.keeps && app.adopt != nil) { app.adopt(a); }
     if (group == tasks.TEST) {
         mem.free(a.chose_test);
         a.chose_test = mem.dup(name);
@@ -235,7 +235,7 @@ fun fresh(a: *App, out: *Bytes) {
 # show: the file is shown, where false leaves it as the settings it is read as
 # ret:  whether it was written
 fun append(a: *App, from: config.Source, add: *Bytes, line: usize, show: bool) bool {
-    val path: str = commands.settings_file(a, from, true);
+    val path: str = commands.settings_file(a, from, app.working(a), true);
     if (path == nil) {
         app.say(a, app.ERROR, "no file to keep that in", nil);
         ret false;
@@ -338,7 +338,7 @@ pub fun share(a: *App, t: *Task, show: bool) {
     var copy: Task = tasks.copy(t);
     fin { tasks.task_dnit(?copy); }
     if (!keep(a, ?copy, config.FOLDER, show)) { ret; }
-    val path: str = commands.settings_file(a, config.PROJECT, false);
+    val path: str = commands.settings_file(a, config.PROJECT, 0, false);
     if (path == nil) { ret; }
     setfile.item_cut(a, path, "task", copy.name);
     mem.free(path);

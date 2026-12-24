@@ -13,7 +13,7 @@ is asked for and is not on screen, and any pane takes any kind.
 
 Source: [`src/core/app.mach`](../../../src/core/app.mach)
 
-Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), [`mide.core.keymap`](keymap.md), [`mide.core.tasks`](tasks.md), [`mide.lang.build`](../lang/build.md), [`mide.lang.dap`](../lang/dap.md), [`mide.lang.language`](../lang/language.md), [`mide.lang.lsp`](../lang/lsp.md), [`mide.lang.problems`](../lang/problems.md), [`mide.lang.shape`](../lang/shape.md), [`mide.sys.watch`](../sys/watch.md), [`mide.term.terminal`](../term/terminal.md), [`mide.text.doc`](../text/doc.md), [`mide.text.edit`](../text/edit.md), [`mide.ui.body.choice`](../ui/body/choice.md), [`mide.ui.body.chord`](../ui/body/chord.md), [`mide.ui.body.color`](../ui/body/color.md), [`mide.ui.body.entries`](../ui/body/entries.md), [`mide.ui.body.number`](../ui/body/number.md), [`mide.ui.body.table`](../ui/body/table.md), [`mide.ui.body.text`](../ui/body/text.md), [`mide.ui.body.yesno`](../ui/body/yesno.md), [`mide.ui.panes`](../ui/panes.md), [`mide.ui.popup`](../ui/popup.md), [`mide.ui.prompt`](../ui/prompt.md).
+Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), [`mide.core.folders`](folders.md), [`mide.core.keymap`](keymap.md), [`mide.core.tasks`](tasks.md), [`mide.lang.build`](../lang/build.md), [`mide.lang.dap`](../lang/dap.md), [`mide.lang.language`](../lang/language.md), [`mide.lang.lsp`](../lang/lsp.md), [`mide.lang.problems`](../lang/problems.md), [`mide.lang.shape`](../lang/shape.md), [`mide.sys.watch`](../sys/watch.md), [`mide.term.terminal`](../term/terminal.md), [`mide.text.doc`](../text/doc.md), [`mide.text.edit`](../text/edit.md), [`mide.ui.body.choice`](../ui/body/choice.md), [`mide.ui.body.chord`](../ui/body/chord.md), [`mide.ui.body.color`](../ui/body/color.md), [`mide.ui.body.entries`](../ui/body/entries.md), [`mide.ui.body.number`](../ui/body/number.md), [`mide.ui.body.table`](../ui/body/table.md), [`mide.ui.body.text`](../ui/body/text.md), [`mide.ui.body.yesno`](../ui/body/yesno.md), [`mide.ui.panes`](../ui/panes.md), [`mide.ui.popup`](../ui/popup.md), [`mide.ui.prompt`](../ui/prompt.md).
 
 | Type | | |
 | :--- | :--- | :--- |
@@ -51,13 +51,18 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | [`shown`](#shown) | the document being worked on: what the pane a document was last used in shows, or nil |
 | [`opts`](#opts) | how a document's text is laid out, from the settings and its language |
 | [`say`](#say) | show a message in the status bar |
-| [`base`](#base) | the folder tools run in: the project, else the folder opened, else the working directory |
-| [`based`](#based) | whether the root is a place to work in, a folder that was opened or a project, and not just whatever folder a lone file happens to lie in |
+| [`working`](#working) | the folder being worked in: the one the document shown is in, else the first |
+| [`folder_of`](#folder_of) | the folder a path is in, else the one being worked in |
+| [`base`](#base) | the folder tools run in for one of the window's: its project, else itself, else, with none opened, the working directory |
+| [`based`](#based) | whether a folder is a place to work in, one that was opened or a project, and not just whatever folder a lone file happens to lie in |
+| [`settings`](#settings-1) | the settings of what is in one of the window's folders |
+| [`settings_of`](#settings_of) | the settings of a file, by the folder it is in, the window's for one in none |
+| [`whole`](#whole) | the whole path of a name in the interface, or of what was typed for one, owned by the caller |
 | [`running`](#running) | whether a program the editor ran is going: the run terminal's, or a task's in its own |
 | [`boxed`](#boxed) | whether a popup is open over a view, which has the keys |
 | [`busy`](#busy) | whether anything the editor ran is under way: the run terminal's program, or a task of a chain, past background tasks that are ready and run on until they are stopped |
 | [`building`](#building) | whether a task runs quietly, as a build that reads its records does |
-| [`tasks_all`](#tasks_all) | every task: the language's own, those extensions offer and the settings', made again when any of them changed |
+| [`tasks_all`](#tasks_all) | every task of a folder: the language's own, those extensions offer and the settings', made again when any of them changed |
 | [`chose_in`](#chose_in) | the name the user chose in a group, or nil |
 | [`info_of`](#info_of) | what a view is: its kind's row, but for a panel, which says its own name, title and side |
 | [`info`](#info-1) | what a tab's view is |
@@ -70,7 +75,7 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | [`resume`](#resume) | put the keys kept from the last frame before this frame's |
 | [`holding`](#holding) | a pane's widget holds the keyboard, unless it is already on its way elsewhere |
 | [`used`](#used) | note the pane the keyboard is in, and what that makes it for documents |
-| [`name`](#name) | a path as the interface names it: under the folder when it is, whole otherwise |
+| [`name`](#name) | a path as the interface names it: under its folder when it is in one, whole otherwise |
 | [`asking`](#asking) | note that the editor itself asks the next question, and what its answer goes to |
 | [`question`](#question) | ask a yes or no question, a yes doing what an ASK_ value names |
 | [`share_clip`](#share_clip) | hand the copied text to the terminal's clipboard too, by OSC 52 |
@@ -776,10 +781,7 @@ pub rec App {
     depth:      loom.core.color.Depth;
     cfg:        mide.core.config.Config;
     keys:       mide.core.keymap.Map;
-    root:       str;
-    folder:     bool;
-    here:       str;
-    project:    str;
+    folders:    mide.core.folders.Folders;
     keeps:      bool;
     docs:       Vector[*Doc];
     spoken:     usize;
@@ -820,13 +822,13 @@ pub rec App {
     shaper:     mide.lang.shape.Shaper;
     then:       u8;
     tooled:     usize;
-    speaks:     usize;
     runner:     mide.term.terminal.Terminal;
     job_shown:  usize;
     chose:      str;
     chose_test: str;
     tasks:      Vector[mide.core.tasks.Task];
     tasks_at:   u64;
+    tasks_in:   usize;
     tasks_of:   usize;
     tasks_era:  usize;
     servers:    Vector[*mide.lang.lsp.Server];
@@ -871,10 +873,7 @@ everything the editor is
 | `depth` | `loom.core.color.Depth` | how many colors the terminal shows, which the look mide starts with is fit to |
 | `cfg` | `mide.core.config.Config` | the settings |
 | `keys` | `mide.core.keymap.Map` | chord to command |
-| `root` | `str` | the folder the tree shows: the one opened, or the project or folder around the file that was |
-| `folder` | `bool` | a folder was opened, so the editor stays when its last document closes |
-| `here` | `str` | the folder paths are named under and typed against: the one opened, else the working directory |
-| `project` | `str` | the project around it, the nearest folder up holding a root mark of a language, or nil |
+| `folders` | `mide.core.folders.Folders` | the folders the window has open |
 | `keeps` | `bool` | the folder is a project mide keeps, so what is unsaved is kept as it quits |
 | `docs` | `Vector[*Doc]` | the open documents |
 | `spoken` | `usize` | the count of changes to the languages the documents' languages were found at |
@@ -914,13 +913,13 @@ everything the editor is
 | `outs` | `Vector[Pair]` | each output the last good build named by its artifact, to its absolute path |
 | `then` | `u8` | what the chain under way is for, a THEN_ value |
 | `tooled` | `usize` | the place of the language whose tools the chain under way uses |
-| `speaks` | `usize` | the place of the language the folder's project is in |
 | `runner` | `mide.term.terminal.Terminal` | the terminal the project's program and its tests run in |
 | `job_shown` | `usize` | the job whose terminal the Output view shows, or tasks.NONE for the run terminal |
 | `chose` | `str` | the name of the run task the user chose, owned, or nil for its group's default |
 | `chose_test` | `str` | the name of the test task the user chose, the same |
 | `tasks` | `Vector[mide.core.tasks.Task]` | every task, made by tasks_all |
 | `tasks_at` | `u64` | the tasks.offered they were made at, 0 when the settings changed since |
+| `tasks_in` | `usize` | the place of the folder they are of |
 | `tasks_of` | `usize` | the place of the language they were made for |
 | `tasks_era` | `usize` | the language.epoch they were made at |
 | `servers` | `Vector[*mide.lang.lsp.Server]` | every language server started, each at an address and a place it keeps |
@@ -1001,22 +1000,66 @@ show a message in the status bar
 | `text` | the message |
 | `more` | appended to it, or nil |
 
+### working
+
+```mach
+pub fun working(a: *App) usize
+```
+
+the folder being worked in: the one the document shown is in, else the first
+
+### folder_of
+
+```mach
+pub fun folder_of(a: *App, path: str) usize
+```
+
+the folder a path is in, else the one being worked in
+
 ### base
 
 ```mach
-pub fun base(a: *App) str
+pub fun base(a: *App, at: usize) str
 ```
 
-the folder tools run in: the project, else the folder opened, else the working directory
+the folder tools run in for one of the window's: its project, else itself, else, with none
+opened, the working directory
 
 ### based
 
 ```mach
-pub fun based(a: *App) bool
+pub fun based(a: *App, at: usize) bool
 ```
 
-whether the root is a place to work in, a folder that was opened or a project, and not
-just whatever folder a lone file happens to lie in
+whether a folder is a place to work in, one that was opened or a project, and not just
+whatever folder a lone file happens to lie in
+
+### settings
+
+```mach
+pub fun settings(a: *App, at: usize) *mide.core.config.Config
+```
+
+the settings of what is in one of the window's folders
+
+they are the window's, but for what the folder's own file says of its files, its language's
+tools and its tasks. how the window looks and which keys it takes are asked of a.cfg.
+
+### settings_of
+
+```mach
+pub fun settings_of(a: *App, path: str) *mide.core.config.Config
+```
+
+the settings of a file, by the folder it is in, the window's for one in none
+
+### whole
+
+```mach
+pub fun whole(a: *App, given: str) str
+```
+
+the whole path of a name in the interface, or of what was typed for one, owned by the caller
 
 ### running
 
@@ -1054,15 +1097,16 @@ whether a task runs quietly, as a build that reads its records does
 ### tasks_all
 
 ```mach
-pub fun tasks_all(a: *App, lang: usize) *Vector[mide.core.tasks.Task]
+pub fun tasks_all(a: *App, at: usize, lang: usize) *Vector[mide.core.tasks.Task]
 ```
 
-every task: the language's own, those extensions offer and the settings', made again when
-any of them changed
+every task of a folder: the language's own, those extensions offer and the settings', made
+again when any of them changed
 
 | Parameter | |
 | :--- | :--- |
 | `a` | the app |
+| `at` | the folder's place |
 | `lang` | the place of the language whose tools make tasks, or language.NONE |
 
 ### chose_in
@@ -1177,7 +1221,7 @@ note the pane the keyboard is in, and what that makes it for documents
 pub fun name(a: *App, p: str) str
 ```
 
-a path as the interface names it: under the folder when it is, whole otherwise
+a path as the interface names it: under its folder when it is in one, whole otherwise
 
 | Parameter | |
 | :--- | :--- |

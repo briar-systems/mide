@@ -25,6 +25,7 @@ use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.core.app;
 use mide.core.app.App;
+use mide.core.folders;
 use mide.mcp.ask;
 use mide.mcp.ask.Ask;
 use mide.mcp.paint;
@@ -579,7 +580,7 @@ fun draws(a: *App, how: *u8, n: usize, canvas: u64, who: usize, name: str, why: 
             made = true;
         }
         var in: str = dir;
-        if (in == nil) { in = a.here; }
+        if (in == nil) { in = folders.dir(?a.folders, 0); }
         r = begin(a, argv.data, argv.len, envp, in, mem.dup(mem.z(?said)), id, who, name);
         if (r == nil) {
             mem.puts(why, "it could not be started: ");
@@ -778,7 +779,7 @@ pub fun shell(a: *App, args: *js.Value, k: *Ask) {
         }
         or {
             var argv: [3]str = [3]str{SHELL[0], SHELL[1], cmd};
-            r = begin(a, ?argv[0], 3, nil, a.here, cmd, 0, k.who, name);
+            r = begin(a, ?argv[0], 3, nil, folders.dir(?a.folders, 0), cmd, 0, k.who, name);
             if (r == nil) {
                 mem.puts(?why, "it could not be started: ");
                 mem.puts(?why, SHELL[0]);
