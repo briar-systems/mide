@@ -333,7 +333,10 @@ fun main(argc: i64, argv: **u8) i64 {
             file = path;
         }
     }
-    # the extensions come first, since what a project is is theirs to say
+    # an extension may ask for the folder as it loads
+    folders.add(?a.folders, root);
+    mem.free(root);
+    # the extensions come before the project, since what one is is theirs to say
     commands.begin();
     manage.declare();
     resume.declare();
@@ -365,9 +368,7 @@ fun main(argc: i64, argv: **u8) i64 {
     # a file's own language is what its project is rather of
     var first: usize = language.NONE;
     if (file != nil) { first = language.of(file, nil, 0); }
-    folders.add(?a.folders, root);
     docs.place(?a, 0, first);
-    mem.free(root);
     if (!a.folders.opened) { folders.widen(?a.folders); }
     files.show(?a.tree, ?a.folders);
     commands.reload(?a);
