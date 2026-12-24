@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- "View: Projects" lists every project, and opens, renames or deletes the one the list is on. "Project: Open" picks one by typing and "Project: Rename" renames the one that is open. Opening one has the window go to it, keeping the one it leaves as it was (#207).
+- A project's name is over the file tree and in the status bar, and in `state` over MCP (#207).
+
+### Changed
+
+- "Project: Save This Folder as a Project" is "Project: Save", as a project may have several folders. On one that is saved already it says so rather than asking for a name again (#207).
+- Several folders that are no project are each named over the file tree, where it said how many more there were (#207).
+
+### Fixed
+
+- Adding a folder, or changing a project's settings, in a window opened with `-n` replaced what was saved of the project. "Project: Save" there now asks before it does (#207).
+- A file with no name kept its text in a project but came back with a blank tab (#207).
+
 ## [0.19.0] - 2026-12-24
 
 ### Added

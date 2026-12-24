@@ -33,6 +33,14 @@ use std.types.string.str;
 #[testing]
 use std.types.string.str_equals;
 
+# std's own surface has no way to become another program, only the systems that can
+$if ($mach.build.sys == $mach.sys.linux) {
+    use host: std.system.os.linux;
+}
+$or ($mach.build.sys == $mach.sys.darwin) {
+    use host: std.system.os.darwin;
+}
+
 val ROOM:  usize = 65536;   # bytes a pipe holds until the main loop takes them
 val CHUNK: usize = 16384;   # bytes read at a time
 val POUR:  usize = 524288;  # bytes a spout holds for a reader that has not taken them
@@ -258,6 +266,37 @@ fun search(env: *str) str {
         i = i + 1;
     }
     ret "";
+}
+
+# go on as another program, with this one's terminal, folder and environment
+#
+# the process becomes it where the system has that. windows has not, so there it is started
+# and waited for, and this one ends as it did. a return is that it did not start.
+# ---
+# argv: the program and its arguments, the program looked up on the PATH
+# n:    how many, 63 at most
+pub fun become(argv: *str, n: usize) {
+    if (n == 0 || n > 63) { ret; }
+    val program: res[str, exec.Error] = exec.resolve(mem.a, argv[0]);
+    if (sel program.err) { ret; }
+    fin { mem.free(program.ok); }
+    var args: [64]str;
+    var i:    usize = 0;
+    for (i < n) {
+        args[i] = argv[i];
+        i       = i + 1;
+    }
+    args[i] = nil;
+    $if ($mach.build.sys == $mach.sys.windows) {
+        val made: res[exec.Child, exec.Error] = exec.spawn(program.ok, ?args[0], os.Environment.inherit{});
+        if (sel made.err) { ret; }
+        val ended: res[exec.ExitStatus, exec.Error] = exec.wait(made.ok);
+        if (sel ended.err) { ret; }
+        os.exit(exec.code(ended.ok));
+    }
+    $or {
+        host.exec(program.ok, ?args[0], os.Environment.inherit{});
+    }
 }
 
 # start a process with its streams behind pipes

@@ -10,6 +10,7 @@
 # path back for any name.
 
 use mide.base.mem;
+use mide.base.mem.Bytes;
 use mide.base.paths;
 use mide.core.config;
 use mide.sys.watch;
@@ -226,6 +227,24 @@ pub fun title(one: *Folder) str {
     ret (?one.path[one.from])::str;
 }
 
+# what the folders are called together, appended: the project's name, or their own when they
+# are none
+# ---
+# project: the project's name, or nil
+# out:     receives it
+pub fun heading(f: *Folders, project: str, out: *Bytes) {
+    if (project != nil) {
+        mem.puts(out, project);
+        ret;
+    }
+    var i: usize = 0;
+    for (i < f.list.len) {
+        if (i > 0) { mem.puts(out, ", "); }
+        mem.puts(out, title(?f.list.data[i]));
+        i = i + 1;
+    }
+}
+
 # a path as the interface names it, or the whole of it when it is in no folder
 # ---
 # path: the whole path
@@ -345,6 +364,15 @@ test name__is_the_end_of_its_path_with_one_folder_or_several {
     put(?f, "/src/loom");
 
     if (!ends("/src/loom/x", "loom/x") || ends("/src/loom/x", "oom/x") || ends("x", "loom/x")) { ret 12; }
+
+    # they are called by the project's name, or each by its own
+    var said: Bytes = mem.list[u8]();
+    heading(?f, nil, ?said);
+    if (!str_equals(mem.z(?said), "mide, loom")) { ret 13; }
+    said.len = 0;
+    heading(?f, "work", ?said);
+    if (!str_equals(mem.z(?said), "work")) { ret 14; }
+    mem.drop[u8](?said);
 
     # none within another, and none twice
     put(?f, "/src/loom");

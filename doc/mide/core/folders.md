@@ -37,6 +37,7 @@ Uses types from [`mide.core.config`](config.md), [`mide.sys.watch`](../sys/watch
 | [`remove`](#remove) | take a folder out of the list, the first being the last worked in when that one goes |
 | [`part`](#part) | where the part of a path that ends before a place starts, or 0 when there is none before it |
 | [`title`](#title) | a folder's name, borrowed from its path |
+| [`heading`](#heading) | what the folders are called together, appended: the project's name, or their own when they are none |
 | [`name`](#name) | a path as the interface names it, or the whole of it when it is in no folder |
 | [`whole`](#whole) | the whole path of a name, or of what was typed for one |
 | [`ends`](#ends) | whether a path ends with some whole parts |
@@ -212,6 +213,20 @@ pub fun title(one: *Folder) str
 ```
 
 a folder's name, borrowed from its path
+
+### heading
+
+```mach
+pub fun heading(f: *Folders, project: str, out: *Bytes)
+```
+
+what the folders are called together, appended: the project's name, or their own when they
+are none
+
+| Parameter | |
+| :--- | :--- |
+| `project` | the project's name, or nil |
+| `out` | receives it |
 
 ### name
 

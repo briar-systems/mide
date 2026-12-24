@@ -189,7 +189,7 @@ fun picked(a: *App, id: str) {
 
 # choose a task of the group by name, and keep the choice with the project
 pub fun set(a: *App, name: str) {
-    if (a.folders.opened && !a.keeps && app.adopt != nil) { app.adopt(a); }
+    if (a.folders.opened) { app.adopt(a); }
     if (group == tasks.TEST) {
         mem.free(a.chose_test);
         a.chose_test = mem.dup(name);

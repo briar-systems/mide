@@ -31,6 +31,7 @@ Source: [`src/sys/proc.mach`](../../../src/sys/proc.mach)
 | [`take`](#take) | move what a pipe has read into a buffer |
 | [`over`](#over) | whether a pipe's stream ended and everything it read was taken |
 | [`hang_up`](#hang_up) | stop reading a stream whose writers are gone or going |
+| [`become`](#become) | go on as another program, with this one's terminal, folder and environment |
 | [`start`](#start) | start a process with its streams behind pipes |
 | [`spout`](#spout-1) | have a child's input written by a thread, for input its program may never read |
 | [`pour`](#pour) | give a child whose input a thread writes a line of it, whole or not at all |
@@ -246,6 +247,22 @@ stop reading a stream whose writers are gone or going
 
 the thread ends when the last writer closes. one that has not ended after a moment is
 left running with its pipe, which costs the pipe's memory and nothing else.
+
+### become
+
+```mach
+pub fun become(argv: *str, n: usize)
+```
+
+go on as another program, with this one's terminal, folder and environment
+
+the process becomes it where the system has that. windows has not, so there it is started
+and waited for, and this one ends as it did. a return is that it did not start.
+
+| Parameter | |
+| :--- | :--- |
+| `argv` | the program and its arguments, the program looked up on the PATH |
+| `n` | how many, 63 at most |
 
 ### start
 

@@ -38,8 +38,9 @@ Source: [`src/ui/hints.mach`](../../../src/ui/hints.mach)
 | `AT_EXT` | `u8` | `11` | the extensions view |
 | `AT_SEARCH` | `u8` | `12` | the extensions view's search |
 | `AT_TASKS` | `u8` | `13` | the tasks view |
+| `AT_PROJECTS` | `u8` | `15` | the projects view |
 | `AT_VIEW` | `u8` | `14` | a view with nothing to type into, as a terminal whose program ended |
-| `COUNT` | `usize` | `89` |  |
+| `COUNT` | `usize` | `92` |  |
 | `TABLE` | `[COUNT]Hint` | `[COUNT]Hint{...}` |  |
 
 ## Types

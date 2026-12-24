@@ -41,6 +41,7 @@ use mide.ui.body.matches;
 use mide.ui.canvas;
 use mide.ui.extensions;
 use mide.ui.panes;
+use projview: mide.ui.projects;
 use mide.ui.prompt;
 use mide.ui.shells;
 use taskview: mide.ui.tasks;
@@ -385,6 +386,10 @@ pub fun state(a: *App, args: *js.Value, k: *Ask) {
     js.open(b, '{');
     js.key(b, "folder");
     js.string(b, folders.dir(?a.folders, 0));
+    if (a.project != nil) {
+        js.key(b, "project");
+        js.string(b, a.project);
+    }
     # with one folder open that is all there is to say
     if (a.folders.list.len > 1) {
         js.key(b, "folders");
@@ -791,6 +796,13 @@ fun tasks_text(a: *App, t: *panes.Tab, p: Part, out: *Bytes) {
     mem.drop[u8](?all);
 }
 
+fun projects_text(a: *App, t: *panes.Tab, p: Part, out: *Bytes) {
+    var all: Bytes = mem.list[u8]();
+    projview.text(a, ?all);
+    parted(out, ?all, p);
+    mem.drop[u8](?all);
+}
+
 # what a tab holds as text, by its kind, nil for a kind that is read from the screen
 val TEXT: [app.KINDS]fun(*App, *panes.Tab, Part, *Bytes) = [app.KINDS]fun(*App, *panes.Tab, Part, *Bytes){
     doc_text,
@@ -804,6 +816,7 @@ val TEXT: [app.KINDS]fun(*App, *panes.Tab, Part, *Bytes) = [app.KINDS]fun(*App, 
     extensions_text,
     panel_text,
     tasks_text,
+    projects_text,
     canvas_text,
     runs_text
 };

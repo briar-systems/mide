@@ -43,6 +43,7 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | [`Guest`](#guest) | `rec` | another at work in the editor beside the user: an agent, with a place of its own |
 | [`Where`](#where) | `rec` | where the user is: the pane with the keyboard, and in a document the cursor and its text |
 | [`App`](#app) | `rec` | everything the editor is |
+| [`Keeper`](#keeper) | `rec` | what the module that keeps projects does for the rest, which cannot name it, as it reaches the views |
 
 | Functions | |
 | :--- | :--- |
@@ -59,6 +60,7 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | [`settings`](#settings-1) | the settings of what is in one of the window's folders |
 | [`settings_of`](#settings_of) | the settings of a file, by the folder it is in, the window's for one in none |
 | [`whole`](#whole) | the whole path of a name in the interface, or of what was typed for one, owned by the caller |
+| [`adopt`](#adopt) | make the folder opened a project when it is not one, and say whether it is one now |
 | [`running`](#running) | whether a program the editor ran is going: the run terminal's, or a task's in its own |
 | [`boxed`](#boxed) | whether a popup is open over a view, which has the keys |
 | [`busy`](#busy) | whether anything the editor ran is under way: the run terminal's program, or a task of a chain, past background tasks that are ready and run on until they are stopped |
@@ -114,10 +116,11 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | `EXTENSIONS` | `Kind` | `8` |  |
 | `PANEL` | `Kind` | `9` | a list an extension fills, which one its item says |
 | `TASKS` | `Kind` | `10` |  |
-| `CANVAS` | `Kind` | `11` |  |
-| `SHELL` | `Kind` | `12` |  |
-| `KINDS` | `usize` | `13` |  |
-| `OPENED` | `usize` | `11` | the kinds a user opens and an arrangement names: the rest are an agent's |
+| `PROJECTS` | `Kind` | `11` |  |
+| `CANVAS` | `Kind` | `12` |  |
+| `SHELL` | `Kind` | `13` |  |
+| `KINDS` | `usize` | `14` |  |
+| `OPENED` | `usize` | `12` | the kinds a user opens and an arrangement names: the rest are an agent's |
 | `CHOOSE_CAP` | `usize` | `128` | bytes of an empty pane's search |
 | `DOCK_NONE` | `u8` | `0` | the side of the screen a kind opens at |
 | `DOCK_LEFT` | `u8` | `1` |  |
@@ -180,7 +183,7 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 
 | Name | Type | Value | |
 | :--- | :--- | :--- | :--- |
-| `adopt` | `fun(*App) bool` | `nil` | make the folder opened a project mide keeps, under its own name, when it is not one yet, so something can be kept for it, and say whether it is one now |
+| `keeper` | `Keeper` |  | set as the editor starts |
 
 ## Types
 
@@ -785,7 +788,7 @@ pub rec App {
     cfg:        mide.core.config.Config;
     keys:       mide.core.keymap.Map;
     folders:    mide.core.folders.Folders;
-    keeps:      bool;
+    project:    str;
     docs:       Vector[*Doc];
     spoken:     usize;
     lay:        mide.ui.panes.Layout;
@@ -816,6 +819,7 @@ pub rec App {
     answer:     mide.ui.body.yesno.YesNo;
     ask_keys:   mide.ui.popup.Keys;
     quit:       bool;
+    next:       str;
     page:       usize;
     problems:   mide.lang.problems.List;
     problem:    usize;
@@ -877,7 +881,7 @@ everything the editor is
 | `cfg` | `mide.core.config.Config` | the settings |
 | `keys` | `mide.core.keymap.Map` | chord to command |
 | `folders` | `mide.core.folders.Folders` | the folders the window has open |
-| `keeps` | `bool` | the folder is a project mide keeps, so what is unsaved is kept as it quits |
+| `project` | `str` | the name of the project mide keeps this window as, borrowed from what keeps it, so what is unsaved is kept as it quits, or nil when it is none |
 | `docs` | `Vector[*Doc]` | the open documents |
 | `spoken` | `usize` | the count of changes to the languages the documents' languages were found at |
 | `lay` | `mide.ui.panes.Layout` | the panes, and which holds the keyboard |
@@ -908,6 +912,7 @@ everything the editor is
 | `answer` | `mide.ui.body.yesno.YesNo` | its answer under way |
 | `ask_keys` | `mide.ui.popup.Keys` | every key its popup takes, for the key bar |
 | `quit` | `bool` | the loop should end |
+| `next` | `str` | the folder the editor starts again on once it has ended, owned, or nil to be done |
 | `page` | `usize` | lines the editor shows, which a page motion moves by |
 | `problems` | `mide.lang.problems.List` | what the compiler and the language server found |
 | `problem` | `usize` | the problem selected in the panel |
@@ -953,6 +958,27 @@ everything the editor is
 | `set_look` | `[config.SOURCES]*mide.sys.watch.Look` | the watch on each, which says when to compare it again, or nil |
 | `cx` | `i32` | the column of the screen the cursor was drawn at, -1 when it was not |
 | `cy` | `i32` | its row |
+
+### Keeper
+
+```mach
+pub rec Keeper {
+    adopt:  fun(*App) bool;
+    write:  fun(*App) bool;
+    rename: fun(*App, str, str, *Bytes) bool;
+    forget: fun(*App, str, *Bytes) bool;
+}
+```
+
+what the module that keeps projects does for the rest, which cannot name it, as it reaches
+the views
+
+| Field | Type | |
+| :--- | :--- | :--- |
+| `adopt` | `fun(*App) bool` | make the folder opened a project under its own name when it is not one yet, so something can be kept for it, and say whether it is one now |
+| `write` | `fun(*App) bool` | write what the window is, and say whether the project's state holds it |
+| `rename` | `fun(*App, str, str, *Bytes) bool` | give a project another name, saying why it was not |
+| `forget` | `fun(*App, str, *Bytes) bool` | delete a project and its state, saying why it was not |
 
 ## Functions
 
@@ -1071,6 +1097,14 @@ pub fun whole(a: *App, given: str) str
 ```
 
 the whole path of a name in the interface, or of what was typed for one, owned by the caller
+
+### adopt
+
+```mach
+pub fun adopt(a: *App) bool
+```
+
+make the folder opened a project when it is not one, and say whether it is one now
 
 ### running
 

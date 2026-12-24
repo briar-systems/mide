@@ -39,6 +39,7 @@ Source: [`src/core/projects.mach`](../../../src/core/projects.mach)
 | [`of_folder`](#of_folder) | the project a folder is, read from the index |
 | [`of_name`](#of_name) | the project of a name, read from the index |
 | [`keep`](#keep) | make a folder a project in the index, or give the one it is a new name |
+| [`rename`](#rename) | give a project of the index another name |
 | [`delete`](#delete) | take a project out of the index and delete its state, the folder left a plain folder |
 
 ---
@@ -262,6 +263,22 @@ make a folder a project in the index, or give the one it is a new name
 | `out` | receives the project, owned |
 | `why` | receives why it was not made |
 | **returns** | whether it was made and the index written |
+
+### rename
+
+```mach
+pub fun rename(from: str, to: str, out: *Project, why: *Bytes) bool
+```
+
+give a project of the index another name
+
+| Parameter | |
+| :--- | :--- |
+| `from` | its name |
+| `to` | its new one |
+| `out` | receives the project, owned |
+| `why` | receives why it was not given it |
+| **returns** | whether it was and the index written |
 
 ### delete
 

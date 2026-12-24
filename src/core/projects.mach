@@ -26,6 +26,7 @@ use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
+use std.types.string.str_is_empty;
 use std.types.string.str_len;
 use toml.error.TomlError;
 use toml.lookup;
@@ -34,6 +35,8 @@ use toml.tree;
 use toml.value;
 
 pub val NONE: usize = 0 - 1;
+
+val UNNAMED: str = "a project needs a name";
 
 # one project
 # ---
@@ -479,12 +482,16 @@ pub fun of_name(name: str, out: *Project) bool {
 # why:    receives why it was not made
 # ret:    whether it was made and the index written
 pub fun keep(name: str, folder: str, out: *Project, why: *Bytes) bool {
+    if (str_is_empty(name)) {
+        mem.puts(why, UNNAMED);
+        ret false;
+    }
     var list: Vector[Project] = mem.list[Project]();
     read(?list);
     fin { list_dnit(?list); }
     val at: usize = add(?list, name, folder);
     if (at == NONE) {
-        mem.puts(why, "another folder's project is named ");
+        mem.puts(why, "another project is named ");
         mem.puts(why, name);
         ret false;
     }
@@ -495,6 +502,30 @@ pub fun keep(name: str, folder: str, out: *Project, why: *Bytes) bool {
     val p: *Project = ?list.data[at];
     @out = Project{name: mem.dup(p.name), folder: mem.dup(p.folder), file: mem.dup(p.file)};
     ret true;
+}
+
+# give a project of the index another name
+# ---
+# from: its name
+# to:   its new one
+# out:  receives the project, owned
+# why:  receives why it was not given it
+# ret:  whether it was and the index written
+pub fun rename(from: str, to: str, out: *Project, why: *Bytes) bool {
+    var list: Vector[Project] = mem.list[Project]();
+    read(?list);
+    val at: usize = by_name(?list, from);
+    if (at == NONE) {
+        list_dnit(?list);
+        mem.puts(why, "no project is named ");
+        mem.puts(why, from);
+        ret false;
+    }
+    val folder: str  = mem.dup(list.data[at].folder);
+    val ok:     bool = keep(to, folder, out, why);
+    mem.free(folder);
+    list_dnit(?list);
+    ret ok;
 }
 
 # take a project out of the index and delete its state, the folder left a plain folder

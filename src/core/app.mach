@@ -84,10 +84,11 @@ pub val SETTINGS:   Kind  = 7;
 pub val EXTENSIONS: Kind  = 8;
 pub val PANEL:      Kind  = 9;  # a list an extension fills, which one its item says
 pub val TASKS:      Kind  = 10;
-pub val CANVAS:     Kind  = 11;
-pub val SHELL:      Kind  = 12;
-pub val KINDS:      usize = 13;
-pub val OPENED:     usize = 11;  # the kinds a user opens and an arrangement names: the rest are an agent's
+pub val PROJECTS:   Kind  = 11;
+pub val CANVAS:     Kind  = 12;
+pub val SHELL:      Kind  = 13;
+pub val KINDS:      usize = 14;
+pub val OPENED:     usize = 12;  # the kinds a user opens and an arrangement names: the rest are an agent's
 
 pub val CHOOSE_CAP: usize = 128;  # bytes of an empty pane's search
 
@@ -142,6 +143,7 @@ pub val VIEWS: [KINDS]Info = [KINDS]Info{
     Info{name: "extensions", title: "Extensions", widget: "extensions", zone: LIST, dock: DOCK_NONE, group: 0, about: "what is installed and what can be", shows: "extensions.show"},
     Info{name: "panel", title: "Panel", zone: LIST, dock: DOCK_LEFT, group: 1},
     Info{name: "tasks", title: "Tasks", widget: "tasks", zone: LIST, dock: DOCK_NONE, group: 0, about: "what builds, runs and tests, to read and change", shows: "view.tasks"},
+    Info{name: "projects", title: "Projects", widget: "projects", zone: LIST, dock: DOCK_NONE, group: 0, about: "the projects there are, to open and change", shows: "view.projects"},
     Info{name: "canvas", title: "Canvas", zone: DRAWN, dock: DOCK_BOTTOM, group: 3},
     Info{name: "shell", title: "Agent Shell", zone: DRAWN, dock: DOCK_BOTTOM, group: 3, about: "the commands agents ran"}
 };
@@ -607,7 +609,8 @@ pub rec Where {
 # cfg:        the settings
 # keys:       chord to command
 # folders:    the folders the window has open
-# keeps:      the folder is a project mide keeps, so what is unsaved is kept as it quits
+# project:    the name of the project mide keeps this window as, borrowed from what keeps it, so
+#             what is unsaved is kept as it quits, or nil when it is none
 # docs:       the open documents
 # spoken:     the count of changes to the languages the documents' languages were found at
 # lay:        the panes, and which holds the keyboard
@@ -638,6 +641,7 @@ pub rec Where {
 # answer:     its answer under way
 # ask_keys:   every key its popup takes, for the key bar
 # quit:       the loop should end
+# next:       the folder the editor starts again on once it has ended, owned, or nil to be done
 # page:       lines the editor shows, which a page motion moves by
 # problems:   what the compiler and the language server found
 # problem:    the problem selected in the panel
@@ -690,7 +694,7 @@ pub rec App {
     cfg:        config.Config;
     keys:       keymap.Map;
     folders:    folders.Folders;
-    keeps:      bool;
+    project:    str;
     docs:       Vector[*Doc];
     spoken:     usize;
     lay:        panes.Layout;
@@ -721,6 +725,7 @@ pub rec App {
     answer:     yesno.YesNo;
     ask_keys:   popup.Keys;
     quit:       bool;
+    next:       str;
     page:       usize;
     problems:   problems.List;
     problem:    usize;
@@ -779,10 +784,10 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.unfolded = panes.NONE;
     a.keys     = mem.list[keymap.Bind]();
     folders.init(?a.folders);
-    a.keeps  = false;
-    a.page   = 20;
-    a.docs   = mem.list[*Doc]();
-    a.spoken = language.epoch;
+    a.project = nil;
+    a.page    = 20;
+    a.docs    = mem.list[*Doc]();
+    a.spoken  = language.epoch;
     panes.init(?a.lay);
     a.editor      = a.lay.root;
     a.into        = a.lay.root;
@@ -798,6 +803,7 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.ask         = false;
     a.question    = mem.list[u8]();
     a.quit        = false;
+    a.next        = nil;
     prompt.init(?a.prompt);
     a.problems = mem.list[problems.Problem]();
     a.problem  = 0;
@@ -972,10 +978,29 @@ pub fun whole(a: *App, given: str) str {
     ret folders.whole(?a.folders, given, working(a));
 }
 
-# make the folder opened a project mide keeps, under its own name, when it is not one yet,
-# so something can be kept for it, and say whether it is one now. the module that keeps
-# projects sets it, as it reaches the views and the core cannot name it
-pub var adopt: fun(*App) bool = nil;
+# what the module that keeps projects does for the rest, which cannot name it, as it reaches
+# the views
+# ---
+# adopt:  make the folder opened a project under its own name when it is not one yet, so
+#         something can be kept for it, and say whether it is one now
+# write:  write what the window is, and say whether the project's state holds it
+# rename: give a project another name, saying why it was not
+# forget: delete a project and its state, saying why it was not
+pub rec Keeper {
+    adopt:  fun(*App) bool;
+    write:  fun(*App) bool;
+    rename: fun(*App, str, str, *Bytes) bool;
+    forget: fun(*App, str, *Bytes) bool;
+}
+
+# set as the editor starts. with no editor, as an extension's tests run, there is none of it
+pub var keeper: Keeper;
+
+# make the folder opened a project when it is not one, and say whether it is one now
+pub fun adopt(a: *App) bool {
+    if (a.project != nil) { ret true; }
+    ret keeper.adopt != nil && keeper.adopt(a);
+}
 
 # whether a program the editor ran is going: the run terminal's, or a task's in its own
 pub fun running(a: *App) bool {

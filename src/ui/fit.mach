@@ -8,6 +8,7 @@ use loom.core.geom;
 use loom.core.ui;
 use tw: loom.widgets.tree;
 use mide.base.mem;
+use mide.base.mem.Bytes;
 use mide.base.paths;
 use mide.core.app;
 use mide.core.app.App;
@@ -45,10 +46,15 @@ fun doc_wide(a: *App, leaf: usize) i32 {
     ret editor.wide(d, app.opts(a, d).tab, a.cfg.numbers) + 1 + bar;
 }
 
-# the file tree: the folder's name over it, and its widest open row
+# the file tree: the name over it, and its widest open row
 fun files_wide(a: *App, leaf: usize) i32 {
     var src: tw.Source = files.source(?a.tree);
-    ret geom.max(tw.width(a.u, "tree", ?src), 1 + ui.text_width(paths.leaf(folders.first(?a.folders).path))) + 1;
+    # several folders are named one after another, which is cut rather than widens the pane
+    var name: Bytes = mem.list[u8]();
+    if (a.project != nil || a.folders.list.len == 1) { folders.heading(?a.folders, a.project, ?name); }
+    val w: i32 = 1 + ui.text_width(mem.z(?name));
+    mem.drop[u8](?name);
+    ret geom.max(tw.width(a.u, "tree", ?src), w) + 1;
 }
 
 # the outline: a symbol's indent, its name and what is said of it
@@ -88,7 +94,7 @@ fun none(a: *App, leaf: usize) i32 {
 
 # the width each kind of view has, in the order of the app's kinds
 val WIDE: [app.KINDS]fun(*App, usize) i32 = [app.KINDS]fun(*App, usize) i32{
-    doc_wide, files_wide, outline_wide, problems_wide, none, none, none, none, none, none, none, none, none
+    doc_wide, files_wide, outline_wide, problems_wide, none, none, none, none, none, none, none, none, none, none
 };
 
 # how far a side of a cut is from showing all its panes along the cut hold

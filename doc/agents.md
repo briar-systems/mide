@@ -40,7 +40,7 @@ The rest work by name and need no screen.
 
 | | |
 |---|---|
-| `state` | panes, tabs, cursors, open documents and their versions, what's running, any open box |
+| `state` | the project, panes, tabs, cursors, open documents and their versions, what's running, any open box |
 | `commands`, `run` | list every command, run one by name |
 | `open`, `read` | show a file to you, in what your `open_with` chooses or the opener `with` names, read a document, a file, a terminal or a view |
 | `replace`, `edit`, `write`, `save` | change a document by text or by place, give a file all its text, save it |
