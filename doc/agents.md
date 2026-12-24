@@ -53,6 +53,8 @@ The rest work by name and need no screen.
 
 `search` finds text as it's written, or with `regex` a pattern in [RE2's syntax](https://github.com/briar-systems/mach-regex/blob/main/doc/guide/syntax.md), a line at a time. It searches open files as the editor holds them, unsaved changes and all. It and `files` stay out of folders whose names start with a dot unless `hidden` is set, and out of the ones your `finder_skip` setting names, build output and dependencies, unless `ignored` is. They never go into `.git`.
 
+`read` gives 400 lines unless `count` says otherwise, and with `max_bytes` no more than that many bytes, for a client that puts long answers aside. A cut answer ends by saying which line is next.
+
 `replace` takes one `old` and `new`, or a list of them as `edits`, made as one undo step or not at all. A file that isn't open is opened in a tab behind what you're looking at. With `tab` false and `save`, the change is made and saved with no tab left, which suits a change across many files. Its undo is there when you open the file, for the last 64 changed this way. A file with unsaved changes always has a tab.
 
 Each agent's commands show in an Agent Shell tab of its own. An agent can give `shell` a `name`, and those commands show in a tab with that title, which is how to tell apart the agents that work through one client. When an agent leaves, the next one takes over its tab.

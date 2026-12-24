@@ -53,11 +53,14 @@ use std.types.bool.true;
 use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
+#[testing]
+use std.types.string.str_ends_with;
 use std.types.string.str_equals;
 use std.types.string.str_len;
 
 val LINES:    i64   = 400;     # the lines a read gives when it is not told how many
 val ROOM:     usize = 262144;  # the bytes of text one answer holds at most
+val NEXT:     usize = 48;      # and what saying where a cut one goes on takes of them
 val CODE_MS:  i64   = 10000;   # how long the language server is given to answer
 val SELECTED: usize = 4096;    # the bytes of what the user has selected that are said
 
@@ -490,26 +493,53 @@ pub fun commands_list(a: *App, args: *js.Value, k: *Ask) {
     mem.drop[u8](?part);
 }
 
-# write lines of text each under its number, as many as were asked for and there is room for
+# which lines of a text a read asks for
 # ---
-# out:   receives them
+# from:  the first, from 1, or 0 for wherever what is read is read from when not told
+# count: how many, or 0 for as many as it gives when not told
+# room:  the most bytes its answer has, but for a first line that is longer
+rec Part {
+    from:  i64;
+    count: i64;
+    room:  usize;
+}
+
+fun part_of(args: *js.Value) Part {
+    var p: Part = Part{from: js.int(js.get(args, "from")), count: js.int(js.get(args, "count")), room: ROOM};
+    if (p.from < 0)  { p.from = 0; }
+    if (p.count < 0) { p.count = 0; }
+    val most: i64 = js.int(js.get(args, "max_bytes"));
+    if (most > 0 && most < ROOM::i64) { p.room = most::usize; }
+    ret p;
+}
+
+# write the lines of a text a read asks for, and which is next when there are more
+# ---
+# out:   the answer, which receives them. what it holds already takes of its room
 # total: how many lines there are
-# from:  the first to write, from 1
-# count: how many to write
+# p:     which to write
+# named: each is under its number
 # line:  gives a line's text by its index from 0
 # ctx:   handed to it
-fun numbered(out: *Bytes, total: usize, from: i64, count: i64, line: fun(ptr, usize, *Bytes), ctx: ptr) {
+fun lines(out: *Bytes, total: usize, p: Part, named: bool, line: fun(ptr, usize, *Bytes), ctx: ptr) {
     var first: usize = 0;
-    if (from > 1) { first = (from - 1)::usize; }
-    var n: i64 = count;
-    if (n <= 0) { n = LINES; }
-    val start: usize = out.len;
-    var l:     usize = first;
-    for (l < total && (l - first)::i64 < n && out.len - start < ROOM) {
-        mem.puti(out, l::i64 + 1);
-        mem.putc(out, '\t');
+    if (p.from > 1) { first = (p.from - 1)::usize; }
+    var l: usize = first;
+    for (l < total && (p.count == 0 || (l - first)::i64 < p.count)) {
+        val was: usize = out.len;
+        if (named) {
+            mem.puti(out, l::i64 + 1);
+            mem.putc(out, '\t');
+        }
         line(ctx, l, out);
         mem.putc(out, '\n');
+        # room is left to say what is next
+        var end: usize = out.len;
+        if (l + 1 < total) { end = end + NEXT; }
+        if (end > p.room && l > first) {
+            out.len = was;
+            brk;
+        }
         l = l + 1;
     }
     if (l < total) {
@@ -519,6 +549,25 @@ fun numbered(out: *Bytes, total: usize, from: i64, count: i64, line: fun(ptr, us
         mem.puti(out, l::i64 + 1);
         mem.putc(out, '\n');
     }
+}
+
+# write lines each under its number, LINES of them unless told how many
+fun numbered(out: *Bytes, total: usize, p: Part, line: fun(ptr, usize, *Bytes), ctx: ptr) {
+    var some: Part = p;
+    if (some.count == 0) { some.count = LINES; }
+    lines(out, total, some, true, line, ctx);
+}
+
+# write a text that is made whole, the lines of it a read asks for
+# ---
+# text: the text, each line ended by a newline
+fun parted(out: *Bytes, text: *Bytes, p: Part) {
+    var f: Disk = Disk{text: @text, lines: mem.list[usize]()};
+    split(?f);
+    var total: usize = f.lines.len;
+    if (text.len == 0 || text.data[text.len - 1] == '\n') { total = total - 1; }
+    lines(out, total, p, false, disk_line, ?f);
+    mem.drop[usize](?f.lines);
 }
 
 fun doc_line(ctx: ptr, l: usize, out: *Bytes) {
@@ -531,6 +580,17 @@ fun doc_line(ctx: ptr, l: usize, out: *Bytes) {
 rec Disk {
     text:  Bytes;
     lines: Vector[usize];
+}
+
+# find where each line of a text starts, as a document counts them: the text after a last
+# newline is a line, an empty one
+fun split(f: *Disk) {
+    mem.push[usize](?f.lines, 0);
+    var i: usize = 0;
+    for (i < f.text.len) {
+        if (f.text.data[i] == '\n') { mem.push[usize](?f.lines, i + 1); }
+        i = i + 1;
+    }
 }
 
 fun disk_line(ctx: ptr, l: usize, out: *Bytes) {
@@ -561,8 +621,35 @@ fun term_line(ctx: ptr, l: usize, out: *Bytes) {
     glyphs(out, vt.at(?t.vt, 0, (l - t.vt.history.len)::i32), t.vt.cols::usize);
 }
 
+# the first of the last lines that a read has room for, one at the least, from 1
+# ---
+# total: how many lines there are
+# p:     what is asked for
+# used:  the bytes the answer has already
+# line:  gives a line's text by its index from 0
+# ctx:   handed to it
+fun last_from(total: usize, p: Part, used: usize, line: fun(ptr, usize, *Bytes), ctx: ptr) i64 {
+    var most: usize = p.count::usize;
+    if (most == 0) { most = LINES::usize; }
+    # `lines` keeps room to say what is next after each line but the last
+    var room: usize = used + NEXT;
+    var l:    usize = total;
+    var one:  Bytes = mem.list[u8]();
+    for (l > 0 && total - l < most) {
+        one.len = 0;
+        mem.puti(?one, l::i64);
+        line(ctx, l - 1, ?one);
+        # the tab after its number and the newline
+        room = room + one.len + 2;
+        if (room > p.room && l < total) { brk; }
+        l = l - 1;
+    }
+    mem.drop[u8](?one);
+    ret l::i64 + 1;
+}
+
 # a terminal's lines: what has scrolled away, then what it shows, less the blank rows under
-fun term_text(t: *Terminal, from: i64, count: i64, runs: bool, out: *Bytes) {
+fun term_text(t: *Terminal, p: Part, runs: bool, out: *Bytes) {
     var rows: usize = t.vt.rows::usize;
     for (rows > 0) {
         var blank: bool = true;
@@ -583,40 +670,41 @@ fun term_text(t: *Terminal, from: i64, count: i64, runs: bool, out: *Bytes) {
     or (runs)           { mem.puts(out, "  ended"); }
     mem.putc(out, '\n');
     # with no place to start from, a terminal is read from its end, where what is new is
-    var first: i64 = from;
-    var n:     i64 = count;
-    if (n <= 0)                       { n = LINES; }
-    if (first <= 0 && total::i64 > n) { first = total::i64 - n + 1; }
-    numbered(out, total, first, n, term_line, t);
+    var some: Part = p;
+    if (some.from == 0) { some.from = last_from(total, p, out.len, term_line, t); }
+    numbered(out, total, some, term_line, t);
 }
 
-fun doc_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
+fun doc_text(a: *App, t: *panes.Tab, p: Part, out: *Bytes) {
     val d: *Doc = app.doc_of(t);
     header(a, d, out);
     mem.putc(out, '\n');
-    numbered(out, tb.count(?d.buf), from, count, doc_line, d);
+    numbered(out, tb.count(?d.buf), p, doc_line, d);
 }
 
-fun shell_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
+fun shell_text(a: *App, t: *panes.Tab, p: Part, out: *Bytes) {
     val sh: *Terminal = t.item;
-    term_text(sh, from, count, true, out);
+    term_text(sh, p, true, out);
 }
 
-fun output_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
-    term_text(?a.runner, from, count, true, out);
+fun output_text(a: *App, t: *panes.Tab, p: Part, out: *Bytes) {
+    term_text(?a.runner, p, true, out);
 }
 
-fun problems_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
-    problems_out(a, nil, out);
+fun problems_text(a: *App, t: *panes.Tab, p: Part, out: *Bytes) {
+    var all: Bytes = mem.list[u8]();
+    problems_out(a, nil, ?all);
+    parted(out, ?all, p);
+    mem.drop[u8](?all);
 }
 
-fun canvas_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
+fun canvas_text(a: *App, t: *panes.Tab, p: Part, out: *Bytes) {
     val c: *canvas.Canvas = t.item;
     canvas.header(c, out);
     mem.puts(out, "  lines ");
     mem.puti(out, canvas.lines(c)::i64);
     mem.putc(out, '\n');
-    numbered(out, canvas.lines(c), from, count, canvas_line, c);
+    numbered(out, canvas.lines(c), p, canvas_line, c);
 }
 
 fun canvas_line(ctx: ptr, l: usize, out: *Bytes) {
@@ -624,38 +712,41 @@ fun canvas_line(ctx: ptr, l: usize, out: *Bytes) {
     canvas.line(c, l, out);
 }
 
-fun runs_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
+fun runs_text(a: *App, t: *panes.Tab, p: Part, out: *Bytes) {
     val s: *shells.Shell = t.item;
-    term_text(?s.tape.term, from, count, false, out);
+    term_text(?s.tape.term, p, false, out);
 }
 
 # a panel's rows, each as it reads: its mark, its text and what is said after it
-fun panel_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
-    val p: *panels.Panel = t.item;
-    var i: usize         = 0;
-    if (from > 0) { i = from::usize; }
-    var end: usize = panels.shown(p);
-    if (count > 0 && i + count::usize < end) { end = i + count::usize; }
-    for (i < end) {
-        val r: *panels.Row = panels.row(p, panels.nth_shown(p, i));
-        # a row of a panel filled on demand that is not filled yet reads as nothing
-        if (r != nil) { panels.line(?p.list, r, out); }
-        mem.putc(out, '\n');
-        i = i + 1;
-    }
+fun panel_text(a: *App, t: *panes.Tab, p: Part, out: *Bytes) {
+    val shown: *panels.Panel = t.item;
+    lines(out, panels.shown(shown), p, false, panel_line, shown);
+}
+
+fun panel_line(ctx: ptr, l: usize, out: *Bytes) {
+    val p: *panels.Panel = ctx;
+    val r: *panels.Row   = panels.row(p, panels.nth_shown(p, l));
+    # a row of a panel filled on demand that is not filled yet reads as nothing
+    if (r != nil) { panels.line(?p.list, r, out); }
 }
 
 # the extensions view's list, a row for each extension it shows
-fun extensions_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
-    extensions.text(out);
+fun extensions_text(a: *App, t: *panes.Tab, p: Part, out: *Bytes) {
+    var all: Bytes = mem.list[u8]();
+    extensions.text(?all);
+    parted(out, ?all, p);
+    mem.drop[u8](?all);
 }
 
-fun tasks_text(a: *App, t: *panes.Tab, from: i64, count: i64, out: *Bytes) {
-    taskview.text(a, out);
+fun tasks_text(a: *App, t: *panes.Tab, p: Part, out: *Bytes) {
+    var all: Bytes = mem.list[u8]();
+    taskview.text(a, ?all);
+    parted(out, ?all, p);
+    mem.drop[u8](?all);
 }
 
 # what a tab holds as text, by its kind, nil for a kind that is read from the screen
-val TEXT: [app.KINDS]fun(*App, *panes.Tab, i64, i64, *Bytes) = [app.KINDS]fun(*App, *panes.Tab, i64, i64, *Bytes){
+val TEXT: [app.KINDS]fun(*App, *panes.Tab, Part, *Bytes) = [app.KINDS]fun(*App, *panes.Tab, Part, *Bytes){
     doc_text,
     nil,
     nil,
@@ -677,8 +768,7 @@ fun owned(s: *shells.Shell, who: usize) bool {
 }
 
 pub fun read(a: *App, args: *js.Value, k: *Ask) {
-    val from:  i64 = js.int(js.get(args, "from"));
-    val count: i64 = js.int(js.get(args, "count"));
+    val some: Part = part_of(args);
 
     # a kind of view is read by its name, whether a pane shows it or not
     val view: str = ask.text_of(args, "view");
@@ -688,7 +778,7 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
         if (named != nil) {
             var of: panes.Tab = panes.Tab{kind: app.PANEL, item: named};
             mem.free(view);
-            panel_text(a, ?of, from, count, ?k.out);
+            panel_text(a, ?of, some, ?k.out);
             ret;
         }
         var kind: usize = 0;
@@ -726,7 +816,7 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
                 ret;
             }
         }
-        TEXT[kind](a, ?tab, from, count, ?k.out);
+        TEXT[kind](a, ?tab, some, ?k.out);
         ret;
     }
 
@@ -749,7 +839,7 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
             ask.refuse(k, "that kind of view is read from the `screen`: ", app.VIEWS[tab.kind].name);
             ret;
         }
-        TEXT[tab.kind](a, tab, from, count, ?k.out);
+        TEXT[tab.kind](a, tab, some, ?k.out);
         ret;
     }
 
@@ -765,19 +855,13 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
             ret;
         }
         f.text = got.ok;
-        mem.push[usize](?f.lines, 0);
-        var i: usize = 0;
-        for (i < f.text.len) {
-            # as a document counts them: the text after a last newline is a line, an empty one
-            if (f.text.data[i] == '\n') { mem.push[usize](?f.lines, i + 1); }
-            i = i + 1;
-        }
+        split(?f);
         mem.puts(?k.out, "not open  ");
         mem.puts(?k.out, app.name(a, path));
         mem.puts(?k.out, "  lines ");
         mem.puti(?k.out, f.lines.len::i64);
         mem.putc(?k.out, '\n');
-        numbered(?k.out, f.lines.len, from, count, disk_line, ?f);
+        numbered(?k.out, f.lines.len, some, disk_line, ?f);
         mem.drop[u8](?f.text);
         mem.drop[usize](?f.lines);
         mem.free(path);
@@ -791,10 +875,10 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
     if (d == nil) { ret; }
     header(a, d, ?k.out);
     mem.putc(?k.out, '\n');
-    numbered(?k.out, tb.count(?d.buf), from, count, doc_line, d);
+    numbered(?k.out, tb.count(?d.buf), some, doc_line, d);
     # the agent is where it reads, for whoever watches it
     var at: Pos = Pos{line: 0, col: 0};
-    if (from > 0) { at.line = (from - 1)::usize; }
+    if (some.from > 0) { at.line = (some.from - 1)::usize; }
     app.guest_at(a, app.guest(a, k.who), d, at, at);
 }
 
@@ -976,4 +1060,76 @@ test columns__count_characters_from_one_and_come_back_to_the_same_byte {
     if (col_of(?ln, 0) != 1 || col_of(?ln, 1) != 2 || col_of(?ln, 3) != 3)    { ret 1; }
     if (byte_of(?ln, 1) != 0 || byte_of(?ln, 2) != 1 || byte_of(?ln, 3) != 3) { ret 2; }
     if (byte_of(?ln, 4) != 4 || byte_of(?ln, 99) != 4)                        { ret 3; }
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+
+# what a read of a text gives, compared with what it should
+#[testing]
+fun gives(text: str, p: Part, named: bool, want: str) bool {
+    var all: Bytes = mem.list[u8]();
+    var out: Bytes = mem.list[u8]();
+    mem.puts(?all, text);
+    if (named) {
+        var f: Disk = Disk{text: all, lines: mem.list[usize]()};
+        split(?f);
+        numbered(?out, f.lines.len, p, disk_line, ?f);
+        mem.drop[usize](?f.lines);
+    }
+    or { parted(?out, ?all, p); }
+    val same: bool = str_equals(mem.z(?out), want);
+    mem.drop[u8](?all);
+    mem.drop[u8](?out);
+    ret same;
+}
+
+test lines__stop_at_a_line_where_the_count_or_the_room_ends {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    val text: str = "one\ntwo\nthree\nfour\n";
+    if (!gives(text, Part{room: ROOM}, false, text))                                                        { ret 2; }
+    if (!gives(text, Part{room: ROOM}, true, "1\tone\n2\ttwo\n3\tthree\n4\tfour\n5\t\n"))                   { ret 3; }
+    if (!gives(text, Part{from: 2, count: 2, room: ROOM}, false, "two\nthree\n... 1 more lines, from 4\n")) { ret 4; }
+    # the last line needs no room to say what is next, and the ones before it do
+    if (!gives(text, Part{room: 8 + NEXT}, false, "one\ntwo\n... 2 more lines, from 3\n")) { ret 5; }
+    if (!gives(text, Part{from: 4, room: 5}, false, "four\n"))                             { ret 6; }
+    # one line at the least, whatever the room, and nothing past the end
+    if (!gives(text, Part{room: 1}, true, "1\tone\n... 4 more lines, from 2\n"))                    { ret 7; }
+    if (!gives("", Part{room: ROOM}, false, "") || !gives(text, Part{from: 9, room: 9}, false, "")) { ret 8; }
+}
+
+test last_from__leaves_a_read_that_ends_at_the_last_line {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var f: Disk = Disk{text: mem.list[u8](), lines: mem.list[usize]()};
+    mem.puts(?f.text, "one\ntwo\nthree\nfour\nfive\nsix");
+    split(?f);
+    var out:  Bytes = mem.list[u8]();
+    var room: usize = 1;
+    for (room < 120) {
+        var p: Part = Part{room: room};
+        p.from  = last_from(f.lines.len, p, 0, disk_line, ?f);
+        out.len = 0;
+        numbered(?out, f.lines.len, p, disk_line, ?f);
+        if (!str_ends_with(mem.z(?out), "6\tsix\n")) { ret 2; }
+        if (out.len > room && p.from != 6)           { ret 3; }
+        room = room + 1;
+    }
+    # all of them where there is room, and as many as are asked for
+    if (last_from(f.lines.len, Part{room: ROOM}, 0, disk_line, ?f) != 1)           { ret 4; }
+    if (last_from(f.lines.len, Part{count: 2, room: ROOM}, 0, disk_line, ?f) != 5) { ret 5; }
+    mem.drop[u8](?out);
+    mem.drop[u8](?f.text);
+    mem.drop[usize](?f.lines);
 }

@@ -10,10 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `files` and `search` take `ignored`, which has them go into the folders the settings skip, as `dep` and `node_modules` (#187).
+- `read` takes `max_bytes`, the most its answer may have. It stops at the end of a line and says where to go on from, and a terminal gives the last lines that fit (#188).
 
 ### Fixed
 
 - The file finder, `files` and `search` end in a folder with links that lead back into it. A linked folder is gone into once, however many links lead to it (#187).
+- `read` counts the rows of an extension's view from 1 as it does all lines, where `from` left out the row it named, and `from` and `count` are kept to for the problems, the tasks and the extensions too (#188).
 
 ## [0.16.1] - 2026-12-23
 
