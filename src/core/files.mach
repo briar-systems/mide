@@ -313,16 +313,21 @@ pub fun source(t: *Tree) tw.Source {
 }
 
 # a walk of the files under a folder, a directory at a time
+#
+# a directory that is a link is entered the first time it is met and not again, however many
+# links lead to it, so links that go around end.
 # ---
 # root:   the folder, owned
 # hidden: directories whose names start with a dot are entered, all but GIT
 # dirs:   the directories found, as paths below the root, the first the root itself
 # at:     the next of them to read
+# linked: what the links entered lead to, and the root
 pub rec Walk {
     root:   str;
     hidden: bool;
     dirs:   Vector[str];
     at:     usize;
+    linked: Vector[fs.Identity];
 }
 
 val GIT: str = ".git";  # the directory of git's own files, which no walk enters
@@ -333,8 +338,9 @@ val GIT: str = ".git";  # the directory of git's own files, which no walk enters
 # hidden: enter the directories whose names start with a dot, all but git's own
 # ret:    the walk, ended with walk_end
 pub fun walk_begin(root: str, hidden: bool) Walk {
-    var w: Walk = Walk{root: mem.dup(root), hidden: hidden, dirs: mem.list[str](), at: 0};
+    var w: Walk = Walk{root: mem.dup(root), hidden: hidden, dirs: mem.list[str](), at: 0, linked: mem.list[fs.Identity]()};
     mem.push[str](?w.dirs, mem.dup(""));
+    unmet(?w, root);
     ret w;
 }
 
@@ -342,6 +348,29 @@ pub fun walk_begin(root: str, hidden: bool) Walk {
 fun entered(w: *Walk, name: str) bool {
     if (name[0] != '.') { ret true; }
     ret w.hidden && !str_equals(name, GIT);
+}
+
+# note what a path leads to, past any link it is
+# ---
+# ret: whether no link entered before led there, false also for one that leads nowhere
+fun unmet(w: *Walk, path: str) bool {
+    val to: res[str, fs.FsError] = fs.resolve_link(mem.a, path);
+    if (sel to.err) { ret false; }
+    val id: res[fs.Identity, io_error.Error] = fs.identity_link(to.ok);
+    mem.free(to.ok);
+    if (sel id.err) { ret false; }
+    var i: usize = 0;
+    for (i < w.linked.len) {
+        if (fs.identity_equal(w.linked.data[i], id.ok)) { ret false; }
+        i = i + 1;
+    }
+    mem.push[fs.Identity](?w.linked, id.ok);
+    ret true;
+}
+
+fun is_link(path: str) bool {
+    val got: res[fs.Metadata, io_error.Error] = fs.metadata_link(path);
+    ret sel got.ok && got.ok.kind == fs.KIND_SYMLINK;
 }
 
 # read the next directory of a walk
@@ -371,7 +400,8 @@ pub fun walk_step(w: *Walk, skip: str, out: *Vector[str]) bool {
                 paths.append(?full, name);
                 val dir: res[bool, io_error.Error] = fs.is_dir(mem.z(?full));
                 if (sel dir.ok && dir.ok) {
-                    if (entered(w, name) && !skipped(skip, name)) { mem.push[str](?w.dirs, mem.dup(mem.z(?rel))); }
+                    val full_path: str = mem.z(?full);
+                    if (entered(w, name) && !skipped(skip, name) && (!is_link(full_path) || unmet(w, full_path))) { mem.push[str](?w.dirs, mem.dup(mem.z(?rel))); }
                 }
                 or { mem.push[str](out, mem.dup(mem.z(?rel))); }
                 mem.drop[u8](?rel);
@@ -394,6 +424,7 @@ pub fun walk_end(w: *Walk) {
         i = i + 1;
     }
     mem.drop[str](?w.dirs);
+    mem.drop[fs.Identity](?w.linked);
     mem.free(w.root);
 }
 
@@ -442,6 +473,28 @@ fun under(base: str, name: str) str {
     ret out;
 }
 
+# make a folder of its own for a test, owned, or nil when there is nowhere to
+#[testing]
+fun scratch() str {
+    var temp: [512]u8;
+    val n:    i64 = os.temp_dir(?temp[0], 400);
+    if (n <= 0) { ret nil; }
+    var seed: [8]u8;
+    os.random_fill(?seed[0], 8);
+    var name: [32]u8 = "mide_files_0000000000000000\0\0\0\0\0";
+    var i:    usize  = 0;
+    for (i < 8) {
+        name[11 + i * 2] = "0123456789abcdef"[(seed[i] >> 4)::usize];
+        name[12 + i * 2] = "0123456789abcdef"[(seed[i] & 15)::usize];
+        i                = i + 1;
+    }
+    val base: str                 = under(?temp[0], ?name[0]);
+    val made: err[io_error.Error] = fs.create_dir(base, 0o755);
+    if (sel made.ok) { ret base; }
+    mem.free(base);
+    ret nil;
+}
+
 # take in what the system says of the disk until the tree is different, as a loop's turns would
 #[testing]
 fun settled(t: *Tree, now: *i64) bool {
@@ -461,19 +514,8 @@ test tend__reads_one_directory_again_and_keeps_what_it_held {
     if (sel made.err) { ret 1; }
     mem.a = ?al;
 
-    var temp: [512]u8;
-    val n:    i64 = os.temp_dir(?temp[0], 400);
-    if (n <= 0) { ret 77; }
-    var seed: [8]u8;
-    os.random_fill(?seed[0], 8);
-    var name: [32]u8 = "mide_files_0000000000000000\0\0\0\0\0";
-    var i:    usize  = 0;
-    for (i < 8) {
-        name[11 + i * 2] = "0123456789abcdef"[(seed[i] >> 4)::usize];
-        name[12 + i * 2] = "0123456789abcdef"[(seed[i] & 15)::usize];
-        i                = i + 1;
-    }
-    val base: str = under(?temp[0], ?name[0]);
+    val base: str = scratch();
+    if (base == nil) { ret 77; }
     val sub:  str = under(base, "sub");
     val one:  str = under(base, "a");
     val two:  str = under(base, "b");
@@ -486,8 +528,6 @@ test tend__reads_one_directory_again_and_keeps_what_it_held {
         mem.free(two);
         mem.free(deep);
     }
-    val made_base: err[io_error.Error] = fs.create_dir(base, 0o755);
-    if (sel made_base.err) { ret 2; }
     val made_sub: err[io_error.Error] = fs.create_dir(sub, 0o755);
     if (sel made_sub.err) { ret 3; }
     fs.write_bytes(one, "1", 1, 0o644);
@@ -549,4 +589,63 @@ test tend__reads_one_directory_again_and_keeps_what_it_held {
     if (!settled(?t, ?now))          { ret 27; }
     if (src.count(src.self, 0) != 2) { ret 28; }
     if (t.entries.len != held)       { ret 29; }
+}
+
+test walk_step__skips_by_name_and_enters_a_link_once {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    val base: str = scratch();
+    if (base == nil) { ret 77; }
+    fin {
+        fs.remove_all(mem.a, base);
+        mem.free(base);
+    }
+    # dep/a and dep/b each link to the other, and dep/up to the root
+    val names: [4]str = [4]str{"dep", "dep/a", "dep/b", ".git"};
+    var i:     usize  = 0;
+    for (i < 4) {
+        val dir: str = under(base, names[i]);
+        fs.create_dir(dir, 0o755);
+        val file: str = under(dir, "f");
+        fs.write_bytes(file, "1", 1, 0o644);
+        mem.free(file);
+        mem.free(dir);
+        i = i + 1;
+    }
+    val froms: [3]str = [3]str{"dep/a/b", "dep/b/a", "dep/up"};
+    val tos:   [3]str = [3]str{"../b", "../a", ".."};
+    i = 0;
+    for (i < 3) {
+        val at:     str                 = under(base, froms[i]);
+        val linked: err[io_error.Error] = fs.symlink(tos[i], at);
+        mem.free(at);
+        # a host may let nobody make one
+        if (sel linked.err) { ret 77; }
+        i = i + 1;
+    }
+
+    # the skipped name is not entered, and with none skipped the three files are there, two of
+    # them by a link as well, and git's never
+    if (walked(base, "dep") != 0) { ret 2; }
+    if (walked(base, "") != 5)    { ret 3; }
+}
+
+# how many files a walk finds, stopped where one that goes around would go on
+#[testing]
+fun walked(root: str, skip: str) usize {
+    var w:   Walk        = walk_begin(root, true);
+    var out: Vector[str] = mem.list[str]();
+    for (out.len < 1000 && walk_step(?w, skip, ?out)) {}
+    val n: usize = out.len;
+    var i: usize = 0;
+    for (i < n) {
+        mem.free(out.data[i]);
+        i = i + 1;
+    }
+    mem.drop[str](?out);
+    walk_end(?w);
+    ret n;
 }
