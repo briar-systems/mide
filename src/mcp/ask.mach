@@ -27,6 +27,7 @@ use std.types.string.str;
 # shows: whether it answers with the screen: NEVER, SHOWN unless told not to, or ASKED for
 # apart: the argument that, given as true, has it answered whenever that is, holding up no
 #        call the client makes after it, or nil for a tool with none
+# brief: it is one of those used most, whose arguments are said before anything is asked
 # run:   does it in a running editor, or nil for one the bridge answers itself
 pub rec Tool {
     name:  str;
@@ -35,8 +36,13 @@ pub rec Tool {
     needs: str;
     shows: u8;
     apart: str;
+    brief: bool;
     run:   fun(*App, *js.Value, *Ask);
 }
+
+# the most bytes of what a tool is for, and of what is said of them all, that a client shows.
+# Claude Code cuts either there
+pub val SAID: usize = 2048;
 
 pub val NEVER: u8 = 0;  # it does not take the arguments that ask for the screen
 pub val SHOWN: u8 = 1;  # the screen comes with its answer unless it is told not to
