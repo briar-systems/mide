@@ -207,7 +207,7 @@ fun remove_this(a: *App, arg: i64) {
         app.say(a, app.INFO, "only a task in a settings file is removed, and this one is ", where(t));
         ret;
     }
-    val path: str = commands.settings_file(a, t.from::config.Source, false);
+    val path: str = commands.settings_file(a, t.from::config.Source, app.working(a), false);
     if (path == nil) { ret; }
     fin { mem.free(path); }
     val name: str = mem.dup(t.name);
@@ -299,7 +299,7 @@ fun chosen(t: *Task, k: usize) usize {
 # k:  the key, of KEYS
 # to: its value as a file writes it, or nil to take it away
 fun put(a: *App, t: *Task, k: usize, to: str) {
-    val path: str = commands.settings_file(a, t.from::config.Source, false);
+    val path: str = commands.settings_file(a, t.from::config.Source, app.working(a), false);
     if (path == nil) {
         app.say(a, app.ERROR, "no file to keep that in", nil);
         ret;

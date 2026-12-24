@@ -15,6 +15,8 @@ path back for any name.
 
 Source: [`src/core/folders.mach`](../../../src/core/folders.mach)
 
+Uses types from [`mide.core.config`](config.md), [`mide.sys.watch`](../sys/watch.md).
+
 | Type | | |
 | :--- | :--- | :--- |
 | [`Folder`](#folder) | `rec` | one folder |
@@ -22,7 +24,9 @@ Source: [`src/core/folders.mach`](../../../src/core/folders.mach)
 
 | Functions | |
 | :--- | :--- |
-| [`init`](#init), [`free`](#free) | |
+| [`init`](#init) | |
+| [`unset`](#unset) | forget the settings read for a folder |
+| [`free`](#free) | |
 | [`dir`](#dir) | where a folder's names are typed under: itself, or the working directory while none was opened |
 | [`widen`](#widen) | have the one folder of a window none was opened in be the project around it |
 | [`first`](#first) | the folder a window is known by |
@@ -52,6 +56,10 @@ pub rec Folder {
     from:    usize;
     project: str;
     speaks:  usize;
+    cfg:     *mide.core.config.Config;
+    set_at:  str;
+    set_as:  Stamp;
+    look:    *mide.sys.watch.Look;
 }
 ```
 
@@ -63,6 +71,10 @@ one folder
 | `from` | `usize` | where in its path its name starts, the name being the rest |
 | `project` | `str` | the project around it, the nearest folder up holding a root mark of a language, owned, or nil |
 | `speaks` | `usize` | the language that is a project of, or language.NONE |
+| `cfg` | `*mide.core.config.Config` | the settings of what is in it, owned, or nil for the first, whose settings are the window's |
+| `set_at` | `str` | the settings file of its own they were read from, owned, or nil |
+| `set_as` | `Stamp` | that file as it was when it was read |
+| `look` | `*mide.sys.watch.Look` | the watch on it, or nil |
 
 ### Folders
 
@@ -89,6 +101,14 @@ the folders of a window
 ```mach
 pub fun init(f: *Folders)
 ```
+
+### unset
+
+```mach
+pub fun unset(one: *Folder)
+```
+
+forget the settings read for a folder
 
 ### free
 

@@ -235,7 +235,7 @@ fun fresh(a: *App, out: *Bytes) {
 # show: the file is shown, where false leaves it as the settings it is read as
 # ret:  whether it was written
 fun append(a: *App, from: config.Source, add: *Bytes, line: usize, show: bool) bool {
-    val path: str = commands.settings_file(a, from, true);
+    val path: str = commands.settings_file(a, from, app.working(a), true);
     if (path == nil) {
         app.say(a, app.ERROR, "no file to keep that in", nil);
         ret false;
@@ -338,7 +338,7 @@ pub fun share(a: *App, t: *Task, show: bool) {
     var copy: Task = tasks.copy(t);
     fin { tasks.task_dnit(?copy); }
     if (!keep(a, ?copy, config.FOLDER, show)) { ret; }
-    val path: str = commands.settings_file(a, config.PROJECT, false);
+    val path: str = commands.settings_file(a, config.PROJECT, 0, false);
     if (path == nil) { ret; }
     setfile.item_cut(a, path, "task", copy.name);
     mem.free(path);

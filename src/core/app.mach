@@ -651,6 +651,7 @@ pub rec Where {
 # chose_test: the name of the test task the user chose, the same
 # tasks:      every task, made by tasks_all
 # tasks_at:   the tasks.offered they were made at, 0 when the settings changed since
+# tasks_in:   the place of the folder they are of
 # tasks_of:   the place of the language they were made for
 # tasks_era:  the language.epoch they were made at
 # servers:    every language server started, each at an address and a place it keeps
@@ -734,6 +735,7 @@ pub rec App {
     chose_test: str;
     tasks:      Vector[tasks.Task];
     tasks_at:   u64;
+    tasks_in:   usize;
     tasks_of:   usize;
     tasks_era:  usize;
     servers:    Vector[*lsp.Server];
@@ -810,6 +812,7 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.chose_test   = nil;
     a.tasks        = mem.list[tasks.Task]();
     a.tasks_at     = 0;
+    a.tasks_in     = 0;
     a.tasks_of     = language.NONE;
     a.tasks_era    = 0;
     a.servers      = mem.list[*lsp.Server]();
@@ -880,8 +883,9 @@ pub fun shown(a: *App) *Doc {
 # how a document's text is laid out, from the settings and its language
 pub fun opts(a: *App, d: *Doc) edit.Opts {
     var o: edit.Opts;
-    o.tab     = a.cfg.tab::i32;
-    o.spaces  = a.cfg.spaces;
+    val c: *config.Config = settings_of(a, d.path);
+    o.tab     = c.tab::i32;
+    o.spaces  = c.spaces;
     o.comment = nil;
     val l: *language.Language = language.at(d.lang);
     if (l != nil) {
@@ -940,6 +944,23 @@ pub fun based(a: *App, at: usize) bool {
     ret a.folders.opened || a.folders.list.data[at].project != nil;
 }
 
+# the settings of what is in one of the window's folders
+#
+# they are the window's, but for what the folder's own file says of its files, its language's
+# tools and its tasks. how the window looks and which keys it takes are asked of a.cfg.
+pub fun settings(a: *App, at: usize) *config.Config {
+    val own: *config.Config = a.folders.list.data[at].cfg;
+    if (own == nil) { ret ?a.cfg; }
+    ret own;
+}
+
+# the settings of a file, by the folder it is in, the window's for one in none
+pub fun settings_of(a: *App, path: str) *config.Config {
+    val at: usize = folders.of(?a.folders, path);
+    if (at == folders.NONE) { ret ?a.cfg; }
+    ret settings(a, at);
+}
+
 # the whole path of a name in the interface, or of what was typed for one, owned by the caller
 pub fun whole(a: *App, given: str) str {
     ret folders.whole(?a.folders, given, working(a));
@@ -991,16 +1012,18 @@ pub fun building(a: *App) bool {
     ret false;
 }
 
-# every task: the language's own, those extensions offer and the settings', made again when
-# any of them changed
+# every task of a folder: the language's own, those extensions offer and the settings', made
+# again when any of them changed
 # ---
 # a:    the app
+# at:   the folder's place
 # lang: the place of the language whose tools make tasks, or language.NONE
-pub fun tasks_all(a: *App, lang: usize) *Vector[tasks.Task] {
-    if (a.tasks_at != tasks.offered || a.tasks_of != lang || a.tasks_era != language.epoch) {
+pub fun tasks_all(a: *App, at: usize, lang: usize) *Vector[tasks.Task] {
+    if (a.tasks_at != tasks.offered || a.tasks_in != at || a.tasks_of != lang || a.tasks_era != language.epoch) {
         tasks.free(?a.tasks);
-        a.tasks     = tasks.all(language.at(lang), ?a.cfg.tasks);
+        a.tasks     = tasks.all(language.at(lang), ?settings(a, at).tasks);
         a.tasks_at  = tasks.offered;
+        a.tasks_in  = at;
         a.tasks_of  = lang;
         a.tasks_era = language.epoch;
     }

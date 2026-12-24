@@ -64,7 +64,7 @@ val NAMES: [config.SOURCES]str = [config.SOURCES]str{"yours", "project", "folder
 # ---
 # make: for the project's own, make the folder a project first when it is not one
 fun target(a: *App, make: bool) str {
-    ret commands.settings_file(a, a.set.to, make);
+    ret commands.settings_file(a, a.set.to, 0, make);
 }
 
 # read the settings as they stand under the files before each source, so a row can say

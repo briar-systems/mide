@@ -55,12 +55,14 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | [`folder_of`](#folder_of) | the folder a path is in, else the one being worked in |
 | [`base`](#base) | the folder tools run in for one of the window's: its project, else itself, else, with none opened, the working directory |
 | [`based`](#based) | whether a folder is a place to work in, one that was opened or a project, and not just whatever folder a lone file happens to lie in |
+| [`settings`](#settings-1) | the settings of what is in one of the window's folders |
+| [`settings_of`](#settings_of) | the settings of a file, by the folder it is in, the window's for one in none |
 | [`whole`](#whole) | the whole path of a name in the interface, or of what was typed for one, owned by the caller |
 | [`running`](#running) | whether a program the editor ran is going: the run terminal's, or a task's in its own |
 | [`boxed`](#boxed) | whether a popup is open over a view, which has the keys |
 | [`busy`](#busy) | whether anything the editor ran is under way: the run terminal's program, or a task of a chain, past background tasks that are ready and run on until they are stopped |
 | [`building`](#building) | whether a task runs quietly, as a build that reads its records does |
-| [`tasks_all`](#tasks_all) | every task: the language's own, those extensions offer and the settings', made again when any of them changed |
+| [`tasks_all`](#tasks_all) | every task of a folder: the language's own, those extensions offer and the settings', made again when any of them changed |
 | [`chose_in`](#chose_in) | the name the user chose in a group, or nil |
 | [`info_of`](#info_of) | what a view is: its kind's row, but for a panel, which says its own name, title and side |
 | [`info`](#info-1) | what a tab's view is |
@@ -826,6 +828,7 @@ pub rec App {
     chose_test: str;
     tasks:      Vector[mide.core.tasks.Task];
     tasks_at:   u64;
+    tasks_in:   usize;
     tasks_of:   usize;
     tasks_era:  usize;
     servers:    Vector[*mide.lang.lsp.Server];
@@ -916,6 +919,7 @@ everything the editor is
 | `chose_test` | `str` | the name of the test task the user chose, the same |
 | `tasks` | `Vector[mide.core.tasks.Task]` | every task, made by tasks_all |
 | `tasks_at` | `u64` | the tasks.offered they were made at, 0 when the settings changed since |
+| `tasks_in` | `usize` | the place of the folder they are of |
 | `tasks_of` | `usize` | the place of the language they were made for |
 | `tasks_era` | `usize` | the language.epoch they were made at |
 | `servers` | `Vector[*mide.lang.lsp.Server]` | every language server started, each at an address and a place it keeps |
@@ -1030,6 +1034,25 @@ pub fun based(a: *App, at: usize) bool
 whether a folder is a place to work in, one that was opened or a project, and not just
 whatever folder a lone file happens to lie in
 
+### settings
+
+```mach
+pub fun settings(a: *App, at: usize) *mide.core.config.Config
+```
+
+the settings of what is in one of the window's folders
+
+they are the window's, but for what the folder's own file says of its files, its language's
+tools and its tasks. how the window looks and which keys it takes are asked of a.cfg.
+
+### settings_of
+
+```mach
+pub fun settings_of(a: *App, path: str) *mide.core.config.Config
+```
+
+the settings of a file, by the folder it is in, the window's for one in none
+
 ### whole
 
 ```mach
@@ -1074,15 +1097,16 @@ whether a task runs quietly, as a build that reads its records does
 ### tasks_all
 
 ```mach
-pub fun tasks_all(a: *App, lang: usize) *Vector[mide.core.tasks.Task]
+pub fun tasks_all(a: *App, at: usize, lang: usize) *Vector[mide.core.tasks.Task]
 ```
 
-every task: the language's own, those extensions offer and the settings', made again when
-any of them changed
+every task of a folder: the language's own, those extensions offer and the settings', made
+again when any of them changed
 
 | Parameter | |
 | :--- | :--- |
 | `a` | the app |
+| `at` | the folder's place |
 | `lang` | the place of the language whose tools make tasks, or language.NONE |
 
 ### chose_in

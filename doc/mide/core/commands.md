@@ -356,7 +356,7 @@ another editor that is running, so every editor goes by what the files say now
 ### settings_file
 
 ```mach
-pub fun settings_file(a: *App, from: mide.core.config.Source, make: bool) str
+pub fun settings_file(a: *App, from: mide.core.config.Source, at: usize, make: bool) str
 ```
 
 the file one source of settings is kept in, owned by the caller, or nil when there is none
@@ -364,6 +364,7 @@ the file one source of settings is kept in, owned by the caller, or nil when the
 | Parameter | |
 | :--- | :--- |
 | `from` | yours, the project's own, or the folder's |
+| `at` | for a folder's, the place of the folder |
 | `make` | for the project's own, make the folder a project first when it is not one |
 | **returns** | yours whenever the host has a config folder, the project's own when the folder opened is a project mide keeps, and the folder's when one is open |
 

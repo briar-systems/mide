@@ -327,7 +327,7 @@ pub fun viewer(a: *App, path: str, with: str, grab: bool) *panels.Panel {
     if (with != nil && str_equals(with, openers.TEXT))                      { ret nil; }
     if (with != nil && with[0] != 0 && openers.named(with) != openers.NONE) { ret openers.take_with(openers.named(with), path, grab); }
     var missing: str           = nil;
-    val p:       *panels.Panel = openers.take(path, peek.binary, ?a.cfg.open_with, ?missing, grab);
+    val p:       *panels.Panel = openers.take(path, peek.binary, ?app.settings_of(a, path).open_with, ?missing, grab);
     if (missing != nil) { passed_over(a, missing); }
     ret p;
 }
@@ -344,7 +344,7 @@ pub fun viewer(a: *App, path: str, with: str, grab: bool) *panels.Panel {
 pub fun reviewer(a: *App, path: str, opener: str) *panels.Panel {
     if (opener != nil) { ret viewer(a, path, opener, false); }
     var missing: str   = nil;
-    val at:      usize = openers.ruled_at(path, ?a.cfg.open_with, ?missing);
+    val at:      usize = openers.ruled_at(path, ?app.settings_of(a, path).open_with, ?missing);
     if (missing != nil)     { passed_over(a, missing); }
     if (at == openers.NONE) { ret nil; }
     ret openers.take_with(at, path, false);
@@ -537,9 +537,9 @@ pub fun save(a: *App, d: *Doc) bool {
         app.say(a, app.WARNING, "not saved, it changed on disk: ", app.name(a, d.path));
         ret false;
     }
-    if (a.cfg.trim_on_save) { trim(d); }
+    if (app.settings_of(a, d.path).trim_on_save) { trim(d); }
     val end: Pos = tb.end(?d.buf);
-    if (a.cfg.final_newline && end.col > 0) {
+    if (app.settings_of(a, d.path).final_newline && end.col > 0) {
         # the cursors stay where they are: nothing before the end moved
         var kept: Vector[Sel] = mem.list[Sel]();
         mem.put_all[Sel](?kept, d.v.sels.data, d.v.sels.len);

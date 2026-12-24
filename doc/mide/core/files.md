@@ -32,6 +32,7 @@ Uses types from [`mide.sys.watch`](../sys/watch.md).
 | [`source`](#source) | the tree as the tree widget reads it |
 | [`walk_begin`](#walk_begin) | start a walk, of nothing until it is given a folder |
 | [`walk_into`](#walk_into) | give a walk a folder to go through, after those it has |
+| [`walk_at`](#walk_at) | the directory a walk reads next, or nil when there is none |
 | [`walk_step`](#walk_step) | read the next directory of a walk |
 | [`walk_end`](#walk_end) | end a walk |
 | [`walk`](#walk-1) | append every file under a folder, by its whole path, for a finder |
@@ -214,6 +215,14 @@ pub fun walk_into(w: *Walk, root: str)
 ```
 
 give a walk a folder to go through, after those it has
+
+### walk_at
+
+```mach
+pub fun walk_at(w: *Walk) str
+```
+
+the directory a walk reads next, or nil when there is none
 
 ### walk_step
 

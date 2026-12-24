@@ -172,7 +172,7 @@ fun picked(a: *App, id: str) {
     var glob: Bytes = mem.list[u8]();
     fin { mem.drop[u8](?glob); }
     pattern_of(asked.path, ?glob);
-    val now: str = pairs.get(?a.cfg.open_with, mem.z(?glob));
+    val now: str = pairs.get(?app.settings_of(a, asked.path).open_with, mem.z(?glob));
     if (now != nil && str_equals(now, with)) { ret; }
     var title: Bytes = mem.list[u8]();
     mem.puts(?title, "Open Every ");
@@ -184,8 +184,8 @@ fun picked(a: *App, id: str) {
     mem.drop[u8](?title);
     item(a, "Just This Time", nil, ONCE);
     item(a, "Always, in Your Settings", "[files] open_with", YOURS);
-    if (a.folders.opened) { item(a, "Always, in This Project's Settings", "kept with the project", PROJECT); }
-    if (app.based(a, 0))  { item(a, "Always, in This Folder's Settings", ".mide.toml", FOLDER); }
+    if (a.folders.opened)                           { item(a, "Always, in This Project's Settings", "kept with the project", PROJECT); }
+    if (app.based(a, app.folder_of(a, asked.path))) { item(a, "Always, in This Folder's Settings", ".mide.toml", FOLDER); }
 }
 
 # keep the pick as a pattern in the settings file asked for
@@ -194,7 +194,7 @@ fun keep(a: *App, id: str) {
     var from: config.Source = config.YOURS;
     if (str_equals(id, PROJECT)) { from = config.PROJECT; }
     or (str_equals(id, FOLDER))  { from = config.FOLDER; }
-    val path: str = commands.settings_file(a, from, true);
+    val path: str = commands.settings_file(a, from, app.folder_of(a, asked.path), true);
     if (path == nil) {
         app.say(a, app.ERROR, "no file to keep that in", nil);
         ret;

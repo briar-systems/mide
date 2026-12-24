@@ -389,7 +389,7 @@ fun hunted(a: *App, k: *Ask, late: bool) bool {
         }
         h.found.len = 0;
         h.at        = 0;
-        var skip: str = a.cfg.skip;
+        var skip: str = app.settings_of(a, files.walk_at(?h.walk)).skip;
         if (h.all) { skip = ""; }
         if (!files.walk_step(?h.walk, skip, ?h.found)) {
             sum(h, ?k.out, true);

@@ -579,6 +579,24 @@ fun bind_all(a: *App, chords: str, command: usize) {
     mem.drop[u8](?one);
 }
 
+# read the settings of what is in a folder after the first: yours, the project's own, and the
+# folder's own file over them
+fun reload_folder(a: *App, at: usize, problems: *Bytes) {
+    val f: *folders.Folder = ?a.folders.list.data[at];
+    folders.unset(f);
+    f.cfg = mem.new[config.Config]();
+    config.defaults(f.cfg, a.depth);
+    # what is wrong with the first two was said as the window's were read
+    var said: Bytes = mem.list[u8]();
+    if (a.set_at[config.YOURS] != nil)   { config.load(f.cfg, a.set_at[config.YOURS], config.YOURS, ?said); }
+    if (a.set_at[config.PROJECT] != nil) { config.load(f.cfg, a.set_at[config.PROJECT], config.PROJECT, ?said); }
+    mem.drop[u8](?said);
+    f.set_at = settings_file(a, config.FOLDER, at, false);
+    f.look   = looks.look(f.set_at, fw.FILE);
+    f.set_as = disk.stamp(f.set_at);
+    config.load(f.cfg, f.set_at, config.FOLDER, problems);
+}
+
 # read the settings again and build the key map from the table and the settings' [keys]
 # ---
 # a: the app
@@ -596,7 +614,7 @@ pub fun reload(a: *App) {
     for (at < config.SOURCES) {
         if (a.set_at[at] != nil) { mem.free(a.set_at[at]); }
         looks.drop(a.set_look[at]);
-        a.set_at[at]   = settings_file(a, at::config.Source, false);
+        a.set_at[at]   = settings_file(a, at::config.Source, 0, false);
         a.set_as[at]   = doc.Stamp{};
         a.set_look[at] = nil;
         if (a.set_at[at] != nil) {
@@ -604,6 +622,13 @@ pub fun reload(a: *App) {
             a.set_as[at]   = disk.stamp(a.set_at[at]);
             config.load(?a.cfg, a.set_at[at], at::config.Source, ?problems);
         }
+        at = at + 1;
+    }
+    # the first folder's are the window's, whichever it has come to be
+    folders.unset(folders.first(?a.folders));
+    at = 1;
+    for (at < a.folders.list.len) {
+        reload_folder(a, at, ?problems);
         at = at + 1;
     }
 
@@ -660,6 +685,12 @@ pub fun follow(a: *App) {
         if (looks.take(a.set_look[i]) != looks.NONE && !disk.same(disk.stamp(a.set_at[i]), a.set_as[i])) { moved = true; }
         i = i + 1;
     }
+    i = 1;
+    for (i < a.folders.list.len) {
+        val f: *folders.Folder = ?a.folders.list.data[i];
+        if (looks.take(f.look) != looks.NONE && !disk.same(disk.stamp(f.set_at), f.set_as)) { moved = true; }
+        i = i + 1;
+    }
     if (!moved) { ret; }
     reload(a);
     if (a.note.len == 0) { app.say(a, app.INFO, "settings read again, their file changed", nil); }
@@ -669,14 +700,15 @@ pub fun follow(a: *App) {
 # the file one source of settings is kept in, owned by the caller, or nil when there is none
 # ---
 # from: yours, the project's own, or the folder's
+# at:   for a folder's, the place of the folder
 # make: for the project's own, make the folder a project first when it is not one
 # ret:  yours whenever the host has a config folder, the project's own when the folder
 #       opened is a project mide keeps, and the folder's when one is open
-pub fun settings_file(a: *App, from: config.Source, make: bool) str {
+pub fun settings_file(a: *App, from: config.Source, at: usize, make: bool) str {
     if (from == config.YOURS) { ret config.user_path(); }
     if (from == config.FOLDER) {
-        if (!app.based(a, 0)) { ret nil; }
-        ret paths.absolute(app.base(a, 0), ".mide.toml");
+        if (!app.based(a, at)) { ret nil; }
+        ret paths.absolute(app.base(a, at), ".mide.toml");
     }
     if (!a.folders.opened) { ret nil; }
 
@@ -698,6 +730,11 @@ fun settings_at(a: *App, path: str) bool {
     var i: usize = 0;
     for (i < config.SOURCES) {
         if (a.set_at[i] != nil && str_equals(a.set_at[i], path)) { ret true; }
+        i = i + 1;
+    }
+    i = 1;
+    for (i < a.folders.list.len) {
+        if (a.folders.list.data[i].set_at != nil && str_equals(a.folders.list.data[i].set_at, path)) { ret true; }
         i = i + 1;
     }
     ret false;
@@ -913,7 +950,7 @@ fun file_save(a: *App, arg: i64) {
         ret;
     }
     # a file the server formats is written once the server has answered
-    if (a.cfg.format_on_save && code.format(a, true)) { ret; }
+    if (app.settings_of(a, d.path).format_on_save && code.format(a, true)) { ret; }
     write(a, d);
 }
 
@@ -1064,7 +1101,7 @@ fun file_open(a: *App, arg: i64) {
     var found: Vector[str] = mem.list[str]();
     var i:     usize       = 0;
     for (i < a.folders.list.len) {
-        files.walk(a.folders.list.data[i].path, a.cfg.skip, ?found, 50000);
+        files.walk(a.folders.list.data[i].path, app.settings(a, i).skip, ?found, 50000);
         i = i + 1;
     }
     i = 0;
@@ -1080,7 +1117,7 @@ fun file_open(a: *App, arg: i64) {
 # ---
 # arg: whose, a config.Source
 fun settings(a: *App, arg: i64) {
-    val path: str = settings_file(a, arg::config.Source, true);
+    val path: str = settings_file(a, arg::config.Source, app.working(a), true);
     if (path == nil && arg::config.Source == config.PROJECT) {
         app.say(a, app.WARNING, "a project is a folder: open one as mide <folder> to keep settings for it", nil);
         ret;
@@ -1103,7 +1140,7 @@ fun settings(a: *App, arg: i64) {
 # keep the arrangement of the panes for the folder, or with 1 for every folder that keeps none
 fun layout_keep(a: *App, arg: i64) {
     var path: str = nil;
-    if (arg == 0) { path = settings_file(a, config.FOLDER, false); }
+    if (arg == 0) { path = settings_file(a, config.FOLDER, 0, false); }
     or            { path = config.user_path(); }
     if (path == nil) {
         app.say(a, app.WARNING, "no folder to keep that for", nil);

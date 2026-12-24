@@ -12,6 +12,7 @@ use mide.base.pairs.Pair;
 use mide.base.paths;
 use mide.core.app;
 use mide.core.app.App;
+use mide.core.config;
 use mide.core.docs;
 use mide.lang.dap;
 use mide.lang.language;
@@ -175,17 +176,18 @@ fun tty_at(arg: str) usize {
 # without one the program's output is what the adapter reports of it.
 fun command(a: *App, argv: *Vector[str]) {
     # the adapter of the language being debugged, else the one the editor is set to use
-    var from: Vector[str] = mem.list[str]();
+    val cfg:  *config.Config = app.settings_of(a, a.dbg.cwd);
+    var from: Vector[str]    = mem.list[str]();
     fin { tools.release(?from); }
     val l: *language.Language = language.at(a.tooled);
     if (l != nil && tools.has(?l.debug)) {
-        var f: tools.Fill = tools.Fill{cfg: ?a.cfg, home: l.home, root: a.dbg.cwd, out: a.dbg.aim, tty: "{tty}"};
+        var f: tools.Fill = tools.Fill{cfg: cfg, home: l.home, root: a.dbg.cwd, out: a.dbg.aim, tty: "{tty}"};
         tools.command(?l.debug, ?f, nil, ?from);
     }
     val own: bool  = from.len > 0;
     var k:   usize = 0;
-    for (!own && k < a.cfg.debugger.len) {
-        mem.push[str](?from, mem.dup(a.cfg.debugger.data[k]));
+    for (!own && k < cfg.debugger.len) {
+        mem.push[str](?from, mem.dup(cfg.debugger.data[k]));
         k = k + 1;
     }
     val rows: i32   = a.cfg.panel_height::i32 - 1;

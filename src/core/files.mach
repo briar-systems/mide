@@ -373,6 +373,12 @@ fun is_link(path: str) bool {
     ret sel got.ok && got.ok.kind == fs.KIND_SYMLINK;
 }
 
+# the directory a walk reads next, or nil when there is none
+pub fun walk_at(w: *Walk) str {
+    if (w.at >= w.dirs.len) { ret nil; }
+    ret w.dirs.data[w.at];
+}
+
 # read the next directory of a walk
 # ---
 # w:    the walk

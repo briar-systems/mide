@@ -61,7 +61,7 @@ fun settle(a: *App, d: *Doc) {
     val l:   *Language = language.at(d.lang);
     if (a.cfg.lsp && d.path != nil && l != nil && tools.has(?l.server)) {
         val root: str         = root_of(a, l, d.path);
-        var f:    tools.Fill  = tools.Fill{cfg: ?a.cfg, home: l.home, file: d.path, root: root};
+        var f:    tools.Fill  = tools.Fill{cfg: app.settings_of(a, d.path), home: l.home, file: d.path, root: root};
         var argv: Vector[str] = mem.list[str]();
         if (tools.command(?l.server, ?f, nil, ?argv)) {
             var i: usize = 0;
