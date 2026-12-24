@@ -10,6 +10,7 @@ what a project keeps of the editor, as the text of its state file and back
     docs    = 1
     run     = "game"
     test    = "unit"
+    folders = ["/home/ann/src/loom"]
 
     [views]
     open       = ["/home/ann/src/mide/src"]
@@ -43,7 +44,7 @@ looked at was to take its tab; a terminal, which comes back as a new
 shell in the project's folder; a canvas's command and its cells, each as the message that does it. focus
 and docs are the places among the line's panes of the one with the keyboard and the one
 documents open in. run and test name the run and the test the user chose, empty for none
-of them. a [panel] table is what an extension's view keeps, by the view's name.
+of them. folders are those the project has after its first. a [panel] table is what an extension's view keeps, by the view's name.
 
 nothing here knows the editor: the records are filled from it and given back to it by
 resume. TOML, as the settings and extensions.lock are, so the toml dependency reads it,
@@ -165,14 +166,15 @@ what the views with no tab of their own number keep
 
 ```mach
 pub rec State {
-    line:   str;
-    focus:  usize;
-    docs:   usize;
-    run:    str;
-    test:   str;
-    tabs:   Vector[Tab];
-    views:  Views;
-    panels: Vector[Panel];
+    line:    str;
+    focus:   usize;
+    docs:    usize;
+    run:     str;
+    test:    str;
+    folders: Vector[str];
+    tabs:    Vector[Tab];
+    views:   Views;
+    panels:  Vector[Panel];
 }
 ```
 
@@ -185,6 +187,7 @@ everything kept
 | `docs` | `usize` | that of the one documents open in, or all ones for none |
 | `run` | `str` | the name of the run chosen, empty for none, owned, or nil when none was chosen |
 | `test` | `str` | that of the test chosen, the same |
+| `folders` | `Vector[str]` | the folders after the first, owned |
 | `tabs` | `Vector[Tab]` | the tab of each number |
 | `views` | `Views` | what the other views keep |
 | `panels` | `Vector[Panel]` | what extensions' views keep |

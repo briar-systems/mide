@@ -86,7 +86,7 @@ fun label(a: *App, t: *panes.Tab, out: *Bytes) {
     if (t.kind == app.DOC) {
         val v: *doc.View = t.item;
         if (v.doc.path == nil && v.doc.title != nil) { mem.puts(out, v.doc.title); }
-        or                                           { mem.puts(out, paths.leaf(app.name(a, v.doc.path))); }
+        or                                           { mem.puts(out, app.short(a, v.doc)); }
         if (doc.dirty(v.doc))                        { mem.puts(out, " \xe2\x97\x8f"); }
         ret;
     }
@@ -280,7 +280,15 @@ fun files_view(a: *App, leaf: usize, r: geom.Rect) {
     val u:    *ui.Ui    = a.u;
     var area: geom.Rect = r;
     val head: geom.Rect = geom.cut_top(?area, 1);
-    ui.print_in(u, geom.rect(head.x + 1, head.y, head.w - 1, 1), paths.leaf(folders.first(?a.folders).path), title(a, leaf));
+    var name: Bytes     = mem.list[u8]();
+    mem.puts(?name, paths.leaf(folders.first(?a.folders).path));
+    if (a.folders.list.len > 1) {
+        mem.puts(?name, " and ");
+        mem.puti(?name, a.folders.list.len::i64 - 1);
+        mem.puts(?name, " more");
+    }
+    ui.print_in(u, geom.rect(head.x + 1, head.y, head.w - 1, 1), mem.z(?name), title(a, leaf));
+    mem.drop[u8](?name);
 
     val d: *Doc = app.shown(a);
     files.mark(?a.tree, nil);
@@ -1521,6 +1529,7 @@ pub fun frame(a: *App) {
     commands.follow(a);
     follow(a);
     a.was = app.where(a);
+    app.worked(a);
     commands.dispatch(a);
     popup_pointer(a);
     changes(a);

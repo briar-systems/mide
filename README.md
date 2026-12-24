@@ -33,7 +33,7 @@ Builds are published for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch6
 ```
 mide              an empty document
 mide <file>       edit one file
-mide <folder>     open a folder with its file tree
+mide <folder>     open a folder with its file tree, or several
 mide -p <name>    open a saved project where it was left off
 ```
 

@@ -27,6 +27,7 @@ Uses types from [`mide.sys.proc`](../sys/proc.md).
 | [`home`](#home) | the directory every editor of this user keeps its socket and card in, made if it is not there, or false when no place for it is known |
 | [`listen`](#listen) | start reading a connection by a thread, which wakes who waits on the queue |
 | [`open`](#open) | open the door and say on a card what is behind it |
+| [`tell`](#tell) | say on the card what is behind the door, in place of what it said before |
 | [`next`](#next) | the next whole line a client has sent |
 | [`send`](#send) | send a client a line |
 | [`drop`](#drop) | let go of a client: what is waiting to be written to it is, and then it is hung up on |
@@ -108,7 +109,7 @@ start reading a connection by a thread, which wakes who waits on the queue
 ### open
 
 ```mach
-pub fun open(l: *Link, root: str) bool
+pub fun open(l: *Link, roots: *Vector[str]) bool
 ```
 
 open the door and say on a card what is behind it
@@ -116,8 +117,23 @@ open the door and say on a card what is behind it
 | Parameter | |
 | :--- | :--- |
 | `l` | the link, which stays where it is while it is open |
-| `root` | the folder this editor has open |
+| `roots` | the folders this editor has open, the one it is known by first |
 | **returns** | whether it opened |
+
+### tell
+
+```mach
+pub fun tell(l: *Link, roots: *Vector[str])
+```
+
+say on the card what is behind the door, in place of what it said before
+
+the card is replaced whole, since a bridge may be reading it.
+
+| Parameter | |
+| :--- | :--- |
+| `l` | the link, open |
+| `roots` | the folders this editor has open, the one it is known by first |
 
 ### next
 

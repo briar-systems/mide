@@ -30,7 +30,6 @@ Uses types from [`mide.core.app`](../core/app.md), [`mide.core.panels`](../core/
 | [`close_tab`](#close_tab) | close a tab, whatever it holds and without asking |
 | [`give_back`](#give_back) | the tab that had the keyboard as lines were asked for has it again, once they are saved or closed, when it is still open |
 | [`let_go`](#let_go) | close a document, whose last tab is closed or which had none |
-| [`tabbed`](#tabbed) | whether some pane has a tab for a document, shown or not |
 | [`view_of`](#view_of) | the view of a document for a new tab of it: the one it was made with while no tab has it, so that a document's views are its tabs, else another |
 | [`end`](#end) | end what a tab shows that no pane shows any more: a document's view, the document with its last, or the thing of a kind with things of its own |
 | [`dock`](#dock) | the pane a view opens in when nothing shows its kind: with its group, else beside what shares its side of the screen, in the order of the groups, else a new band along that side |
@@ -232,14 +231,6 @@ close a document, whose last tab is closed or which had none
 | :--- | :--- |
 | `a` | the app |
 | `d` | the document, freed with its views and its undo |
-
-### tabbed
-
-```mach
-pub fun tabbed(a: *App, d: *Doc) bool
-```
-
-whether some pane has a tab for a document, shown or not
 
 ### view_of
 

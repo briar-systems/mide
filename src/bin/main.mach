@@ -32,6 +32,7 @@ use mide.mcp.agent;
 use mide.mcp.bridge;
 use mide.sys.proc;
 use looks: mide.sys.watch;
+use mide.ui.adding;
 use mide.ui.choosing;
 use mide.ui.layout;
 use mide.ui.opening;
@@ -63,6 +64,7 @@ use std.types.string.str_len;
 val VERSION: str = $mach.project.version;
 val USAGE:   str =
     \\usage: mide [--settings] [-n] [path]
+    \\       mide [--settings] [-n] folder folder...
     \\       mide [--settings] -p name
     \\       mide projects [--delete name]
     \\       mide mcp
@@ -70,7 +72,8 @@ val USAGE:   str =
     \\
     \\  path  a folder to open with its file tree, or a file to edit.
     \\        with no path an empty document is opened. a folder that is a
-    \\        project opens where it was left off
+    \\        project opens where it was left off. the folders after a first are
+    \\        added to it
     \\
     \\  -n, --new      open a project's folder fresh, its state left for next time
     \\  -p name        open the project of that name, from anywhere
@@ -248,11 +251,12 @@ fun main(argc: i64, argv: **u8) i64 {
         ret listed(?argv[2], (argc - 2)::usize);
     }
 
-    var target: str  = nil;
-    var tune:   bool = false;
-    var fresh:  bool = false;
-    var named:  str  = nil;
-    var i:      i64  = 1;
+    var target: str         = nil;
+    var more:   Vector[str] = mem.list[str]();
+    var tune:   bool        = false;
+    var fresh:  bool        = false;
+    var named:  str         = nil;
+    var i:      i64         = 1;
     for (i < argc) {
         val arg: str = argv[i];
         if (str_equals(arg, "--help") || str_equals(arg, "-h")) {
@@ -273,7 +277,8 @@ fun main(argc: i64, argv: **u8) i64 {
             print.println(USAGE);
             ret 2;
         }
-        or { target = arg; }
+        or (target == nil) { target = arg; }
+        or                 { mem.push[str](?more, arg); }
         i = i + 1;
     }
     val whole: bool = settled();
@@ -332,6 +337,7 @@ fun main(argc: i64, argv: **u8) i64 {
     commands.begin();
     manage.declare();
     resume.declare();
+    adding.declare();
     opening.declare();
     choosing.declare();
     taskview.declare();
@@ -363,7 +369,7 @@ fun main(argc: i64, argv: **u8) i64 {
     docs.place(?a, 0, first);
     mem.free(root);
     if (!a.folders.opened) { folders.widen(?a.folders); }
-    files.init(?a.tree, folders.first(?a.folders).path);
+    files.show(?a.tree, ?a.folders);
     commands.reload(?a);
     # the indexes are named by the settings, which are read just before
     manage.begin(?a);
@@ -374,8 +380,21 @@ fun main(argc: i64, argv: **u8) i64 {
     or (a.folders.opened)                           { views.show(?a, app.FILES, true); }
     or (file != nil)                                { docs.open_file(?a, file, views.KEPT); }
     or                                              { docs.fresh(?a); }
-    if (tune)                                       { views.show(?a, app.SETTINGS, true); }
-    if (!whole)                                     { app.say(?a, app.ERROR, LEFT, nil); }
+    # what cannot be added is said, and the rest is open
+    i = 0;
+    for (i::usize < more.len) {
+        val path: str   = paths.absolute(nil, more.data[i]);
+        var why:  Bytes = mem.list[u8]();
+        if (!a.folders.opened)             { app.say(?a, app.WARNING, "only a folder takes others beside it, and not added is ", path); }
+        or (folders.has(?a.folders, path)) {}
+        or (!adding.join(?a, path, ?why))  { app.say(?a, app.WARNING, "not added, ", mem.z(?why)); }
+        mem.drop[u8](?why);
+        mem.free(path);
+        i = i + 1;
+    }
+    mem.drop[str](?more);
+    if (tune)   { views.show(?a, app.SETTINGS, true); }
+    if (!whole) { app.say(?a, app.ERROR, LEFT, nil); }
 
     var track: session.Track = session.Track.off{};
     if (a.cfg.mouse) { track = session.Track.drag{}; }

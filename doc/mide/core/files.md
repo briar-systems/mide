@@ -17,13 +17,14 @@ Uses types from [`mide.sys.watch`](../sys/watch.md).
 | Type | | |
 | :--- | :--- | :--- |
 | [`Entry`](#entry) | `rec` | one file or directory |
-| [`Tree`](#tree) | `rec` | a directory and what was read of it |
+| [`Tree`](#tree) | `rec` | a directory and what was read of it, or several |
 | [`Walk`](#walk) | `rec` | a walk of the files under one folder or several, a directory at a time |
 
 | Functions | |
 | :--- | :--- |
 | [`key`](#key) | the key of the entry with a path, whether or not it was read yet |
 | [`init`](#init) | a tree over a directory, nothing of it read yet |
+| [`show`](#show) | have a tree be of the folders a window has, read afresh |
 | [`free`](#free) | release everything the tree holds |
 | [`refresh`](#refresh) | read again every directory that was read, as after the editor itself moved files about |
 | [`tend`](#tend) | read again the directories whose names changed |
@@ -79,7 +80,9 @@ pub rec Tree {
 }
 ```
 
-a directory and what was read of it
+a directory and what was read of it, or several
+
+with several the root is no directory: it has no path, and its children are they.
 
 | Field | Type | |
 | :--- | :--- | :--- |
@@ -132,6 +135,14 @@ a tree over a directory, nothing of it read yet
 | :--- | :--- |
 | `t` | the tree |
 | `root` | the directory's path, copied |
+
+### show
+
+```mach
+pub fun show(t: *Tree, f: *Folders)
+```
+
+have a tree be of the folders a window has, read afresh
 
 ### free
 

@@ -32,11 +32,14 @@ use std.types.string.str;
 use std.types.string.str_equals;
 use std.types.string.str_len;
 
-# the entry the tree's selection is on, the folder itself with none
+# the entry the tree's selection is on, the folder being worked in with none
 fun chosen(a: *App) *files.Entry {
-    val e: *files.Entry = files.find(?a.tree, a.picked);
-    if (e != nil) { ret e; }
-    ret files.find(?a.tree, 0);
+    if (a.picked != 0) {
+        val e: *files.Entry = files.find(?a.tree, a.picked);
+        if (e != nil) { ret e; }
+    }
+    if (a.folders.list.len == 1) { ret files.find(?a.tree, 0); }
+    ret files.find(?a.tree, files.key(a.folders.list.data[app.working(a)].path));
 }
 
 # append the folder a path lies in
@@ -58,12 +61,6 @@ fun is_folder(path: str) bool {
     ret sel got.ok && got.ok && !(sel link.ok && link.ok);
 }
 
-# whether a path is one of the folders the window has open
-fun is_open(a: *App, path: str) bool {
-    val at: usize = folders.of(?a.folders, path);
-    ret at != folders.NONE && str_equals(a.folders.list.data[at].path, path);
-}
-
 # remember what the question about to be asked is about
 fun about(a: *App, path: str, title: str, more: str) {
     mem.free(a.filing.at);
@@ -79,7 +76,9 @@ fun reach(a: *App, path: str) {
     val in:  usize = folders.of(?a.folders, path);
     if (in == folders.NONE) { ret; }
     var up: Bytes = mem.list[u8]();
-    var i:  usize = str_len(a.folders.list.data[in].path) + 1;
+    # with several folders the one it is in is opened too
+    var i: usize = str_len(a.folders.list.data[in].path) + 1;
+    if (a.folders.list.len > 1) { i = i - 1; }
     for (i < str_len(path)) {
         if (paths.is_separator(path[i])) {
             up.len = 0;
@@ -122,7 +121,7 @@ pub fun create(a: *App, arg: i64) {
     if (e.dir) { mem.puts(?in, e.path); }
     or         { above(e.path, ?in); }
     var name: str = app.name(a, mem.z(?in));
-    if (is_open(a, mem.z(?in))) { name = paths.leaf(mem.z(?in)); }
+    if (folders.has(?a.folders, mem.z(?in))) { name = paths.leaf(mem.z(?in)); }
     if (arg == 1) {
         about(a, mem.z(?in), "New Folder in ", name);
         prompt.ask(?a.prompt, app.Q_NEW_FOLDER, mem.z(?a.filing.title), nil, true);
@@ -137,7 +136,7 @@ pub fun create(a: *App, arg: i64) {
 # ask where the chosen entry is to go: a new name, or a path to another folder
 pub fun rename(a: *App, arg: i64) {
     val e: *files.Entry = chosen(a);
-    if (is_open(a, e.path)) {
+    if (folders.has(?a.folders, e.path)) {
         app.say(a, app.INFO, "the folder that is open is not renamed from inside it", nil);
         ret;
     }
@@ -149,7 +148,7 @@ pub fun rename(a: *App, arg: i64) {
 # ask whether the chosen entry is to be deleted
 pub fun delete(a: *App, arg: i64) {
     val e: *files.Entry = chosen(a);
-    if (is_open(a, e.path)) {
+    if (folders.has(?a.folders, e.path)) {
         app.say(a, app.INFO, "the folder that is open is not deleted from inside it", nil);
         ret;
     }
@@ -240,7 +239,7 @@ pub fun named(a: *App, kind: usize, text: str) {
 
 # close a document that holds nothing unsaved, with every tab it has
 fun shut(a: *App, d: *Doc) {
-    if (!views.tabbed(a, d)) {
+    if (!app.tabbed(a, d)) {
         views.let_go(a, d);
         ret;
     }
@@ -257,7 +256,7 @@ fun shut(a: *App, d: *Doc) {
 # delete the entry asked about, after a yes
 pub fun agreed(a: *App) {
     val path: str = a.filing.at;
-    if (path == nil || folders.of(?a.folders, path) == folders.NONE || is_open(a, path)) { ret; }
+    if (path == nil || folders.of(?a.folders, path) == folders.NONE || folders.has(?a.folders, path)) { ret; }
     # a link is taken away as the one file it is, wherever it leads
     var ok: bool = false;
     if (is_folder(path)) {

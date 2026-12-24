@@ -49,6 +49,7 @@ Uses types from [`mide.core.app`](app.md), [`mide.core.choices`](choices.md), [`
 | [`write`](#write) | write a document to its file, and do what follows a save |
 | [`give`](#give) | give a pane a choice of what it can show |
 | [`key_named`](#key_named) | the key that runs a command by its name, written out, or nothing when none does |
+| [`whole`](#whole) | a typed path made whole, owned: ~ is the home folder, and a path that starts nowhere is under the folder being worked in |
 | [`answer`](#answer) | act on what the prompt came to |
 | [`declined`](#declined) | act on a no to the open question, which does nothing but for a question the editor asked that has something for it to do |
 | [`agreed`](#agreed) | act on a yes to the open question |
@@ -435,6 +436,15 @@ the key that runs a command by its name, written out, or nothing when none does
 | `a` | the app |
 | `name` | the command's name, or nil |
 | `out` | receives the key, emptied first |
+
+### whole
+
+```mach
+pub fun whole(a: *App, text: str) str
+```
+
+a typed path made whole, owned: ~ is the home folder, and a path that starts nowhere is
+under the folder being worked in
 
 ### answer
 

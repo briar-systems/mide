@@ -19,7 +19,7 @@ Then register mide with the agent. `mide mcp` is the server, and it's the same b
 claude mcp add --scope user mide -- mide mcp
 ```
 
-With several editors running, a call goes to the one whose folder holds the agent's working folder, and every tool takes an `instance` to name one.
+With several editors running, a call goes to the one with a folder that holds the agent's working folder, and every tool takes an `instance` to name one.
 
 ## What an agent sees and does
 
@@ -52,6 +52,8 @@ The rest work by name and need no screen.
 | `canvas`, `canvas_input` | draw in a canvas pane, and read what you did there |
 
 `search` finds text as it's written, or with `regex` a pattern in [RE2's syntax](https://github.com/briar-systems/mach-regex/blob/main/doc/guide/syntax.md), a line at a time. It searches open files as the editor holds them, unsaved changes and all. It and `files` stay out of folders whose names start with a dot unless `hidden` is set, and out of the ones your `finder_skip` setting names, build output and dependencies, unless `ignored` is. They never go into `.git`.
+
+With [several folders](usage.md#several-folders) open, `state` lists them, paths start with their folder's name, and `files` and `search` go through all of them unless `folder` names one, or a folder in one. `shell` starts in the first folder unless `folder` says where, whatever you're looking at, so it doesn't move under the agent.
 
 `open` shows a file in a [preview tab](usage.md#preview-tabs), which the next file looked at takes over, unless `keep` is set. While you follow an agent, what it reads goes by in the same one tab, and the files it changes stay.
 

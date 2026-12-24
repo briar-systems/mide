@@ -6,6 +6,7 @@
 #     docs    = 1
 #     run     = "game"
 #     test    = "unit"
+#     folders = ["/home/ann/src/loom"]
 #
 #     [views]
 #     open       = ["/home/ann/src/mide/src"]
@@ -39,7 +40,7 @@
 # shell in the project's folder; a canvas's command and its cells, each as the message that does it. focus
 # and docs are the places among the line's panes of the one with the keyboard and the one
 # documents open in. run and test name the run and the test the user chose, empty for none
-# of them. a [panel] table is what an extension's view keeps, by the view's name.
+# of them. folders are those the project has after its first. a [panel] table is what an extension's view keeps, by the view's name.
 #
 # nothing here knows the editor: the records are filled from it and given back to it by
 # resume. TOML, as the settings and extensions.lock are, so the toml dependency reads it,
@@ -136,31 +137,34 @@ pub rec Views {
 
 # everything kept
 # ---
-# line:   the panes as a numbered line, owned
-# focus:  the place among its panes of the one with the keyboard
-# docs:   that of the one documents open in, or all ones for none
-# run:    the name of the run chosen, empty for none, owned, or nil when none was chosen
-# test:   that of the test chosen, the same
-# tabs:   the tab of each number
-# views:  what the other views keep
-# panels: what extensions' views keep
+# line:    the panes as a numbered line, owned
+# focus:   the place among its panes of the one with the keyboard
+# docs:    that of the one documents open in, or all ones for none
+# run:     the name of the run chosen, empty for none, owned, or nil when none was chosen
+# test:    that of the test chosen, the same
+# folders: the folders after the first, owned
+# tabs:    the tab of each number
+# views:   what the other views keep
+# panels:  what extensions' views keep
 pub rec State {
-    line:   str;
-    focus:  usize;
-    docs:   usize;
-    run:    str;
-    test:   str;
-    tabs:   Vector[Tab];
-    views:  Views;
-    panels: Vector[Panel];
+    line:    str;
+    focus:   usize;
+    docs:    usize;
+    run:     str;
+    test:    str;
+    folders: Vector[str];
+    tabs:    Vector[Tab];
+    views:   Views;
+    panels:  Vector[Panel];
 }
 
 # an empty state
 pub fun init(s: *State) {
-    @s       = State{docs: 0 - 1};
-    s.tabs   = mem.list[Tab]();
-    s.panels = mem.list[Panel]();
-    s.views  = Views{open: mem.list[str]()};
+    @s        = State{docs: 0 - 1};
+    s.folders = mem.list[str]();
+    s.tabs    = mem.list[Tab]();
+    s.panels  = mem.list[Panel]();
+    s.views   = Views{open: mem.list[str]()};
 }
 
 # an empty tab of a kind
@@ -190,6 +194,12 @@ pub fun dnit(s: *State) {
         i = i + 1;
     }
     mem.drop[Tab](?s.tabs);
+    i = 0;
+    for (i < s.folders.len) {
+        mem.free(s.folders.data[i]);
+        i = i + 1;
+    }
+    mem.drop[str](?s.folders);
     i = 0;
     for (i < s.panels.len) {
         mem.free(s.panels.data[i].name);
@@ -240,6 +250,18 @@ fun text_of(out: *Bytes, key: str, s: str) {
     mem.putc(out, '\n');
 }
 
+fun paths_to(out: *Bytes, key: str, list: *Vector[str]) {
+    line(out, key);
+    mem.putc(out, '[');
+    var i: usize = 0;
+    for (i < list.len) {
+        if (i > 0) { mem.puts(out, ", "); }
+        config.quote(list.data[i], out);
+        i = i + 1;
+    }
+    mem.puts(out, "]\n");
+}
+
 fun int_of(out: *Bytes, key: str, v: i64) {
     line(out, key);
     mem.puti(out, v);
@@ -256,19 +278,15 @@ pub fun text(s: *State, out: *Bytes) {
     text_of(out, "run", s.run);
     text_of(out, "test", s.test);
 
-    mem.puts(out, "\n[views]\nopen = [");
-    var i: usize = 0;
-    for (i < s.views.open.len) {
-        if (i > 0) { mem.puts(out, ", "); }
-        config.quote(s.views.open.data[i], out);
-        i = i + 1;
-    }
-    mem.puts(out, "]\n");
+    if (s.folders.len > 0) { paths_to(out, "folders", ?s.folders); }
+
+    mem.puts(out, "\n[views]\n");
+    paths_to(out, "open", ?s.views.open);
     text_of(out, "settings", s.views.settings);
     text_of(out, "extensions", s.views.extensions);
     text_of(out, "filter", s.views.filter);
 
-    i = 0;
+    var i: usize = 0;
     for (i < s.tabs.len) {
         val t: *Tab = ?s.tabs.data[i];
         i = i + 1;
@@ -350,6 +368,17 @@ fun array(t: *value.Table, key: str) *value.Array {
     val got: opt[*value.Array] = lookup.get_array(t, key);
     if (sel got.none) { ret nil; }
     ret got.some;
+}
+
+# append the texts of an array, or nothing for nil
+fun paths_of(from: *value.Array, out: *Vector[str]) {
+    var i: usize = 0;
+    for (from != nil && i < lookup.array_len(from)) {
+        val one: opt[*value.Value] = lookup.array_get(from, i);
+        i = i + 1;
+        if (sel one.none)                      { cnt; }
+        if (one.some.tag == value.TYPE_STRING) { mem.push[str](out, mem.dup(one.some.data.string)); }
+    }
 }
 
 # a list of whole numbers, as many as asked for and none of them below zero but where allowed
@@ -435,20 +464,14 @@ pub fun parse_text(text: *u8, n: usize, out: *State) bool {
     if (docs >= 0) { out.docs = docs::usize; }
     out.run  = field(t, "run");
     out.test = field(t, "test");
+    paths_of(array(t, "folders"), ?out.folders);
 
     val views: opt[*value.Table] = lookup.get_table(t, "views");
     if (sel views.some) {
         out.views.settings   = field(views.some, "settings");
         out.views.extensions = field(views.some, "extensions");
         out.views.filter     = field(views.some, "filter");
-        val open: *value.Array = array(views.some, "open");
-        var i:    usize        = 0;
-        for (open != nil && i < lookup.array_len(open)) {
-            val one: opt[*value.Value] = lookup.array_get(open, i);
-            i = i + 1;
-            if (sel one.none)                      { cnt; }
-            if (one.some.tag == value.TYPE_STRING) { mem.push[str](?out.views.open, mem.dup(one.some.data.string)); }
-        }
+        paths_of(array(views.some, "open"), ?out.views.open);
     }
 
     # a tab that cannot be read keeps its number, so the line still points at the rest
@@ -507,6 +530,8 @@ test kept__a_state_reads_back_as_it_was_written {
     s.run   = mem.dup("game");
     s.test  = mem.dup("");
     mem.push[str](?s.views.open, mem.dup("/src/a"));
+    mem.push[str](?s.folders, mem.dup("/src/b"));
+    mem.push[str](?s.folders, mem.dup("/src/c d"));
     s.views.filter = mem.dup("Installed");
 
     var f: Tab = tab(FILE);
@@ -548,6 +573,7 @@ test kept__a_state_reads_back_as_it_was_written {
     if (!rf.unsaved || rf.text.len != f.text.len || rf.text.data[15] != 1 || !rf.disk.there || rf.disk.nsec != 5)       { ret 7; }
     val ru: *Tab = ?r.tabs.data[1];
     if (ru.path != nil || !str_equals(ru.title, "untitled") || !ru.unsaved || ru.text.len != 3 || ru.disk.there)                       { ret 8; }
+    if (r.folders.len != 2 || !str_equals(r.folders.data[1], "/src/c d"))                                                              { ret 16; }
     if (rf.preview || !r.tabs.data[4].preview)                                                                                         { ret 15; }
     if (r.tabs.data[2].kind != TERMINAL || r.tabs.data[2].title != nil)                                                                { ret 9; }
     if (r.tabs.data[3].kind != CANVAS || !str_equals(r.tabs.data[3].run, c.run) || !str_equals(r.tabs.data[3].cells, c.cells))         { ret 10; }

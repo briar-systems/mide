@@ -43,6 +43,14 @@ layout = "files:28 | (file / problems,terminal:12)"
 
 `mide projects` lists projects. `mide <folder> -n` opens one fresh without touching its saved state.
 
+### Several folders
+
+"Project: Add Folder" puts another folder beside the first, picked from the ones next to it or typed as a path, and `mide <folder> <folder>` opens several at once. "Project: Remove Folder" takes one out again and leaves it on disk. The list is kept with the project, never in a folder. Adding one to a folder that isn't a project yet makes it one. A folder can't be added inside another that's open.
+
+The file tree has a root for each folder. `Ctrl+O` and an agent's search go through all of them, and a file is named from its folder's name, as `loom/src/ui.mach`. Two folders of one name are told apart by what's above them.
+
+The folder you're working in is the one the document you're on, or were last on, is in. `F7`, `F6`, `F5` and the Tasks view are for that folder, and a new terminal starts there. Each folder's `.mide.toml` holds for its own files, language tools and tasks. How the window looks, its keys and its panes come from the first folder's, and so does what the Settings view shows and changes as this folder's.
+
 ## Editing
 
 | | |

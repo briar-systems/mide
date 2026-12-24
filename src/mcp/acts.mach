@@ -177,7 +177,7 @@ fun changed(a: *App, d: *Doc, args: *js.Value, k: *Ask, at: Pos) {
     mem.putc(?k.out, '\n');
     if (saved) { mem.puts(?k.out, "saved\n"); }
     # the user is never left with changes there is no tab for
-    if (doc.dirty(d) && !views.tabbed(a, d)) { mem.puts(?k.out, "given a tab, as it is unsaved: set save too for a change that leaves none\n"); }
+    if (doc.dirty(d) && !app.tabbed(a, d)) { mem.puts(?k.out, "given a tab, as it is unsaved: set save too for a change that leaves none\n"); }
 }
 
 # one replacement asked for

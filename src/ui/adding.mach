@@ -1,0 +1,179 @@
+# adding folders to a window and taking them out of it
+#
+# the first folder is what the window and its project are known by, so it stays. the others
+# come and go, and what goes by the folders is told of each change here and nowhere else.
+
+use bid: loom.core.id;
+use tw:  loom.widgets.tree;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.base.paths;
+use mide.core.app;
+use mide.core.app.App;
+use mide.core.commands;
+use mide.core.docs;
+use mide.core.files;
+use mide.core.folders;
+use mide.lang.language;
+use mide.ui.prompt;
+use std.collections.sort;
+use std.collections.vector.Vector;
+use fs:       std.filesystem;
+use io_error: std.io.error;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_compare;
+
+# have everything that goes by the folders go by what they are now
+fun settle(a: *App) {
+    files.show(?a.tree, ?a.folders);
+    commands.reload(a);
+    a.followed = 0;
+}
+
+# add a folder to the window, after those it has
+# ---
+# a:    the app
+# path: the folder, by its whole path
+# why:  receives what is wrong with it
+# ret:  whether it was added
+pub fun join(a: *App, path: str, why: *Bytes) bool {
+    val there: res[bool, io_error.Error] = fs.is_dir(path);
+    var no:    str                       = folders.refusal(?a.folders, path);
+    if (no == nil && !(sel there.ok && there.ok)) { no = "no folder is there: "; }
+    if (no != nil) {
+        mem.puts(why, no);
+        mem.puts(why, path);
+        ret false;
+    }
+    val at: usize = folders.add(?a.folders, path);
+    docs.place(a, at, language.NONE);
+    settle(a);
+    # the new one is open in the tree, and so is the first, which was its root until now
+    val tid: u64 = bid.of(bid.ROOT, app.VIEWS[app.FILES].widget);
+    if (at == 1) { tw.set_open(a.u, tid, files.key(folders.first(?a.folders).path), true); }
+    tw.set_open(a.u, tid, files.key(path), true);
+    ret true;
+}
+
+# start a pick, its answer going to then
+fun pick(a: *App, title: str, then: fun(*App, str), typed: bool) {
+    app.asking(a, then, nil);
+    a.asked.title.len = 0;
+    mem.puts(?a.asked.title, title);
+    var i: usize = 0;
+    for (i < a.asked.ids.len) {
+        mem.free(a.asked.ids.data[i]);
+        i = i + 1;
+    }
+    a.asked.ids.len = 0;
+    prompt.ask(?a.prompt, app.Q_EXT_PICK, mem.z(?a.asked.title), nil, typed);
+}
+
+fun item(a: *App, path: str) {
+    prompt.add(?a.prompt, paths.leaf(path), path, a.asked.ids.len);
+    mem.push[str](?a.asked.ids, mem.dup(path));
+}
+
+fun by_path(x: *str, y: *str) i64 {
+    ret str_compare(@x, @y);
+}
+
+# Project: Add Folder, offering what lies beside the folders there are
+fun add(a: *App, arg: i64) {
+    if (!a.folders.opened) {
+        app.say(a, app.INFO, "a folder is added to a folder: open one first, as mide <folder>", nil);
+        ret;
+    }
+    pick(a, "Add a Folder: Pick One or Type Its Path", added, true);
+    prompt.offer(?a.prompt, "add this folder");
+    var near: Vector[str] = mem.list[str]();
+    var i:    usize       = 0;
+    for (i < a.folders.list.len) {
+        beside(a, i, ?near);
+        i = i + 1;
+    }
+    sort.sort_by[str](near.data, near.len, by_path);
+    i = 0;
+    for (i < near.len) {
+        # two folders may have what is beside them in common
+        if (i == 0 || str_compare(near.data[i], near.data[i - 1]) != 0) { item(a, near.data[i]); }
+        i = i + 1;
+    }
+    i = 0;
+    for (i < near.len) {
+        mem.free(near.data[i]);
+        i = i + 1;
+    }
+    mem.drop[str](?near);
+}
+
+# append the folders beside one of the window's that could be added, owned
+fun beside(a: *App, at: usize, out: *Vector[str]) {
+    val up:  str                                = paths.absolute(a.folders.list.data[at].path, "..");
+    var got: res[Vector[fs.Listed], fs.FsError] = fs.read_dir(mem.a, up);
+    if (sel got.ok) {
+        var i: usize = 0;
+        for (i < got.ok.len) {
+            val one: *fs.Listed = ?got.ok.data[i];
+            i = i + 1;
+            if (sel one.name) {
+                if (one.name[0] == '.') { cnt; }
+                val path: str                       = paths.absolute(up, one.name);
+                val dir:  res[bool, io_error.Error] = fs.is_dir(path);
+                if (sel dir.ok && dir.ok && folders.refusal(?a.folders, path) == nil) { mem.push[str](out, path); }
+                or                                                                    { mem.free(path); }
+            }
+        }
+        fs.listed_dnit(?got.ok);
+    }
+    mem.free(up);
+}
+
+fun added(a: *App, answer: str) {
+    val path: str   = commands.whole(a, answer);
+    var why:  Bytes = mem.list[u8]();
+    if (!join(a, path, ?why)) { app.say(a, app.WARNING, "not added, ", mem.z(?why)); }
+    or {
+        # which folders there are is kept with the project
+        val kept: bool = a.keeps || app.adopt != nil && app.adopt(a);
+        if (kept) { app.say(a, app.INFO, "added to the project: ", app.name(a, path)); }
+        or        { app.say(a, app.INFO, "added until this window closes: ", app.name(a, path)); }
+    }
+    mem.drop[u8](?why);
+    mem.free(path);
+}
+
+# Project: Remove Folder, of those after the first
+fun remove(a: *App, arg: i64) {
+    if (a.folders.list.len < 2) {
+        app.say(a, app.INFO, "the project has one folder, and keeps it", nil);
+        ret;
+    }
+    pick(a, "Remove a Folder (the First One Stays)", removed, false);
+    var i: usize = 1;
+    for (i < a.folders.list.len) {
+        item(a, a.folders.list.data[i].path);
+        i = i + 1;
+    }
+}
+
+# a document of the folder that is open stays so, named by its whole path
+fun removed(a: *App, answer: str) {
+    val at: usize = folders.of(?a.folders, answer);
+    if (at == folders.NONE || at == 0) { ret; }
+    val name: str = mem.dup(folders.title(?a.folders.list.data[at]));
+    folders.remove(?a.folders, at);
+    settle(a);
+    app.say(a, app.INFO, "removed from the project, not from disk: ", name);
+    mem.free(name);
+}
+
+pub fun declare() {
+    commands.add(commands.Command{name: "project.add_folder", title: "Project: Add Folder", keys: "", scope: commands.ALWAYS, run: add});
+    commands.add(commands.Command{name: "project.remove_folder", title: "Project: Remove Folder", keys: "", scope: commands.ALWAYS, run: remove});
+}

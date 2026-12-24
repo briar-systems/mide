@@ -217,7 +217,7 @@ pub fun tend(a: *App) {
     for (i > 0) {
         i = i - 1;
         val d: *Doc = a.docs.data[i];
-        if (views.tabbed(a, d)) { cnt; }
+        if (app.tabbed(a, d)) { cnt; }
         if (doc.dirty(d)) {
             tuck(a, d, views.KEPT);
             cnt;
@@ -238,8 +238,8 @@ pub fun tend(a: *App) {
 pub fun hold(a: *App, path: str, stay: views.Stay) *Doc {
     val has: *Doc = doc_at(a, path);
     if (has != nil) {
-        if (!views.tabbed(a, has)) { tuck(a, has, stay); }
-        if (stay == views.KEPT)    { views.keep(a, has); }
+        if (!app.tabbed(a, has)) { tuck(a, has, stay); }
+        if (stay == views.KEPT)  { views.keep(a, has); }
         ret has;
     }
 
