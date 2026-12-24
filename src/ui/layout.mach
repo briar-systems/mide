@@ -708,8 +708,10 @@ pub fun raise(a: *App, text: str, tabs: *Vector[panes.Tab], focus: usize, docs: 
                 val file: bool = kind == app.DOC && got.kind == app.PANEL;
                 if (got.item == nil || got.kind != kind && !file) { cnt; }
                 if (kind == app.DOC && a.editor == NONE)          { a.editor = leaf; }
+                val first: bool = panes.preview(?a.lay, leaf) == NONE;
                 views.add(a, leaf, got.kind, got.item);
-                got.kind = USED;
+                panes.shown(?a.lay, leaf).preview = got.preview && first;
+                got.kind                          = USED;
             }
             or (kind == app.DOC && a.editor == NONE)                                        { a.editor = leaf; }
             or (kind == app.PANEL)                                                          { views.add(a, leaf, kind, sp.items[k - 1]); }

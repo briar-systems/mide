@@ -205,11 +205,14 @@ fun header(a: *App, leaf: usize, r: geom.Rect) {
         var st:  cell.Style = a.cfg.part[config.P_TAB];
         if (i == p.tab && here)      { st = a.cfg.part[config.P_TAB_ACTIVE]; }
         or (i == p.tab && !p.folded) { st = a.cfg.part[config.P_TAB_SHOWN]; }
+        if (p.tabs.data[i].preview)  { st.attrs = st.attrs | cell.ITALIC; }
         ui.fill(u, box, st);
         ui.print_in(u, geom.rect(box.x + 1, box.y, box.w - 1, 1), mem.z(?name), st);
         val press: *io.Mouse = ui.pressed(u, box, io.BUTTON_LEFT);
-        # the second press of a double click on the shown tab closes it
-        if (press != nil && press.clicks == 2 && p.tab == i && a.unfolded != leaf) { shut = i; }
+        # the second press of a double click on the shown tab keeps a preview, and closes any other
+        val twice: bool = press != nil && press.clicks == 2 && p.tab == i && a.unfolded != leaf;
+        if (twice && p.tabs.data[i].preview) { p.tabs.data[i].preview = false; }
+        or (twice)                           { shut = i; }
         or (press != nil) {
             p.tab = i;
             open(a, leaf);
@@ -302,7 +305,10 @@ fun files_view(a: *App, leaf: usize, r: geom.Rect) {
         if (e != nil && !e.dir && a.picked != 0) {
             # the path is copied, since opening may reread the tree it lives in
             val path: str = mem.dup(e.path);
-            docs.open_file(a, path);
+            # a click looks at a file. enter and a double click open it to stay
+            var stay: views.Stay = views.PREVIEW;
+            if (rs.activated) { stay = views.KEPT; }
+            docs.open_file(a, path, stay);
             mem.free(path);
         }
     }
@@ -1487,7 +1493,10 @@ fun follow(a: *App) {
         g.seen = g.moved;
         if (!a.follow || g.view == nil) { cnt; }
         var leaf: usize = docs.seen(a, g.view.doc);
-        if (leaf == panes.NONE) { leaf = docs.show(a, g.view.doc); }
+        # what it changed stays, saved already or not
+        var stay: views.Stay = views.PREVIEW;
+        if (g.view.doc.undo.len > 0) { stay = views.KEPT; }
+        if (leaf == panes.NONE)      { leaf = docs.show(a, g.view.doc, stay); }
         # the pane with the keyboard keeps it, on the tab it now shows
         if (leaf == a.lay.focus) { app.reach(a, leaf); }
         val v: *doc.View = panes.shown(?a.lay, leaf).item;

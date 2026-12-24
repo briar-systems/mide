@@ -169,7 +169,7 @@ fun make(a: *App, text: str, folder: bool) {
     if (there(path)) {
         if (is_folder(path) == dir) { show(a, path); }
         if (dir)                    { app.say(a, app.INFO, "already there: ", app.name(a, path)); }
-        or (!is_folder(path))       { docs.open_file(a, path); }
+        or (!is_folder(path))       { docs.open_file(a, path, views.KEPT); }
         or                          { app.say(a, app.ERROR, "a folder has that name: ", app.name(a, path)); }
         mem.free(path);
         ret;
@@ -188,7 +188,7 @@ fun make(a: *App, text: str, folder: bool) {
     if (!ok) { app.say(a, app.ERROR, "cannot make ", app.name(a, path)); }
     or {
         show(a, path);
-        if (!dir) { docs.open(a, path); }
+        if (!dir) { docs.open(a, path, views.KEPT); }
     }
     mem.free(path);
 }

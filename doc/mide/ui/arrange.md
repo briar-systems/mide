@@ -27,6 +27,7 @@ Uses types from [`mide.ui.panes`](panes.md).
 | [`zoom`](#zoom) | lay the focused pane over the whole screen, or put every pane back in its room |
 | [`tab_step`](#tab_step), [`tab_pick`](#tab_pick), [`view`](#view) | |
 | [`closed`](#closed) | what follows a tab's closing: an editor opened on a file ends with its last one |
+| [`keep`](#keep) | have the shown tab stay, when it is a preview |
 | [`shut`](#shut) | close a tab, asking first when that would lose something |
 | [`close`](#close), [`close_pane`](#close_pane), [`quit`](#quit) | |
 
@@ -180,6 +181,14 @@ pub fun closed(a: *App)
 ```
 
 what follows a tab's closing: an editor opened on a file ends with its last one
+
+### keep
+
+```mach
+pub fun keep(a: *App, arg: i64)
+```
+
+have the shown tab stay, when it is a preview
 
 ### shut
 

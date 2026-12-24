@@ -10,6 +10,7 @@ The screen is a tree of panes. Each pane is a row of tabs, and any pane can show
 - `Alt+\` splits right and `Alt+-` splits down. A new pane lists what it can show. Type to narrow the list and press `Enter`.
 - `Alt+N` adds a view to the pane.
 - `Alt+Delete` closes the tab and `Alt+Shift+Delete` the pane.
+- `Alt+K` keeps a preview tab open.
 - `Alt+Enter` folds a pane away and brings it back. `Alt+F` fills the screen with it.
 - `Alt+Shift+Arrow` resizes the pane. You can also drag the line between two panes, or double click it to fit.
 - `Ctrl+Alt+Arrow` moves the tab to the pane on that side. You can also drag a tab: drop it on another pane's tabs to join them, or near an edge to make a new pane.
@@ -18,6 +19,12 @@ The screen is a tree of panes. Each pane is a row of tabs, and any pane can show
 The rule is simple. **Alt arranges the screen. Ctrl acts on text and files. The F keys build, run and debug.**
 
 Nothing opens by itself. A failed build or a test run reports in the status bar, and the view with the details comes to the front only if it's already on screen.
+
+### Preview tabs
+
+A file you only look at opens in a preview tab, its name in italics, and the next file you look at takes that tab over. That goes for a click in the file tree, going to a definition, a problem or a search result, stopping in the debugger, and following an agent. Each pane has one preview tab at most.
+
+It becomes an ordinary tab when you change or save the file, double click the tab or the file in the tree, press `Enter` on the file, move the tab, or press `Alt+K`. A file you name, as with `Ctrl+O`, opens in an ordinary tab from the start. Set `preview_tabs = false` under `[ui]` to have every file do so.
 
 ### Keeping an arrangement
 

@@ -84,9 +84,10 @@ pub fun drop(owner: u16) {
     }
 }
 
-val OWN_N: usize      = 60;
+val OWN_N: usize      = 61;
 val OWN:   [OWN_N]Row = [OWN_N]Row{
     Row{at: TAB, command: "file.close", label: "Close Tab"},
+    Row{at: TAB, command: "pane.keep_tab", label: "Keep Open"},
     Row{at: TAB, command: "file.save", label: "Save"},
     Row{at: TAB, command: "file.open_with", label: "Open With..."},
     Row{at: TAB, command: "canvas.again", label: "Run Its Program Again"},

@@ -46,6 +46,7 @@ Uses types from [`mide.base.js`](../base/js.md).
 | `OPEN_NOT` | `Opening` | `0` | the ask is refused |
 | `OPEN_TAB` | `Opening` | `1` | it is opened in a tab, which is not shown |
 | `OPEN_BARE` | `Opening` | `2` | it is opened in no tab, until it is left unsaved |
+| `OPEN_LOOK` | `Opening` | `3` | it is opened in a tab the next file looked at takes |
 
 ## Types
 
@@ -138,7 +139,7 @@ have a file's document, one that is open left in the tabs it has
 | :--- | :--- |
 | `a` | the app |
 | `path` | the file's whole path, which need not exist yet |
-| `how` | OPEN_TAB or OPEN_BARE |
+| `how` | OPEN_TAB, OPEN_BARE or OPEN_LOOK |
 | **returns** | the document, or nil when the file is there and cannot be read |
 
 ### doc_for
@@ -157,7 +158,7 @@ without showing it, so what an agent touches is there for the user to see, or in
 | `a` | the app |
 | `args` | the ask's arguments |
 | `k` | the ask, refused when it names none |
-| `how` | what is done with a file that is not open: OPEN_NOT, OPEN_TAB or OPEN_BARE |
+| `how` | what is done with a file that is not open: OPEN_NOT, OPEN_TAB, OPEN_BARE or OPEN_LOOK |
 | **returns** | the document, or nil |
 
 ### header

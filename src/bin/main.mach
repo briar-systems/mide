@@ -374,7 +374,7 @@ fun main(argc: i64, argv: **u8) i64 {
     if (a.folder && resume.open(?a, fresh)) {}
     or (a.folder && layout.start(?a))       {}
     or (a.folder)                           { views.show(?a, app.FILES, true); }
-    or (file != nil)                        { docs.open_file(?a, file); }
+    or (file != nil)                        { docs.open_file(?a, file, views.KEPT); }
     or                                      { docs.fresh(?a); }
     if (tune)                               { views.show(?a, app.SETTINGS, true); }
     if (!whole)                             { app.say(?a, app.ERROR, LEFT, nil); }

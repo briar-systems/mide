@@ -164,7 +164,7 @@ fun stir(a: *App) u64 {
     }
     i = 0;
     for (i < a.lay.nodes.len) {
-        if (panes.leaf(?a.lay, i)) { n = n * 3 + panes.at(?a.lay, i).tabs.len::u64 + panes.at(?a.lay, i).tab::u64; }
+        if (panes.leaf(?a.lay, i)) { n = n * 3 + panes.at(?a.lay, i).tabs.len::u64 + panes.at(?a.lay, i).tab::u64 + panes.preview(?a.lay, i)::u64 * 5; }
         i = i + 1;
     }
     ret n;
@@ -198,6 +198,7 @@ fun capture(a: *App, out: *kept.State) {
             val v: *doc.View = t.item;
             val d: *Doc      = v.doc;
             var k: kept.Tab  = kept.tab(kept.FILE);
+            k.preview = t.preview;
             # a page an extension showed is its to show again, and is kept as nothing
             if (d.page == nil) {
                 if (d.path != nil) { k.path = mem.dup(d.path); }
@@ -227,8 +228,9 @@ fun capture(a: *App, out: *kept.State) {
             # a file an extension's opener showed is kept as the file and the opener
             val p: *panels.Panel = t.item;
             var k: kept.Tab      = kept.tab(kept.FILE);
-            k.path   = mem.dup(p.path);
-            k.opener = mem.dup(p.family);
+            k.path    = mem.dup(p.path);
+            k.opener  = mem.dup(p.family);
+            k.preview = t.preview;
             mem.push[kept.Tab](?out.tabs, k);
         }
         or (t.kind == app.TERMINAL) {
@@ -414,13 +416,13 @@ fun remake(a: *App, t: *kept.Tab, made: *Vector[panes.Tab], gone: *Bytes) panes.
         # a file with nothing unsaved opens in what showed it, or what open_with names now
         if (t.path != nil && !t.unsaved && docs.doc_at(a, t.path) == nil && disk.stamp(t.path).there) {
             val v: *panels.Panel = docs.reviewer(a, t.path, t.opener);
-            if (v != nil) { ret panes.Tab{kind: app.PANEL, item: v}; }
+            if (v != nil) { ret panes.Tab{kind: app.PANEL, item: v, preview: t.preview}; }
         }
         val d: *Doc = document(a, t, gone);
         if (d == nil) { ret panes.Tab{kind: app.DOC}; }
         val v: *doc.View = view_for(d, made);
         placed(d, v, t);
-        ret panes.Tab{kind: app.DOC, item: v};
+        ret panes.Tab{kind: app.DOC, item: v, preview: t.preview};
     }
     if (t.kind == kept.TERMINAL) {
         val sh: *terminal.Terminal = views.shell(a, app.base(a), 24, 80);

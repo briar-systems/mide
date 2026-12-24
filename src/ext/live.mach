@@ -122,7 +122,7 @@ fun panel(ctx: ptr, p: *panels.Panel) {
 }
 
 fun show(ctx: ptr, p: *panels.Panel, grab: bool) {
-    views.show_panel(ctx, p, grab);
+    views.show_panel(ctx, p, grab, views.KEPT);
 }
 
 fun shown(ctx: ptr, p: *panels.Panel) bool {
@@ -172,14 +172,14 @@ fun open(ctx: ptr, said: str, line: usize, column: usize, grab: bool, with: str)
     # a file an opener takes opens in its view
     val v: *panels.Panel = docs.viewer(a, path, with, grab);
     if (v != nil) {
-        views.show_panel(a, v, grab);
+        views.show_panel(a, v, grab, views.PREVIEW);
         mem.free(path);
         ret;
     }
-    if (grab) { d = docs.open(a, path); }
+    if (grab) { d = docs.open(a, path, views.PREVIEW); }
     or {
-        d = docs.hold(a, path);
-        if (d != nil) { docs.show(a, d); }
+        d = docs.hold(a, path, views.PREVIEW);
+        if (d != nil) { docs.show(a, d, views.PREVIEW); }
     }
     mem.free(path);
     if (d != nil && line >= 1) {
@@ -371,9 +371,11 @@ fun unopen(ctx: ptr, p: *panels.Panel, why: str) {
     mem.puts(?said, why);
     app.say(a, app.WARNING, mem.z(?said), nil);
     mem.drop[u8](?said);
-    if (leaf != panes.NONE) { views.close_tab(a, leaf, tab); }
-    or                      { openers.closed(p); }
-    docs.open(a, path);
+    var stay: views.Stay = views.KEPT;
+    if (leaf != panes.NONE && panes.at(?a.lay, leaf).tabs.data[tab].preview) { stay = views.PREVIEW; }
+    if (leaf != panes.NONE)                                                  { views.close_tab(a, leaf, tab); }
+    or                                                                       { openers.closed(p); }
+    docs.open(a, path, stay);
     mem.free(path);
 }
 

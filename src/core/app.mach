@@ -1197,6 +1197,7 @@ pub fun guest_at(a: *App, g: *Guest, d: *Doc, anchor: Pos, head: Pos) {
         g.view = nil;
     }
     if (g.view == nil) { g.view = doc.guest(d); }
+    d.told              = true;
     g.view.sels.len     = 1;
     g.view.sels.data[0] = doc.Sel{anchor: tb.clamp(?d.buf, anchor), head: tb.clamp(?d.buf, head), want: -1};
     g.moved             = g.moved + 1;

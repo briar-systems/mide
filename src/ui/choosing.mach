@@ -22,6 +22,7 @@ use mide.lang.language;
 use mide.text.buffer.Pos;
 use mide.text.doc.Doc;
 use mide.ui.prompt;
+use mide.ui.views;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -255,7 +256,7 @@ fun append(a: *App, from: config.Source, add: *Bytes, line: usize, show: bool) b
     if (!setfile.write(a, path, d, ?t)) { ret false; }
     commands.reload(a);
     if (!show) { ret true; }
-    val shown: *Doc = docs.visit(a, path);
+    val shown: *Doc = docs.visit(a, path, views.KEPT);
     if (shown != nil) { docs.jump(a, shown, Pos{line: lines + line, col: 0}); }
     ret true;
 }
