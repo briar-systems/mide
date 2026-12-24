@@ -22,11 +22,14 @@ pub val SHOW:     u8    = 3;  # it became the one being worked on
 pub val SETTINGS: u8    = 4;  # the settings were read, as the editor starts and when they change. it has no file
 pub val CLOSED:   u8    = 5;  # a view's tab was closed. it is told with the view's name, to its own extension alone
 pub val CHANGE:   u8    = 6;  # an open document's text changed, told once a turn however often it did
-pub val EVENTS:   usize = 7;
+pub val FOLDERS:  u8    = 7;  # the project has other folders than it had. it has no file
+pub val WORKING:  u8    = 8;  # another of them is the one being worked in, told with its path
+pub val EVENTS:   usize = 9;
 pub val FIRST:    usize = 5;  # the events before this are api 1.0's
 pub val LATER:    usize = 6;  # the events from this on are api 1.2's
+pub val LAST:     usize = 7;  # and from this on api 1.6's
 
-pub val EVENT_NAMES: [EVENTS]str = [EVENTS]str{"open", "save", "close", "show", "settings", "closed", "change"};
+pub val EVENT_NAMES: [EVENTS]str = [EVENTS]str{"open", "save", "close", "show", "settings", "closed", "change", "folders", "working"};
 
 pub val ARGS: usize = 3;  # the most a function is called with
 

@@ -92,7 +92,7 @@ fun choices(c: *vm.Call, x: *Ext, of: vm.Value, e: *config.Extra) bool {
 
 # an empty list of text for a list setting: a []str when the program names that type, so
 # it can be held as one, and a []any to a program that never names it
-fun strs(x: *Ext) vm.Value {
+pub fun strs(x: *Ext) vm.Value {
     if (!x.strs_seen) {
         x.strs      = vm.type(x.vm, "", "[]str");
         x.strs_seen = true;
@@ -102,13 +102,15 @@ fun strs(x: *Ext) vm.Value {
 }
 
 fun get(c: *vm.Call) vm.Value {
-    val x: *Ext         = vm.host(c);
-    val m: *vm.Vm       = c.vm;
-    var k: config.Kind;
-    var s: *config.Slot = nil;
+    val x:  *Ext         = vm.host(c);
+    val m:  *vm.Vm       = c.vm;
+    var k:  config.Kind;
+    var s:  *config.Slot = nil;
+    val of: str          = read.arg_text(c, 1);
+    if (of[0] != 0 && !host.needs(c, x, host.V1_6, "a setting as it holds for a path")) { ret vm.NIL; }
     val e: *host.Editor = host.editor;
     if (e == nil)                               { s = config.extra(x.cfg, x.id, read.arg_text(c, 0), ?k); }
-    or                                          { s = e.setting(e.ctx, x, read.arg_text(c, 0), ?k); }
+    or                                          { s = e.setting(e.ctx, x, read.arg_text(c, 0), of, ?k); }
     if (s == nil)                               { ret vm.NIL; }
     if (k == config.INT)                        { ret vm.num(s.n::f64); }
     if (k == config.BOOL)                       { ret vm.bool(s.b); }

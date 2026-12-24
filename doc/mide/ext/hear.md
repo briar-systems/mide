@@ -12,6 +12,7 @@ Source: [`src/ext/hear.mach`](../../../src/ext/hear.mach)
 
 | Functions | |
 | :--- | :--- |
+| [`settle`](#settle) | look at the folders afresh, as for another project |
 | [`drop`](#drop) | forget everything an extension waits on, as it ends |
 | [`poll`](#poll) | leave a call for everything that has come round: what happened to files, the timers that are due, and the paths that changed |
 | [`due`](#due) | how long until a timer is due, in milliseconds, or -1 when none waits |
@@ -26,6 +27,14 @@ Source: [`src/ext/hear.mach`](../../../src/ext/hear.mach)
 | `SOURCE` | `[_]u8` |  | the declarations a script sees as mide.event |
 
 ## Functions
+
+### settle
+
+```mach
+pub fun settle()
+```
+
+look at the folders afresh, as for another project
 
 ### drop
 

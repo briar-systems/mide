@@ -29,5 +29,7 @@ def spec as {
 fun add(s: spec)
 
 # what a setting of this extension holds now: a str, a num, a bool or a []str. a choice is
-# the str of the one taken
-fun get(key: str) any
+# the str of the one taken. with a path it is what holds for the file or the folder there, as
+# the .mide.toml of the folder of the project it is in has it, and else what holds for the
+# window (path: api 1.6)
+fun get(key: str, path: str = "") any

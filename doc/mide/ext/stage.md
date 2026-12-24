@@ -39,6 +39,8 @@ pub rec Stage {
     t:      *Trial;
     out:    Bytes;
     clock:  i64;
+    joined: Vector[str];
+    worked: usize;
     docs:   Vector[Open];
     pages:  Vector[*Doc];
     shown:  *Doc;
@@ -65,6 +67,8 @@ the stage, for one script at a time
 | `t` | `*Trial` | the script |
 | `out` | `Bytes` | what the extension did, written down |
 | `clock` | `i64` | milliseconds since the script began |
+| `joined` | `Vector[str]` | the folders of the project after FOLDER, owned |
+| `worked` | `usize` | which of them all was last worked in, 0 for FOLDER |
 | `docs` | `Vector[Open]` | the documents open |
 | `pages` | `Vector[*Doc]` | the pages the extension showed |
 | `shown` | `*Doc` | the one being worked on, or nil |

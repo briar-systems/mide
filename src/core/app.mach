@@ -1027,7 +1027,7 @@ pub fun building(a: *App) bool {
 pub fun tasks_all(a: *App, at: usize, lang: usize) *Vector[tasks.Task] {
     if (a.tasks_at != tasks.offered || a.tasks_in != at || a.tasks_of != lang || a.tasks_era != language.epoch) {
         tasks.free(?a.tasks);
-        a.tasks     = tasks.all(language.at(lang), ?settings(a, at).tasks);
+        a.tasks     = tasks.all(language.at(lang), base(a, at), at == 0, ?settings(a, at).tasks);
         a.tasks_at  = tasks.offered;
         a.tasks_in  = at;
         a.tasks_of  = lang;

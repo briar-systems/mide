@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A project can have several folders. "Project: Add Folder" and "Project: Remove Folder" change which, `mide <folder> <folder>` opens several, and the list is kept with the project. The file tree has a root for each, `Ctrl+O` goes through all of them, and building, tests, tasks and new terminals are for the folder of the file being worked on (#197, #198).
 - Each folder's `.mide.toml` holds for its own files, language tools and tasks. The first folder's is also the window's (#197).
 - Over MCP, `state` lists the folders, `files` and `search` can be kept to one with `folder`, `shell` starts in the one `folder` names, and an agent working in any of them finds the window (#198).
+- Extensions can ask for every folder of the project and for the one being worked in (`editor.folders`, `editor.working`), are told as either changes (the events `folders` and `working`), offer tasks for one of them, and read a setting as it holds for a path. A test script has `join` and `leave`. This is api 1.6 (#199).
 
 ### Changed
 

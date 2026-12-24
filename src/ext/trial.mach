@@ -45,6 +45,9 @@
 #   dismiss              back out of what it asked
 #   wait <seconds>       let the time pass, each timer called as it falls due
 #   change <path>        a path it watches changed on disk
+#   join <folder>        a folder is added to the project after those it has. a file opened in
+#                        it has it be the one worked in
+#   leave <folder>       a folder joined is taken out again
 #   edit <path>          the text of an open file becomes the | lines after, unsaved, as
 #                        typing would make it
 #   resize <view> <cells>  a view is drawn at a width: the cells its rows have. a view on
@@ -86,9 +89,11 @@ pub val CURSOR:        Act = 17;
 pub val EDIT:          Act = 18;
 pub val RESIZE:        Act = 19;
 pub val RESIZE_DETAIL: Act = 20;
+pub val JOIN:          Act = 21;
+pub val LEAVE:         Act = 22;
 
-val ACTS_N: usize       = 21;
-val ACTS:   [ACTS_N]str = [ACTS_N]str{"set", "run", "open", "save", "close", "choose", "hide", "answer", "dismiss", "wait", "change", "scroll", "move", "fold", "pick", "press", "write", "cursor", "edit", "resize", "resize_detail"};
+val ACTS_N: usize       = 23;
+val ACTS:   [ACTS_N]str = [ACTS_N]str{"set", "run", "open", "save", "close", "choose", "hide", "answer", "dismiss", "wait", "change", "scroll", "move", "fold", "pick", "press", "write", "cursor", "edit", "resize", "resize_detail", "join", "leave"};
 
 # one step of a script
 # ---

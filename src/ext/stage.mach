@@ -95,6 +95,8 @@ rec Open {
 # t:      the script
 # out:    what the extension did, written down
 # clock:  milliseconds since the script began
+# joined: the folders of the project after FOLDER, owned
+# worked: which of them all was last worked in, 0 for FOLDER
 # docs:   the documents open
 # pages:  the pages the extension showed
 # shown:  the one being worked on, or nil
@@ -115,6 +117,8 @@ pub rec Stage {
     t:      *Trial;
     out:    Bytes;
     clock:  i64;
+    joined: Vector[str];
+    worked: usize;
     docs:   Vector[Open];
     pages:  Vector[*Doc];
     shown:  *Doc;
@@ -241,8 +245,22 @@ fun want(ctx: ptr, name: str) bool {
     ret true;
 }
 
-fun folder(ctx: ptr) str {
-    ret FOLDER;
+fun folder(ctx: ptr, i: usize) str {
+    val s: *Stage = at(ctx);
+    if (i == 0)           { ret FOLDER; }
+    if (i > s.joined.len) { ret nil; }
+    ret s.joined.data[i - 1];
+}
+
+# as the editor has it, the folder of the document shown, or the last one was in
+fun working(ctx: ptr) str {
+    val s: *Stage = at(ctx);
+    var i: usize  = 0;
+    for (s.shown != nil && s.shown.path != nil && folder(s, i) != nil) {
+        if (paths.within(folder(s, i), s.shown.path)) { s.worked = i; }
+        i = i + 1;
+    }
+    ret folder(s, s.worked);
 }
 
 fun doc_of(ctx: ptr) *Doc {
@@ -547,7 +565,7 @@ fun unlook(ctx: ptr, h: ptr) {
     mem.del[Look](l);
 }
 
-fun setting(ctx: ptr, x: *Ext, key: str, kind: *config.Kind) *config.Slot {
+fun setting(ctx: ptr, x: *Ext, key: str, of: str, kind: *config.Kind) *config.Slot {
     val s:    *Stage       = at(ctx);
     val slot: *config.Slot = config.extra(x.cfg, x.id, key, kind);
     mem.puts(?s.out, "read");
@@ -705,6 +723,7 @@ fun editor(s: *Stage) *host.Editor {
         shown:   shown,
         want:    want,
         folder:  folder,
+        working: working,
         doc:     doc_of,
         docs:    nth_doc,
         doc_at:  doc_at,
@@ -1087,6 +1106,22 @@ fun step(s: *Stage, st: *trial.Step) bool {
         if (st.act == trial.SAVE) { calls.event(calls.SAVE, d.path); }
         ret true;
     }
+    if (st.act == trial.JOIN || st.act == trial.LEAVE) {
+        val p: str   = whole(st.a, ?path);
+        var i: usize = 0;
+        for (i < s.joined.len && !str_equals(s.joined.data[i], p)) { i = i + 1; }
+        if (st.act == trial.JOIN) {
+            if (i < s.joined.len || str_equals(p, FOLDER)) { ret cannot(s, st, "the project has the folder already: ", st.a); }
+            mem.push[str](?s.joined, mem.dup(p));
+            ret true;
+        }
+        if (i == s.joined.len) { ret cannot(s, st, "no folder joined is ", st.a); }
+        mem.free(s.joined.data[i]);
+        mem.cut[str](?s.joined, i, 1);
+        if (s.worked == i + 1) { s.worked = 0; }
+        or (s.worked > i + 1)  { s.worked = s.worked - 1; }
+        ret true;
+    }
     if (st.act == trial.CLOSE) {
         val p: str   = whole(st.a, ?path);
         var i: usize = 0;
@@ -1303,6 +1338,12 @@ fun clear(s: *Stage) {
     mem.drop[Drawn](?s.drawn);
     mem.drop[u8](?s.status);
     mem.drop[usize](?s.wanted);
+    i = 0;
+    for (i < s.joined.len) {
+        mem.free(s.joined.data[i]);
+        i = i + 1;
+    }
+    mem.drop[str](?s.joined);
     mem.drop[*Look](?s.looks);
     mem.drop[u8](?s.file);
     config.free(?s.cfg);
@@ -1317,6 +1358,8 @@ fun raise(s: *Stage, x: *Ext, t: *Trial) {
     s.t      = t;
     s.out    = mem.list[u8]();
     s.clock  = 0;
+    s.joined = mem.list[str]();
+    s.worked = 0;
     s.docs   = mem.list[Open]();
     s.pages  = mem.list[*Doc]();
     s.shown  = nil;
@@ -1330,6 +1373,7 @@ fun raise(s: *Stage, x: *Ext, t: *Trial) {
     s.looks  = mem.list[*Look]();
     s.file   = mem.list[u8]();
     s.why    = mem.list[u8]();
+    hear.settle();
     config.defaults(?s.cfg, color.Depth.truecolor{});
     host.settings = ?s.cfg;
     x.cfg         = ?s.cfg;
@@ -1929,6 +1973,59 @@ test play__api_1_1_views_openers_and_files_are_written_down_and_refused_a_1_0_ex
     if (played(x, "", ?out, ?why) || !has(mem.z(?why), "there is no opener of that name")) { ret 14; }
     write_as(dir, "main.mevl", "use mide.view\nview.add(view.spec{name: \"hx.v\", title: \"V\"})\nview.rows(\"hx.v\", [view.row{text: \"a\"}])\nview.select_at(\"hx.v\", 1, 2)\n");
     if (played(x, "", ?out, ?why) || !has(mem.z(?why), "a stop is for a view whose cursor is \"part\"")) { ret 15; }
+}
+
+test play__a_program_is_told_of_the_folders_and_the_one_worked_in {
+    var al:   A.Allocator;
+    val made: err[A.Error] = pages.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    val dir: str = load.scratch();
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+    write_as(dir, "extension.toml", "id = \"kit\"\nmide = \"0.19.0\"\n");
+    write_as(
+        dir,
+        "main.mevl",
+        \\use mide.editor
+        \\use mide.event
+        \\
+        \\event.on("folders", fun(p: str) do editor.say("{editor.folders().len} folders, {editor.folder()} the first") end)
+        \\event.on("working", fun(p: str) do editor.say("in {p}, {p == editor.working()}") end)
+        );
+    val x:   *Ext  = host.at(dir, host.LOCAL);
+    var out: Bytes = mem.list[u8]();
+    var why: Bytes = mem.list[u8]();
+    fin {
+        mem.drop[u8](?out);
+        mem.drop[u8](?why);
+    }
+    # how things are at the start is no news, and with no file left the folder stays
+    val ok: bool = played(
+        x,
+        \\join /lib
+        \\open /lib/b.md
+        \\close /lib/b.md
+        \\leave /lib
+        ,
+        ?out,
+        ?why);
+    if (!ok) { ret 2; }
+    val want: str =
+        \\> start
+        \\> join /lib
+        \\say "2 folders, /work the first"
+        \\> open /lib/b.md
+        \\say "in /lib, true"
+        \\> close /lib/b.md
+        \\> leave /lib
+        \\say "1 folders, /work the first"
+        \\say "in /work, true"
+        \\
+    ;
+    if (!str_equals(mem.z(?out), want)) { ret 3; }
 }
 
 test play__api_1_2_text_is_styled_wrapped_colored_and_set_at_a_views_width {

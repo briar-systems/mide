@@ -1106,7 +1106,7 @@ test start__tasks_offered_go_with_the_extension_and_a_mine_setting_names_a_progr
         fs.remove_all(mem.a, dir);
         mem.free(dir);
     }
-    write_as(dir, "extension.toml", "id = \"zz\"\nmide = \"0.7.0\"\nruns = [\"wc\"]\n");
+    write_as(dir, "extension.toml", "id = \"zz\"\nmide = \"0.19.0\"\nruns = [\"wc\"]\n");
     write(
         dir,
         \\use mide.language
@@ -1115,10 +1115,20 @@ test start__tasks_offered_go_with_the_extension_and_a_mine_setting_names_a_progr
         \\setting.add(setting.spec{key: "counter", text: "wc", mine: true})
         \\setting.add(setting.spec{key: "other", text: "cat"})
         \\language.offer([language.offered{name: "game", artifact: "game", needs: ["build"], group: "run"}, language.offered{name: "unit", command: ["wc", "-l"], group: "test", background: true, ready: "up"}])
+        \\language.offer([language.offered{name: "lib", command: ["wc"]}], "/lib")
         );
     val x: *Ext = host.at(dir, host.LOCAL);
     if (!start(x)) { ret 2; }
-    val offered: *Vector[tasks.Task] = tasks.offered_by(x.owner);
+    # those for a folder are its alone, and those for none the first's
+    var none:  Vector[tasks.Task] = mem.list[tasks.Task]();
+    var first: Vector[tasks.Task] = tasks.all(nil, "/a", true, ?none);
+    var other: Vector[tasks.Task] = tasks.all(nil, "/lib", false, ?none);
+    if (first.len != 2 || other.len != 1 || !str_equals(other.data[0].name, "lib")) { ret 10; }
+    tasks.free(?first);
+    tasks.free(?other);
+    tasks.forsake("/lib");
+    if (tasks.offered_by(x.owner, 1) != nil) { ret 11; }
+    val offered: *Vector[tasks.Task] = tasks.offered_by(x.owner, 0);
     if (offered == nil || offered.len != 2)                                                                                           { ret 3; }
     if (!str_equals(offered.data[0].artifact, "game") || offered.data[0].from != tasks.OFFERED || offered.data[0].group != tasks.RUN) { ret 4; }
     if (offered.data[1].group != tasks.TEST || !offered.data[1].background || !str_equals(offered.data[1].ready, "up"))               { ret 5; }
@@ -1138,7 +1148,7 @@ test start__tasks_offered_go_with_the_extension_and_a_mine_setting_names_a_progr
     mem.drop[u8](?problems);
 
     stop(x);
-    if (tasks.offered_by(x.owner) != nil) { ret 8; }
+    if (tasks.offered_by(x.owner, 0) != nil) { ret 8; }
 }
 
 test compile__none_of_the_program_runs {

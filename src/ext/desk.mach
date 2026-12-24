@@ -9,6 +9,7 @@ use mide.core.panels;
 use mide.ext.host;
 use mide.ext.host.Ext;
 use mide.ext.read;
+use mide.ext.tune;
 use tb: mide.text.buffer;
 use mide.text.buffer.Pos;
 use mide.text.doc;
@@ -69,7 +70,28 @@ fun status(c: *vm.Call) vm.Value {
 fun folder(c: *vm.Call) vm.Value {
     val e: *host.Editor = host.editor;
     if (e == nil) { ret text_of(c.vm, ""); }
-    ret text_of(c.vm, e.folder(e.ctx));
+    ret text_of(c.vm, e.folder(e.ctx, 0));
+}
+
+fun all_folders(c: *vm.Call) vm.Value {
+    if (!host.needs(c, vm.host(c), host.V1_6, "editor.folders")) { ret vm.NIL; }
+    val e:    *host.Editor = host.editor;
+    val list: vm.Value     = tune.strs(vm.host(c));
+    var i:    usize        = 0;
+    for (e != nil) {
+        val path: str = e.folder(e.ctx, i);
+        if (path == nil) { brk; }
+        vm.push(c.vm, list, text_of(c.vm, path));
+        i = i + 1;
+    }
+    ret list;
+}
+
+fun working(c: *vm.Call) vm.Value {
+    if (!host.needs(c, vm.host(c), host.V1_6, "editor.working")) { ret vm.NIL; }
+    val e: *host.Editor = host.editor;
+    if (e == nil) { ret text_of(c.vm, ""); }
+    ret text_of(c.vm, e.working(e.ctx));
 }
 
 # the document being worked on, or nil
@@ -330,6 +352,8 @@ pub fun bind(m: *vm.Vm) {
     vm.native(m, "mide.editor.warn", warn);
     vm.native(m, "mide.editor.status", status);
     vm.native(m, "mide.editor.folder", folder);
+    vm.native(m, "mide.editor.folders", all_folders);
+    vm.native(m, "mide.editor.working", working);
     vm.native(m, "mide.editor.file", file);
     vm.native(m, "mide.editor.text", text);
     vm.native(m, "mide.editor.selected", selected);

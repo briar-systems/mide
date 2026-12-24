@@ -14,6 +14,7 @@ use mide.core.commands;
 use mide.core.docs;
 use mide.core.files;
 use mide.core.folders;
+use mide.core.tasks;
 use mide.lang.language;
 use mide.ui.prompt;
 use std.collections.sort;
@@ -167,6 +168,7 @@ fun removed(a: *App, answer: str) {
     val at: usize = folders.of(?a.folders, answer);
     if (at == folders.NONE || at == 0) { ret; }
     val name: str = mem.dup(folders.title(?a.folders.list.data[at]));
+    tasks.forsake(app.base(a, at));
     folders.remove(?a.folders, at);
     settle(a);
     app.say(a, app.INFO, "removed from the project, not from disk: ", name);

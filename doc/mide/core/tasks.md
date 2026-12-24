@@ -54,10 +54,11 @@ Source: [`src/core/tasks.mach`](../../../src/core/tasks.mach)
 | [`read`](#read) | read a settings file's tasks over those of the files before it, a name given again replacing its task whole |
 | [`put`](#put) | put a task in a list, in the place of one of its name, which it replaces whole |
 | [`of_language`](#of_language) | the tasks a language's tools make: build from its build tool, run from its run tool, else from the program its build writes, and test from its test tool, each its group's default |
-| [`offer`](#offer) | take what an extension offers in place of what it offered before |
-| [`offered_by`](#offered_by) | what an extension offers, or nil when it offers nothing |
+| [`offer`](#offer) | take what an extension offers for a folder in place of what it offered for it before |
+| [`offered_by`](#offered_by) | what an extension offers for one folder after another |
 | [`withdraw`](#withdraw) | take away what an extension offered |
-| [`all`](#all) | every task there is: the language's own, then those extensions offer, then those the files keep, each over the ones before, among extensions the first to offer a name keeping it |
+| [`forsake`](#forsake) | take away what was offered for a folder, as it leaves the project |
+| [`all`](#all) | every task of a folder: the language's own, then those extensions offer for it, then those the files keep, each over the ones before, among extensions the first to offer a name keeping it |
 | [`text`](#text) | append a task as a settings file holds it, a table of its own |
 
 ---
@@ -332,23 +333,30 @@ from the program its build writes, and test from its test tool, each its group's
 ### offer
 
 ```mach
-pub fun offer(owner: u16, list: Vector[Task])
+pub fun offer(owner: u16, folder: str, list: Vector[Task])
 ```
 
-take what an extension offers in place of what it offered before
+take what an extension offers for a folder in place of what it offered for it before
 
 | Parameter | |
 | :--- | :--- |
 | `owner` | the extension |
+| `folder` | the folder's whole path, or "" for the first of the project |
 | `list` | its tasks, each from OFFERED and by it, which this takes |
 
 ### offered_by
 
 ```mach
-pub fun offered_by(owner: u16) *Vector[Task]
+pub fun offered_by(owner: u16, nth: usize) *Vector[Task]
 ```
 
-what an extension offers, or nil when it offers nothing
+what an extension offers for one folder after another
+
+| Parameter | |
+| :--- | :--- |
+| `owner` | the extension |
+| `nth` | which of them, from 0 |
+| **returns** | the tasks, or nil past the last |
 
 ### withdraw
 
@@ -358,18 +366,28 @@ pub fun withdraw(owner: u16)
 
 take away what an extension offered
 
+### forsake
+
+```mach
+pub fun forsake(folder: str)
+```
+
+take away what was offered for a folder, as it leaves the project
+
 ### all
 
 ```mach
-pub fun all(l: *Language, kept: *Vector[Task]) Vector[Task]
+pub fun all(l: *Language, folder: str, first: bool, kept: *Vector[Task]) Vector[Task]
 ```
 
-every task there is: the language's own, then those extensions offer, then those the files
-keep, each over the ones before, among extensions the first to offer a name keeping it
+every task of a folder: the language's own, then those extensions offer for it, then those the
+files keep, each over the ones before, among extensions the first to offer a name keeping it
 
 | Parameter | |
 | :--- | :--- |
 | `l` | the language whose tools make tasks, or nil |
+| `folder` | the folder's whole path |
+| `first` | it is the first of the project |
 | `kept` | what the settings files have |
 | **returns** | a copy of each, owned |
 

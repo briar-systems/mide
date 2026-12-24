@@ -205,4 +205,8 @@ fun add(l: spec)
 # the same name in any settings file is the one there is, and the user can keep an offered
 # one in their project's settings to change it. what an extension offers goes with it
 # (api 1.3)
-fun offer(tasks: []offered)
+#
+# a project may have several folders, and the tasks are for the one given by its whole path, as
+# editor.folders lists it, or for the first with none. what was offered for the others stays, and
+# goes as its folder leaves the project (folder: api 1.6)
+fun offer(tasks: []offered, folder: str = "")

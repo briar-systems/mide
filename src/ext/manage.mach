@@ -226,8 +226,11 @@ pub fun adds(x: *Ext, b: *Bytes, lead: str) {
             mem.putc(b, '\n');
         }
     }
-    val offered: *Vector[tasks.Task] = tasks.offered_by(x.owner);
-    if (offered != nil) { offers(offered, b, lead); }
+    i = 0;
+    for (tasks.offered_by(x.owner, i) != nil) {
+        offers(tasks.offered_by(x.owner, i), b, lead);
+        i = i + 1;
+    }
     i = 0;
     for (panels.all.a != nil && i < panels.all.len) {
         val p: *panels.Panel = panels.all.data[i];

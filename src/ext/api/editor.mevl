@@ -7,7 +7,7 @@
 #
 # what is marked (api 1.1) came in mide 0.2.0, and is there for an extension whose manifest
 # says mide = "0.2.0" or later, and refused one that names an older mide. what is marked
-# (api 1.2) came in mide 0.5.0 the same way.
+# (api 1.2) came in mide 0.5.0 the same way, and (api 1.6) in mide 0.19.0.
 
 # one thing to pick among
 def item as {
@@ -60,8 +60,16 @@ fun warn(what: str)
 # keep a short text at the right of the status bar, as a branch's name is. "" takes it away
 fun status(what: str)
 
-# the folder the editor is open on
+# the folder the editor is open on, the first of a project that has several
 fun folder() str
+
+# every folder of the project, by its whole path, the first being the one folder gives. event
+# "folders" tells when they change (api 1.6)
+fun folders() []str
+
+# the folder being worked in: the one the document being worked on is in, or the last one was
+# in. event "working" tells when it is another (api 1.6)
+fun working() str
 
 # the whole path of the document being worked on, "" when it has none
 fun file() str

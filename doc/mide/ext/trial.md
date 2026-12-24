@@ -49,6 +49,9 @@ escapes, which is how a word with a blank in it is written.
   dismiss              back out of what it asked
   wait \<seconds>       let the time pass, each timer called as it falls due
   change \<path>        a path it watches changed on disk
+  join \<folder>        a folder is added to the project after those it has. a file opened in
+                       it has it be the one worked in
+  leave \<folder>       a folder joined is taken out again
   edit \<path>          the text of an open file becomes the | lines after, unsaved, as
                        typing would make it
   resize \<view> \<cells>  a view is drawn at a width: the cells its rows have. a view on
@@ -105,6 +108,8 @@ Source: [`src/ext/trial.mach`](../../../src/ext/trial.mach)
 | `EDIT` | `Act` | `18` |  |
 | `RESIZE` | `Act` | `19` |  |
 | `RESIZE_DETAIL` | `Act` | `20` |  |
+| `JOIN` | `Act` | `21` |  |
+| `LEAVE` | `Act` | `22` |  |
 
 ## Types
 
