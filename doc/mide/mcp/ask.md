@@ -34,6 +34,7 @@ Uses types from [`mide.base.js`](../base/js.md).
 
 | Name | Type | Value | |
 | :--- | :--- | :--- | :--- |
+| `SAID` | `usize` | `2048` | the most bytes of what a tool is for, and of what is said of them all, that a client shows |
 | `NEVER` | `u8` | `0` | it does not take the arguments that ask for the screen |
 | `SHOWN` | `u8` | `1` | the screen comes with its answer unless it is told not to |
 | `ASKED` | `u8` | `2` | the screen comes with its answer when it is asked for |
@@ -56,6 +57,7 @@ pub rec Tool {
     needs: str;
     shows: u8;
     apart: str;
+    brief: bool;
     run:   fun(*App, *mide.base.js.Value, *Ask);
 }
 ```
@@ -70,6 +72,7 @@ one thing an agent can ask
 | `needs` | `str` | the names of the ones it cannot do without, as the items of a json array |
 | `shows` | `u8` | whether it answers with the screen: NEVER, SHOWN unless told not to, or ASKED for |
 | `apart` | `str` | the argument that, given as true, has it answered whenever that is, holding up no call the client makes after it, or nil for a tool with none |
+| `brief` | `bool` | it is one of those used most, whose arguments are said before anything is asked |
 | `run` | `fun(*App, *mide.base.js.Value, *Ask)` | does it in a running editor, or nil for one the bridge answers itself |
 
 ### Event

@@ -13,6 +13,7 @@ Source: [`src/mcp/tools.mach`](../../../src/mcp/tools.mach)
 | Functions | |
 | :--- | :--- |
 | [`schema`](#schema) | a tool's arguments as a json schema, with what every tool also takes |
+| [`brief`](#brief) | say the arguments of the tools most used, so that a client which reads a schema only when it needs it can call them without one |
 
 ---
 
@@ -38,4 +39,17 @@ a tool's arguments as a json schema, with what every tool also takes
 | `t` | the tool |
 | `extra` | more properties, as props are written, or nil |
 | `out` | receives the schema |
+
+### brief
+
+```mach
+pub fun brief(out: *Bytes)
+```
+
+say the arguments of the tools most used, so that a client which reads a schema only when
+it needs it can call them without one
+
+| Parameter | |
+| :--- | :--- |
+| `out` | receives them, those a call needs marked with a star and the words one takes after it |
 

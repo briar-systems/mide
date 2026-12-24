@@ -4,7 +4,6 @@
 # agent's client starts reads this same table to say what there is, so a tool added here is
 # one an agent has.
 
-#[testing]
 use mide.base.js;
 use mide.base.mem;
 use mide.base.mem.Bytes;
@@ -21,13 +20,15 @@ use A: std.allocator;
 #[testing]
 use std.allocator.page;
 use std.types.bool.bool;
+use std.types.bool.false;
 use std.types.bool.true;
 #[testing]
 use std.types.error.err;
 use std.types.size.usize;
 use std.types.string.str;
-#[testing]
 use std.types.string.str_equals;
+#[testing]
+use std.types.string.str_len;
 
 val SHOWN: str = "\"screen\":{\"type\":\"boolean\",\"description\":\"Answer with the screen as it is afterwards. Default true.\"},\"styles\":{\"type\":\"boolean\",\"description\":\"Add how each run of the screen is drawn: colors, bold and the rest. Default false.\"}";
 val ASKED: str = "\"screen\":{\"type\":\"boolean\",\"description\":\"Add the screen as it is afterwards. Default false.\"}";
@@ -46,6 +47,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
         props: "",
         needs: "",
         shows: ask.NEVER,
+        brief: true,
         run:   nil
     },
     Tool{
@@ -102,6 +104,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
         props: "",
         needs: "",
         shows: ask.NEVER,
+        brief: true,
         run:   sight.state
     },
     Tool{
@@ -118,6 +121,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
         props: "\"command\":{\"type\":\"string\",\"description\":\"The command's name, from `commands`.\"}",
         needs: "\"command\"",
         shows: ask.ASKED,
+        brief: true,
         run:   acts.run
     },
     Tool{
@@ -134,6 +138,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
         props: WHICH_PANE,
         needs: "",
         shows: ask.NEVER,
+        brief: true,
         run:   sight.read
     },
     Tool{
@@ -142,6 +147,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
         props: WHICH_OLD,
         needs: "",
         shows: ask.ASKED,
+        brief: true,
         run:   acts.replace
     },
     Tool{
@@ -158,6 +164,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
         props: WHICH,
         needs: "",
         shows: ask.NEVER,
+        brief: true,
         run:   acts.save
     },
     Tool{
@@ -166,6 +173,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
         props: "\"path\":{\"type\":\"string\",\"description\":\"Only this file's problems.\"}",
         needs: "",
         shows: ask.NEVER,
+        brief: true,
         run:   sight.problems_list
     },
     Tool{
@@ -174,6 +182,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
         props: "\"what\":{\"type\":\"string\",\"enum\":[\"hover\",\"definition\",\"references\",\"symbols\"]},\"path\":{\"type\":\"string\",\"description\":\"A file, by its whole path or from the folder the editor has open.\"},\"doc\":{\"type\":\"integer\",\"description\":\"An open document's name, from `state`. With neither, the document shown.\"},\"line\":{\"type\":\"integer\",\"description\":\"The line of the name asked about, from 1.\"},\"col\":{\"type\":\"integer\",\"description\":\"Its column, from 1, anywhere in the name.\"}",
         needs: "\"what\"",
         shows: ask.NEVER,
+        brief: true,
         run:   sight.code_ask
     },
     Tool{
@@ -194,8 +203,8 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
     },
     Tool{
         name:  "canvas",
-        about: "A pane of your own to draw in, for the user to look at: a diagram, a table, a plan, a picture of what you found, anything that reads better drawn than said. It is a grid of cells, x across and y down from 0, 0 at its top left, and each cell is also two pixels, one over the other, so a canvas of w by h cells is a screen of w by 2h pixels. With no canvas named it makes one, beside the terminal or in the pane you name, and answers with its name and its size. draw takes messages, done in order. {\"text\":\"two\\nlines\",\"at\":[2,1],\"fg\":\"#ff00ff\",\"bold\":true} writes text, each new line starting under the first, over the background that is there unless bg is given. {\"fill\":[x,y,w,h],\"bg\":\"#202020\"} makes a rectangle of cells the same, blank or with ch in them. {\"px\":\"<base64>\",\"at\":[x,y],\"size\":[w,h]} sets pixels, at and size in pixels, three bytes a pixel. {\"cells\":{\"at\":[x,y],\"size\":[w,h],\"text\":\"...\",\"fg\":\"<base64>\",\"bg\":\"<base64>\",\"attrs\":\"<base64>\"}} sets a rectangle of cells at once, each of the four given or left as it is: text a character a cell, row after row, fg and bg four bytes a cell, red, green, blue and then 255, or 0 for the theme's own, and attrs a byte a cell. {\"clear\":true} empties it. {\"title\":\"...\"} names its tab. {\"read\":[x,y,w,h]} answers with what those cells hold, at most 16384 of them, as the cells message that would draw them, which is a lot: `read` with its pane gives its text. A color is \"#rrggbb\", or \"default\" for the theme's own, and bold, dim, italic, underline, reverse and strike are true or left out. What is drawn stays until it is drawn over, so a picture is built over several calls, and what is drawn past the edge of its pane is kept, up to 512 by 256 cells, for when the pane is larger. For anything that moves or is worked out, write a program that prints these same messages, a line each, and run it with `shell` and this canvas: it draws with no call for each frame. A program started any other way is joined to it by `mide canvas` and its name, a command whose input is the messages and whose output is what the canvas answers and what the user does there, and `mide canvas -- command` in a terminal has the editor run a command as the program of a new canvas. It takes the keyboard from nobody: opened in the pane the user is at work in, it is a tab behind theirs until they go to it. What the user types or clicks in it is kept for `canvas_input`. It lasts until its tab is closed.",
-        props: "\"canvas\":{\"type\":\"integer\",\"description\":\"The canvas to draw in, by the name `canvas` or `state` gave. Without it a new one is made.\"},\"draw\":{\"type\":\"array\",\"items\":{\"type\":\"object\"},\"description\":\"The messages, done in order.\"},\"title\":{\"type\":\"string\",\"description\":\"What its tab says.\"},\"pane\":{\"type\":\"integer\",\"description\":\"For a new one, the pane to open it in, by its name from `state`: split one with `run` first to give it a pane of its own.\"},\"close\":{\"type\":\"boolean\",\"description\":\"Close it.\"}",
+        about: "A pane of your own to draw in, for the user to look at: a diagram, a table, a plan, a picture of what you found, anything that reads better drawn than said. It is a grid of cells, x across and y down from 0, 0 at its top left, and each cell is also two pixels, one over the other, so a canvas of w by h cells is a screen of w by 2h pixels. With no canvas named it makes one, beside the terminal or in the pane you name, and answers with its name and its size. draw takes the messages that write, fill, set pixels and read. What is drawn stays until it is drawn over, so a picture is built over several calls, and what is drawn past the edge of its pane is kept, up to 512 by 256 cells, for when the pane is larger. For anything that moves or is worked out, write a program that prints these same messages, a line each, and run it with `shell` and this canvas: it draws with no call for each frame. A program started any other way is joined to it by `mide canvas` and its name, a command whose input is the messages and whose output is what the canvas answers and what the user does there, and `mide canvas -- command` in a terminal has the editor run a command as the program of a new canvas. It takes the keyboard from nobody: opened in the pane the user is at work in, it is a tab behind theirs until they go to it. What the user types or clicks in it is kept for `canvas_input`. It lasts until its tab is closed.",
+        props: "\"canvas\":{\"type\":\"integer\",\"description\":\"The canvas to draw in, by the name `canvas` or `state` gave. Without it a new one is made.\"},\"draw\":{\"type\":\"array\",\"items\":{\"type\":\"object\"},\"description\":\"The messages, done in order. {\\\"text\\\":\\\"two\\\\nlines\\\",\\\"at\\\":[2,1],\\\"fg\\\":\\\"#ff00ff\\\",\\\"bold\\\":true} writes text, each new line starting under the first, over the background that is there unless bg is given. {\\\"fill\\\":[x,y,w,h],\\\"bg\\\":\\\"#202020\\\"} makes a rectangle of cells the same, blank or with ch in them. {\\\"px\\\":\\\"<base64>\\\",\\\"at\\\":[x,y],\\\"size\\\":[w,h]} sets pixels, at and size in pixels, three bytes a pixel. {\\\"cells\\\":{\\\"at\\\":[x,y],\\\"size\\\":[w,h],\\\"text\\\":\\\"...\\\",\\\"fg\\\":\\\"<base64>\\\",\\\"bg\\\":\\\"<base64>\\\",\\\"attrs\\\":\\\"<base64>\\\"}} sets a rectangle of cells at once, each of the four given or left as it is: text a character a cell, row after row, fg and bg four bytes a cell, red, green, blue and then 255, or 0 for the theme's own, and attrs a byte a cell. {\\\"clear\\\":true} empties it. {\\\"title\\\":\\\"...\\\"} names its tab. {\\\"read\\\":[x,y,w,h]} answers with what those cells hold, at most 16384 of them, as the cells message that would draw them, which is a lot: `read` with its pane gives its text. A color is \\\"#rrggbb\\\", or \\\"default\\\" for the theme's own, and bold, dim, italic, underline, reverse and strike are true or left out.\"},\"title\":{\"type\":\"string\",\"description\":\"What its tab says.\"},\"pane\":{\"type\":\"integer\",\"description\":\"For a new one, the pane to open it in, by its name from `state`: split one with `run` first to give it a pane of its own.\"},\"close\":{\"type\":\"boolean\",\"description\":\"Close it.\"}",
         needs: "",
         shows: ask.ASKED,
         run:   paint.draw
@@ -214,6 +223,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
         props: "\"match\":{\"type\":\"string\",\"description\":\"Which files. Without it, all of them.\"},\"hidden\":{\"type\":\"boolean\",\"description\":\"Go into folders whose names start with a dot too, all but .git. Default false.\"},\"ignored\":{\"type\":\"boolean\",\"description\":\"Go into the folders the settings skip too, as build output and dependencies. Default false.\"}",
         needs: "",
         shows: ask.NEVER,
+        brief: true,
         run:   hunt.list
     },
     Tool{
@@ -222,6 +232,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
         props: "\"text\":{\"type\":\"string\",\"description\":\"What to find.\"},\"regex\":{\"type\":\"boolean\",\"description\":\"Text is a pattern, as fn\\\\s+\\\\w+, and not text as it is written. Default false.\"},\"in\":{\"type\":\"string\",\"description\":\"Which files to look in, as `files` takes match. Without it, all of them.\"},\"any_case\":{\"type\":\"boolean\",\"description\":\"Letters match whatever their case. Default false.\"},\"hidden\":{\"type\":\"boolean\",\"description\":\"Go into folders whose names start with a dot too, all but .git. Default false.\"},\"ignored\":{\"type\":\"boolean\",\"description\":\"Go into the folders the settings skip too, as build output and dependencies. Default false.\"}",
         needs: "\"text\"",
         shows: ask.NEVER,
+        brief: true,
         run:   hunt.search
     },
     Tool{
@@ -230,15 +241,17 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
         props: "\"path\":{\"type\":\"string\",\"description\":\"A file, by its whole path or from the folder the editor has open.\"},\"doc\":{\"type\":\"integer\",\"description\":\"An open document's name, from `state`. With neither, the document shown.\"},\"text\":{\"type\":\"string\",\"description\":\"What the file is to hold.\"},\"version\":{\"type\":\"integer\",\"description\":\"The version it was read at, needed when it holds text.\"},\"save\":{\"type\":\"boolean\",\"description\":\"Write it to disk too. Default false.\"},\"tab\":{\"type\":\"boolean\",\"description\":\"Open the file in a tab when it is not open. With false and save it is left with none, as for a change across many files. A file left unsaved always has one. Default true.\"}",
         needs: "\"text\"",
         shows: ask.ASKED,
+        brief: true,
         run:   acts.write
     },
     Tool{
         name:  "shell",
-        about: "Run a command line with /bin/sh (cmd.exe on Windows) in the folder the editor has open, and answer with what it wrote and its exit code. The user watches it run in a tab of your own, Agent Shell, which `read` with view shell gives. With name, it runs in a tab with that title, made the first time and used again after: name one when several of you work through one client, as agents started for parts of a task do, or to keep a kind of work apart, as tests. It has no input, and its output is not a terminal. It does share the editor's own terminal, so never run what asks for a password or opens the terminal itself, as sudo and ssh do: it would write over the editor or wait for ever, and kill is the way out. It waits up to wait for the command to end. One still running then is left running: ask again with run to wait for more of what it writes, which is given once, or with kill to end it. For a command that takes longer, as a full build or a test suite, set until_exit, with the command or with run: the answer comes when the command ends, with its exit code and what it wrote that was not given yet, and calls made meanwhile are answered as they come, kill among them. Never set it for one that does not end by itself, as a server. A command reads files and not the editor, so save what it should see first, and the answer names any document left unsaved. With canvas, the command draws on that canvas: every line it prints that is one of the messages `canvas` takes is done to it, and is no part of what the command wrote. Its input then starts with {\"size\":[w,h]}, the cells the canvas has, and goes on with what the user does there as `canvas_input` says it, and with what a read answers, a line each as it happens. Print a frame as one line, as one px message is, and flush after it. Its errors, and every line that is no message, are what it wrote. It is the program of that canvas from then, and a canvas has one: it ends when its canvas is closed, when another command is given the canvas, and when the user ends it, who also runs it again from the canvas's tab, so make it a program that starts over cleanly. `state` says of a canvas whether its program is running or ended. For the project's own build, run and tests, `run` with build.build, build.run and build.test puts the problems where the user and `problems` see them.",
-        props: "\"command\":{\"type\":\"string\",\"description\":\"The command line.\"},\"wait\":{\"type\":\"integer\",\"description\":\"How long to wait for it to end, in milliseconds, at most 60000. Default 10000.\"},\"until_exit\":{\"type\":\"boolean\",\"description\":\"Wait until it ends, however long that is, in place of wait. Default false.\"},\"run\":{\"type\":\"integer\",\"description\":\"A run started before, by its name, in place of a command: wait on it again.\"},\"kill\":{\"type\":\"boolean\",\"description\":\"With run, end it.\"},\"name\":{\"type\":\"string\",\"description\":\"The title of the tab the command is shown in, at most 40 bytes, as tests or docs. Default one tab for all you run.\"},\"canvas\":{\"type\":\"integer\",\"description\":\"A canvas for the command to draw on, by its name.\"}",
+        about: "Run a command line with /bin/sh (cmd.exe on Windows) in the folder the editor has open, and answer with what it wrote and its exit code. The user watches it run in a tab of your own, Agent Shell, which `read` with view shell gives. With name, it runs in a tab with that title, made the first time and used again after: name one when several of you work through one client, as agents started for parts of a task do, or to keep a kind of work apart, as tests. It has no input, and its output is not a terminal. It does share the editor's own terminal, so never run what asks for a password or opens the terminal itself, as sudo and ssh do: it would write over the editor or wait for ever, and kill is the way out. It waits up to wait for the command to end. One still running then is left running: ask again with run to wait for more of what it writes, which is given once, or with kill to end it. For a command that takes longer, as a full build or a test suite, set until_exit, with the command or with run: the answer comes when the command ends, with its exit code and what it wrote that was not given yet, and calls made meanwhile are answered as they come, kill among them. Never set it for one that does not end by itself, as a server. A command reads files and not the editor, so save what it should see first, and the answer names any document left unsaved. With canvas, it is the program that draws on that canvas. For the project's own build, run and tests, `run` with build.build, build.run and build.test puts the problems where the user and `problems` see them.",
+        props: "\"command\":{\"type\":\"string\",\"description\":\"The command line.\"},\"wait\":{\"type\":\"integer\",\"description\":\"How long to wait for it to end, in milliseconds, at most 60000. Default 10000.\"},\"until_exit\":{\"type\":\"boolean\",\"description\":\"Wait until it ends, however long that is, in place of wait. Default false.\"},\"run\":{\"type\":\"integer\",\"description\":\"A run started before, by its name, in place of a command: wait on it again.\"},\"kill\":{\"type\":\"boolean\",\"description\":\"With run, end it.\"},\"name\":{\"type\":\"string\",\"description\":\"The title of the tab the command is shown in, at most 40 bytes, as tests or docs. Default one tab for all you run.\"},\"canvas\":{\"type\":\"integer\",\"description\":\"A canvas for the command to draw on, by its name. Every line it prints that is one of the messages `canvas` takes is done to it, and is no part of what the command wrote. Its input then starts with {\\\"size\\\":[w,h]}, the cells the canvas has, and goes on with what the user does there as `canvas_input` says it, and with what a read answers, a line each as it happens. Print a frame as one line, as one px message is, and flush after it. Its errors, and every line that is no message, are what it wrote. It is the program of that canvas from then, and a canvas has one: it ends when its canvas is closed, when another command is given the canvas, and when the user ends it, who also runs it again from the canvas's tab, so make it a program that starts over cleanly. `state` says of a canvas whether its program is running or ended.\"}",
         needs: "",
         shows: ask.NEVER,
         apart: "until_exit",
+        brief: true,
         run:   runs.shell
     }
 };
@@ -267,6 +280,82 @@ pub fun schema(t: *Tool, extra: str, out: *Bytes) {
     mem.puts(out, "]}");
 }
 
+# say the arguments of the tools most used, so that a client which reads a schema only when
+# it needs it can call them without one
+# ---
+# out: receives them, those a call needs marked with a star and the words one takes after it
+pub fun brief(out: *Bytes) {
+    mem.puts(out, "Arguments, * for one a call needs, and `instance` with any:");
+    var props: Bytes = mem.list[u8]();
+    var needs: Bytes = mem.list[u8]();
+    var some:  bool  = false;
+    var i:     usize = 0;
+    for (i < COUNT) {
+        val t: *Tool = ?TOOLS[i];
+        i = i + 1;
+        if (!t.brief || t.props[0] == 0) { cnt; }
+        if (some)                        { mem.putc(out, ';'); }
+        some = true;
+        mem.puts(out, " `");
+        mem.puts(out, t.name);
+        mem.puts(out, "` ");
+
+        props.len = 0;
+        needs.len = 0;
+        mem.putc(?props, '{');
+        mem.puts(?props, t.props);
+        mem.putc(?props, '}');
+        mem.putc(?needs, '[');
+        mem.puts(?needs, t.needs);
+        mem.putc(?needs, ']');
+        var shape: js.Doc;
+        var must:  js.Doc;
+        if (!js.read(props.data, props.len, ?shape)) { cnt; }
+        if (js.read(needs.data, needs.len, ?must)) {
+            arguments(js.root(?shape), js.root(?must), out);
+            js.free(?must);
+        }
+        js.free(?shape);
+        if (t.shows != ask.NEVER) { mem.puts(out, ", screen"); }
+    }
+    mem.putc(out, '.');
+    mem.drop[u8](?props);
+    mem.drop[u8](?needs);
+}
+
+# say a tool's arguments
+fun arguments(shape: *js.Value, must: *js.Value, out: *Bytes) {
+    var name: Bytes = mem.list[u8]();
+    var word: Bytes = mem.list[u8]();
+    var i:    usize = 0;
+    for (i < js.count(shape)) {
+        if (i > 0) { mem.puts(out, ", "); }
+        name.len = 0;
+        js.key_text(shape, i, ?name);
+        mem.put(out, name.data, name.len);
+        var k: usize = 0;
+        for (k < js.count(must)) {
+            word.len = 0;
+            js.text(js.at(must, k), ?word);
+            if (str_equals(mem.z(?word), mem.z(?name))) { mem.putc(out, '*'); }
+            k = k + 1;
+        }
+        val words: *js.Value = js.get(js.at(shape, i), "enum");
+        k = 0;
+        for (k < js.count(words)) {
+            if (k == 0) { mem.putc(out, '='); }
+            or          { mem.putc(out, '|'); }
+            word.len = 0;
+            js.text(js.at(words, k), ?word);
+            mem.put(out, word.data, word.len);
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    mem.drop[u8](?name);
+    mem.drop[u8](?word);
+}
+
 test tools__have_names_of_their_own_and_arguments_that_are_json {
     var al:   A.Allocator;
     val made: err[A.Error] = page.make(?al);
@@ -281,6 +370,7 @@ test tools__have_names_of_their_own_and_arguments_that_are_json {
             if (str_equals(TOOLS[i].name, TOOLS[j].name)) { ret 2; }
             j = j + 1;
         }
+        if (str_len(TOOLS[i].about) > ask.SAID) { ret (70 + i)::i32; }
         shape.len = 0;
         schema(?TOOLS[i], "\"instance\":{\"type\":\"integer\"}", ?shape);
         var tree: js.Doc;
