@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-24
+
+### Fixed
+
+- An extension that starts many programs at once, as the Mach one does with several folders open, has those past sixteen wait their turn, where they failed and some folders had no run tasks (#210).
+
 ## [0.20.0] - 2026-12-24
 
 ### Added
@@ -368,7 +374,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.20.1...HEAD
+[0.20.1]: https://github.com/briar-systems/mide/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/briar-systems/mide/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/briar-systems/mide/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/briar-systems/mide/compare/v0.17.0...v0.18.0

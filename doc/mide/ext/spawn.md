@@ -14,7 +14,7 @@ Source: [`src/ext/spawn.mach`](../../../src/ext/spawn.mach)
 | :--- | :--- |
 | [`drop`](#drop) | end every program an extension started, or with 0 everyone's, nothing told of their ends |
 | [`poll`](#poll) | read what every program wrote, and leave a call for each that has ended |
-| [`owed`](#owed) | whether a program waits to be started, which the next frame does |
+| [`owed`](#owed) | whether a program waits to be started that the next frame starts |
 | [`bind`](#bind) | supply what mide.process declares |
 
 ---
@@ -49,7 +49,8 @@ read what every program wrote, and leave a call for each that has ended
 pub fun owed() bool
 ```
 
-whether a program waits to be started, which the next frame does
+whether a program waits to be started that the next frame starts. one waiting for another
+to end is not, as that end wakes the editor
 
 ### bind
 
