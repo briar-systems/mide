@@ -101,12 +101,13 @@ fun there(folder: str) bool {
     ret sel got.ok && got.ok;
 }
 
-# read the projects, the list staying on the one it was on
-fun read() {
+# read the projects, the list staying on the one it was on, and at first on the one open here
+fun read(a: *App) {
     if (!list.made) {
         list.all  = mem.list[Project]();
         list.gone = mem.list[bool]();
         list.made = true;
+        if (a.project != nil) { list.picked = mem.dup(a.project); }
     }
     var i: usize = 0;
     for (i < list.all.len) {
@@ -313,7 +314,7 @@ fun open_this(a: *App, arg: i64) {
 
 # Project: Open, picking one by its name or its folder
 fun choose(a: *App, arg: i64) {
-    read();
+    read(a);
     if (list.all.len == 0) {
         app.say(a, app.INFO, "no projects yet: Project: Save makes one of what is open", nil);
         ret;
@@ -583,7 +584,7 @@ fun foot(a: *App, leaf: usize, r: geom.Rect, opens: bool) {
 # r:    where it is drawn
 pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     val u: *ui.Ui = a.u;
-    if (!list.made || list.turn != projects.turn || clock.now() - list.at >= STALE) { read(); }
+    if (!list.made || list.turn != projects.turn || clock.now() - list.at >= STALE) { read(a); }
     settle();
     val body:   geom.Rect = geom.pad(r, geom.Edges{top: 1, right: 0, bottom: 0, left: 0});
     var lr:     geom.Rect;
@@ -608,7 +609,7 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
 # a:   the app
 # out: receives it
 pub fun text(a: *App, out: *Bytes) {
-    read();
+    read(a);
     var i: usize = 0;
     for (i < list.all.len) {
         mem.puts(out, list.all.data[i].name);
