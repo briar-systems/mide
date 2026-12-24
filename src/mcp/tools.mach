@@ -210,8 +210,8 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
     },
     Tool{
         name:  "files",
-        about: "The files of the folder the editor has open, as paths from it that `read` and the rest take. With match, the ones it names: `*` is any run of characters and `?` any one, over the whole path, as `src/*.mach`, and a match with neither is found anywhere in a path, as `agent`. Folders whose names start with a dot are gone into only with hidden, and git's own never is, nor the ones the settings skip (build output and dependencies). At most 500 are named.",
-        props: "\"match\":{\"type\":\"string\",\"description\":\"Which files. Without it, all of them.\"},\"hidden\":{\"type\":\"boolean\",\"description\":\"Go into folders whose names start with a dot too, all but .git. Default false.\"}",
+        about: "The files of the folder the editor has open, as paths from it that `read` and the rest take. With match, the ones it names: `*` is any run of characters and `?` any one, over the whole path, as `src/*.mach`, and a match with neither is found anywhere in a path, as `agent`. Folders whose names start with a dot are gone into only with hidden, the ones the settings skip (build output and dependencies) only with ignored, and git's own never. At most 500 are named.",
+        props: "\"match\":{\"type\":\"string\",\"description\":\"Which files. Without it, all of them.\"},\"hidden\":{\"type\":\"boolean\",\"description\":\"Go into folders whose names start with a dot too, all but .git. Default false.\"},\"ignored\":{\"type\":\"boolean\",\"description\":\"Go into the folders the settings skip too, as build output and dependencies. Default false.\"}",
         needs: "",
         shows: ask.NEVER,
         run:   hunt.list
@@ -219,7 +219,7 @@ pub val TOOLS: [COUNT]Tool = [COUNT]Tool{
     Tool{
         name:  "search",
         about: "Find text in the files of the folder, as `path:line: the line`. The text is looked for as it is written, unless regex is set: then it is a pattern in RE2's syntax, matched against a line at a time, so ^ and $ are a line's ends and no match runs over one. RE2 has no lookaround and no backreferences. A file that is open is searched as the editor holds it, saved or not. Folders are gone into as `files` does. At most 200 lines are shown, so narrow a search that finds more with `in`.",
-        props: "\"text\":{\"type\":\"string\",\"description\":\"What to find.\"},\"regex\":{\"type\":\"boolean\",\"description\":\"Text is a pattern, as fn\\\\s+\\\\w+, and not text as it is written. Default false.\"},\"in\":{\"type\":\"string\",\"description\":\"Which files to look in, as `files` takes match. Without it, all of them.\"},\"any_case\":{\"type\":\"boolean\",\"description\":\"Letters match whatever their case. Default false.\"},\"hidden\":{\"type\":\"boolean\",\"description\":\"Go into folders whose names start with a dot too, all but .git. Default false.\"}",
+        props: "\"text\":{\"type\":\"string\",\"description\":\"What to find.\"},\"regex\":{\"type\":\"boolean\",\"description\":\"Text is a pattern, as fn\\\\s+\\\\w+, and not text as it is written. Default false.\"},\"in\":{\"type\":\"string\",\"description\":\"Which files to look in, as `files` takes match. Without it, all of them.\"},\"any_case\":{\"type\":\"boolean\",\"description\":\"Letters match whatever their case. Default false.\"},\"hidden\":{\"type\":\"boolean\",\"description\":\"Go into folders whose names start with a dot too, all but .git. Default false.\"},\"ignored\":{\"type\":\"boolean\",\"description\":\"Go into the folders the settings skip too, as build output and dependencies. Default false.\"}",
         needs: "\"text\"",
         shows: ask.NEVER,
         run:   hunt.search

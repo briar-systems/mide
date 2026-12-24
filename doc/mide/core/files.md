@@ -93,10 +93,14 @@ pub rec Walk {
     hidden: bool;
     dirs:   Vector[str];
     at:     usize;
+    linked: Vector[std.filesystem.Identity];
 }
 ```
 
 a walk of the files under a folder, a directory at a time
+
+a directory that is a link is entered the first time it is met and not again, however many
+links lead to it, so links that go around end.
 
 | Field | Type | |
 | :--- | :--- | :--- |
@@ -104,6 +108,7 @@ a walk of the files under a folder, a directory at a time
 | `hidden` | `bool` | directories whose names start with a dot are entered, all but GIT |
 | `dirs` | `Vector[str]` | the directories found, as paths below the root, the first the root itself |
 | `at` | `usize` | the next of them to read |
+| `linked` | `Vector[std.filesystem.Identity]` | what the links entered lead to, and the root |
 
 ## Functions
 

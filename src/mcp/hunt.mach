@@ -77,6 +77,7 @@ tag Sought: u8 {
 # one hunt
 # ---
 # walk:  the walk of the folder
+# all:   the folders the settings skip are gone into too
 # found: the files found and not looked at yet, each freed as it is
 # at:    the next of them
 # glob:  which files, owned, or nil for all
@@ -92,6 +93,7 @@ tag Sought: u8 {
 # past:  the lines passed over as too long for a pattern
 rec Hunt {
     walk:  files.Walk;
+    all:   bool;
     found: Vector[str];
     at:    usize;
     glob:  str;
@@ -386,7 +388,9 @@ fun hunted(a: *App, k: *Ask, late: bool) bool {
         }
         h.found.len = 0;
         h.at        = 0;
-        if (!files.walk_step(?h.walk, a.cfg.skip, ?h.found)) {
+        var skip: str = a.cfg.skip;
+        if (h.all) { skip = ""; }
+        if (!files.walk_step(?h.walk, skip, ?h.found)) {
             sum(h, ?k.out, true);
             ret true;
         }
@@ -418,6 +422,7 @@ fun begin(a: *App, args: *js.Value, k: *Ask, glob: str, what: Sought) {
     }
     val h: *Hunt = mem.new[Hunt]();
     h.walk  = files.walk_begin(a.here, ask.flag(args, "hidden", false));
+    h.all   = ask.flag(args, "ignored", false);
     h.found = mem.list[str]();
     h.glob  = glob;
     h.what  = what;

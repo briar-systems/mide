@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `files` and `search` take `ignored`, which has them go into the folders the settings skip, as `dep` and `node_modules` (#187).
+
+### Fixed
+
+- The file finder, `files` and `search` end in a folder with links that lead back into it. A linked folder is gone into once, however many links lead to it (#187).
+
 ## [0.16.1] - 2026-12-23
 
 ### Fixed
