@@ -460,6 +460,8 @@ fun offered_task(c: *vm.Call, x: *Ext, of: vm.Value, out: *Task) bool {
 fun offer(c: *vm.Call) vm.Value {
     val x: *Ext = vm.host(c);
     if (!host.needs(c, x, host.V1_3, "offering tasks")) { ret vm.NIL; }
+    val folder: str = read.arg_text(c, 1);
+    if (folder[0] != 0 && !host.needs(c, x, host.V1_6, "offering tasks for a folder")) { ret vm.NIL; }
     var list: Vector[Task] = mem.list[Task]();
     val of:   vm.Value     = vm.arg(c, 0);
     if (!vm.is_array(of)) {
@@ -482,7 +484,7 @@ fun offer(c: *vm.Call) vm.Value {
         }
         mem.push[Task](?list, t);
     }
-    tasks.offer(x.owner, list);
+    tasks.offer(x.owner, folder, list);
     ret vm.NIL;
 }
 

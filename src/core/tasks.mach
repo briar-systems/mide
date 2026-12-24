@@ -573,13 +573,15 @@ fun made(l: *Language, name: str, tool: Tool, group: Group) Task {
     ret t;
 }
 
-# the tasks one extension offers
+# the tasks one extension offers for one folder
 # ---
-# owner: the extension
-# tasks: what it offers, each from OFFERED and by it
+# owner:  the extension
+# folder: the folder's whole path, or "" for the first of the project, owned
+# tasks:  what it offers, each from OFFERED and by it
 rec Offer {
-    owner: u16;
-    tasks: Vector[Task];
+    owner:  u16;
+    folder: str;
+    tasks:  Vector[Task];
 }
 
 var offers: Vector[Offer];
@@ -587,62 +589,93 @@ var offers: Vector[Offer];
 # counts each change to what is offered, so a list made from it knows it is behind
 pub var offered: u64 = 1;
 
-fun offer_at(owner: u16) usize {
+fun offer_at(owner: u16, folder: str) usize {
     var i: usize = 0;
     for (i < offers.len) {
-        if (offers.data[i].owner == owner) { ret i; }
+        if (offers.data[i].owner == owner && str_equals(offers.data[i].folder, folder)) { ret i; }
         i = i + 1;
     }
     ret NONE;
 }
 
-# take what an extension offers in place of what it offered before
+# take what an extension offers for a folder in place of what it offered for it before
 # ---
-# owner: the extension
-# list:  its tasks, each from OFFERED and by it, which this takes
-pub fun offer(owner: u16, list: Vector[Task]) {
+# owner:  the extension
+# folder: the folder's whole path, or "" for the first of the project
+# list:   its tasks, each from OFFERED and by it, which this takes
+pub fun offer(owner: u16, folder: str, list: Vector[Task]) {
     if (offers.a == nil) { offers = mem.list[Offer](); }
-    val at: usize = offer_at(owner);
+    val at: usize = offer_at(owner, folder);
     if (at != NONE) {
         free(?offers.data[at].tasks);
         offers.data[at].tasks = list;
     }
-    or { mem.push[Offer](?offers, Offer{owner: owner, tasks: list}); }
+    or { mem.push[Offer](?offers, Offer{owner: owner, folder: mem.dup(folder), tasks: list}); }
     offered = offered + 1;
 }
 
-# what an extension offers, or nil when it offers nothing
-pub fun offered_by(owner: u16) *Vector[Task] {
-    val at: usize = offer_at(owner);
-    if (at == NONE) { ret nil; }
-    ret ?offers.data[at].tasks;
+# what an extension offers for one folder after another
+# ---
+# owner: the extension
+# nth:   which of them, from 0
+# ret:   the tasks, or nil past the last
+pub fun offered_by(owner: u16, nth: usize) *Vector[Task] {
+    var left: usize = nth;
+    var i:    usize = 0;
+    for (i < offers.len) {
+        if (offers.data[i].owner == owner) {
+            if (left == 0) { ret ?offers.data[i].tasks; }
+            left = left - 1;
+        }
+        i = i + 1;
+    }
+    ret nil;
+}
+
+fun offer_cut(at: usize) {
+    free(?offers.data[at].tasks);
+    mem.free(offers.data[at].folder);
+    mem.cut[Offer](?offers, at, 1);
+    offered = offered + 1;
 }
 
 # take away what an extension offered
 pub fun withdraw(owner: u16) {
-    val at: usize = offer_at(owner);
-    if (at == NONE) { ret; }
-    free(?offers.data[at].tasks);
-    offers.data[at] = offers.data[offers.len - 1];
-    offers.len      = offers.len - 1;
-    offered         = offered + 1;
+    var i: usize = 0;
+    for (i < offers.len) {
+        if (offers.data[i].owner == owner) { offer_cut(i); }
+        or                                 { i = i + 1; }
+    }
 }
 
-# every task there is: the language's own, then those extensions offer, then those the files
-# keep, each over the ones before, among extensions the first to offer a name keeping it
+# take away what was offered for a folder, as it leaves the project
+pub fun forsake(folder: str) {
+    var i: usize = 0;
+    for (i < offers.len) {
+        if (str_equals(offers.data[i].folder, folder)) { offer_cut(i); }
+        or                                             { i = i + 1; }
+    }
+}
+
+# every task of a folder: the language's own, then those extensions offer for it, then those the
+# files keep, each over the ones before, among extensions the first to offer a name keeping it
 # ---
-# l:    the language whose tools make tasks, or nil
-# kept: what the settings files have
-# ret:  a copy of each, owned
-pub fun all(l: *Language, kept: *Vector[Task]) Vector[Task] {
+# l:      the language whose tools make tasks, or nil
+# folder: the folder's whole path
+# first:  it is the first of the project
+# kept:   what the settings files have
+# ret:    a copy of each, owned
+pub fun all(l: *Language, folder: str, first: bool, kept: *Vector[Task]) Vector[Task] {
     var out: Vector[Task] = mem.list[Task]();
     if (l != nil) { of_language(l, ?out); }
     var shown: Vector[str] = mem.list[str]();
     var i:     usize       = 0;
     for (i < offers.len) {
-        val from: *Vector[Task] = ?offers.data[i].tasks;
+        val o: *Offer = ?offers.data[i];
         i = i + 1;
-        var k: usize = 0;
+        if (!str_equals(o.folder, folder) && !(first && o.folder[0] == 0)) { cnt; }
+        val from: *Vector[Task] = ?o.tasks;
+        var k:    usize         = 0;
         for (k < from.len) {
             val t: *Task = ?from.data[k];
             k = k + 1;
@@ -885,10 +918,10 @@ test tasks__a_file_hides_an_offered_task_which_hides_the_languages_and_the_file_
     mem.push[Task](?mine, offered_one("tool", RUN, true));
     mem.push[Task](?mine, offered_one("build", BUILD, true));
     val was: u64 = offered;
-    offer(7, mine);
+    offer(7, "", mine);
     if (offered == was) { ret 3; }
 
-    var every: Vector[Task] = all(?l, ?kept);
+    var every: Vector[Task] = all(?l, "/p", true, ?kept);
     val b:     usize        = find(?every, "build");
     val r:     usize        = find(?every, "run");
     if (b == NONE || every.data[b].from != OFFERED)                                                       { ret 4; }
@@ -900,7 +933,7 @@ test tasks__a_file_hides_an_offered_task_which_hides_the_languages_and_the_file_
 
     # what was offered goes with its extension
     withdraw(7);
-    every = all(?l, ?kept);
+    every = all(?l, "/p", true, ?kept);
     if (find(?every, "tool") != NONE || every.data[find(?every, "build")].from != LANGUAGE) { ret 8; }
     free(?every);
     free(?kept);

@@ -19,6 +19,11 @@
 # program or the file changing on disk: once for each time the editor comes round, however
 # often it changed since, and not as it opens, which "open" tells. editor.text with the
 # path reads what it holds now (api 1.2)
+#
+# "folders" tells when a folder was added to the project or taken out of it, which
+# editor.folders lists. the function is given "". "working" tells when another folder is the
+# one being worked in, and is given its path. neither tells of how things are as the editor
+# starts, which editor.folders and editor.working say (api 1.6)
 fun on(what: str, then: fun(str))
 
 # call a function again and again, every so many seconds. gives the timer's number

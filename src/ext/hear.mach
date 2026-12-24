@@ -6,6 +6,7 @@
 
 use mevl.vm;
 use mide.base.mem;
+use mide.base.mem.Bytes;
 use mide.core.calls;
 use mide.ext.host;
 use mide.ext.host.Ext;
@@ -66,12 +67,14 @@ rec Eye {
     look:  ptr;
 }
 
-var ears:   Vector[Ear];
-var timers: Vector[Timer];
-var eyes:   Vector[Eye];
-var seen:   Vector[Seen];
-var shown:  u64 = 0;  # the document last told of as the one being worked on
-var born:   u32 = 0;  # the number the last timer was given
+var ears:    Vector[Ear];
+var timers:  Vector[Timer];
+var eyes:    Vector[Eye];
+var seen:    Vector[Seen];
+var shown:   u64 = 0;    # the document last told of as the one being worked on
+var folders: str = nil;  # the folders of the project when last looked at, a line each, owned
+var working: str = nil;  # the one worked in then, owned
+var born:    u32 = 0;    # the number the last timer was given
 
 fun begin() {
     if (ears.a != nil) { ret; }
@@ -110,14 +113,54 @@ fun changes(e: *host.Editor) {
     seen = now;
 }
 
+# look at the folders afresh, as for another project
+pub fun settle() {
+    mem.free(folders);
+    mem.free(working);
+    folders = nil;
+    working = nil;
+}
+
+# tell of the project having other folders than it was last seen with, and of another being
+# worked in. those there are at the first look are no news
+fun places(e: *host.Editor) {
+    var now: Bytes = mem.list[u8]();
+    var i:   usize = 0;
+    for {
+        val path: str = e.folder(e.ctx, i);
+        if (path == nil) { brk; }
+        mem.puts(?now, path);
+        mem.putc(?now, '\n');
+        i = i + 1;
+    }
+    # there is none yet while the editor starts
+    if (i == 0) {
+        mem.drop[u8](?now);
+        ret;
+    }
+    if (folders == nil || !str_equals(folders, mem.z(?now))) {
+        if (folders != nil) { calls.event(calls.FOLDERS, ""); }
+        mem.free(folders);
+        folders = mem.dup(mem.z(?now));
+    }
+    mem.drop[u8](?now);
+    val at: str = e.working(e.ctx);
+    if (working == nil || !str_equals(working, at)) {
+        if (working != nil) { calls.event(calls.WORKING, at); }
+        mem.free(working);
+        working = mem.dup(at);
+    }
+}
+
 fun on(c: *vm.Call) vm.Value {
     val x:    *Ext  = vm.host(c);
     val what: str   = read.arg_text(c, 0);
     var i:    usize = 0;
     for (i < calls.EVENTS && !str_equals(calls.EVENT_NAMES[i], what)) { i = i + 1; }
-    if (i == calls.EVENTS)                                                                 { ret vm.fail(c, "what is told of is \"open\", \"save\", \"close\", \"show\", \"settings\", \"closed\" or \"change\""); }
-    if (i >= calls.LATER && !host.needs(c, x, host.V1_2, "being told a document changed")) { ret vm.NIL; }
-    if (i >= calls.FIRST && !host.needs(c, x, host.V1_1, "being told a view closed"))      { ret vm.NIL; }
+    if (i == calls.EVENTS)                                                                      { ret vm.fail(c, "what is told of is \"open\", \"save\", \"close\", \"show\", \"settings\", \"closed\", \"change\", \"folders\" or \"working\""); }
+    if (i >= calls.LAST && !host.needs(c, x, host.V1_6, "being told of the project's folders")) { ret vm.NIL; }
+    if (i >= calls.LATER && !host.needs(c, x, host.V1_2, "being told a document changed"))      { ret vm.NIL; }
+    if (i >= calls.FIRST && !host.needs(c, x, host.V1_1, "being told a view closed"))           { ret vm.NIL; }
     val hook: u32 = host.hold(x, vm.arg(c, 1));
     if (hook == calls.NONE) { ret vm.fail(c, "there is no function to tell"); }
     begin();
@@ -219,6 +262,7 @@ pub fun poll() {
         calls.event(calls.SHOW, d.path);
     }
     if (e != nil && calls.heard[calls.CHANGE] > 0) { changes(e); }
+    if (e != nil)                                  { places(e); }
 
     var i: usize = 0;
     for (calls.events.a != nil && i < calls.events.len) {

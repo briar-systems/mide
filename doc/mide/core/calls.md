@@ -52,9 +52,12 @@ Source: [`src/core/calls.mach`](../../../src/core/calls.mach)
 | `SETTINGS` | `u8` | `4` | the settings were read, as the editor starts and when they change |
 | `CLOSED` | `u8` | `5` | a view's tab was closed |
 | `CHANGE` | `u8` | `6` | an open document's text changed, told once a turn however often it did |
-| `EVENTS` | `usize` | `7` |  |
+| `FOLDERS` | `u8` | `7` | the project has other folders than it had |
+| `WORKING` | `u8` | `8` | another of them is the one being worked in, told with its path |
+| `EVENTS` | `usize` | `9` |  |
 | `FIRST` | `usize` | `5` | the events before this are api 1.0's |
 | `LATER` | `usize` | `6` | the events from this on are api 1.2's |
+| `LAST` | `usize` | `7` | and from this on api 1.6's |
 | `EVENT_NAMES` | `[EVENTS]str` | `[EVENTS]str{...}` |  |
 | `ARGS` | `usize` | `3` | the most a function is called with |
 | `HOLD_MS` | `i64` | `500` | the longest in milliseconds a call a person made waits on its gate |

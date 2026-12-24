@@ -66,6 +66,7 @@ Uses types from [`mide.core.config`](../core/config.md), [`mide.core.panels`](..
 | `V1_3` | `Api` | `Api{...}` |  |
 | `V1_4` | `Api` | `Api{...}` |  |
 | `V1_5` | `Api` | `Api{...}` |  |
+| `V1_6` | `Api` | `Api{...}` |  |
 | `LINE` | `Kind` | `0` | a line of text, handed to the function |
 | `PICK` | `Kind` | `1` | one of a list, whose id is handed to the function |
 | `YES` | `Kind` | `2` | a yes or a no, the function called on a yes |
@@ -233,7 +234,8 @@ pub rec Editor {
     show:    fun(ptr, *mide.core.panels.Panel, bool);
     shown:   fun(ptr, *mide.core.panels.Panel) bool;
     want:    fun(ptr, str) bool;
-    folder:  fun(ptr) str;
+    folder:  fun(ptr, usize) str;
+    working: fun(ptr) str;
     doc:     fun(ptr) *Doc;
     docs:    fun(ptr, usize) *Doc;
     doc_at:  fun(ptr, str) *Doc;
@@ -250,7 +252,7 @@ pub rec Editor {
     look:    fun(ptr, str) ptr;
     changed: fun(ptr, ptr) bool;
     unlook:  fun(ptr, ptr);
-    setting: fun(ptr, *Ext, str, *mide.core.config.Kind) *mide.core.config.Slot;
+    setting: fun(ptr, *Ext, str, str, *mide.core.config.Kind) *mide.core.config.Slot;
     copy:    fun(ptr, View);
     read:    fun(ptr, str, u64, usize, *Bytes) bool;
     size:    fun(ptr, str, *u64) bool;
@@ -277,7 +279,8 @@ what it is asked and answers from a script. every function takes ctx first
 | `show` | `fun(ptr, *mide.core.panels.Panel, bool)` | bring a panel on screen, taking the keyboard when grab is set |
 | `shown` | `fun(ptr, *mide.core.panels.Panel) bool` | whether a panel is on screen |
 | `want` | `fun(ptr, str) bool` | run a command by its full name, as a key bound to it would, once the function that asked has given back. false when there is no such command |
-| `folder` | `fun(ptr) str` | the folder the editor is open on |
+| `folder` | `fun(ptr, usize) str` | a folder of the project by its place from 0, the first the one it is known by, nil past the last |
+| `working` | `fun(ptr) str` | the folder being worked in |
 | `doc` | `fun(ptr) *Doc` | the document being worked on, or nil |
 | `docs` | `fun(ptr, usize) *Doc` | the open documents, one by its place from 0, nil past the last |
 | `doc_at` | `fun(ptr, str) *Doc` | the document open on a path a program said, or nil |
@@ -294,7 +297,7 @@ what it is asked and answers from a script. every function takes ctx first
 | `look` | `fun(ptr, str) ptr` | watch a path a program said, a folder when it ends in a separator |
 | `changed` | `fun(ptr, ptr) bool` | whether a path watched changed since this was last asked |
 | `unlook` | `fun(ptr, ptr)` | watch a path no longer |
-| `setting` | `fun(ptr, *Ext, str, *mide.core.config.Kind) *mide.core.config.Slot` | what a setting of an extension holds, its kind set, or nil when it declared none |
+| `setting` | `fun(ptr, *Ext, str, str, *mide.core.config.Kind) *mide.core.config.Slot` | what a setting of an extension holds for a path, or with "" for the window, its kind set, or nil when it declared none |
 | `copy` | `fun(ptr, View)` | put text on the clipboard |
 | `read` | `fun(ptr, str, u64, usize, *Bytes) bool` | read bytes of a file a program said from an offset, as many as there are up to a count, appended. false when it cannot be read |
 | `size` | `fun(ptr, str, *u64) bool` | the size of a file a program said, false when it cannot be read |

@@ -51,6 +51,8 @@ The file tree has a root for each folder. `Ctrl+O` and an agent's search go thro
 
 The folder you're working in is the one the document you're on, or were last on, is in. `F7`, `F6`, `F5` and the Tasks view are for that folder, and a new terminal starts there. Each folder's `.mide.toml` holds for its own files, language tools and tasks. How the window looks, its keys and its panes come from the first folder's, and so does what the Settings view shows and changes as this folder's.
 
+An extension written before 0.19.0 knows only the first folder. One that names `mide = "0.19.0"` can follow the folder you're working in.
+
 ## Editing
 
 | | |

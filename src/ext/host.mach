@@ -58,13 +58,16 @@ pub rec Api {
 # resized, views beside the document, the change event, the text of a document by its path,
 # runs offered for the folder and a reader's outputs by artifact. 1.3: tasks offered for the
 # folder, in place of runs. 1.4: what a narrow view says of the row its detail is of. 1.5: the
-# width of a detail and its detail_resized
+# width of a detail and its detail_resized. 1.6: the folders of the project, the one being
+# worked in, the events of both, tasks offered for one of them, and a setting as it holds for a
+# path
 pub val V1_0: Api = Api{major: 1, minor: 0};
 pub val V1_1: Api = Api{major: 1, minor: 1};
 pub val V1_2: Api = Api{major: 1, minor: 2};
 pub val V1_3: Api = Api{major: 1, minor: 3};
 pub val V1_4: Api = Api{major: 1, minor: 4};
 pub val V1_5: Api = Api{major: 1, minor: 5};
+pub val V1_6: Api = Api{major: 1, minor: 6};
 
 # the release an api was first given in
 # ---
@@ -77,14 +80,15 @@ rec Level {
 
 # the api each release gives, oldest first. a release gives the api of the last row at or
 # before it, so a release that adds to the mide.* modules is a row here
-val LEVELS_N: usize           = 6;
+val LEVELS_N: usize           = 7;
 val LEVELS:   [LEVELS_N]Level = [LEVELS_N]Level{
     Level{mide: Version{major: 0, minor: 1, patch: 0}, api: V1_0},
     Level{mide: Version{major: 0, minor: 2, patch: 0}, api: V1_1},
     Level{mide: Version{major: 0, minor: 5, patch: 0}, api: V1_2},
     Level{mide: Version{major: 0, minor: 7, patch: 0}, api: V1_3},
     Level{mide: Version{major: 0, minor: 15, patch: 0}, api: V1_4},
-    Level{mide: Version{major: 0, minor: 16, patch: 0}, api: V1_5}
+    Level{mide: Version{major: 0, minor: 16, patch: 0}, api: V1_5},
+    Level{mide: Version{major: 0, minor: 19, patch: 0}, api: V1_6}
 };
 
 # whether one release came before another
@@ -344,7 +348,9 @@ pub rec Run {
 # shown:   whether a panel is on screen
 # want:    run a command by its full name, as a key bound to it would, once the function
 #          that asked has given back. false when there is no such command
-# folder:  the folder the editor is open on
+# folder:  a folder of the project by its place from 0, the first the one it is known by, nil
+#          past the last
+# working: the folder being worked in
 # doc:     the document being worked on, or nil
 # docs:    the open documents, one by its place from 0, nil past the last
 # doc_at:  the document open on a path a program said, or nil
@@ -364,7 +370,8 @@ pub rec Run {
 # look:    watch a path a program said, a folder when it ends in a separator
 # changed: whether a path watched changed since this was last asked
 # unlook:  watch a path no longer
-# setting: what a setting of an extension holds, its kind set, or nil when it declared none
+# setting: what a setting of an extension holds for a path, or with "" for the window, its kind
+#          set, or nil when it declared none
 # copy:    put text on the clipboard
 # read:    read bytes of a file a program said from an offset, as many as there are up to
 #          a count, appended. false when it cannot be read
@@ -384,7 +391,8 @@ pub rec Editor {
     show:    fun(ptr, *panels.Panel, bool);
     shown:   fun(ptr, *panels.Panel) bool;
     want:    fun(ptr, str) bool;
-    folder:  fun(ptr) str;
+    folder:  fun(ptr, usize) str;
+    working: fun(ptr) str;
     doc:     fun(ptr) *Doc;
     docs:    fun(ptr, usize) *Doc;
     doc_at:  fun(ptr, str) *Doc;
@@ -401,7 +409,7 @@ pub rec Editor {
     look:    fun(ptr, str) ptr;
     changed: fun(ptr, ptr) bool;
     unlook:  fun(ptr, ptr);
-    setting: fun(ptr, *Ext, str, *config.Kind) *config.Slot;
+    setting: fun(ptr, *Ext, str, str, *config.Kind) *config.Slot;
     copy:    fun(ptr, View);
     read:    fun(ptr, str, u64, usize, *Bytes) bool;
     size:    fun(ptr, str, *u64) bool;
@@ -683,10 +691,11 @@ test api_of__a_release_gives_the_api_of_the_last_level_at_or_before_it {
     if (!satisfies(api_of(Version{major: 0, minor: 7, patch: 0}), V1_3) || satisfies(api_of(Version{major: 0, minor: 6, patch: 9}), V1_3))   { ret 7; }
     if (!satisfies(api_of(Version{major: 0, minor: 15, patch: 0}), V1_4) || satisfies(api_of(Version{major: 0, minor: 14, patch: 9}), V1_4)) { ret 8; }
     if (!satisfies(api_of(Version{major: 0, minor: 16, patch: 0}), V1_5) || satisfies(api_of(Version{major: 0, minor: 15, patch: 9}), V1_5)) { ret 9; }
-    if (!satisfies(api(), V1_5))                                                                                                             { ret 3; }
+    if (!satisfies(api_of(Version{major: 0, minor: 19, patch: 0}), V1_6) || satisfies(api_of(Version{major: 0, minor: 18, patch: 9}), V1_6)) { ret 10; }
+    if (!satisfies(api(), V1_6))                                                                                                             { ret 3; }
     var from: Version;
-    if (!given_from(V1_0, ?from) || from.minor != 1 || !given_from(V1_1, ?from) || from.minor != 2 || !given_from(V1_2, ?from) || from.minor != 5 || !given_from(V1_3, ?from) || from.minor != 7 || !given_from(V1_4, ?from) || from.minor != 15 || !given_from(V1_5, ?from) || from.minor != 16) { ret 4; }
-    if (given_from(Api{major: 1, minor: 9}, ?from) || given_from(Api{major: 2, minor: 0}, ?from))                                                                                                                                                                                                 { ret 5; }
+    if (!given_from(V1_0, ?from) || from.minor != 1 || !given_from(V1_1, ?from) || from.minor != 2 || !given_from(V1_2, ?from) || from.minor != 5 || !given_from(V1_3, ?from) || from.minor != 7 || !given_from(V1_4, ?from) || from.minor != 15 || !given_from(V1_5, ?from) || from.minor != 16 || !given_from(V1_6, ?from) || from.minor != 19) { ret 4; }
+    if (given_from(Api{major: 1, minor: 9}, ?from) || given_from(Api{major: 2, minor: 0}, ?from))                                                                                                                                                                                                                                                 { ret 5; }
 }
 
 test version_read__takes_major_minor_patch_and_orders_them {
