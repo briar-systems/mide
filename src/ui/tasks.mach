@@ -23,6 +23,7 @@ use mide.core.app;
 use mide.core.app.App;
 use mide.core.commands;
 use mide.core.config;
+use mide.core.folders;
 use mide.core.runner;
 use mide.core.setfile;
 use mide.core.tasks;
@@ -544,12 +545,22 @@ fun widest(all: *Vector[Task], which: u8, lo: i32, hi: i32) i32 {
 
 # the list of tasks, its columns' names over it, and whether one was chosen by a double press
 fun listed(a: *App, leaf: usize, all: *Vector[Task], r: geom.Rect) bool {
-    val u:     *ui.Ui         = a.u;
-    val v:     *app.TasksView = ?a.tview;
-    var box:   geom.Rect      = r;
-    val top:   geom.Rect      = geom.cut_top(?box, 1);
-    var want:  [3]i32         = [3]i32{widest(all, 0, 8, 28) - 1, widest(all, 1, 7, 10) - 1, 0};
-    var names: [3]str         = [3]str{"NAME", "GROUP", "FROM"};
+    val u:   *ui.Ui         = a.u;
+    val v:   *app.TasksView = ?a.tview;
+    var box: geom.Rect      = r;
+    # with several folders the tasks are those of the one being worked in
+    if (a.folders.list.len > 1) {
+        val whose: geom.Rect = geom.cut_top(?box, 1);
+        var said:  Bytes     = mem.list[u8]();
+        mem.puts(?said, "Tasks in ");
+        mem.puts(?said, folders.title(?a.folders.list.data[app.working(a)]));
+        mem.puts(?said, ", the folder of the open file");
+        ui.print_in(u, geom.rect(whose.x + 1, whose.y, geom.max(whose.w - 1, 0), 1), mem.z(?said), th.muted(?u.theme));
+        mem.drop[u8](?said);
+    }
+    val top:   geom.Rect = geom.cut_top(?box, 1);
+    var want:  [3]i32    = [3]i32{widest(all, 0, 8, 28) - 1, widest(all, 1, 7, 10) - 1, 0};
+    var names: [3]str    = [3]str{"NAME", "GROUP", "FROM"};
     var right: [3]bool;
     var at:    [3]i32;
     var wide:  [3]i32;

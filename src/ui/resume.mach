@@ -36,6 +36,7 @@ use mide.term.terminal;
 use tb: mide.text.buffer;
 use mide.text.doc;
 use mide.text.doc.Doc;
+use mide.ui.adding;
 use mide.ui.canvas;
 use mide.ui.extensions;
 use mide.ui.layout;
@@ -157,7 +158,7 @@ fun drop(a: *App) {
 # what changes in the editor without a key or the pointer: the documents' edits, and the
 # panes and tabs made
 fun stir(a: *App) u64 {
-    var n: u64   = a.lay.born::u64 * 31 + a.docs.len::u64 * 7 + a.lay.focus::u64;
+    var n: u64   = a.lay.born::u64 * 31 + a.docs.len::u64 * 7 + a.lay.focus::u64 + a.folders.turn * 13;
     var i: usize = 0;
     for (i < a.docs.len) {
         n = n + a.docs.data[i].version::u64 + a.docs.data[i].id * 131;
@@ -187,6 +188,11 @@ fun capture(a: *App, out: *kept.State) {
     layout.write_numbered(?a.lay, a.editor, ?line, ?tabs, ?out.focus, ?out.docs);
     out.line = mem.dup(mem.z(?line));
     mem.drop[u8](?line);
+    var f: usize = 1;
+    for (f < a.folders.list.len) {
+        mem.push[str](?out.folders, mem.dup(a.folders.list.data[f].path));
+        f = f + 1;
+    }
     if (a.chose != nil)      { out.run = mem.dup(a.chose); }
     if (a.chose_test != nil) { out.test = mem.dup(a.chose_test); }
 
@@ -466,6 +472,17 @@ fun restore(a: *App, s: *kept.State) bool {
     var made: Vector[panes.Tab] = mem.list[panes.Tab]();
     var gone: Bytes             = mem.list[u8]();
     var i:    usize             = 0;
+    # the folders come first, since a file's settings are those of the one it is in
+    for (i < s.folders.len) {
+        var no: Bytes = mem.list[u8]();
+        if (!adding.join(a, s.folders.data[i], ?no)) {
+            if (gone.len > 0) { mem.puts(?gone, ", "); }
+            mem.puts(?gone, paths.leaf(s.folders.data[i]));
+        }
+        mem.drop[u8](?no);
+        i = i + 1;
+    }
+    i = 0;
     for (i < s.tabs.len) {
         mem.push[panes.Tab](?made, remake(a, ?s.tabs.data[i], ?made, ?gone));
         i = i + 1;
@@ -519,7 +536,7 @@ fun restore(a: *App, s: *kept.State) bool {
         if (p != nil) { panels.restored(p, s.panels.data[i].state); }
         i = i + 1;
     }
-    if (gone.len > 0) { app.say(a, app.WARNING, "gone since this project was left, so not opened: ", mem.z(?gone)); }
+    if (gone.len > 0) { app.say(a, app.WARNING, "no longer on disk, so not opened: ", mem.z(?gone)); }
     mem.drop[u8](?gone);
     doubt(a);
     ret true;

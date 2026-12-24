@@ -70,8 +70,9 @@ pub rec Line {
 }
 
 fun doc_choice(a: *App, d: *Doc, note: str) Choice {
-    var label: str = paths.leaf(app.name(a, d.path));
-    if (d.path == nil && d.title != nil) { label = d.title; }
+    var label: str = d.title;
+    if (d.path != nil) { label = app.short(a, d); }
+    or (label == nil)  { label = app.name(a, nil); }
     ret Choice{group: DOCUMENTS, label: label, note: note, act: Act.doc{d}};
 }
 

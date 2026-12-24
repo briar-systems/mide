@@ -31,12 +31,15 @@ Uses types from [`mide.core.config`](config.md), [`mide.sys.watch`](../sys/watch
 | [`widen`](#widen) | have the one folder of a window none was opened in be the project around it |
 | [`first`](#first) | the folder a window is known by |
 | [`of`](#of) | which folder a path is in, or is |
+| [`has`](#has) | whether a folder is one of the list |
 | [`refusal`](#refusal) | why a folder cannot be one of the list, or nil when it can |
 | [`add`](#add) | add a folder after the others |
-| [`remove`](#remove) | take a folder out of the list |
+| [`remove`](#remove) | take a folder out of the list, the first being the last worked in when that one goes |
+| [`part`](#part) | where the part of a path that ends before a place starts, or 0 when there is none before it |
 | [`title`](#title) | a folder's name, borrowed from its path |
 | [`name`](#name) | a path as the interface names it, or the whole of it when it is in no folder |
 | [`whole`](#whole) | the whole path of a name, or of what was typed for one |
+| [`ends`](#ends) | whether a path ends with some whole parts |
 
 ---
 
@@ -83,6 +86,8 @@ pub rec Folders {
     list:   Vector[Folder];
     here:   str;
     opened: bool;
+    last:   usize;
+    turn:   u64;
 }
 ```
 
@@ -93,6 +98,8 @@ the folders of a window
 | `list` | `Vector[Folder]` | the folders, one at the least once the window is up |
 | `here` | `str` | the folder paths are named under and typed against while no folder was opened, which is the working directory, owned |
 | `opened` | `bool` | the folders were opened as folders. not, for a window on a file or on nothing, whose one folder is the project or the folder around the file |
+| `last` | `usize` | the place of the one a document was last shown from |
+| `turn` | `u64` | how many times the list has changed, for what goes by it |
 
 ## Functions
 
@@ -153,6 +160,14 @@ which folder a path is in, or is
 | `path` | the whole path, or nil |
 | **returns** | the folder's place in the list, or NONE |
 
+### has
+
+```mach
+pub fun has(f: *Folders, path: str) bool
+```
+
+whether a folder is one of the list
+
 ### refusal
 
 ```mach
@@ -180,7 +195,15 @@ add a folder after the others
 pub fun remove(f: *Folders, at: usize)
 ```
 
-take a folder out of the list
+take a folder out of the list, the first being the last worked in when that one goes
+
+### part
+
+```mach
+pub fun part(path: str, end: usize) usize
+```
+
+where the part of a path that ends before a place starts, or 0 when there is none before it
 
 ### title
 
@@ -218,4 +241,12 @@ with several folders a name that starts with none of theirs is under the one giv
 | `given` | the name, or a whole path |
 | `at` | the folder being worked in |
 | **returns** | the path, owned by the caller |
+
+### ends
+
+```mach
+pub fun ends(path: str, tail: str) bool
+```
+
+whether a path ends with some whole parts
 

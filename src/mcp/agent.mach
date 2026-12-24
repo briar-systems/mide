@@ -56,6 +56,7 @@ var asks:   Vector[Ask];
 var waits:  Vector[Ask];
 var begun:  bool;
 var left:   io.Output;
+var turned: u64;  # the folders.turn its card was last written at
 var loaded: u64;
 
 # a client that draws
@@ -292,7 +293,20 @@ fun forget(list: *Vector[Ask]) {
 fun sync(a: *App) {
     if (a.loaded == loaded) { ret; }
     loaded = a.loaded;
-    if (a.cfg.mcp == door.on) { ret; }
+    var roots: Vector[str] = mem.list[str]();
+    fin { mem.drop[str](?roots); }
+    var i: usize = 0;
+    for (i < a.folders.list.len) {
+        mem.push[str](?roots, a.folders.list.data[i].path);
+        i = i + 1;
+    }
+    if (a.cfg.mcp == door.on) {
+        # an agent finds the window by any of its folders
+        if (door.on && turned != a.folders.turn) { link.tell(?door, ?roots); }
+        turned = a.folders.turn;
+        ret;
+    }
+    turned = a.folders.turn;
     if (!a.cfg.mcp) {
         forget(?asks);
         forget(?waits);
@@ -314,7 +328,7 @@ fun sync(a: *App) {
         waits   = mem.list[Ask]();
         streams = mem.list[Stream]();
     }
-    if (!link.open(?door, folders.first(?a.folders).path)) { app.say(a, app.WARNING, "MCP could not be turned on: the socket could not be made", nil); }
+    if (!link.open(?door, ?roots)) { app.say(a, app.WARNING, "MCP could not be turned on: the socket could not be made", nil); }
 }
 
 # whether mcp is on, and agents can connect

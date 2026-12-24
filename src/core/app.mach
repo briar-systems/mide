@@ -58,6 +58,7 @@ use std.types.bool.true;
 use std.types.error.err;
 use std.types.size.usize;
 use std.types.string.str;
+use std.types.string.str_len;
 
 # what holds the keyboard
 pub def Zone: u8;
@@ -913,14 +914,19 @@ pub fun say(a: *App, level: u8, text: str, more: str) {
     ui.redraw(a.u);
 }
 
-# the folder being worked in: the one the document shown is in, else the first
+# the folder being worked in: the one the document shown is in, else the last one was shown from
 pub fun working(a: *App) usize {
     val d: *Doc = shown(a);
     if (d != nil) {
         val at: usize = folders.of(?a.folders, d.path);
         if (at != folders.NONE) { ret at; }
     }
-    ret 0;
+    ret a.folders.last;
+}
+
+# remember the folder being worked in, for once another view covers the document
+pub fun worked(a: *App) {
+    a.folders.last = working(a);
 }
 
 # the folder a path is in, else the one being worked in
@@ -1153,6 +1159,32 @@ pub fun used(a: *App, leaf: usize) {
 pub fun name(a: *App, p: str) str {
     if (p == nil) { ret "untitled"; }
     ret folders.name(?a.folders, p);
+}
+
+# whether some pane has a tab for a document, shown or not
+pub fun tabbed(a: *App, d: *Doc) bool {
+    var i:   usize = 0;
+    var tab: usize = 0;
+    for (i < d.views.len) {
+        if (panes.find(?a.lay, DOC, d.views.data[i], ?tab) != panes.NONE) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# what a document with a file is called where there is little room: the last part of its name,
+# and as much before it as tells it from the others in tabs
+pub fun short(a: *App, d: *Doc) str {
+    val whole: str   = name(a, d.path);
+    var from:  usize = folders.part(whole, str_len(whole));
+    var i:     usize = 0;
+    for (from > 0 && i < a.docs.len) {
+        val o: *Doc = a.docs.data[i];
+        i = i + 1;
+        if (o == d || o.path == nil || !tabbed(a, o)) { cnt; }
+        for (from > 0 && folders.ends(o.path, (?whole[from])::str)) { from = folders.part(whole, from); }
+    }
+    ret (?whole[from])::str;
 }
 
 # note that the editor itself asks the next question, and what its answer goes to

@@ -16,6 +16,7 @@ use mide.base.mem.Bytes;
 use mide.base.paths;
 use mide.core.config;
 use mide.sys.proc;
+use std.collections.vector.Vector;
 use fs:       std.filesystem;
 use io_error: std.io.error;
 use std.io.lifecycle;
@@ -204,10 +205,10 @@ fun write(arg: *u8) {
 
 # open the door and say on a card what is behind it
 # ---
-# l:    the link, which stays where it is while it is open
-# root: the folder this editor has open
-# ret:  whether it opened
-pub fun open(l: *Link, root: str) bool {
+# l:     the link, which stays where it is while it is open
+# roots: the folders this editor has open, the one it is known by first
+# ret:   whether it opened
+pub fun open(l: *Link, roots: *Vector[str]) bool {
     if (l.on) { ret true; }
     var dir: Bytes = mem.list[u8]();
     if (!home(?dir)) {
@@ -259,21 +260,45 @@ pub fun open(l: *Link, root: str) bool {
     }
     val loose: thread.Operation = thread.detach(?t);
 
+    l.on = true;
+    tell(l, roots);
+    ret true;
+}
+
+# say on the card what is behind the door, in place of what it said before
+#
+# the card is replaced whole, since a bridge may be reading it.
+# ---
+# l:     the link, open
+# roots: the folders this editor has open, the one it is known by first
+pub fun tell(l: *Link, roots: *Vector[str]) {
     var card: Bytes = mem.list[u8]();
     js.open(?card, '{');
     js.key(?card, "wire");
     js.num(?card, WIRE);
     js.key(?card, "pid");
-    js.num(?card, pid);
+    js.num(?card, os.getpid());
     js.key(?card, "root");
-    js.string(?card, root);
+    js.string(?card, roots.data[0]);
+    js.key(?card, "roots");
+    js.open(?card, '[');
+    var i: usize = 0;
+    for (i < roots.len) {
+        js.string(?card, roots.data[i]);
+        i = i + 1;
+    }
+    js.close(?card, ']');
     js.key(?card, "socket");
     js.string(?card, l.path);
     js.close(?card, '}');
-    val wrote: err[fs.FsError] = fs.write_bytes(l.card, card.data, card.len, 0o600);
+
+    var new: Bytes = mem.list[u8]();
+    mem.puts(?new, l.card);
+    mem.puts(?new, ".new");
+    val wrote: err[fs.FsError] = fs.write_bytes(mem.z(?new), card.data, card.len, 0o600);
+    if (!sel wrote.err) { val moved: err[io_error.Error] = fs.rename(mem.z(?new), l.card); }
+    mem.drop[u8](?new);
     mem.drop[u8](?card);
-    l.on = true;
-    ret true;
 }
 
 # take up a parked connection as a client, or turn it away when it cannot be read

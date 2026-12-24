@@ -51,7 +51,8 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | [`shown`](#shown) | the document being worked on: what the pane a document was last used in shows, or nil |
 | [`opts`](#opts) | how a document's text is laid out, from the settings and its language |
 | [`say`](#say) | show a message in the status bar |
-| [`working`](#working) | the folder being worked in: the one the document shown is in, else the first |
+| [`working`](#working) | the folder being worked in: the one the document shown is in, else the last one was shown from |
+| [`worked`](#worked) | remember the folder being worked in, for once another view covers the document |
 | [`folder_of`](#folder_of) | the folder a path is in, else the one being worked in |
 | [`base`](#base) | the folder tools run in for one of the window's: its project, else itself, else, with none opened, the working directory |
 | [`based`](#based) | whether a folder is a place to work in, one that was opened or a project, and not just whatever folder a lone file happens to lie in |
@@ -76,6 +77,8 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | [`holding`](#holding) | a pane's widget holds the keyboard, unless it is already on its way elsewhere |
 | [`used`](#used) | note the pane the keyboard is in, and what that makes it for documents |
 | [`name`](#name) | a path as the interface names it: under its folder when it is in one, whole otherwise |
+| [`tabbed`](#tabbed) | whether some pane has a tab for a document, shown or not |
+| [`short`](#short) | what a document with a file is called where there is little room: the last part of its name, and as much before it as tells it from the others in tabs |
 | [`asking`](#asking) | note that the editor itself asks the next question, and what its answer goes to |
 | [`question`](#question) | ask a yes or no question, a yes doing what an ASK_ value names |
 | [`share_clip`](#share_clip) | hand the copied text to the terminal's clipboard too, by OSC 52 |
@@ -1006,7 +1009,15 @@ show a message in the status bar
 pub fun working(a: *App) usize
 ```
 
-the folder being worked in: the one the document shown is in, else the first
+the folder being worked in: the one the document shown is in, else the last one was shown from
+
+### worked
+
+```mach
+pub fun worked(a: *App)
+```
+
+remember the folder being worked in, for once another view covers the document
 
 ### folder_of
 
@@ -1228,6 +1239,23 @@ a path as the interface names it: under its folder when it is in one, whole othe
 | `a` | the app |
 | `p` | the path, or nil |
 | **returns** | the name, borrowed from p |
+
+### tabbed
+
+```mach
+pub fun tabbed(a: *App, d: *Doc) bool
+```
+
+whether some pane has a tab for a document, shown or not
+
+### short
+
+```mach
+pub fun short(a: *App, d: *Doc) str
+```
+
+what a document with a file is called where there is little room: the last part of its name,
+and as much before it as tells it from the others in tabs
 
 ### asking
 

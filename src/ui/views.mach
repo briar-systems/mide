@@ -257,21 +257,10 @@ pub fun let_go(a: *App, d: *Doc) {
     mem.del[Doc](d);
 }
 
-# whether some pane has a tab for a document, shown or not
-pub fun tabbed(a: *App, d: *Doc) bool {
-    var i:   usize = 0;
-    var tab: usize = 0;
-    for (i < d.views.len) {
-        if (panes.find(?a.lay, app.DOC, d.views.data[i], ?tab) != panes.NONE) { ret true; }
-        i = i + 1;
-    }
-    ret false;
-}
-
 # the view of a document for a new tab of it: the one it was made with while no tab has it,
 # so that a document's views are its tabs, else another
 pub fun view_of(a: *App, d: *Doc) *doc.View {
-    if (tabbed(a, d)) { ret doc.view(d); }
+    if (app.tabbed(a, d)) { ret doc.view(d); }
     ret d.v;
 }
 

@@ -18,6 +18,7 @@ use mide.core.files;
 use mide.core.folders;
 use mide.mcp.ask;
 use mide.mcp.ask.Ask;
+use mide.mcp.sight;
 use tb: mide.text.buffer;
 use mide.text.doc.Doc;
 use regex.lib.regex;
@@ -421,13 +422,28 @@ fun begin(a: *App, args: *js.Value, k: *Ask, glob: str, what: Sought) {
         sought_free(?what);
         ret;
     }
+    # kept to one folder, it is one that is open or lies in one
+    var only: str  = nil;
+    var ok:   bool = sight.folder_of(a, args, k, ?only);
+    if (ok && only != nil && folders.of(?a.folders, only) == folders.NONE) {
+        ask.refuse(k, "that is not in a folder the editor has open: ", only);
+        mem.free(only);
+        ok = false;
+    }
+    if (!ok) {
+        if (glob != nil) { mem.free(glob); }
+        sought_free(?what);
+        ret;
+    }
     val h: *Hunt = mem.new[Hunt]();
     h.walk = files.walk_begin(ask.flag(args, "hidden", false));
     var i: usize = 0;
-    for (i < a.folders.list.len) {
+    if (only != nil) { files.walk_into(?h.walk, only); }
+    for (only == nil && i < a.folders.list.len) {
         files.walk_into(?h.walk, folders.dir(?a.folders, i));
         i = i + 1;
     }
+    mem.free(only);
     h.all   = ask.flag(args, "ignored", false);
     h.found = mem.list[str]();
     h.glob  = glob;

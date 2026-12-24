@@ -1257,7 +1257,7 @@ fun place_of(s: str, out: *Pos) bool {
 
 # a typed path made whole, owned: ~ is the home folder, and a path that starts nowhere is
 # under the folder being worked in
-fun whole(a: *App, text: str) str {
+pub fun whole(a: *App, text: str) str {
     var home: Bytes = mem.list[u8]();
     var path: str   = nil;
     if (text[0] == '~' && (text[1] == 0 || paths.is_separator(text[1])) && config.home_text(?home)) {
@@ -1340,7 +1340,7 @@ pub fun answer(a: *App, ans: prompt.Answer) {
             mem.free(path);
             if (docs.save(a, d)) { saved(a, d); }
         }
-        or (kind == app.Q_EXT)                                                   { told(a, text); }
+        or (kind == app.Q_EXT || kind == app.Q_EXT_PICK)                         { told(a, text); }
         or (kind == app.Q_RENAME && d != nil)                                    { code.ask(a, lsp.RENAME, text); }
         or (kind == app.Q_NEW || kind == app.Q_NEW_FOLDER || kind == app.Q_MOVE) { filing.named(a, kind, text); }
         or (kind == app.Q_OPEN) {

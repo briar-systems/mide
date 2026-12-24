@@ -12,6 +12,8 @@ use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.paths;
 use mide.core.disk;
+use mide.core.folders;
+use mide.core.folders.Folders;
 use mide.sys.watch;
 use mide.text.doc.Stamp;
 use std.collections.sort;
@@ -51,7 +53,9 @@ pub rec Entry {
     seen:   Stamp;
 }
 
-# a directory and what was read of it
+# a directory and what was read of it, or several
+#
+# with several the root is no directory: it has no path, and its children are they.
 # ---
 # entries: every entry read so far, the root first
 # spare:   the entries that were buried, each free to hold another
@@ -111,6 +115,25 @@ pub fun init(t: *Tree, root: str) {
     add(t, mem.dup(root), true);
 }
 
+# have a tree be of the folders a window has, read afresh
+pub fun show(t: *Tree, f: *Folders) {
+    free(t);
+    if (f.list.len == 1) {
+        init(t, folders.first(f).path);
+        ret;
+    }
+    init(t, "");
+    t.entries.data[0].listed = true;
+    var i: usize = 0;
+    for (i < f.list.len) {
+        val one: *folders.Folder = ?f.list.data[i];
+        val at:  usize           = add(t, mem.dup(one.path), true);
+        t.entries.data[at].name = (?t.entries.data[at].path[one.from])::str;
+        mem.push[usize](?t.entries.data[0].kids, at);
+        i = i + 1;
+    }
+}
+
 # release everything the tree holds
 pub fun free(t: *Tree) {
     var i: usize = 0;
@@ -143,7 +166,7 @@ pub fun tend(t: *Tree) bool {
     var i:     usize = 0;
     for (i < t.entries.len) {
         val e: *Entry = ?t.entries.data[i];
-        if (e.listed) {
+        if (e.listed && e.look != nil) {
             # one whose turn only came round is read when it is no longer what was read
             val why: watch.Why = watch.take(e.look);
             if (why == watch.TOLD || (why == watch.DUE && !disk.same(disk.stamp(e.path), e.seen))) {
@@ -193,6 +216,7 @@ val TAKEN: usize = 0 - 1;
 # ---
 # ret: whether it holds other names than were read before
 fun relist(t: *Tree, at: usize) bool {
+    if (t.entries.data[at].path[0] == 0) { ret false; }
     {
         val e: *Entry = ?t.entries.data[at];
         e.listed = true;

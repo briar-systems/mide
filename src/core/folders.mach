@@ -10,7 +10,6 @@
 # path back for any name.
 
 use mide.base.mem;
-use mide.base.mem.Bytes;
 use mide.base.paths;
 use mide.core.config;
 use mide.sys.watch;
@@ -56,16 +55,22 @@ pub rec Folder {
 #         is the working directory, owned
 # opened: the folders were opened as folders. not, for a window on a file or on nothing, whose
 #         one folder is the project or the folder around the file
+# last:   the place of the one a document was last shown from
+# turn:   how many times the list has changed, for what goes by it
 pub rec Folders {
     list:   Vector[Folder];
     here:   str;
     opened: bool;
+    last:   usize;
+    turn:   u64;
 }
 
 pub fun init(f: *Folders) {
     f.list   = mem.list[Folder]();
     f.here   = nil;
     f.opened = false;
+    f.last   = 0;
+    f.turn   = 0;
 }
 
 # forget the settings read for a folder
@@ -131,6 +136,12 @@ pub fun of(f: *Folders, path: str) usize {
     ret NONE;
 }
 
+# whether a folder is one of the list
+pub fun has(f: *Folders, path: str) bool {
+    val at: usize = of(f, path);
+    ret at != NONE && str_equals(f.list.data[at].path, path);
+}
+
 # why a folder cannot be one of the list, or nil when it can
 pub fun refusal(f: *Folders, path: str) str {
     var i: usize = 0;
@@ -150,19 +161,23 @@ pub fun refusal(f: *Folders, path: str) str {
 # ret:  its place
 pub fun add(f: *Folders, path: str) usize {
     mem.push[Folder](?f.list, Folder{path: mem.dup(path), speaks: NONE});
+    f.turn = f.turn + 1;
     name_all(f);
     ret f.list.len - 1;
 }
 
-# take a folder out of the list
+# take a folder out of the list, the first being the last worked in when that one goes
 pub fun remove(f: *Folders, at: usize) {
     drop(?f.list.data[at]);
     mem.cut[Folder](?f.list, at, 1);
+    if (f.last == at) { f.last = 0; }
+    or (f.last > at)  { f.last = f.last - 1; }
+    f.turn = f.turn + 1;
     name_all(f);
 }
 
 # where the part of a path that ends before a place starts, or 0 when there is none before it
-fun part(path: str, end: usize) usize {
+pub fun part(path: str, end: usize) usize {
     var i: usize = end;
     for (i > 0 && paths.is_separator(path[i - 1])) { i = i - 1; }
     for (i > 0 && !paths.is_separator(path[i - 1])) { i = i - 1; }
@@ -245,6 +260,15 @@ pub fun whole(f: *Folders, given: str, at: usize) str {
     ret paths.absolute(dir(f, at), given);
 }
 
+# whether a path ends with some whole parts
+pub fun ends(path: str, tail: str) bool {
+    val n: usize = str_len(path);
+    val t: usize = str_len(tail);
+    if (t > n)                                                  { ret false; }
+    if (t < n && t > 0 && !paths.is_separator(path[n - t - 1])) { ret false; }
+    ret str_equals((?path[n - t])::str, tail);
+}
+
 # where a name goes on past a folder's, or NONE when it does not start with it
 fun past(folder: str, given: str) usize {
     var i: usize = 0;
@@ -310,6 +334,17 @@ test name__is_the_end_of_its_path_with_one_folder_or_several {
     if (!round(?f, "/src/loom/x", "src/loom/x") || !round(?f, "/ann/loom/x", "ann/loom/x") || !round(?f, "/src/mide/x", "mide/x")) { ret 6; }
     remove(?f, 2);
     if (!round(?f, "/src/loom/x", "loom/x")) { ret 7; }
+
+    # the one last worked in is the same one as another goes, and the first once it has gone
+    put(?f, "/ann/x");
+    f.last = 2;
+    remove(?f, 1);
+    if (f.last != 1) { ret 10; }
+    remove(?f, 1);
+    if (f.last != 0) { ret 11; }
+    put(?f, "/src/loom");
+
+    if (!ends("/src/loom/x", "loom/x") || ends("/src/loom/x", "oom/x") || ends("x", "loom/x")) { ret 12; }
 
     # none within another, and none twice
     put(?f, "/src/loom");

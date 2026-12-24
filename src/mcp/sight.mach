@@ -126,6 +126,28 @@ pub fun path_of(a: *App, args: *js.Value) str {
     ret whole;
 }
 
+# the whole path of the folder an ask's argument names, for what is kept to one or starts in one
+# ---
+# args: the ask's arguments
+# k:    the ask, refused when no folder is there
+# out:  receives the path, owned, or nil when it names none
+# ret:  whether the ask goes on
+pub fun folder_of(a: *App, args: *js.Value, k: *Ask, out: *str) bool {
+    @out = nil;
+    val given: str = ask.text_of(args, "folder");
+    if (given == nil) { ret true; }
+    val whole: str                       = folders.whole(?a.folders, given, 0);
+    val there: res[bool, io_error.Error] = fs.is_dir(whole);
+    mem.free(given);
+    if (sel there.ok && there.ok) {
+        @out = whole;
+        ret true;
+    }
+    ask.refuse(k, "no folder is there: ", whole);
+    mem.free(whole);
+    ret false;
+}
+
 # what is done with a file an ask names that is not open
 pub def Opening: u8;
 pub val OPEN_NOT:  Opening = 0;  # the ask is refused
@@ -363,6 +385,23 @@ pub fun state(a: *App, args: *js.Value, k: *Ask) {
     js.open(b, '{');
     js.key(b, "folder");
     js.string(b, folders.dir(?a.folders, 0));
+    # with one folder open that is all there is to say
+    if (a.folders.list.len > 1) {
+        js.key(b, "folders");
+        js.open(b, '[');
+        var f: usize = 0;
+        for (f < a.folders.list.len) {
+            val one: *folders.Folder = ?a.folders.list.data[f];
+            js.open(b, '{');
+            js.key(b, "name");
+            js.string(b, folders.title(one));
+            js.key(b, "path");
+            js.string(b, one.path);
+            js.close(b, '}');
+            f = f + 1;
+        }
+        js.close(b, ']');
+    }
     js.key(b, "focus");
     js.num(b, panes.at(?a.lay, a.lay.focus).id::i64);
     js.key(b, "keyboard");
@@ -396,7 +435,7 @@ pub fun state(a: *App, args: *js.Value, k: *Ask) {
         js.num(b, tb.count(?d.buf)::i64);
         js.key(b, "unsaved");
         js.flag(b, doc.dirty(d));
-        if (!views.tabbed(a, d)) {
+        if (!app.tabbed(a, d)) {
             js.key(b, "tab");
             js.flag(b, false);
         }

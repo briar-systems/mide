@@ -70,7 +70,7 @@ val INSTANCE: str = "\"instance\":{\"type\":\"integer\",\"description\":\"The id
 # ---
 # pid:    its process, which is its id
 # wire:   the version of the wire it speaks
-# root:   the folder it has open, owned
+# roots:  the folders it has open, the one it is known by first, owned
 # socket: its socket's path, owned
 # stream: the connection to it
 # in:     what reads the connection once a call was carried over it, or nil
@@ -80,7 +80,7 @@ val INSTANCE: str = "\"instance\":{\"type\":\"integer\",\"description\":\"The id
 rec Peer {
     pid:    i64;
     wire:   i64;
-    root:   str;
+    roots:  Vector[str];
     socket: str;
     stream: local.Stream;
     in:     *proc.Pipe;
@@ -241,9 +241,32 @@ fun known(pid: i64) *Peer {
     ret nil;
 }
 
+fun unroot(p: *Peer) {
+    var i: usize = 0;
+    for (i < p.roots.len) {
+        mem.free(p.roots.data[i]);
+        i = i + 1;
+    }
+    mem.drop[str](?p.roots);
+}
+
+# read the folders an editor has open off its card, which it writes again as they change
+fun rooted(p: *Peer, card: *js.Value) {
+    unroot(p);
+    p.roots = mem.list[str]();
+    val all: *js.Value = js.get(card, "roots");
+    var i:   usize     = 0;
+    for (js.is_list(all) && i < js.count(all)) {
+        if (js.is_text(js.at(all, i))) { mem.push[str](?p.roots, js.dup(js.at(all, i))); }
+        i = i + 1;
+    }
+    # one of before 0.19.0 names the one it has
+    if (p.roots.len == 0) { mem.push[str](?p.roots, js.dup(js.get(card, "root"))); }
+}
+
 fun forget(p: *Peer) {
     hang_up(p);
-    mem.free(p.root);
+    unroot(p);
     mem.free(p.socket);
     mem.drop[u8](?p.raw);
 }
@@ -307,7 +330,7 @@ fun look() {
                     var fresh: Peer;
                     fresh.pid    = pid;
                     fresh.wire   = js.int(js.get(card, "wire"));
-                    fresh.root   = js.dup(js.get(card, "root"));
+                    fresh.roots  = mem.list[str]();
                     fresh.socket = js.dup(js.get(card, "socket"));
                     fresh.raw    = mem.list[u8]();
                     fresh.live   = false;
@@ -315,6 +338,7 @@ fun look() {
                     p = ?peers.data[peers.len - 1];
                 }
                 p.seen = true;
+                rooted(p, card);
                 if (!p.live && p.wire == link.WIRE) {
                     var dead: bool = false;
                     reach(p, ?dead);
@@ -355,7 +379,12 @@ fun list(out: *Bytes) {
         mem.puts(out, "instance ");
         mem.puti(out, p.pid);
         mem.puts(out, "  ");
-        mem.puts(out, p.root);
+        var k: usize = 0;
+        for (k < p.roots.len) {
+            if (k > 0) { mem.puts(out, ", "); }
+            mem.puts(out, p.roots.data[k]);
+            k = k + 1;
+        }
         if (p.wire != link.WIRE) { mem.puts(out, "  (cannot be asked: it and this mide are different versions. make them one build and start both again)"); }
         mem.putc(out, '\n');
         n = n + 1;
@@ -365,7 +394,7 @@ fun list(out: *Bytes) {
 
 # the editor a call is for
 #
-# the one it names. else the one whose folder holds the folder this was started in, the
+# the one it names. else the one with a folder that holds the folder this was started in, the
 # deepest such, or the one whose folder lies in it when there is just one. else the only one.
 # ---
 # args: the call's arguments
@@ -396,11 +425,18 @@ fun pick(args: *js.Value, why: *Bytes) *Peer {
         if (!p.live) { cnt; }
         live = live + 1;
         only = p;
-        if (paths.within(p.root, here) && (best == nil || str_len(p.root) > deep)) {
-            best = p;
-            deep = str_len(p.root);
+        var holds: bool  = false;
+        var k:     usize = 0;
+        for (k < p.roots.len) {
+            val root: str = p.roots.data[k];
+            k = k + 1;
+            if (paths.within(root, here) && (best == nil || str_len(root) > deep)) {
+                best = p;
+                deep = str_len(root);
+            }
+            if (paths.within(here, root)) { holds = true; }
         }
-        if (paths.within(here, p.root)) {
+        if (holds) {
             in  = p;
             nin = nin + 1;
         }
@@ -1037,7 +1073,7 @@ test said__fits_what_a_client_shows {
     var out: Bytes = mem.list[u8]();
     said(?out);
     if (out.len > ask.SAID) { ret 2; }
-    val search: opt[usize] = str_index_of(mem.z(?out), "`search` text*, regex, in, any_case, hidden, ignored;");
+    val search: opt[usize] = str_index_of(mem.z(?out), "`search` text*, regex, in, folder, any_case, hidden, ignored;");
     val run:    opt[usize] = str_index_of(mem.z(?out), "`run` command*, screen;");
     if (sel search.none || sel run.none) { ret 3; }
     mem.drop[u8](?out);

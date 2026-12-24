@@ -749,6 +749,14 @@ pub fun shell(a: *App, args: *js.Value, k: *Ask) {
             ask.refuse(k, "command is the command line to run, or run the name of one to wait on", nil);
             ret;
         }
+        var in: str = nil;
+        if (!sight.folder_of(a, args, k, ?in)) {
+            mem.free(cmd);
+            ret;
+        }
+        # where it starts does not go by what the user is looking at, which moves under an agent
+        if (in == nil) { in = mem.dup(folders.dir(?a.folders, 0)); }
+        fin { mem.free(in); }
         # a run draws on a canvas that is there
         val canvas: u64   = js.int(js.get(args, "canvas"))::u64;
         var leaf:   usize = 0;
@@ -772,6 +780,8 @@ pub fun shell(a: *App, args: *js.Value, k: *Ask) {
             js.open(?how, '{');
             js.key(?how, "sh");
             js.str_n(?how, cmd, str_len(cmd));
+            js.key(?how, "dir");
+            js.string(?how, in);
             js.close(?how, '}');
             r = draws(a, how.data, how.len, canvas, k.who, name, ?why);
             mem.drop[u8](?how);
@@ -779,7 +789,7 @@ pub fun shell(a: *App, args: *js.Value, k: *Ask) {
         }
         or {
             var argv: [3]str = [3]str{SHELL[0], SHELL[1], cmd};
-            r = begin(a, ?argv[0], 3, nil, folders.dir(?a.folders, 0), cmd, 0, k.who, name);
+            r = begin(a, ?argv[0], 3, nil, in, cmd, 0, k.who, name);
             if (r == nil) {
                 mem.puts(?why, "it could not be started: ");
                 mem.puts(?why, SHELL[0]);
