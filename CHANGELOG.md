@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-24
+
 ### Added
 
 - `files` and `search` take `ignored`, which has them go into the folders the settings skip, as `dep` and `node_modules` (#187).
@@ -321,7 +323,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/briar-systems/mide/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/briar-systems/mide/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/briar-systems/mide/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/briar-systems/mide/compare/v0.14.1...v0.15.0
