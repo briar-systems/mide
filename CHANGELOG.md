@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-24
+
 ### Added
 
 - Preview tabs: a file that is only looked at, by a click in the file tree, by going to a definition or a problem, or by following an agent, opens in a tab whose name is in italics, which the next one takes over. It stays once it is changed, saved, double clicked or moved, or with `Alt+K`. `preview_tabs` in `[ui]` turns this off (#195).
@@ -336,7 +338,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/briar-systems/mide/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/briar-systems/mide/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/briar-systems/mide/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/briar-systems/mide/compare/v0.15.0...v0.16.0
