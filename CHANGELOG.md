@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Preview tabs: a file that is only looked at, by a click in the file tree, by going to a definition or a problem, or by following an agent, opens in a tab whose name is in italics, which the next one takes over. It stays once it is changed, saved, double clicked or moved, or with `Alt+K`. `preview_tabs` in `[ui]` turns this off (#195).
+- `open` over MCP opens a preview, and takes `keep` to have the tab stay. `state` says which tabs are previews (#195).
+
+### Changed
+
+- `code` over MCP leaves no tab for a file it is asked about (#195).
+
+### Fixed
+
+- A file closed and opened again is at a version of its own, so a change an agent places by a version it read before is refused (#195).
+
 ## [0.17.0] - 2026-12-24
 
 ### Added

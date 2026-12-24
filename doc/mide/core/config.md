@@ -184,6 +184,7 @@ pub rec Config {
     key_bar:         bool;
     outline_follow:  bool;
     tree_follow:     bool;
+    previews:        bool;
     tree_width:      i64;
     panel_height:    i64;
     views_open:      bool;
@@ -231,6 +232,7 @@ every setting
 | `key_bar` | `bool` | a row under the status bar naming the keys that matter where the keyboard is |
 | `outline_follow` | `bool` | the outline follows the cursor, the symbol it is in marked and kept in view |
 | `tree_follow` | `bool` | the file tree's row follows the file being worked on |
+| `previews` | `bool` | a file that is only looked at gives its tab to the next one |
 | `tree_width` | `i64` | columns the views docked at the left open with |
 | `panel_height` | `i64` | rows the views docked along the bottom open with |
 | `views_open` | `bool` | a view opens by itself when something happens in it |

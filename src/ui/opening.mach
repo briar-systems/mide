@@ -167,7 +167,7 @@ fun picked(a: *App, id: str) {
     mem.free(asked.with);
     asked.with = with;
     give_way(a, asked.path, with);
-    docs.open_with(a, asked.path, with);
+    docs.open_with(a, asked.path, with, views.KEPT);
 
     var glob: Bytes = mem.list[u8]();
     fin { mem.drop[u8](?glob); }

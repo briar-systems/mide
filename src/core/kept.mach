@@ -20,9 +20,10 @@
 #     top     = 3
 #
 #     [[tab]]
-#     kind   = "file"
-#     path   = "/home/ann/src/mide/firmware.bin"
-#     opener = "briar-systems/hex.bytes"
+#     kind    = "file"
+#     path    = "/home/ann/src/mide/firmware.bin"
+#     opener  = "briar-systems/hex.bytes"
+#     preview = true
 #
 #     [[tab]]
 #     kind = "terminal"
@@ -33,7 +34,8 @@
 # the panes are the layout module's numbered line, and the tab of each number is a [[tab]]
 # in that order: a document's view with its cursors (anchor line and column, then head), its
 # scroll and, when it is unsaved, its text as base64 and its file as it was then; a file an
-# extension's opener showed, by the opener's name; a terminal, which comes back as a new
+# extension's opener showed, by the opener's name; either is a preview when the next file
+# looked at was to take its tab; a terminal, which comes back as a new
 # shell in the project's folder; a canvas's command and its cells, each as the message that does it. focus
 # and docs are the places among the line's panes of the one with the keyboard and the one
 # documents open in. run and test name the run and the test the user chose, empty for none
@@ -86,6 +88,7 @@ val     NAMES:    [KINDS]str = [KINDS]str{"file", "terminal", "canvas"};
 # top:     the first line shown
 # from:    an offset in it on the first row shown
 # left:    the first column shown
+# preview: the next file looked at takes it
 # unsaved: the document holds text not on disk, which text is
 # text:    that text, as its file would hold it
 # disk:    its file as it was when the text was kept
@@ -101,6 +104,7 @@ pub rec Tab {
     top:     usize;
     from:    usize;
     left:    i32;
+    preview: bool;
     unsaved: bool;
     text:    Bytes;
     disk:    Stamp;
@@ -297,6 +301,7 @@ pub fun text(s: *State, out: *Bytes) {
             int_of(out, "from", t.from::i64);
             int_of(out, "left", t.left::i64);
         }
+        if (t.preview) { mem.puts(out, "preview = true\n"); }
         if (t.unsaved) {
             line(out, "text");
             mem.putc(out, '"');
@@ -378,6 +383,8 @@ fun tab_of(t: *value.Table, out: *Tab) bool {
     out.top    = at_least(number(t, "top", 0), 0)::usize;
     out.from   = at_least(number(t, "from", 0), 0)::usize;
     out.left   = at_least(number(t, "left", 0), 0)::i32;
+    val preview: opt[bool] = lookup.get_bool(t, "preview");
+    out.preview = sel preview.some && preview.some;
     val cursors: *value.Array = array(t, "cursors");
     var i:       usize        = 0;
     for (cursors != nil && i < lookup.array_len(cursors)) {
@@ -523,8 +530,9 @@ test kept__a_state_reads_back_as_it_was_written {
     c.cells = mem.dup("{\"cells\":{\"at\":[0,0],\"size\":[1,1],\"text\":\"x\"}}");
     mem.push[Tab](?s.tabs, c);
     var h: Tab = tab(FILE);
-    h.path   = mem.dup("/src/a/fw.bin");
-    h.opener = mem.dup("ann/hex.bytes");
+    h.path    = mem.dup("/src/a/fw.bin");
+    h.opener  = mem.dup("ann/hex.bytes");
+    h.preview = true;
     mem.push[Tab](?s.tabs, h);
     mem.push[Panel](?s.panels, Panel{name: mem.dup("ann/git.status"), state: mem.dup("open: src")});
 
@@ -540,6 +548,7 @@ test kept__a_state_reads_back_as_it_was_written {
     if (!rf.unsaved || rf.text.len != f.text.len || rf.text.data[15] != 1 || !rf.disk.there || rf.disk.nsec != 5)       { ret 7; }
     val ru: *Tab = ?r.tabs.data[1];
     if (ru.path != nil || !str_equals(ru.title, "untitled") || !ru.unsaved || ru.text.len != 3 || ru.disk.there)                       { ret 8; }
+    if (rf.preview || !r.tabs.data[4].preview)                                                                                         { ret 15; }
     if (r.tabs.data[2].kind != TERMINAL || r.tabs.data[2].title != nil)                                                                { ret 9; }
     if (r.tabs.data[3].kind != CANVAS || !str_equals(r.tabs.data[3].run, c.run) || !str_equals(r.tabs.data[3].cells, c.cells))         { ret 10; }
     if (r.tabs.data[4].kind != FILE || !str_equals(r.tabs.data[4].opener, "ann/hex.bytes") || r.tabs.data[0].opener != nil)            { ret 14; }

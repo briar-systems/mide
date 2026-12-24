@@ -204,6 +204,7 @@ pub rec Doc {
     states:  Vector[mide.text.syntax.State];
     stated:  usize;
     version: i64;
+    told:    bool;
     changes: Vector[Change];
     synced:  bool;
     sent:    usize;
@@ -245,7 +246,8 @@ a document
 | `syn` | `*mide.text.syntax.Syntax` | how its language is colored, or nil |
 | `states` | `Vector[mide.text.syntax.State]` | the state the scanner starts each line in, known for the lines before stated |
 | `stated` | `usize` | how many lines' states are known, the first always |
-| `version` | `i64` | how many edits were ever made, for the language server |
+| `version` | `i64` | rises with every edit, for the language server and for agents. a document starts past every version one that was closed had, so no file is ever at one version twice |
+| `told` | `bool` | an agent was told of its text, and may ask to change it by the version it has |
 | `changes` | `Vector[Change]` | the edits the language server has not been told of |
 | `synced` | `bool` | the language server has the document open |
 | `sent` | `usize` | how many of the queued changes the language server has been told |

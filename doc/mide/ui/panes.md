@@ -30,6 +30,7 @@ Source: [`src/ui/panes.mach`](../../../src/ui/panes.mach)
 | [`named`](#named) | the leaf with a name, or NONE when it is gone |
 | [`at`](#at) | a node by its index, which is only good until the next split |
 | [`leaf`](#leaf) | whether an index names a leaf that lives |
+| [`preview`](#preview) | the tab of a leaf that is a preview, or NONE |
 | [`shown`](#shown) | the tab a leaf shows, or nil for an empty one |
 | [`reorder`](#reorder) | move a leaf's tab to a place among its tabs, and show it |
 | [`step`](#step) | move a leaf's shown tab one place left or right among its tabs |
@@ -96,8 +97,9 @@ what a split's size measures
 
 ```mach
 pub rec Tab {
-    kind: u8;
-    item: ptr;
+    kind:    u8;
+    item:    ptr;
+    preview: bool;
 }
 ```
 
@@ -107,6 +109,7 @@ one tab
 | :--- | :--- | :--- |
 | `kind` | `u8` | what it shows |
 | `item` | `ptr` | which one, for a kind with several, or nil |
+| `preview` | `bool` | it shows a file that is only looked at, and the next one looked at takes its place. a pane has one such at most |
 
 ### Node
 
@@ -209,6 +212,14 @@ pub fun leaf(l: *Layout, n: usize) bool
 ```
 
 whether an index names a leaf that lives
+
+### preview
+
+```mach
+pub fun preview(l: *Layout, n: usize) usize
+```
+
+the tab of a leaf that is a preview, or NONE
 
 ### shown
 

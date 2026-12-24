@@ -96,9 +96,11 @@ pub fun open(a: *App, args: *js.Value, k: *Ask) {
         ret;
     }
     # a file an opener takes opens in its view, as it does for the user
+    var stay: views.Stay = views.PREVIEW;
+    if (ask.flag(args, "keep", false)) { stay = views.KEPT; }
     val v: *panels.Panel = docs.viewer(a, path, with, true);
     if (v != nil) {
-        views.show_panel(a, v, true);
+        views.show_panel(a, v, true, stay);
         mem.puts(?k.out, "view ");
         mem.puts(?k.out, v.name);
         mem.puts(?k.out, "  ");
@@ -109,7 +111,7 @@ pub fun open(a: *App, args: *js.Value, k: *Ask) {
         ask.did(k);
         ret;
     }
-    val d: *Doc = docs.open(a, path);
+    val d: *Doc = docs.open(a, path, stay);
     if (d == nil) {
         ask.refuse(k, "cannot read ", app.name(a, path));
         ret;
@@ -419,7 +421,9 @@ pub fun cursor(a: *App, args: *js.Value, k: *Ask) {
         ask.refuse(k, "line is where the cursor goes, and col. to_line and to_col select from there to them", nil);
         ret;
     }
-    val d: *Doc = sight.doc_for(a, args, k, sight.OPEN_TAB);
+    var how: sight.Opening = sight.OPEN_TAB;
+    if (a.follow) { how = sight.OPEN_LOOK; }
+    val d: *Doc = sight.doc_for(a, args, k, how);
     if (d == nil) { ret; }
     var col: i64 = js.int(js.get(args, "col"));
     if (col < 1) { col = 1; }

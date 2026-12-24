@@ -13,6 +13,7 @@ Uses types from [`mide.core.app`](../core/app.md), [`mide.core.panels`](../core/
 
 | Type | | |
 | :--- | :--- | :--- |
+| [`Stay`](#stay) | `def` | what becomes of the tab a file is shown in |
 | [`Own`](#own) | `rec` | what a kind does with the item each of its tabs has, nil for what it has none of |
 
 | Functions | |
@@ -20,6 +21,9 @@ Uses types from [`mide.core.app`](../core/app.md), [`mide.core.panels`](../core/
 | [`home`](#home) | the pane a document opens in |
 | [`focus_doc`](#focus_doc) | move the keyboard to where documents are |
 | [`add`](#add) | add a tab to a pane and show it |
+| [`add_file`](#add_file) | add a file's tab to a pane and show it |
+| [`keep`](#keep) | keep every tab of a document that is a preview |
+| [`settle`](#settle) | keep the previews that were changed, and all of them where the settings want none |
 | [`lodge`](#lodge) | give something an agent made a tab of its own |
 | [`lift`](#lift) | lift a tab out of its pane without ending what it shows, as a move does |
 | [`take`](#take) | take a tab that is closing out of its pane |
@@ -48,9 +52,19 @@ Uses types from [`mide.core.app`](../core/app.md), [`mide.core.panels`](../core/
 
 | Name | Type | Value | |
 | :--- | :--- | :--- | :--- |
+| `KEPT` | `Stay` | `0` | it is there until it is closed |
+| `PREVIEW` | `Stay` | `1` | the next file looked at takes it, until it is kept |
 | `OWN` | `[app.KINDS]Own` | `[app.KINDS]Own{...}` | the kinds whose tabs have items of their own that are not documents, in the order of the app's kinds |
 
 ## Types
+
+### Stay
+
+```mach
+pub def Stay: u8
+```
+
+what becomes of the tab a file is shown in
 
 ### Own
 
@@ -101,6 +115,41 @@ pub fun add(a: *App, leaf: usize, kind: mide.core.app.Kind, item: ptr)
 ```
 
 add a tab to a pane and show it
+
+### add_file
+
+```mach
+pub fun add_file(a: *App, leaf: usize, kind: mide.core.app.Kind, item: ptr, stay: Stay)
+```
+
+add a file's tab to a pane and show it
+
+a preview takes the place of the one its pane has, which is closed. one with changes not on
+disk is kept instead, and a new tab made.
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `leaf` | the pane |
+| `kind` | what shows the file |
+| `item` | the view of it |
+| `stay` | KEPT or PREVIEW, which is KEPT too where the settings want none |
+
+### keep
+
+```mach
+pub fun keep(a: *App, d: *Doc)
+```
+
+keep every tab of a document that is a preview
+
+### settle
+
+```mach
+pub fun settle(a: *App)
+```
+
+keep the previews that were changed, and all of them where the settings want none
 
 ### lodge
 
@@ -297,7 +346,7 @@ whether put has a view of a kind to give a pane: one it makes, or one there is
 ### show_panel
 
 ```mach
-pub fun show_panel(a: *App, p: *mide.core.panels.Panel, grab: bool) usize
+pub fun show_panel(a: *App, p: *mide.core.panels.Panel, grab: bool, stay: Stay) usize
 ```
 
 show a panel, opening it where it docks when it is not on screen
@@ -307,6 +356,7 @@ show a panel, opening it where it docks when it is not on screen
 | `a` | the app |
 | `p` | the panel |
 | `grab` | give it the keyboard |
+| `stay` | what becomes of its tab, for a view of a file. asked to be KEPT, one there is is |
 | **returns** | the pane it is in |
 
 ### put_panel

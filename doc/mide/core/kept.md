@@ -24,9 +24,10 @@ what a project keeps of the editor, as the text of its state file and back
     top     = 3
 
     [[tab]]
-    kind   = "file"
-    path   = "/home/ann/src/mide/firmware.bin"
-    opener = "briar-systems/hex.bytes"
+    kind    = "file"
+    path    = "/home/ann/src/mide/firmware.bin"
+    opener  = "briar-systems/hex.bytes"
+    preview = true
 
     [[tab]]
     kind = "terminal"
@@ -37,7 +38,8 @@ what a project keeps of the editor, as the text of its state file and back
 the panes are the layout module's numbered line, and the tab of each number is a [[tab]]
 in that order: a document's view with its cursors (anchor line and column, then head), its
 scroll and, when it is unsaved, its text as base64 and its file as it was then; a file an
-extension's opener showed, by the opener's name; a terminal, which comes back as a new
+extension's opener showed, by the opener's name; either is a preview when the next file
+looked at was to take its tab; a terminal, which comes back as a new
 shell in the project's folder; a canvas's command and its cells, each as the message that does it. focus
 and docs are the places among the line's panes of the one with the keyboard and the one
 documents open in. run and test name the run and the test the user chose, empty for none
@@ -94,6 +96,7 @@ pub rec Tab {
     top:     usize;
     from:    usize;
     left:    i32;
+    preview: bool;
     unsaved: bool;
     text:    Bytes;
     disk:    Stamp;
@@ -115,6 +118,7 @@ one tab of the table
 | `top` | `usize` | the first line shown |
 | `from` | `usize` | an offset in it on the first row shown |
 | `left` | `i32` | the first column shown |
+| `preview` | `bool` | the next file looked at takes it |
 | `unsaved` | `bool` | the document holds text not on disk, which text is |
 | `text` | `Bytes` | that text, as its file would hold it |
 | `disk` | `Stamp` | its file as it was when the text was kept |

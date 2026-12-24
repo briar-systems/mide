@@ -206,6 +206,12 @@ pub fun closed(a: *App) {
     if (!a.folder && panes.shown(?a.lay, a.lay.root) == nil && panes.leaf(?a.lay, a.lay.root)) { a.quit = true; }
 }
 
+# have the shown tab stay, when it is a preview
+pub fun keep(a: *App, arg: i64) {
+    val t: *panes.Tab = panes.shown(?a.lay, a.lay.focus);
+    if (t != nil) { t.preview = false; }
+}
+
 # close a tab, asking first when that would lose something
 # ---
 # a:    the app

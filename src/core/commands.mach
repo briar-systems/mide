@@ -360,7 +360,7 @@ pub fun drop(owner: u16) {
     }
 }
 
-val OWN_N: usize          = 142;
+val OWN_N: usize          = 143;
 val OWN:   [OWN_N]Command = [OWN_N]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.save", title: "File: Save", keys: "ctrl+s", scope: APP, run: file_save},
@@ -430,6 +430,7 @@ val OWN:   [OWN_N]Command = [OWN_N]Command{
     Command{name: "pane.fold", title: "Pane: Fold Away, or Open Again", keys: "alt+enter", scope: ALWAYS, run: arrange.fold},
     Command{name: "pane.zoom", title: "Pane: Fill the Screen, or Put It Back", keys: "alt+f alt+shift+enter", scope: ALWAYS, run: arrange.zoom},
     Command{name: "pane.add", title: "Pane: Add a View", keys: "alt+n alt+insert alt+=", scope: ALWAYS, run: pane_add},
+    Command{name: "pane.keep_tab", title: "Pane: Keep Tab Open", keys: "alt+k", scope: ALWAYS, run: arrange.keep},
     Command{name: "pane.close_tab", title: "Pane: Close Tab", keys: "alt+delete", scope: ALWAYS, run: arrange.close},
     Command{name: "pane.close", title: "Pane: Close", keys: "alt+shift+delete", scope: ALWAYS, run: arrange.close_pane},
     Command{name: "debug.start", title: "Debug: Start or Continue", keys: "f5", scope: ALWAYS, run: runner.debug_do, arg: 0},
@@ -769,10 +770,12 @@ pub fun dispatch(a: *App) {
 
     # what the keys did to the shown document decides what the popups do after them
     val before: *Doc = app.shown(a);
+    var who:    u64  = 0;
     var was:    i64  = 0;
     var from:   Pos  = Pos{line: 0, col: 0};
     var ran:    bool = false;
     if (before != nil) {
+        who  = before.id;
         was  = before.version;
         from = doc.primary(before).head;
     }
@@ -857,9 +860,10 @@ pub fun dispatch(a: *App) {
     # an edit keeps the completion going, and the cursor leaving its place ends it. a key
     # that did neither, as one the popup took, leaves it alone
     val after: *Doc = app.shown(a);
-    if (after != nil && after == before && after.version != was)                    { code.edited(a); }
-    or (after != before || after != nil && !tb.same(doc.primary(after).head, from)) { code.moved(a); }
-    or (ran)                                                                        { a.hover_on = false; }
+    val same:  bool = after != nil && after.id == who || after == nil && who == 0;
+    if (after != nil && same && after.version != was)                     { code.edited(a); }
+    or (!same || after != nil && !tb.same(doc.primary(after).head, from)) { code.moved(a); }
+    or (ran)                                                              { a.hover_on = false; }
 
     if (u.in.npaste > 0 && a.zone == app.EDITOR && app.shown(a) != nil) {
         edit.put(app.shown(a), u.in.paste, u.in.npaste);
@@ -929,7 +933,7 @@ fun file_as_text(a: *App, arg: i64) {
     }
     val path: str = mem.dup(p.path);
     views.close_tab(a, leaf, in.tab);
-    docs.open(a, path);
+    docs.open(a, path, views.KEPT);
     mem.free(path);
 }
 
@@ -1080,7 +1084,7 @@ fun settings(a: *App, arg: i64) {
         app.say(a, app.WARNING, "no folder to keep those settings in", nil);
         ret;
     }
-    val d: *Doc = docs.visit(a, path);
+    val d: *Doc = docs.visit(a, path, views.KEPT);
     if (d != nil && !doc.dirty(d) && tb.count(?d.buf) == 1 && tb.line(?d.buf, 0).len == 0) {
         var text: Bytes = mem.list[u8]();
         config.template(?text);
@@ -1273,7 +1277,7 @@ pub fun answer(a: *App, ans: prompt.Answer) {
             val rel: str = prompt.label(?a.prompt, tag);
             if (rel != nil) {
                 val path: str = paths.absolute(a.root, rel);
-                docs.open_file(a, path);
+                docs.open_file(a, path, views.KEPT);
                 mem.free(path);
             }
         }
@@ -1299,7 +1303,7 @@ pub fun answer(a: *App, ans: prompt.Answer) {
         or (kind == app.Q_NEW || kind == app.Q_NEW_FOLDER || kind == app.Q_MOVE) { filing.named(a, kind, text); }
         or (kind == app.Q_OPEN) {
             val path: str = whole(a, text);
-            docs.open_file(a, path);
+            docs.open_file(a, path, views.KEPT);
             mem.free(path);
         }
     }

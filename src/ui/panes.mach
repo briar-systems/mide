@@ -46,11 +46,14 @@ val LEAST_H: i32 = 2;  # and the rows
 
 # one tab
 # ---
-# kind: what it shows
-# item: which one, for a kind with several, or nil
+# kind:    what it shows
+# item:    which one, for a kind with several, or nil
+# preview: it shows a file that is only looked at, and the next one looked at takes its place.
+#          a pane has one such at most
 pub rec Tab {
-    kind: u8;
-    item: ptr;
+    kind:    u8;
+    item:    ptr;
+    preview: bool;
 }
 
 # one node
@@ -155,6 +158,17 @@ pub fun at(l: *Layout, n: usize) *Node {
 # whether an index names a leaf that lives
 pub fun leaf(l: *Layout, n: usize) bool {
     ret n < l.nodes.len && l.nodes.data[n].used && l.nodes.data[n].axis == LEAF;
+}
+
+# the tab of a leaf that is a preview, or NONE
+pub fun preview(l: *Layout, n: usize) usize {
+    val p: *Node = at(l, n);
+    var i: usize = 0;
+    for (i < p.tabs.len) {
+        if (p.tabs.data[i].preview) { ret i; }
+        i = i + 1;
+    }
+    ret NONE;
 }
 
 # the tab a leaf shows, or nil for an empty one

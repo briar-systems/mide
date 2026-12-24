@@ -77,6 +77,79 @@ pub fun add(a: *App, leaf: usize, kind: app.Kind, item: ptr) {
     p.tab = p.tabs.len - 1;
 }
 
+# what becomes of the tab a file is shown in
+pub def Stay: u8;
+pub val KEPT:    Stay = 0;  # it is there until it is closed
+pub val PREVIEW: Stay = 1;  # the next file looked at takes it, until it is kept
+
+# add a file's tab to a pane and show it
+#
+# a preview takes the place of the one its pane has, which is closed. one with changes not on
+# disk is kept instead, and a new tab made.
+# ---
+# a:    the app
+# leaf: the pane
+# kind: what shows the file
+# item: the view of it
+# stay: KEPT or PREVIEW, which is KEPT too where the settings want none
+pub fun add_file(a: *App, leaf: usize, kind: app.Kind, item: ptr, stay: Stay) {
+    if (stay == KEPT || !a.cfg.previews) {
+        add(a, leaf, kind, item);
+        ret;
+    }
+    val p:  *panes.Node = panes.at(?a.lay, leaf);
+    var at: usize       = panes.preview(?a.lay, leaf);
+    if (at != panes.NONE && changed(?p.tabs.data[at])) {
+        p.tabs.data[at].preview = false;
+        at                      = panes.NONE;
+    }
+    val new: panes.Tab = panes.Tab{kind: kind, item: item, preview: true};
+    if (at == panes.NONE) {
+        mem.push[panes.Tab](?p.tabs, new);
+        p.tab = p.tabs.len - 1;
+        ret;
+    }
+    val old: panes.Tab = p.tabs.data[at];
+    p.tabs.data[at] = new;
+    p.tab           = at;
+    # what an agent has read stays, in no tab, for the version it was told to hold
+    if (old.kind == app.DOC && (old.item::*doc.View).doc.told && (old.item::*doc.View).doc.views.len == 1) { ret; }
+    end(a, old);
+}
+
+# whether a tab shows a document with changes not on disk
+fun changed(t: *panes.Tab) bool {
+    ret t.kind == app.DOC && doc.dirty((t.item::*doc.View).doc);
+}
+
+# keep every tab of a document that is a preview
+pub fun keep(a: *App, d: *Doc) {
+    var i: usize = 0;
+    for (i < a.lay.nodes.len) {
+        var at: usize = panes.NONE;
+        if (panes.leaf(?a.lay, i)) { at = panes.preview(?a.lay, i); }
+        if (at != panes.NONE) {
+            val t: *panes.Tab = ?panes.at(?a.lay, i).tabs.data[at];
+            if (t.kind == app.DOC && (t.item::*doc.View).doc == d) { t.preview = false; }
+        }
+        i = i + 1;
+    }
+}
+
+# keep the previews that were changed, and all of them where the settings want none
+pub fun settle(a: *App) {
+    var i: usize = 0;
+    for (i < a.lay.nodes.len) {
+        var at: usize = panes.NONE;
+        if (panes.leaf(?a.lay, i)) { at = panes.preview(?a.lay, i); }
+        if (at != panes.NONE) {
+            val t: *panes.Tab = ?panes.at(?a.lay, i).tabs.data[at];
+            if (!a.cfg.previews || changed(t)) { t.preview = false; }
+        }
+        i = i + 1;
+    }
+}
+
 # give something an agent made a tab of its own
 #
 # it is shown in its pane, unless the user is at work in that pane: it never takes the
@@ -400,8 +473,9 @@ pub fun can_put(a: *App, kind: app.Kind) bool {
 # a:    the app
 # p:    the panel
 # grab: give it the keyboard
+# stay: what becomes of its tab, for a view of a file. asked to be KEPT, one there is is
 # ret:  the pane it is in
-pub fun show_panel(a: *App, p: *panels.Panel, grab: bool) usize {
+pub fun show_panel(a: *App, p: *panels.Panel, grab: bool, stay: Stay) usize {
     var tab:  usize = 0;
     var leaf: usize = panes.find(?a.lay, app.PANEL, p, ?tab);
     if (leaf == panes.NONE) {
@@ -411,10 +485,13 @@ pub fun show_panel(a: *App, p: *panels.Panel, grab: bool) usize {
         # one that opens by itself does not take the place of what is being worked on
         val was:  usize = panes.at(?a.lay, leaf).tab;
         val busy: bool  = !grab && leaf == a.lay.focus && panes.at(?a.lay, leaf).tabs.len > 0;
-        add(a, leaf, app.PANEL, p);
+        add_file(a, leaf, app.PANEL, p, stay);
         if (busy) { panes.at(?a.lay, leaf).tab = was; }
     }
-    or (grab || leaf != a.lay.focus) { panes.at(?a.lay, leaf).tab = tab; }
+    or {
+        if (grab || leaf != a.lay.focus) { panes.at(?a.lay, leaf).tab = tab; }
+        if (stay == KEPT)                { panes.at(?a.lay, leaf).tabs.data[tab].preview = false; }
+    }
     if (grab) {
         panes.at(?a.lay, leaf).folded = false;
         app.focus(a, leaf);

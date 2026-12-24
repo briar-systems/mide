@@ -156,7 +156,9 @@ pub rec Stamp {
 # syn:     how its language is colored, or nil
 # states:  the state the scanner starts each line in, known for the lines before stated
 # stated:  how many lines' states are known, the first always
-# version: how many edits were ever made, for the language server
+# version: rises with every edit, for the language server and for agents. a document starts past
+#          every version one that was closed had, so no file is ever at one version twice
+# told:    an agent was told of its text, and may ask to change it by the version it has
 # changes: the edits the language server has not been told of
 # synced:  the language server has the document open
 # sent:    how many of the queued changes the language server has been told
@@ -189,6 +191,7 @@ pub rec Doc {
     states:  Vector[syntax.State];
     stated:  usize;
     version: i64;
+    told:    bool;
     changes: Vector[Change];
     synced:  bool;
     sent:    usize;
@@ -246,6 +249,9 @@ pub fun unview(d: *Doc, v: *View) {
 
 # how many documents were ever made, the last one's name
 var born: u64 = 0;
+
+# the version a new document starts at, past those of every document that was closed
+var past: i64 = 1;
 
 # a view no pane shows, for another at work in the document, with one cursor at its start
 # ---
@@ -306,7 +312,8 @@ pub fun init(d: *Doc) {
     d.tok_ask = 0;
     d.tok_id  = 0;
     d.stated  = 0;
-    d.version = 1;
+    d.version = past;
+    d.told    = false;
     d.changes = mem.list[Change]();
     d.synced  = false;
     d.sent    = 0;
@@ -427,6 +434,7 @@ pub fun state_at(d: *Doc, line: usize) syntax.State {
 
 # release everything the document holds
 pub fun free(d: *Doc) {
+    if (d.version >= past) { past = d.version + 1; }
     watch.drop(d.look);
     mem.drop[syntax.State](?d.states);
     mem.drop[Tok](?d.toks);
@@ -849,4 +857,23 @@ test state_at__an_edit_forgets_the_states_from_its_line_on {
     # a language with nothing that runs past a line has no states to keep
     sx.spans = false;
     if (state_at(?d, 2) != 0) { ret 7; }
+}
+
+test init__starts_past_every_version_a_closed_document_had {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var d: Doc;
+    init(?d);
+    val first: i64 = d.version;
+    if (dirty(?d)) { ret 2; }
+    insert(?d, "ab", 2);
+    val last: i64 = d.version;
+    if (last <= first) { ret 3; }
+    free(?d);
+    init(?d);
+    if (d.version <= last || dirty(?d)) { ret 4; }
+    free(?d);
 }

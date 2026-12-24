@@ -185,14 +185,18 @@ pub fun doc_at(a: *App, path: str) *Doc {
 }
 
 # give a document with no tab one where documents open, behind what is shown there
-fun tuck(a: *App, d: *Doc) {
+#
+# a preview takes the tab of the one before it, so where that is the one shown, so is this.
+fun tuck(a: *App, d: *Doc, stay: views.Stay) {
     val leaf: usize = views.home(a);
     val was:  usize = panes.at(?a.lay, leaf).tab;
-    views.add(a, leaf, app.DOC, views.view_of(a, d));
+    views.add_file(a, leaf, app.DOC, views.view_of(a, d), stay);
     if (panes.at(?a.lay, leaf).tabs.len > 1) { panes.at(?a.lay, leaf).tab = was; }
 }
 
-# look after the documents that have no tab, which an agent left so
+# look after the tabs that are previews, and the documents that have no tab, which an agent left so
+#
+# a preview that was changed is kept.
 #
 # the user sees what is unsaved, and a project keeps it, by its tab, so one with changes not
 # on disk is given one. the others are kept for their undo, the newest BARE of them, and one
@@ -200,6 +204,7 @@ fun tuck(a: *App, d: *Doc) {
 # ---
 # a: the app
 pub fun tend(a: *App) {
+    views.settle(a);
     var bare: usize = 0;
     var i:    usize = a.docs.len;
     for (i > 0) {
@@ -207,7 +212,7 @@ pub fun tend(a: *App) {
         val d: *Doc = a.docs.data[i];
         if (views.tabbed(a, d)) { cnt; }
         if (doc.dirty(d)) {
-            tuck(a, d);
+            tuck(a, d, views.KEPT);
             cnt;
         }
         bare = bare + 1;
@@ -221,11 +226,13 @@ pub fun tend(a: *App) {
 # ---
 # a:    the app
 # path: the file's absolute path
+# stay: what becomes of its tab. asked to be KEPT, one it has already is
 # ret:  its document, or nil when it is there and cannot be read
-pub fun hold(a: *App, path: str) *Doc {
+pub fun hold(a: *App, path: str, stay: views.Stay) *Doc {
     val has: *Doc = doc_at(a, path);
     if (has != nil) {
-        if (!views.tabbed(a, has)) { tuck(a, has); }
+        if (!views.tabbed(a, has)) { tuck(a, has, stay); }
+        if (stay == views.KEPT)    { views.keep(a, has); }
         ret has;
     }
 
@@ -240,12 +247,12 @@ pub fun hold(a: *App, path: str) *Doc {
 
     # an untouched empty tab is the one a first file replaces
     val leaf: usize = views.home(a);
-    val was:  usize = panes.at(?a.lay, leaf).tab;
     var d:    *Doc  = app.doc_of(panes.shown(?a.lay, leaf));
     if (d == nil || d.path != nil || doc.dirty(d) || d.views.len > 1 || tb.count(?d.buf) > 1 || tb.line(?d.buf, 0).len > 0) {
-        d = blank(a, leaf);
-        if (panes.at(?a.lay, leaf).tabs.len > 1) { panes.at(?a.lay, leaf).tab = was; }
+        d = make(a);
+        tuck(a, d, stay);
     }
+    or (stay == views.PREVIEW && a.cfg.previews && panes.preview(?a.lay, leaf) == panes.NONE) { panes.shown(?a.lay, leaf).preview = true; }
     fill(a, d, path, ?got);
     ret d;
 }
@@ -282,13 +289,14 @@ pub fun seen(a: *App, d: *Doc) usize {
 
 # have a document be the tab shown where documents open, the keyboard left where it is
 # ---
-# a:   the app
-# d:   the document
-# ret: the pane it is shown in
-pub fun show(a: *App, d: *Doc) usize {
+# a:    the app
+# d:    the document
+# stay: what becomes of the tab made for it, when there is none
+# ret:  the pane it is shown in
+pub fun show(a: *App, d: *Doc, stay: views.Stay) usize {
     val leaf: usize = views.home(a);
     val tab:  usize = tab_of(a, d, leaf);
-    if (tab == panes.NONE) { views.add(a, leaf, app.DOC, views.view_of(a, d)); }
+    if (tab == panes.NONE) { views.add_file(a, leaf, app.DOC, views.view_of(a, d), stay); }
     or                     { panes.at(?a.lay, leaf).tab = tab; }
     ret leaf;
 }
@@ -349,8 +357,9 @@ fun passed_over(a: *App, name: str) {
 # ---
 # a:    the app
 # path: the file
-pub fun open_file(a: *App, path: str) {
-    open_with(a, path, nil);
+# stay: what becomes of its tab
+pub fun open_file(a: *App, path: str, stay: views.Stay) {
+    open_with(a, path, nil, stay);
 }
 
 # open a file a person asked for in the view of an opener, or as viewer chooses
@@ -358,24 +367,26 @@ pub fun open_file(a: *App, path: str) {
 # a:    the app
 # path: the file
 # with: an opener's full name or openers.TEXT, or nil for the one chosen
-pub fun open_with(a: *App, path: str, with: str) {
+# stay: what becomes of its tab
+pub fun open_with(a: *App, path: str, with: str, stay: views.Stay) {
     val p: *panels.Panel = viewer(a, path, with, true);
     if (p == nil) {
-        open(a, path);
+        open(a, path, stay);
         ret;
     }
-    views.show_panel(a, p, true);
+    views.show_panel(a, p, true, stay);
 }
 
 # open a file where documents open, in a view of its own when that pane does not show it
 # ---
 # a:    the app
 # path: the file, which need not exist yet
+# stay: what becomes of its tab
 # ret:  the document, acting through that view, or nil when it cannot be read
-pub fun open(a: *App, path: str) *Doc {
-    val d: *Doc = hold(a, path);
+pub fun open(a: *App, path: str, stay: views.Stay) *Doc {
+    val d: *Doc = hold(a, path, stay);
     if (d == nil) { ret nil; }
-    val leaf: usize = show(a, d);
+    val leaf: usize = show(a, d, stay);
     app.focus(a, leaf);
     ret app.doc_of(panes.shown(?a.lay, leaf));
 }
@@ -384,9 +395,10 @@ pub fun open(a: *App, path: str) *Doc {
 # ---
 # a:    the app
 # path: the file
+# stay: what becomes of its tab
 # ret:  the document, acting through that view, or nil when it cannot be read
-pub fun visit(a: *App, path: str) *Doc {
-    val d: *Doc = hold(a, path);
+pub fun visit(a: *App, path: str, stay: views.Stay) *Doc {
+    val d: *Doc = hold(a, path, stay);
     if (d == nil) { ret nil; }
 
     # the view where documents open, else any
@@ -434,7 +446,7 @@ pub fun page(a: *App, name: str, title: str, like: str, lang: str, text: *u8, n:
         d.page = mem.dup(name);
         if (busy) { panes.at(?a.lay, leaf).tab = was; }
     }
-    or (grab || leaf != a.lay.focus) { show(a, d); }
+    or (grab || leaf != a.lay.focus) { show(a, d, views.KEPT); }
     mem.free(d.title);
     d.title = mem.dup(title);
     mem.free(d.like);
@@ -545,6 +557,7 @@ pub fun save(a: *App, d: *Doc) bool {
         ret false;
     }
     d.saved = d.rev;
+    views.keep(a, d);
     disk.matched(d);
     servers.saved(a, d);
     calls.event(calls.SAVE, d.path);

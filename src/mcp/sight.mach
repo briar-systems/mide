@@ -130,6 +130,7 @@ pub def Opening: u8;
 pub val OPEN_NOT:  Opening = 0;  # the ask is refused
 pub val OPEN_TAB:  Opening = 1;  # it is opened in a tab, which is not shown
 pub val OPEN_BARE: Opening = 2;  # it is opened in no tab, until it is left unsaved
+pub val OPEN_LOOK: Opening = 3;  # it is opened in a tab the next file looked at takes
 
 # how an ask that changes a file has it opened: in a tab, unless it says otherwise
 pub fun opening(args: *js.Value) Opening {
@@ -141,11 +142,12 @@ pub fun opening(args: *js.Value) Opening {
 # ---
 # a:    the app
 # path: the file's whole path, which need not exist yet
-# how:  OPEN_TAB or OPEN_BARE
+# how:  OPEN_TAB, OPEN_BARE or OPEN_LOOK
 # ret:  the document, or nil when the file is there and cannot be read
 pub fun opened(a: *App, path: str, how: Opening) *Doc {
     if (how == OPEN_BARE) { ret docs.loaded(a, path); }
-    ret docs.hold(a, path);
+    if (how == OPEN_LOOK) { ret docs.hold(a, path, views.PREVIEW); }
+    ret docs.hold(a, path, views.KEPT);
 }
 
 # the document an ask names: by `doc`, by `path`, or with neither the one shown
@@ -156,7 +158,7 @@ pub fun opened(a: *App, path: str, how: Opening) *Doc {
 # a:    the app
 # args: the ask's arguments
 # k:    the ask, refused when it names none
-# how:  what is done with a file that is not open: OPEN_NOT, OPEN_TAB or OPEN_BARE
+# how:  what is done with a file that is not open: OPEN_NOT, OPEN_TAB, OPEN_BARE or OPEN_LOOK
 # ret:  the document, or nil
 pub fun doc_for(a: *App, args: *js.Value, k: *Ask, how: Opening) *Doc {
     val named: *js.Value = js.get(args, "doc");
@@ -206,6 +208,10 @@ fun tab_out(a: *App, t: *panes.Tab, b: *Bytes) {
     js.open(b, '{');
     js.key(b, "kind");
     js.string(b, app.info(t).name);
+    if (t.preview) {
+        js.key(b, "preview");
+        js.flag(b, true);
+    }
     if (t.kind == app.DOC) {
         val v: *doc.View = t.item;
         val d: *Doc      = v.doc;
@@ -870,7 +876,7 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
     if (path != nil) { mem.free(path); }
 
     var how: Opening = OPEN_NOT;
-    if (a.follow) { how = OPEN_TAB; }
+    if (a.follow) { how = OPEN_LOOK; }
     val d: *Doc = doc_for(a, args, k, how);
     if (d == nil) { ret; }
     header(a, d, ?k.out);
@@ -1032,7 +1038,7 @@ pub fun code_ask(a: *App, args: *js.Value, k: *Ask) {
         ask.refuse(k, "what is hover, definition or references, each of a line and col, or symbols, of a whole file", nil);
         ret;
     }
-    val d: *Doc = doc_for(a, args, k, OPEN_TAB);
+    val d: *Doc = doc_for(a, args, k, OPEN_BARE);
     if (d == nil) { ret; }
     var at: Pos = Pos{line: 0, col: 0};
     if (q != lsp.SYMBOLS) {

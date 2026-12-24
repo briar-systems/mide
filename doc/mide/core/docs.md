@@ -9,7 +9,7 @@ document there is, and the file it came from is written and followed here.
 
 Source: [`src/core/docs.mach`](../../../src/core/docs.mach)
 
-Uses types from [`mide.core.panels`](panels.md).
+Uses types from [`mide.core.panels`](panels.md), [`mide.ui.views`](../ui/views.md).
 
 | Functions | |
 | :--- | :--- |
@@ -21,7 +21,7 @@ Uses types from [`mide.core.panels`](panels.md).
 | [`repath`](#repath) | give a document another path, as when it is saved under a new name or its file is moved |
 | [`moved`](#moved) | follow a file or a folder to where it was moved: the documents open from it, and the breakpoints set in it |
 | [`doc_at`](#doc_at) | the open document with a path, or nil |
-| [`tend`](#tend) | look after the documents that have no tab, which an agent left so |
+| [`tend`](#tend) | look after the tabs that are previews, and the documents that have no tab, which an agent left so |
 | [`hold`](#hold) | have a file open in a tab, reading it when it is not, without showing it |
 | [`seen`](#seen) | a pane that shows a document now, the one documents open in before any other |
 | [`show`](#show) | have a document be the tab shown where documents open, the keyboard left where it is |
@@ -140,7 +140,9 @@ the open document with a path, or nil
 pub fun tend(a: *App)
 ```
 
-look after the documents that have no tab, which an agent left so
+look after the tabs that are previews, and the documents that have no tab, which an agent left so
+
+a preview that was changed is kept.
 
 the user sees what is unsaved, and a project keeps it, by its tab, so one with changes not
 on disk is given one. the others are kept for their undo, the newest BARE of them, and one
@@ -153,7 +155,7 @@ whose file is gone is let go of, as there is nothing left it is a copy of.
 ### hold
 
 ```mach
-pub fun hold(a: *App, path: str) *Doc
+pub fun hold(a: *App, path: str, stay: mide.ui.views.Stay) *Doc
 ```
 
 have a file open in a tab, reading it when it is not, without showing it
@@ -164,6 +166,7 @@ a path that names no file opens empty, and the file is made when it is saved.
 | :--- | :--- |
 | `a` | the app |
 | `path` | the file's absolute path |
+| `stay` | what becomes of its tab. asked to be KEPT, one it has already is |
 | **returns** | its document, or nil when it is there and cannot be read |
 
 ### seen
@@ -183,7 +186,7 @@ a pane that shows a document now, the one documents open in before any other
 ### show
 
 ```mach
-pub fun show(a: *App, d: *Doc) usize
+pub fun show(a: *App, d: *Doc, stay: mide.ui.views.Stay) usize
 ```
 
 have a document be the tab shown where documents open, the keyboard left where it is
@@ -192,6 +195,7 @@ have a document be the tab shown where documents open, the keyboard left where i
 | :--- | :--- |
 | `a` | the app |
 | `d` | the document |
+| `stay` | what becomes of the tab made for it, when there is none |
 | **returns** | the pane it is shown in |
 
 ### viewer
@@ -239,7 +243,7 @@ is not here. one kept as a document stays one unless open_with names an opener f
 ### open_file
 
 ```mach
-pub fun open_file(a: *App, path: str)
+pub fun open_file(a: *App, path: str, stay: mide.ui.views.Stay)
 ```
 
 open a file a person asked for, as viewer chooses
@@ -248,11 +252,12 @@ open a file a person asked for, as viewer chooses
 | :--- | :--- |
 | `a` | the app |
 | `path` | the file |
+| `stay` | what becomes of its tab |
 
 ### open_with
 
 ```mach
-pub fun open_with(a: *App, path: str, with: str)
+pub fun open_with(a: *App, path: str, with: str, stay: mide.ui.views.Stay)
 ```
 
 open a file a person asked for in the view of an opener, or as viewer chooses
@@ -262,11 +267,12 @@ open a file a person asked for in the view of an opener, or as viewer chooses
 | `a` | the app |
 | `path` | the file |
 | `with` | an opener's full name or openers.TEXT, or nil for the one chosen |
+| `stay` | what becomes of its tab |
 
 ### open
 
 ```mach
-pub fun open(a: *App, path: str) *Doc
+pub fun open(a: *App, path: str, stay: mide.ui.views.Stay) *Doc
 ```
 
 open a file where documents open, in a view of its own when that pane does not show it
@@ -275,12 +281,13 @@ open a file where documents open, in a view of its own when that pane does not s
 | :--- | :--- |
 | `a` | the app |
 | `path` | the file, which need not exist yet |
+| `stay` | what becomes of its tab |
 | **returns** | the document, acting through that view, or nil when it cannot be read |
 
 ### visit
 
 ```mach
-pub fun visit(a: *App, path: str) *Doc
+pub fun visit(a: *App, path: str, stay: mide.ui.views.Stay) *Doc
 ```
 
 go to a file something points into, by a view it already has when there is one
@@ -289,6 +296,7 @@ go to a file something points into, by a view it already has when there is one
 | :--- | :--- |
 | `a` | the app |
 | `path` | the file |
+| `stay` | what becomes of its tab |
 | **returns** | the document, acting through that view, or nil when it cannot be read |
 
 ### page
