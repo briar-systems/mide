@@ -36,6 +36,9 @@ use toml.value;
 
 pub val NONE: usize = 0 - 1;
 
+# moves each time this editor writes the index, for what shows it to read it again
+pub var turn: u64 = 0;
+
 val UNNAMED: str = "a project needs a name";
 
 # one project
@@ -326,6 +329,7 @@ fun write_in(dir: str, list: *Vector[Project]) bool {
     val wrote: err[fs.FsError] = fs.replace_bytes_atomic(mem.a, file, b.data, b.len, 0o600, 0o700);
     mem.drop[u8](?b);
     mem.free(file);
+    turn = turn + 1;
     ret !sel wrote.err;
 }
 

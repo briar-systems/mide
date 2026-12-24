@@ -520,6 +520,26 @@ fun pressed_part(a: *App, text: *Bytes, parts: *Vector[Part], x: i32, y: i32) {
 
 val ROOMY: i32 = 100;  # the columns the status bar has room for the project's name in
 
+val NAMED: i32 = 24;  # and the most it takes there
+
+# a name cut to what the status bar has for it, appended
+fun named_short(name: str, out: *Bytes) {
+    val from: usize = out.len;
+    var i:    usize = 0;
+    for (name[i] != 0) {
+        # a character at a time, whole
+        var e: usize = i + 1;
+        for ((name[e] & 0xC0) == 0x80) { e = e + 1; }
+        mem.put(out, ?name[i], e - i);
+        if (ui.text_width((?mem.z(out)[from])::str) >= NAMED && name[e] != 0) {
+            out.len = out.len - (e - i);
+            mem.puts(out, "…");
+            ret;
+        }
+        i = e;
+    }
+}
+
 # the foot of the screen: the note or the file, and where the cursor is
 fun status(a: *App, r: geom.Rect) {
     val u:   *ui.Ui     = a.u;
@@ -535,7 +555,7 @@ fun status(a: *App, r: geom.Rect) {
     }
     # which project this is, where there is room to say it
     if (a.project != nil && r.w >= ROOMY) {
-        mem.puts(?right, a.project);
+        named_short(a.project, ?right);
         part(?parts, 0, right.len, "view.projects");
         mem.puts(?right, "   ");
     }

@@ -28,6 +28,7 @@ Uses types from [`mide.ui.body.matches`](body/matches.md), [`mide.ui.popup`](pop
 | [`add`](#add) | add an item to pick from |
 | [`label`](#label) | the label of the item a tag names, borrowed until the next question, or nil |
 | [`typed`](#typed) | the text typed |
+| [`beside`](#beside) | the columns there are beside an item's label for its detail, which is left out when wider |
 | [`forget`](#forget) | forget the text typed |
 | [`view`](#view) | draw the prompt while it is open and report what came of it |
 
@@ -164,6 +165,14 @@ pub fun typed(p: *Prompt) str
 ```
 
 the text typed
+
+### beside
+
+```mach
+pub fun beside(u: *loom.core.ui.Ui, label: str) i32
+```
+
+the columns there are beside an item's label for its detail, which is left out when wider
 
 ### forget
 

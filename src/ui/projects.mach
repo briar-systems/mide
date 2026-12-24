@@ -42,14 +42,15 @@ use std.types.string.str_equals;
 use std.types.string.str_starts_with;
 
 val STALE: i64 = 2000;  # milliseconds the list is shown for before it is read again
+val MOST:  i32 = 6;     # rows a folder's path or a sentence takes at most
 
 # what is kept of a project, as the detail says it
 # ---
-# folders: how many folders it has after the first
+# folders: the folders after the first, owned
 # files:   how many tabs of documents
 # unsaved: how many of those hold text that is on no disk but in its state
 rec Held {
-    folders: usize;
+    folders: Vector[str];
     files:   usize;
     unsaved: usize;
 }
@@ -59,7 +60,8 @@ rec Held {
 # made:   the list has been set up
 # all:    the projects
 # gone:   for each, whether its folder is not there
-# at:     when they were read, 0 to read them at the next frame
+# at:     when they were read
+# turn:   the turn of the index they were read at
 # row:    the row the list is on
 # picked: the name of the project it is on, owned, or nil
 # held:   what is kept of that one
@@ -69,6 +71,7 @@ rec List {
     all:    Vector[Project];
     gone:   Vector[bool];
     at:     i64;
+    turn:   u64;
     row:    usize;
     picked: str;
     held:   Held;
@@ -82,7 +85,7 @@ pub fun declare() {
     here("projects.open", "Projects: Open", "enter", "Open", open_this);
     here("projects.rename", "Projects: Rename", "r", "Rename", rename_this);
     here("projects.delete", "Projects: Delete", "d", "Delete", delete_this);
-    here("projects.save", "Projects: Save This Window as One", "s", nil, save_here);
+    here("projects.save", "Projects: Save This Window as One", "s", "Save", save_here);
     commands.add(commands.Command{name: "project.open", title: "Project: Open", keys: "", scope: commands.ALWAYS, run: choose});
     commands.add(commands.Command{name: "project.rename", title: "Project: Rename", keys: "", scope: commands.ALWAYS, run: rename_open});
     commands.add(commands.Command{name: "project.delete", title: "Project: Delete", keys: "", scope: commands.ALWAYS, run: delete_open});
@@ -118,7 +121,8 @@ fun read() {
         mem.push[bool](?list.gone, !there(list.all.data[i].folder));
         i = i + 1;
     }
-    list.at = clock.now();
+    list.at   = clock.now();
+    list.turn = projects.turn;
 
     val at: usize = place(list.picked);
     if (at != projects.NONE)                          { list.row = at; }
@@ -144,21 +148,36 @@ fun settle() {
     if (list.picked != nil && str_equals(list.picked, p.name)) { ret; }
     mem.free(list.picked);
     list.picked = mem.dup(p.name);
-    list.held   = holds(p);
+    held_dnit(?list.held);
+    list.held = holds(p);
+}
+
+fun held_dnit(h: *Held) {
+    if (h.folders.a == nil) { ret; }
+    var i: usize = 0;
+    for (i < h.folders.len) {
+        mem.free(h.folders.data[i]);
+        i = i + 1;
+    }
+    mem.drop[str](?h.folders);
 }
 
 # what is kept of a project, all none when its state cannot be read
 fun holds(p: *Project) Held {
-    var out:  Held;
-    val file: str = projects.state_path(p);
+    var out:  Held = Held{folders: mem.list[str]()};
+    val file: str  = projects.state_path(p);
     if (file == nil) { ret out; }
     var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, file);
     mem.free(file);
     if (sel got.err) { ret out; }
     var s: kept.State;
     if (kept.parse_text(got.ok.data, got.ok.len, ?s)) {
-        out.folders = s.folders.len;
         var i: usize = 0;
+        for (i < s.folders.len) {
+            mem.push[str](?out.folders, mem.dup(s.folders.data[i]));
+            i = i + 1;
+        }
+        i = 0;
         for (i < s.tabs.len) {
             if (s.tabs.data[i].kind == kept.FILE) {
                 out.files = out.files + 1;
@@ -210,6 +229,34 @@ fun short(folder: str, out: *Bytes) {
     mem.puts(out, folder);
 }
 
+# the end of a folder that fits in a width, from one of its parts on where that leaves
+# something, appended: what tells two folders apart is mostly at their ends
+fun ending(folder: str, w: i32, out: *Bytes) {
+    var whole: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?whole); }
+    short(folder, ?whole);
+    val s: str = mem.z(?whole);
+    if (ui.text_width(s) <= w) {
+        mem.puts(out, s);
+        ret;
+    }
+    var i:   usize = 1;
+    var any: usize = 0;
+    for (i < whole.len) {
+        if ((s[i] & 0xC0) != 0x80 && ui.text_width((?s[i])::str) < w) {
+            if (any == 0) { any = i; }
+            if (s[i] == '/' || s[i] == '\\') {
+                any = i;
+                brk;
+            }
+        }
+        i = i + 1;
+    }
+    if (any == 0) { ret; }
+    mem.puts(out, "…");
+    mem.puts(out, (?s[any])::str);
+}
+
 # have this window go to a project, once nothing would be lost by leaving what is open
 fun go(a: *App, name: str) {
     var p: Project;
@@ -223,7 +270,11 @@ fun go(a: *App, name: str) {
         ret;
     }
     if (!there(p.folder)) {
-        app.say(a, app.WARNING, "not opened, its folder is gone: ", p.folder);
+        var why: Bytes = mem.list[u8]();
+        mem.puts(?why, p.name);
+        mem.puts(?why, " is gone");
+        app.say(a, app.WARNING, "not opened, the folder of ", mem.z(?why));
+        mem.drop[u8](?why);
         ret;
     }
     if (a.project != nil) {
@@ -281,9 +332,9 @@ fun choose(a: *App, arg: i64) {
     for (i < list.all.len) {
         val p: *Project = ?list.all.data[i];
         text.len = 0;
-        short(p.folder, ?text);
-        if (list.gone.data[i])  { mem.puts(?text, "  (gone)"); }
-        or (is_open(a, p.name)) { mem.puts(?text, "  (open here)"); }
+        mark(a, i, ?text);
+        if (text.len > 0) { mem.puts(?text, "  "); }
+        ending(p.folder, prompt.beside(a.u, p.name) - text.len::i32, ?text);
         prompt.add(?a.prompt, p.name, mem.z(?text), a.asked.ids.len);
         mem.push[str](?a.asked.ids, mem.dup(p.name));
         i = i + 1;
@@ -318,7 +369,6 @@ fun renamed(a: *App, answer: str) {
     }
     or { app.say(a, app.WARNING, "not renamed: ", mem.z(?why)); }
     mem.drop[u8](?why);
-    list.at = 0;
 }
 
 fun rename_this(a: *App, arg: i64) {
@@ -338,7 +388,7 @@ fun none_open(a: *App) {
 # ask whether to delete a project, saying what goes with it
 fun delete(a: *App, p: *Project) {
     ask_about(p.name);
-    val h:    Held  = holds(p);
+    var h:    Held  = holds(p);
     var text: Bytes = mem.list[u8]();
     mem.puts(?text, p.name);
     # in the window it is open in the text is still there afterwards
@@ -346,6 +396,10 @@ fun delete(a: *App, p: *Project) {
         mem.puts(?text, " and the unsaved text of ");
         count(?text, h.unsaved, "file", "files");
     }
+    if (!is_open(a, p.name)) { mem.puts(?text, "? Its files on disk stay as they are"); }
+    or (docs.unsaved(a) > 0) { mem.puts(?text, "? This window stays as it is, but its unsaved text is no longer kept when you quit"); }
+    or                       { mem.puts(?text, "? Its files on disk and this window stay as they are"); }
+    held_dnit(?h);
     app.asking(a, deleted, nil);
     app.question(a, app.ASK_EXT, "Delete the project ", mem.z(?text));
     mem.drop[u8](?text);
@@ -356,7 +410,6 @@ fun deleted(a: *App, answer: str) {
     if (app.keeper.forget(a, list.about, ?why)) { app.say(a, app.INFO, "project deleted, its files left as they are: ", list.about); }
     or                                          { app.say(a, app.WARNING, "not deleted: ", mem.z(?why)); }
     mem.drop[u8](?why);
-    list.at = 0;
 }
 
 fun delete_this(a: *App, arg: i64) {
@@ -376,7 +429,6 @@ fun delete_open(a: *App, arg: i64) {
 
 fun save_here(a: *App, arg: i64) {
     commands.want(a, "project.save");
-    list.at = 0;
 }
 
 # what is to be known of a project at a glance, appended, or nothing
@@ -387,21 +439,17 @@ fun mark(a: *App, at: usize, out: *Bytes) {
 
 # the projects, their columns' names over them
 fun listed(a: *App, leaf: usize, r: geom.Rect) {
-    val u:   *ui.Ui    = a.u;
-    var box: geom.Rect = r;
-    val top: geom.Rect = geom.cut_top(?box, 1);
-    if (list.all.len == 0) {
-        ui.print_in(u, geom.rect(top.x + 1, top.y, geom.max(top.w - 1, 0), 1), "no projects yet", th.muted(?u.theme));
-        ret;
-    }
-    var i:     usize = 0;
-    var names: i32   = 8;
+    val u:     *ui.Ui    = a.u;
+    var box:   geom.Rect = r;
+    val top:   geom.Rect = geom.cut_top(?box, 1);
+    var i:     usize     = 0;
+    var names: i32       = 8;
     for (i < list.all.len) {
         names = geom.max(names, ui.text_width(list.all.data[i].name));
         i     = i + 1;
     }
     var want:  [3]i32 = [3]i32{geom.min(names, 28) + 1, 12, 0};
-    var heads: [3]str = [3]str{"NAME", "", "FOLDER"};
+    var heads: [3]str = [3]str{"NAME", "STATE", "FOLDER"};
     var right: [3]bool;
     var at:    [3]i32;
     var wide:  [3]i32;
@@ -423,31 +471,45 @@ fun listed(a: *App, leaf: usize, r: geom.Rect) {
         mark(a, rw.index, ?text);
         columns.text(u, geom.rect(at[1], rw.rect.y, wide[1], 1), mem.z(?text), dim, false);
         text.len = 0;
-        short(p.folder, ?text);
-        columns.text(u, geom.rect(at[2], rw.rect.y, geom.min(wide[2], geom.max(rw.rect.x + rw.rect.w - at[2], 0)), 1), mem.z(?text), dim, false);
+        val fw: i32 = geom.min(wide[2], geom.max(rw.rect.x + rw.rect.w - at[2], 0));
+        ending(p.folder, fw, ?text);
+        columns.text(u, geom.rect(at[2], rw.rect.y, fw, 1), mem.z(?text), dim, false);
         if (rs.clicked)   { ui.focus(u, app.widget(a, leaf)); }
         if (rs.activated) { commands.want(a, "projects.open"); }
     }
     rows.end(u, ?rw);
     layout.pop(u);
     mem.drop[u8](?text);
+    if (list.all.len == 0) { ui.print_in(u, geom.rect(box.x + 1, box.y, geom.max(box.w - 1, 0), 1), "no projects yet", th.muted(?u.theme)); }
 }
 
 # what is kept of the project the list is on, in words, appended
 fun kept_text(out: *Bytes) {
-    count(out, list.held.files, "file open", "files open");
+    if (list.held.files == 0) { mem.puts(out, "no files"); }
+    or                        { count(out, list.held.files, "file", "files"); }
     if (list.held.unsaved > 0) {
         mem.puts(out, ", ");
         mem.puti(out, list.held.unsaved::i64);
         mem.puts(out, " with unsaved text");
     }
-    if (list.held.folders > 0) {
-        mem.puts(out, ", ");
-        count(out, list.held.folders, "folder more", "folders more");
-    }
 }
 
-# the project the list is on: its folder, what is kept of it and what can be done with it
+# a folder in full, over as many rows as it takes
+# ---
+# r:      the detail
+# y:      the line it starts on
+# folder: the folder
+# ret:    the line after it
+fun folder_at(a: *App, r: geom.Rect, y: i32, folder: str) i32 {
+    var text: Bytes = mem.list[u8]();
+    short(folder, ?text);
+    val h: i32 = geom.min(popup.wrapped(mem.z(?text), r.w, MOST), geom.max(r.y + r.h - y, 0));
+    popup.print_wrapped(a.u, geom.rect(r.x, y, r.w, h), mem.z(?text), th.text(?a.u.theme));
+    mem.drop[u8](?text);
+    ret y + h;
+}
+
+# the project the list is on: its folders, what is kept of it and what can be done with it
 fun detail(a: *App, leaf: usize, r: geom.Rect) {
     val p: *Project = picked();
     if (p == nil) { ret; }
@@ -457,12 +519,15 @@ fun detail(a: *App, leaf: usize, r: geom.Rect) {
     var st:   cell.Style = th.title(?u.theme, true);
     st.attrs = st.attrs | cell.BOLD;
     ui.print_in(u, geom.rect(r.x, y, r.w, 1), p.name, st);
-    short(p.folder, ?text);
-    ui.print_in(u, geom.rect(r.x, y + 1, r.w, 1), mem.z(?text), th.text(?u.theme));
-    text.len = 0;
     kept_text(?text);
-    ui.print_in(u, geom.rect(r.x, y + 2, r.w, 1), mem.z(?text), th.muted(?u.theme));
-    y = y + 4;
+    ui.print_in(u, geom.rect(r.x, y + 1, r.w, 1), mem.z(?text), th.muted(?u.theme));
+    y = folder_at(a, r, y + 3, p.folder);
+    var i: usize = 0;
+    for (i < list.held.folders.len) {
+        y = folder_at(a, r, y, list.held.folders.data[i]);
+        i = i + 1;
+    }
+    y = y + 1;
 
     var bs:  [4]buttons.Button;
     var why: str = "its folder is gone";
@@ -483,14 +548,21 @@ fun detail(a: *App, leaf: usize, r: geom.Rect) {
     mem.drop[u8](?text);
 }
 
+val ABOUT: str = "a project opens as you left it: its tabs, panes and unsaved text";
+
 # with no project there is, how there comes to be one
 fun begin_one(a: *App, leaf: usize, r: geom.Rect) {
     val u: *ui.Ui = a.u;
     var y: i32    = r.y;
-    ui.print_in(u, geom.rect(r.x, y, r.w, 1), "a project opens as you left it: its tabs, panes and unsaved text", th.muted(?u.theme));
-    y = y + 2;
+    val h: i32    = geom.min(popup.wrapped(ABOUT, r.w, MOST), r.h);
+    popup.print_wrapped(u, geom.rect(r.x, y, r.w, h), ABOUT, th.muted(?u.theme));
+    y = y + h + 1;
     var save: buttons.Button = buttons.Button{label: "Save as a Project", command: "projects.save", ok: a.folders.opened, why: "no folder is open"};
-    if (buttons.draw(a, r, ?y, ?save, 1) != buttons.NONE) { commands.want(a, "projects.save"); }
+    if (buttons.draw(a, r, ?y, ?save, 1) != buttons.NONE) {
+        ui.focus(u, app.widget(a, leaf));
+        app.holding(a, leaf, app.LIST);
+        commands.want(a, save.command);
+    }
 }
 
 # the foot of a narrow view: what is kept of the project the list is on
@@ -511,7 +583,7 @@ fun foot(a: *App, leaf: usize, r: geom.Rect, opens: bool) {
 # r:    where it is drawn
 pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     val u: *ui.Ui = a.u;
-    if (list.at == 0 || clock.now() - list.at >= STALE) { read(); }
+    if (!list.made || list.turn != projects.turn || clock.now() - list.at >= STALE) { read(); }
     settle();
     val body:   geom.Rect = geom.pad(r, geom.Edges{top: 1, right: 0, bottom: 0, left: 0});
     var lr:     geom.Rect;

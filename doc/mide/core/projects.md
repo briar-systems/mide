@@ -50,6 +50,12 @@ Source: [`src/core/projects.mach`](../../../src/core/projects.mach)
 | :--- | :--- | :--- | :--- |
 | `NONE` | `usize` | `0 - 1` |  |
 
+## Variables
+
+| Name | Type | Value | |
+| :--- | :--- | :--- | :--- |
+| `turn` | `u64` | `0` | moves each time this editor writes the index, for what shows it to read it again |
+
 ## Types
 
 ### Project
