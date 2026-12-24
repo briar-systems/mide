@@ -24,6 +24,7 @@ use mide.core.docs;
 use mide.core.editing;
 use mide.core.files;
 use mide.core.filing;
+use mide.core.folders;
 use mide.core.keymap;
 use mide.core.panels;
 use mide.core.projects;
@@ -674,10 +675,10 @@ pub fun follow(a: *App) {
 pub fun settings_file(a: *App, from: config.Source, make: bool) str {
     if (from == config.YOURS) { ret config.user_path(); }
     if (from == config.FOLDER) {
-        if (!app.based(a)) { ret nil; }
-        ret paths.absolute(app.base(a), ".mide.toml");
+        if (!app.based(a, 0)) { ret nil; }
+        ret paths.absolute(app.base(a, 0), ".mide.toml");
     }
-    if (!a.folder) { ret nil; }
+    if (!a.folders.opened) { ret nil; }
 
     # a folder made a project here has a file of its own to read from now on
     if (make && !a.keeps) {
@@ -686,7 +687,7 @@ pub fun settings_file(a: *App, from: config.Source, make: bool) str {
     }
 
     var p: projects.Project;
-    if (!projects.of_folder(a.root, ?p)) { ret nil; }
+    if (!projects.of_folder(folders.first(?a.folders).path, ?p)) { ret nil; }
     val out: str = projects.settings_path(?p);
     projects.project_dnit(?p);
     ret out;
@@ -1059,12 +1060,16 @@ fun file_open(a: *App, arg: i64) {
     prompt.ask(?a.prompt, app.Q_OPEN, "Open a File", nil, true);
     prompt.offer(?a.prompt, "open this path");
     # a lone file's folder is not walked: it may be all of a home
-    if (!app.based(a)) { ret; }
+    if (!app.based(a, 0)) { ret; }
     var found: Vector[str] = mem.list[str]();
-    files.walk(?a.tree, a.cfg.skip, ?found, 50000);
-    var i: usize = 0;
+    var i:     usize       = 0;
+    for (i < a.folders.list.len) {
+        files.walk(a.folders.list.data[i].path, a.cfg.skip, ?found, 50000);
+        i = i + 1;
+    }
+    i = 0;
     for (i < found.len) {
-        prompt.add(?a.prompt, found.data[i], nil, i);
+        prompt.add(?a.prompt, app.name(a, found.data[i]), nil, i);
         mem.free(found.data[i]);
         i = i + 1;
     }
@@ -1223,7 +1228,7 @@ fun whole(a: *App, text: str) str {
         for (paths.is_separator(rest[0])) { rest = ?rest[1]; }
         path = paths.absolute(mem.z(?home), rest);
     }
-    or { path = paths.absolute(a.here, text); }
+    or { path = app.whole(a, text); }
     mem.drop[u8](?home);
     ret path;
 }
@@ -1276,7 +1281,7 @@ pub fun answer(a: *App, ans: prompt.Answer) {
         or (kind == app.Q_OPEN) {
             val rel: str = prompt.label(?a.prompt, tag);
             if (rel != nil) {
-                val path: str = paths.absolute(a.root, rel);
+                val path: str = app.whole(a, rel);
                 docs.open_file(a, path, views.KEPT);
                 mem.free(path);
             }
@@ -1293,7 +1298,7 @@ pub fun answer(a: *App, ans: prompt.Answer) {
             or                      { app.say(a, app.WARNING, "not a line: ", text); }
         }
         or (kind == app.Q_SAVE_AS && d != nil) {
-            val path: str = paths.absolute(a.here, text);
+            val path: str = app.whole(a, text);
             docs.repath(a, d, path);
             mem.free(path);
             if (docs.save(a, d)) { saved(a, d); }

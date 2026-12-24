@@ -158,15 +158,15 @@ fun choose(a: *App, arg: i64) {
         mem.puts(?id, t.name);
         item(a, t.name, mem.z(?text), mem.z(?id));
     }
-    if (a.folder) { item(a, "New, in This Project's Settings", "kept with the project, yours alone", NEW_PROJECT); }
-    if (a.folder && now != tasks.NONE && all.data[now].from >= tasks.OFFERED) {
+    if (a.folders.opened) { item(a, "New, in This Project's Settings", "kept with the project, yours alone", NEW_PROJECT); }
+    if (a.folders.opened && now != tasks.NONE && all.data[now].from >= tasks.OFFERED) {
         text.len = 0;
         mem.puts(?text, "Keep ");
         mem.puts(?text, all.data[now].name);
         mem.puts(?text, " in This Project's Settings");
         item(a, mem.z(?text), "to change it as yours", KEEP);
     }
-    if (app.based(a)) {
+    if (app.based(a, 0)) {
         item(a, "New, in This Folder's .mide.toml", "goes with the folder, to share", NEW_FOLDER);
         if (now != tasks.NONE && all.data[now].from == config.PROJECT) {
             text.len = 0;
@@ -189,7 +189,7 @@ fun picked(a: *App, id: str) {
 
 # choose a task of the group by name, and keep the choice with the project
 pub fun set(a: *App, name: str) {
-    if (a.folder && !a.keeps && app.adopt != nil) { app.adopt(a); }
+    if (a.folders.opened && !a.keeps && app.adopt != nil) { app.adopt(a); }
     if (group == tasks.TEST) {
         mem.free(a.chose_test);
         a.chose_test = mem.dup(name);

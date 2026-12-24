@@ -15,8 +15,8 @@ Uses types from [`mide.core.panels`](panels.md), [`mide.ui.views`](../ui/views.m
 | :--- | :--- |
 | [`make`](#make) | a new empty document in no tab yet, its one view for the tab that will show it |
 | [`loaded`](#loaded) | have a file's document, reading it when it is not open, in no tab yet |
-| [`place`](#place) | find the project the folder is in, and the language it is a project of |
-| [`respeak`](#respeak) | find every document's language again once the languages have changed, and the project |
+| [`place`](#place) | find the project a folder is in, and the language it is a project of |
+| [`respeak`](#respeak) | find every document's language again once the languages have changed, and the folders' projects |
 | [`fresh`](#fresh) | a new empty document, shown |
 | [`repath`](#repath) | give a document another path, as when it is saved under a new name or its file is moved |
 | [`moved`](#moved) | follow a file or a folder to where it was moved: the documents open from it, and the breakpoints set in it |
@@ -68,14 +68,15 @@ a path that names no file opens empty, and the file is made when it is saved.
 ### place
 
 ```mach
-pub fun place(a: *App, prefer: usize)
+pub fun place(a: *App, at: usize, prefer: usize)
 ```
 
-find the project the folder is in, and the language it is a project of
+find the project a folder is in, and the language it is a project of
 
 | Parameter | |
 | :--- | :--- |
 | `a` | the app |
+| `at` | the folder's place |
 | `prefer` | the language it is rather of where its folder holds the marks of several, or NONE |
 
 ### respeak
@@ -84,7 +85,7 @@ find the project the folder is in, and the language it is a project of
 pub fun respeak(a: *App)
 ```
 
-find every document's language again once the languages have changed, and the project
+find every document's language again once the languages have changed, and the folders' projects
 
 ### fresh
 

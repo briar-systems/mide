@@ -312,18 +312,16 @@ pub fun source(t: *Tree) tw.Source {
     ret tw.Source{self: t::ptr, count: count, child: child};
 }
 
-# a walk of the files under a folder, a directory at a time
+# a walk of the files under one folder or several, a directory at a time
 #
 # a directory that is a link is entered the first time it is met and not again, however many
 # links lead to it, so links that go around end.
 # ---
-# root:   the folder, owned
 # hidden: directories whose names start with a dot are entered, all but GIT
-# dirs:   the directories found, as paths below the root, the first the root itself
+# dirs:   the directories found, by their whole paths, the folders among them
 # at:     the next of them to read
-# linked: what the links entered lead to, and the root
+# linked: what the links entered lead to, and the folders
 pub rec Walk {
-    root:   str;
     hidden: bool;
     dirs:   Vector[str];
     at:     usize;
@@ -332,16 +330,18 @@ pub rec Walk {
 
 val GIT: str = ".git";  # the directory of git's own files, which no walk enters
 
-# start a walk of a folder
+# start a walk, of nothing until it is given a folder
 # ---
-# root:   the folder
 # hidden: enter the directories whose names start with a dot, all but git's own
 # ret:    the walk, ended with walk_end
-pub fun walk_begin(root: str, hidden: bool) Walk {
-    var w: Walk = Walk{root: mem.dup(root), hidden: hidden, dirs: mem.list[str](), at: 0, linked: mem.list[fs.Identity]()};
-    mem.push[str](?w.dirs, mem.dup(""));
-    unmet(?w, root);
-    ret w;
+pub fun walk_begin(hidden: bool) Walk {
+    ret Walk{hidden: hidden, dirs: mem.list[str](), at: 0, linked: mem.list[fs.Identity]()};
+}
+
+# give a walk a folder to go through, after those it has
+pub fun walk_into(w: *Walk, root: str) {
+    mem.push[str](?w.dirs, mem.dup(root));
+    unmet(w, root);
 }
 
 # whether a walk goes into a directory by whether its name starts with a dot
@@ -377,41 +377,32 @@ fun is_link(path: str) bool {
 # ---
 # w:    the walk
 # skip: directory names never entered, separated by spaces
-# out:  receives one owned path a file, as paths below the root
+# out:  receives one owned path a file, whole
 # ret:  whether there was one to read
 pub fun walk_step(w: *Walk, skip: str, out: *Vector[str]) bool {
     if (w.at >= w.dirs.len) { ret false; }
-    val under: str   = w.dirs.data[w.at];
-    var path:  Bytes = mem.list[u8]();
-    mem.puts(?path, w.root);
-    if (under[0] != 0) { paths.append(?path, under); }
-    var got: res[Vector[fs.Listed], fs.FsError] = fs.read_dir(mem.a, mem.z(?path));
+    val at:  str                                = w.dirs.data[w.at];
+    var got: res[Vector[fs.Listed], fs.FsError] = fs.read_dir(mem.a, at);
     if (sel got.ok) {
         var i: usize = 0;
         for (i < got.ok.len) {
             val item: *fs.Listed = ?got.ok.data[i];
             if (sel item.name) {
                 val name: str   = item.name;
-                var rel:  Bytes = mem.list[u8]();
-                mem.puts(?rel, under);
-                paths.append(?rel, name);
-                var full: Bytes = mem.list[u8]();
-                mem.put(?full, path.data, path.len);
-                paths.append(?full, name);
-                val dir: res[bool, io_error.Error] = fs.is_dir(mem.z(?full));
-                if (sel dir.ok && dir.ok) {
-                    val full_path: str = mem.z(?full);
-                    if (entered(w, name) && !skipped(skip, name) && (!is_link(full_path) || unmet(w, full_path))) { mem.push[str](?w.dirs, mem.dup(mem.z(?rel))); }
-                }
-                or { mem.push[str](out, mem.dup(mem.z(?rel))); }
-                mem.drop[u8](?rel);
-                mem.drop[u8](?full);
+                var b:    Bytes = mem.list[u8]();
+                mem.puts(?b, at);
+                paths.append(?b, name);
+                val full: str                       = mem.dup(mem.z(?b));
+                val dir:  res[bool, io_error.Error] = fs.is_dir(full);
+                mem.drop[u8](?b);
+                if (!(sel dir.ok && dir.ok))                                                        { mem.push[str](out, full); }
+                or (entered(w, name) && !skipped(skip, name) && (!is_link(full) || unmet(w, full))) { mem.push[str](?w.dirs, full); }
+                or                                                                                  { mem.free(full); }
             }
             i = i + 1;
         }
         fs.listed_dnit(?got.ok);
     }
-    mem.drop[u8](?path);
     w.at = w.at + 1;
     ret true;
 }
@@ -425,17 +416,17 @@ pub fun walk_end(w: *Walk) {
     }
     mem.drop[str](?w.dirs);
     mem.drop[fs.Identity](?w.linked);
-    mem.free(w.root);
 }
 
-# append every file under the tree's root, as paths below it, for a finder
+# append every file under a folder, by its whole path, for a finder
 # ---
-# t:     the tree
+# root:  the folder
 # skip:  directory names never entered, separated by spaces
 # out:   receives one owned path a file
 # limit: stop once this many are found
-pub fun walk(t: *Tree, skip: str, out: *Vector[str], limit: usize) {
-    var w: Walk = walk_begin(t.entries.data[0].path, false);
+pub fun walk(root: str, skip: str, out: *Vector[str], limit: usize) {
+    var w: Walk = walk_begin(false);
+    walk_into(?w, root);
     for (out.len < limit && walk_step(?w, skip, out)) {}
     walk_end(?w);
 }
@@ -636,7 +627,8 @@ test walk_step__skips_by_name_and_enters_a_link_once {
 # how many files a walk finds, stopped where one that goes around would go on
 #[testing]
 fun walked(root: str, skip: str) usize {
-    var w:   Walk        = walk_begin(root, true);
+    var w: Walk = walk_begin(true);
+    walk_into(?w, root);
     var out: Vector[str] = mem.list[str]();
     for (out.len < 1000 && walk_step(?w, skip, ?out)) {}
     val n: usize = out.len;

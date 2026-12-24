@@ -18,7 +18,7 @@ Uses types from [`mide.sys.watch`](../sys/watch.md).
 | :--- | :--- | :--- |
 | [`Entry`](#entry) | `rec` | one file or directory |
 | [`Tree`](#tree) | `rec` | a directory and what was read of it |
-| [`Walk`](#walk) | `rec` | a walk of the files under a folder, a directory at a time |
+| [`Walk`](#walk) | `rec` | a walk of the files under one folder or several, a directory at a time |
 
 | Functions | |
 | :--- | :--- |
@@ -30,10 +30,11 @@ Uses types from [`mide.sys.watch`](../sys/watch.md).
 | [`find`](#find) | the entry with a key, or nil |
 | [`mark`](#mark) | draw one file in the accent |
 | [`source`](#source) | the tree as the tree widget reads it |
-| [`walk_begin`](#walk_begin) | start a walk of a folder |
+| [`walk_begin`](#walk_begin) | start a walk, of nothing until it is given a folder |
+| [`walk_into`](#walk_into) | give a walk a folder to go through, after those it has |
 | [`walk_step`](#walk_step) | read the next directory of a walk |
 | [`walk_end`](#walk_end) | end a walk |
-| [`walk`](#walk-1) | append every file under the tree's root, as paths below it, for a finder |
+| [`walk`](#walk-1) | append every file under a folder, by its whole path, for a finder |
 
 ---
 
@@ -89,7 +90,6 @@ a directory and what was read of it
 
 ```mach
 pub rec Walk {
-    root:   str;
     hidden: bool;
     dirs:   Vector[str];
     at:     usize;
@@ -97,18 +97,17 @@ pub rec Walk {
 }
 ```
 
-a walk of the files under a folder, a directory at a time
+a walk of the files under one folder or several, a directory at a time
 
 a directory that is a link is entered the first time it is met and not again, however many
 links lead to it, so links that go around end.
 
 | Field | Type | |
 | :--- | :--- | :--- |
-| `root` | `str` | the folder, owned |
 | `hidden` | `bool` | directories whose names start with a dot are entered, all but GIT |
-| `dirs` | `Vector[str]` | the directories found, as paths below the root, the first the root itself |
+| `dirs` | `Vector[str]` | the directories found, by their whole paths, the folders among them |
 | `at` | `usize` | the next of them to read |
-| `linked` | `Vector[std.filesystem.Identity]` | what the links entered lead to, and the root |
+| `linked` | `Vector[std.filesystem.Identity]` | what the links entered lead to, and the folders |
 
 ## Functions
 
@@ -198,16 +197,23 @@ the tree as the tree widget reads it
 ### walk_begin
 
 ```mach
-pub fun walk_begin(root: str, hidden: bool) Walk
+pub fun walk_begin(hidden: bool) Walk
 ```
 
-start a walk of a folder
+start a walk, of nothing until it is given a folder
 
 | Parameter | |
 | :--- | :--- |
-| `root` | the folder |
 | `hidden` | enter the directories whose names start with a dot, all but git's own |
 | **returns** | the walk, ended with walk_end |
+
+### walk_into
+
+```mach
+pub fun walk_into(w: *Walk, root: str)
+```
+
+give a walk a folder to go through, after those it has
 
 ### walk_step
 
@@ -221,7 +227,7 @@ read the next directory of a walk
 | :--- | :--- |
 | `w` | the walk |
 | `skip` | directory names never entered, separated by spaces |
-| `out` | receives one owned path a file, as paths below the root |
+| `out` | receives one owned path a file, whole |
 | **returns** | whether there was one to read |
 
 ### walk_end
@@ -235,14 +241,14 @@ end a walk
 ### walk
 
 ```mach
-pub fun walk(t: *Tree, skip: str, out: *Vector[str], limit: usize)
+pub fun walk(root: str, skip: str, out: *Vector[str], limit: usize)
 ```
 
-append every file under the tree's root, as paths below it, for a finder
+append every file under a folder, by its whole path, for a finder
 
 | Parameter | |
 | :--- | :--- |
-| `t` | the tree |
+| `root` | the folder |
 | `skip` | directory names never entered, separated by spaces |
 | `out` | receives one owned path a file |
 | `limit` | stop once this many are found |

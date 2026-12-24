@@ -27,7 +27,7 @@ use std.types.string.str;
 pub val NONE: usize = 0 - 1;
 
 # the folder a file's project starts at: the nearest at or above it that holds one of its
-# language's root marks, else the folder the editor is on
+# language's root marks, else the folder of the window it is in
 # ---
 # a:    the app
 # l:    the file's language
@@ -50,7 +50,7 @@ pub fun root_of(a: *App, l: *Language, path: str) str {
         at = up;
     }
     mem.free(at);
-    ret mem.dup(a.root);
+    ret mem.dup(a.folders.list.data[app.folder_of(a, path)].path);
 }
 
 # find the server for a document again, after its language or its path changed

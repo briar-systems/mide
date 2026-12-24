@@ -71,6 +71,21 @@ pub fun free(f: *Folders) {
     mem.free(f.here);
 }
 
+# where a folder's names are typed under: itself, or the working directory while none was opened
+pub fun dir(f: *Folders, at: usize) str {
+    if (!f.opened) { ret f.here; }
+    ret f.list.data[at].path;
+}
+
+# have the one folder of a window none was opened in be the project around it
+pub fun widen(f: *Folders) {
+    val one: *Folder = first(f);
+    if (one.project == nil) { ret; }
+    mem.free(one.path);
+    one.path = mem.dup(one.project);
+    name_all(f);
+}
+
 # the folder a window is known by
 pub fun first(f: *Folders) *Folder {
     ret ?f.list.data[0];
@@ -190,8 +205,7 @@ pub fun name(f: *Folders, path: str) str {
 # at:    the folder being worked in
 # ret:   the path, owned by the caller
 pub fun whole(f: *Folders, given: str, at: usize) str {
-    if (!f.opened) { ret paths.absolute(f.here, given); }
-    if (f.list.len > 1) {
+    if (f.opened && f.list.len > 1) {
         var i: usize = 0;
         for (i < f.list.len) {
             val rest: usize = past(title(?f.list.data[i]), given);
@@ -202,7 +216,7 @@ pub fun whole(f: *Folders, given: str, at: usize) str {
             i = i + 1;
         }
     }
-    ret paths.absolute(f.list.data[at].path, given);
+    ret paths.absolute(dir(f, at), given);
 }
 
 # where a name goes on past a folder's, or NONE when it does not start with it
@@ -283,5 +297,24 @@ test name__is_the_end_of_its_path_with_one_folder_or_several {
     if (!str_equals(typed, meant)) { ret 9; }
     mem.free(typed);
     mem.free(meant);
+    free(?f);
+}
+
+test widen__takes_the_project_around_a_lone_file_and_names_go_by_the_working_directory {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var f: Folders;
+    init(?f);
+    f.here = paths.absolute(nil, "/home/ann");
+    put(?f, "/src/mide/src/core");
+    widen(?f);
+    if (of(?f, first(?f).path) != 0) { ret 2; }
+    first(?f).project = paths.absolute(nil, "/src/mide");
+    widen(?f);
+    if (!str_equals(first(?f).path, first(?f).project))                   { ret 3; }
+    if (!round(?f, "/src/mide/x", nil) || !round(?f, "/home/ann/x", "x")) { ret 4; }
     free(?f);
 }

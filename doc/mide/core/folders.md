@@ -23,6 +23,8 @@ Source: [`src/core/folders.mach`](../../../src/core/folders.mach)
 | Functions | |
 | :--- | :--- |
 | [`init`](#init), [`free`](#free) | |
+| [`dir`](#dir) | where a folder's names are typed under: itself, or the working directory while none was opened |
+| [`widen`](#widen) | have the one folder of a window none was opened in be the project around it |
 | [`first`](#first) | the folder a window is known by |
 | [`of`](#of) | which folder a path is in, or is |
 | [`refusal`](#refusal) | why a folder cannot be one of the list, or nil when it can |
@@ -93,6 +95,22 @@ pub fun init(f: *Folders)
 ```mach
 pub fun free(f: *Folders)
 ```
+
+### dir
+
+```mach
+pub fun dir(f: *Folders, at: usize) str
+```
+
+where a folder's names are typed under: itself, or the working directory while none was opened
+
+### widen
+
+```mach
+pub fun widen(f: *Folders)
+```
+
+have the one folder of a window none was opened in be the project around it
 
 ### first
 

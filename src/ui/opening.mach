@@ -184,8 +184,8 @@ fun picked(a: *App, id: str) {
     mem.drop[u8](?title);
     item(a, "Just This Time", nil, ONCE);
     item(a, "Always, in Your Settings", "[files] open_with", YOURS);
-    if (a.folder)     { item(a, "Always, in This Project's Settings", "kept with the project", PROJECT); }
-    if (app.based(a)) { item(a, "Always, in This Folder's Settings", ".mide.toml", FOLDER); }
+    if (a.folders.opened) { item(a, "Always, in This Project's Settings", "kept with the project", PROJECT); }
+    if (app.based(a, 0))  { item(a, "Always, in This Folder's Settings", ".mide.toml", FOLDER); }
 }
 
 # keep the pick as a pattern in the settings file asked for

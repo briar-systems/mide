@@ -14,6 +14,7 @@ use mide.core.commands;
 use mide.core.config;
 use mide.core.docs;
 use mide.core.files;
+use mide.core.folders;
 use mide.core.projects;
 use mide.core.runner;
 use mide.ext.dev;
@@ -312,21 +313,19 @@ fun main(argc: i64, argv: **u8) i64 {
     # a folder is opened with its tree. a file, or nothing, has the tree of the project it
     # is in, else of the folder it is in, put away until it is asked for
     var file: str = nil;
-    a.here = paths.absolute(nil, ".");
-    a.root = mem.dup(a.here);
+    a.folders.here = paths.absolute(nil, ".");
+    var root: str = mem.dup(a.folders.here);
     if (target != nil) {
         val path:   str                       = paths.absolute(nil, target);
         val folder: res[bool, io_error.Error] = fs.is_dir(path);
-        mem.free(a.root);
+        mem.free(root);
         if (sel folder.ok && folder.ok) {
-            mem.free(a.here);
-            a.root   = path;
-            a.here   = mem.dup(path);
-            a.folder = true;
+            root             = path;
+            a.folders.opened = true;
         }
         or {
-            a.root = paths.absolute(path, "..");
-            file   = path;
+            root = paths.absolute(path, "..");
+            file = path;
         }
     }
     # the extensions come first, since what a project is is theirs to say
@@ -345,10 +344,10 @@ fun main(argc: i64, argv: **u8) i64 {
         mem.free(home);
     }
     # the dev folders are read ahead of the other settings, some of which the extensions declare
-    var folders: Vector[str] = mem.list[str]();
-    dev.listed(?folders);
-    manage.arrange(?a, ?folders, true);
-    index.strings_dnit(?folders);
+    var devs: Vector[str] = mem.list[str]();
+    dev.listed(?devs);
+    manage.arrange(?a, ?devs, true);
+    index.strings_dnit(?devs);
     # what a script can use is written where a tool that reads scripts finds it
     val api: str = config.api_path();
     if (api != nil) {
@@ -360,24 +359,23 @@ fun main(argc: i64, argv: **u8) i64 {
     # a file's own language is what its project is rather of
     var first: usize = language.NONE;
     if (file != nil) { first = language.of(file, nil, 0); }
-    docs.place(?a, first);
-    if (!a.folder && a.project != nil) {
-        mem.free(a.root);
-        a.root = mem.dup(a.project);
-    }
-    files.init(?a.tree, a.root);
+    folders.add(?a.folders, root);
+    docs.place(?a, 0, first);
+    mem.free(root);
+    if (!a.folders.opened) { folders.widen(?a.folders); }
+    files.init(?a.tree, folders.first(?a.folders).path);
     commands.reload(?a);
     # the indexes are named by the settings, which are read just before
     manage.begin(?a);
     # a project opens where it was left off, and any other folder as its kept arrangement has
     # it, the keyboard in the file tree when that is there
-    if (a.folder && resume.open(?a, fresh)) {}
-    or (a.folder && layout.start(?a))       {}
-    or (a.folder)                           { views.show(?a, app.FILES, true); }
-    or (file != nil)                        { docs.open_file(?a, file, views.KEPT); }
-    or                                      { docs.fresh(?a); }
-    if (tune)                               { views.show(?a, app.SETTINGS, true); }
-    if (!whole)                             { app.say(?a, app.ERROR, LEFT, nil); }
+    if (a.folders.opened && resume.open(?a, fresh)) {}
+    or (a.folders.opened && layout.start(?a))       {}
+    or (a.folders.opened)                           { views.show(?a, app.FILES, true); }
+    or (file != nil)                                { docs.open_file(?a, file, views.KEPT); }
+    or                                              { docs.fresh(?a); }
+    if (tune)                                       { views.show(?a, app.SETTINGS, true); }
+    if (!whole)                                     { app.say(?a, app.ERROR, LEFT, nil); }
 
     var track: session.Track = session.Track.off{};
     if (a.cfg.mouse) { track = session.Track.drag{}; }

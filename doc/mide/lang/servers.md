@@ -15,7 +15,7 @@ Uses types from [`mide.lang.lsp`](lsp.md).
 
 | Functions | |
 | :--- | :--- |
-| [`root_of`](#root_of) | the folder a file's project starts at: the nearest at or above it that holds one of its language's root marks, else the folder the editor is on |
+| [`root_of`](#root_of) | the folder a file's project starts at: the nearest at or above it that holds one of its language's root marks, else the folder of the window it is in |
 | [`of`](#of) | the server that reads a document, started when there was none, or nil |
 | [`sync`](#sync) | bring a document's server up to date with it |
 | [`saved`](#saved) | tell a document's server it reached the disk |
@@ -40,7 +40,7 @@ pub fun root_of(a: *App, l: *Language, path: str) str
 ```
 
 the folder a file's project starts at: the nearest at or above it that holds one of its
-language's root marks, else the folder the editor is on
+language's root marks, else the folder of the window it is in
 
 | Parameter | |
 | :--- | :--- |

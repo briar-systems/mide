@@ -22,6 +22,7 @@ use mide.core.app.Job;
 use mide.core.disk;
 use mide.core.docs;
 use mide.core.files;
+use mide.core.folders;
 use mide.core.tasks;
 use mide.core.tasks.Task;
 use mide.lang.build;
@@ -92,11 +93,13 @@ fun project(a: *App, root: *str) usize {
             ret d.lang;
         }
     }
-    if (a.project != nil && language.at(a.speaks) != nil) {
-        @root = mem.dup(a.project);
-        ret a.speaks;
+    val at: usize           = app.working(a);
+    val in: *folders.Folder = ?a.folders.list.data[at];
+    if (in.project != nil && language.at(in.speaks) != nil) {
+        @root = mem.dup(in.project);
+        ret in.speaks;
     }
-    if (app.based(a)) { @root = mem.dup(app.base(a)); }
+    if (app.based(a, at)) { @root = mem.dup(app.base(a, at)); }
     ret language.NONE;
 }
 

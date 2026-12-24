@@ -337,7 +337,7 @@ pub fun dock_as(a: *App, want: app.Info) usize {
 # leaf: the pane
 # ret:  whether one runs
 pub fun terminal_in(a: *App, leaf: usize) bool {
-    ret terminal_at(a, leaf, app.base(a));
+    ret terminal_at(a, leaf, app.base(a, app.working(a)));
 }
 
 # start a shell in a new tab of a pane

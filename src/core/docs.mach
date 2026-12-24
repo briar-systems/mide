@@ -12,6 +12,7 @@ use mide.core.app;
 use mide.core.app.App;
 use mide.core.calls;
 use mide.core.disk;
+use mide.core.folders;
 use mide.core.openers;
 use mide.core.panels;
 use mide.lang.language;
@@ -90,22 +91,28 @@ pub fun loaded(a: *App, path: str) *Doc {
     ret d;
 }
 
-# find the project the folder is in, and the language it is a project of
+# find the project a folder is in, and the language it is a project of
 # ---
 # a:      the app
+# at:     the folder's place
 # prefer: the language it is rather of where its folder holds the marks of several, or NONE
-pub fun place(a: *App, prefer: usize) {
-    if (a.project != nil) { mem.free(a.project); }
-    a.speaks  = language.NONE;
-    a.project = language.project(a.root, ?a.speaks, prefer);
+pub fun place(a: *App, at: usize, prefer: usize) {
+    val f: *folders.Folder = ?a.folders.list.data[at];
+    mem.free(f.project);
+    f.speaks  = language.NONE;
+    f.project = language.project(f.path, ?f.speaks, prefer);
 }
 
-# find every document's language again once the languages have changed, and the project
+# find every document's language again once the languages have changed, and the folders' projects
 pub fun respeak(a: *App) {
     if (a.spoken == language.epoch) { ret; }
     a.spoken = language.epoch;
-    place(a, a.speaks);
     var i: usize = 0;
+    for (i < a.folders.list.len) {
+        place(a, i, a.folders.list.data[i].speaks);
+        i = i + 1;
+    }
+    i = 0;
     for (i < a.docs.len) {
         disk.speak(a.docs.data[i]);
         i = i + 1;

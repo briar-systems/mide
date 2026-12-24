@@ -139,7 +139,7 @@ fun want(ctx: ptr, name: str) bool {
 }
 
 fun folder(ctx: ptr) str {
-    ret app.base(ctx);
+    ret app.base(ctx, 0);
 }
 
 fun shown_doc(ctx: ptr) *Doc {
@@ -154,7 +154,7 @@ fun nth_doc(ctx: ptr, i: usize) *Doc {
 
 fun doc_at(ctx: ptr, said: str) *Doc {
     val a:    *App = ctx;
-    val path: str  = paths.absolute(app.base(a), said);
+    val path: str  = paths.absolute(app.base(a, 0), said);
     val d:    *Doc = docs.doc_at(a, path);
     mem.free(path);
     ret d;
@@ -167,7 +167,7 @@ fun edited(ctx: ptr, d: *Doc) {
 
 fun open(ctx: ptr, said: str, line: usize, column: usize, grab: bool, with: str) {
     val a:    *App = ctx;
-    val path: str  = paths.absolute(app.base(a), said);
+    val path: str  = paths.absolute(app.base(a, 0), said);
     var d:    *Doc = nil;
     # a file an opener takes opens in its view
     val v: *panels.Panel = docs.viewer(a, path, with, grab);
@@ -258,7 +258,7 @@ fun unask(ctx: ptr, owner: u16) {
 
 fun start(ctx: ptr, r: *host.Run) ptr {
     val c:   *proc.Child = mem.new[proc.Child]();
-    val cwd: str         = paths.absolute(app.base(ctx), r.folder);
+    val cwd: str         = paths.absolute(app.base(ctx, 0), r.folder);
     # the words handed on end with a nil
     var argv: [64]str;
     var i:    usize = 0;
@@ -314,7 +314,7 @@ fun end(ctx: ptr, h: ptr) {
 }
 
 fun look(ctx: ptr, said: str) ptr {
-    val path: str        = paths.absolute(app.base(ctx), said);
+    val path: str        = paths.absolute(app.base(ctx, 0), said);
     var kind: fw.Subject = fw.FILE;
     if (paths.is_separator(said[str_len(said) - 1])) { kind = fw.ENTRIES; }
     val e: *Eye = mem.new[Eye]();
@@ -347,14 +347,14 @@ fun copy(ctx: ptr, text: View) {
 }
 
 fun read(ctx: ptr, said: str, from: u64, n: usize, out: *Bytes) bool {
-    val path: str  = paths.absolute(app.base(ctx), said);
+    val path: str  = paths.absolute(app.base(ctx, 0), said);
     val ok:   bool = peek.read(path, from, n, out);
     mem.free(path);
     ret ok;
 }
 
 fun size(ctx: ptr, said: str, out: *u64) bool {
-    val path: str  = paths.absolute(app.base(ctx), said);
+    val path: str  = paths.absolute(app.base(ctx, 0), said);
     val ok:   bool = peek.size(path, out);
     mem.free(path);
     ret ok;

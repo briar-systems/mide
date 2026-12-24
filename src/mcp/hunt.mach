@@ -15,6 +15,7 @@ use mide.core.app;
 use mide.core.app.App;
 use mide.core.docs;
 use mide.core.files;
+use mide.core.folders;
 use mide.mcp.ask;
 use mide.mcp.ask.Ask;
 use tb: mide.text.buffer;
@@ -82,7 +83,8 @@ tag Sought: u8 {
 # at:    the next of them
 # glob:  which files, owned, or nil for all
 # what:  what to find in them
-# rel:   the file being looked through, owned, or nil between files
+# path:  the file being looked through, owned, or nil between files
+# name:  what the interface calls it, borrowed from its path
 # text:  what it holds, a newline between its lines
 # from:  where the next of its lines starts
 # line:  which line starts at seen, from 0
@@ -98,7 +100,8 @@ rec Hunt {
     at:    usize;
     glob:  str;
     what:  Sought;
-    rel:   str;
+    path:  str;
+    name:  str;
     text:  Bytes;
     from:  usize;
     line:  usize;
@@ -251,37 +254,35 @@ fun unreturned(b: *Bytes) {
 
 # take the next file found: name it, or have its lines be what is looked through next
 fun one(a: *App, h: *Hunt, out: *Bytes) {
-    val rel: str = h.found.data[h.at];
+    val path: str = h.found.data[h.at];
+    val name: str = app.name(a, path);
     h.at = h.at + 1;
-    if (h.glob != nil && !named(h.glob, rel)) {
-        mem.free(rel);
+    if (h.glob != nil && !named(h.glob, name)) {
+        mem.free(path);
         ret;
     }
     if (sel h.what.names) {
         if (h.hits < PATHS) {
-            mem.puts(out, rel);
+            mem.puts(out, name);
             mem.putc(out, '\n');
             h.hits = h.hits + 1;
         }
         or { h.over = h.over + 1; }
-        mem.free(rel);
+        mem.free(path);
         ret;
     }
 
-    var path: Bytes = mem.list[u8]();
-    mem.puts(?path, h.walk.root);
-    paths.append(?path, rel);
     h.text.len = 0;
-    if (text_of(a, mem.z(?path), ?h.text)) {
+    if (text_of(a, path, ?h.text)) {
         unreturned(?h.text);
-        h.rel  = rel;
+        h.path = path;
+        h.name = name;
         h.from = 0;
         h.line = 0;
         h.seen = 0;
         h.read = h.read + 1;
     }
-    or { mem.free(rel); }
-    mem.drop[u8](?path);
+    or { mem.free(path); }
 }
 
 # where the stretch of whole lines to look through next ends: at a newline, or the text's end
@@ -326,13 +327,13 @@ fun look(h: *Hunt, what: *Pattern, out: *Bytes, end: i64) {
                     if (data[h.seen] == '\n') { h.line = h.line + 1; }
                     h.seen = h.seen + 1;
                 }
-                hit(h, out, h.rel, h.line, ?data[first], last - first);
+                hit(h, out, h.name, h.line, ?data[first], last - first);
             }
         }
         if (clock.now() >= end) { ret; }
     }
-    mem.free(h.rel);
-    h.rel = nil;
+    mem.free(h.path);
+    h.path = nil;
 }
 
 fun unhunt(p: ptr) {
@@ -344,7 +345,7 @@ fun unhunt(p: ptr) {
     mem.drop[str](?h.found);
     files.walk_end(?h.walk);
     if (h.glob != nil) { mem.free(h.glob); }
-    if (h.rel != nil)  { mem.free(h.rel); }
+    if (h.path != nil) { mem.free(h.path); }
     mem.drop[u8](?h.text);
     sought_free(?h.what);
     mem.del[Hunt](h);
@@ -378,7 +379,7 @@ fun hunted(a: *App, k: *Ask, late: bool) bool {
     val h:  *Hunt = k.hold;
     val t0: i64   = clock.now();
     for (!late && clock.now() - t0 < SLICE) {
-        if (h.rel != nil) {
+        if (h.path != nil) {
             if (sel h.what.pattern) { look(h, ?h.what.pattern, ?k.out, t0 + SLICE); }
             cnt;
         }
@@ -414,14 +415,19 @@ fun hunted(a: *App, k: *Ask, late: bool) bool {
 # what: what to find in them, taken whatever comes of it
 fun begin(a: *App, args: *js.Value, k: *Ask, glob: str, what: Sought) {
     # a lone file was opened, and the folder it lies in is not a place to go through
-    if (!app.based(a)) {
+    if (!app.based(a, 0)) {
         ask.refuse(k, "no folder is open, only a file. `shell` runs a command where it lies, and `read` reads a file by its whole path", nil);
         if (glob != nil) { mem.free(glob); }
         sought_free(?what);
         ret;
     }
     val h: *Hunt = mem.new[Hunt]();
-    h.walk  = files.walk_begin(a.here, ask.flag(args, "hidden", false));
+    h.walk = files.walk_begin(ask.flag(args, "hidden", false));
+    var i: usize = 0;
+    for (i < a.folders.list.len) {
+        files.walk_into(?h.walk, folders.dir(?a.folders, i));
+        i = i + 1;
+    }
     h.all   = ask.flag(args, "ignored", false);
     h.found = mem.list[str]();
     h.glob  = glob;
@@ -512,11 +518,12 @@ fun finds(text: str, plain: bool, fold: bool, in: str, want: str) bool {
     var out: Bytes = mem.list[u8]();
     h.what = Sought.pattern{got.some};
     h.text = mem.list[u8]();
-    h.rel  = mem.dup("f");
+    h.path = mem.dup("f");
+    h.name = h.path;
     mem.puts(?h.text, in);
     unreturned(?h.text);
     # no time at all, so it is left and come back to after each step
-    for (h.rel != nil) {
+    for (h.path != nil) {
         if (sel h.what.pattern) { look(?h, ?h.what.pattern, ?out, 0); }
     }
     val same: bool = str_compare(mem.z(?out), want) == 0;
@@ -577,9 +584,10 @@ test look__goes_over_long_texts_a_stretch_at_a_time {
         var h:   Hunt;
         var out: Bytes = mem.list[u8]();
         h.what = Sought.pattern{got.some};
-        h.rel  = mem.dup("f");
+        h.path = mem.dup("f");
+        h.name = h.path;
         h.text = text;
-        for (h.rel != nil) {
+        for (h.path != nil) {
             if (sel h.what.pattern) { look(?h, ?h.what.pattern, ?out, 0); }
         }
         # the long line is passed over by a pattern alone, and the lines are counted all the same

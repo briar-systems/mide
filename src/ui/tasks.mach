@@ -171,7 +171,7 @@ fun new_task(a: *App, arg: i64) {
 # keep a task in the project's own settings, where it is changed from then on
 fun kept(a: *App, t: *Task) bool {
     if (written(t)) { ret true; }
-    if (!a.folder) {
+    if (!a.folders.opened) {
         app.say(a, app.INFO, "no folder is open to keep a task in", nil);
         ret false;
     }
@@ -614,10 +614,10 @@ fun detail(a: *App, leaf: usize, t: *Task, r: geom.Rect) {
     var bs:        [6]buttons.Button;
     bs[0] = buttons.Button{label: "Run", command: "tasks.run", ok: true};
     bs[1] = buttons.Button{label: "Choose", command: "tasks.choose", ok: choosable, why: "not of the run or test group"};
-    bs[2] = buttons.Button{label: "Keep", command: "tasks.keep", ok: !written(t) && a.folder, why: "in a settings file"};
+    bs[2] = buttons.Button{label: "Keep", command: "tasks.keep", ok: !written(t) && a.folders.opened, why: "in a settings file"};
     bs[3] = buttons.Button{label: "Share", command: "tasks.share", ok: t.from == config.PROJECT, why: "not in this project's"};
     bs[4] = buttons.Button{label: "Remove", command: "tasks.remove", ok: written(t), why: "not in a settings file"};
-    bs[5] = buttons.Button{label: "New", command: "tasks.new", ok: a.folder, why: "no folder is open"};
+    bs[5] = buttons.Button{label: "New", command: "tasks.new", ok: a.folders.opened, why: "no folder is open"};
     val hit: usize = buttons.draw(a, r, ?y, ?bs[0], 6);
     if (hit != buttons.NONE) {
         aside.leave(a, leaf);
@@ -746,7 +746,7 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
 # r:    where it goes
 fun begin_one(a: *App, leaf: usize, r: geom.Rect) {
     var y:   i32            = r.y;
-    var new: buttons.Button = buttons.Button{label: "New", command: "tasks.new", ok: a.folder, why: "no folder is open"};
+    var new: buttons.Button = buttons.Button{label: "New", command: "tasks.new", ok: a.folders.opened, why: "no folder is open"};
     if (buttons.draw(a, r, ?y, ?new, 1) != buttons.NONE) {
         ui.focus(a.u, app.widget(a, leaf));
         app.holding(a, leaf, app.LIST);
