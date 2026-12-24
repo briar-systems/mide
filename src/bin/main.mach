@@ -36,6 +36,7 @@ use mide.ui.adding;
 use mide.ui.choosing;
 use mide.ui.layout;
 use mide.ui.opening;
+use projview: mide.ui.projects;
 use mide.ui.resume;
 use mide.ui.settings;
 use mide.ui.shell;
@@ -78,8 +79,8 @@ val USAGE:   str =
     \\  -n, --new      open a project's folder fresh, its state left for next time
     \\  -p name        open the project of that name, from anywhere
     \\
-    \\  projects       list the projects and their folders. a folder is made one
-    \\                 with Project: Save This Folder as a Project
+    \\  projects       list the projects and their folders. Project: Save makes
+    \\                 one of the folders open
     \\  projects --delete name
     \\                 delete a project and its state, the folder left as it is
     \\
@@ -159,8 +160,26 @@ fun settled() bool {
     ret ok;
 }
 
+# the folder to start again on once the editor has ended, owned, or nil to be done
+var next: str = nil;
+
 #[symbol("main")]
 fun main(argc: i64, argv: **u8) i64 {
+    val code: i64 = begin(argc, argv);
+    if (next == nil) { ret code; }
+    # another project is opened by a new start, with nothing of this one left in it
+    var args: [2]str = [2]str{argv[0], next};
+    proc.become(?args[0], 2);
+    print.eprintlnf("mide: {} could not be opened. it opens as mide {}", next, next);
+    ret 1;
+}
+
+# do what the command line asks for, which is to edit when it names nothing else
+# ---
+# argc: how many words it has, the program's name among them
+# argv: the words
+# ret:  the exit status
+fun begin(argc: i64, argv: **u8) i64 {
     # a heap, since most of what is kept is small: the words of a language, the lines of a file
     var spans: heap.Source;
     var al:    A.Allocator;
@@ -344,6 +363,7 @@ fun main(argc: i64, argv: **u8) i64 {
     opening.declare();
     choosing.declare();
     taskview.declare();
+    projview.declare();
     settings.declare();
     host.settings = ?a.cfg;
     host.attach(running.editor(?a));
@@ -406,7 +426,10 @@ fun main(argc: i64, argv: **u8) i64 {
     }
     live      = ?s;
     mem.dying = restore;
-    fin { session.leave(?s); }
+    fin {
+        session.leave(?s);
+        live = nil;
+    }
 
     # children wake the loop through the queue the terminal's wait also watches
     os.ignore_sigpipe();
@@ -470,6 +493,7 @@ fun main(argc: i64, argv: **u8) i64 {
     }
     # what a project is as the editor ends is what it opens to next
     resume.leave(?a);
+    next = a.next;
     ret 0;
 }
 
@@ -514,7 +538,7 @@ fun listed(args: *str, n: usize) i64 {
         print.println(mem.z(?line));
         i = i + 1;
     }
-    if (list.len == 0) { print.println("no projects: Project: Save This Folder as a Project makes the folder open one"); }
+    if (list.len == 0) { print.println("no projects: Project: Save makes one of the folders open"); }
     mem.drop[u8](?line);
     projects.list_dnit(?list);
     ret 0;

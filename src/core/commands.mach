@@ -361,7 +361,7 @@ pub fun drop(owner: u16) {
     }
 }
 
-val OWN_N: usize          = 143;
+val OWN_N: usize          = 144;
 val OWN:   [OWN_N]Command = [OWN_N]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.save", title: "File: Save", keys: "ctrl+s", scope: APP, run: file_save},
@@ -412,6 +412,7 @@ val OWN:   [OWN_N]Command = [OWN_N]Command{
     Command{name: "view.debug", title: "View: Debugger", keys: "", scope: APP, run: arrange.view, arg: 6},
     Command{name: "view.settings", title: "View: Settings", keys: "", scope: APP, run: arrange.view, arg: 7},
     Command{name: "view.tasks", title: "View: Tasks", keys: "", scope: APP, run: arrange.view, arg: 10},
+    Command{name: "view.projects", title: "View: Projects", keys: "", scope: APP, run: arrange.view, arg: 11},
     Command{name: "pane.left", title: "Pane: Go Left", keys: "alt+left", scope: ALWAYS, run: arrange.go, arg: 0},
     Command{name: "pane.right", title: "Pane: Go Right", keys: "alt+right", scope: ALWAYS, run: arrange.go, arg: 1},
     Command{name: "pane.up", title: "Pane: Go Up", keys: "alt+up", scope: ALWAYS, run: arrange.go, arg: 2},
@@ -713,11 +714,9 @@ pub fun settings_file(a: *App, from: config.Source, at: usize, make: bool) str {
     if (!a.folders.opened) { ret nil; }
 
     # a folder made a project here has a file of its own to read from now on
-    if (make && !a.keeps) {
-        if (app.adopt == nil || !app.adopt(a)) { ret nil; }
-        reload(a);
-    }
+    if (make && a.project == nil && app.adopt(a)) { reload(a); }
 
+    # one opened without its state has its settings all the same
     var p: projects.Project;
     if (!projects.of_folder(folders.first(?a.folders).path, ?p)) { ret nil; }
     val out: str = projects.settings_path(?p);

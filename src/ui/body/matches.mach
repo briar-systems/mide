@@ -236,7 +236,7 @@ pub fun body(u: *ui.Ui, pop: *popup.Popup, m: *Matches) {
     val list: geom.Rect = geom.rect(r.x, r.y + 1, r.w, geom.max(r.h - 1, 0));
     val n:    usize     = listed(m);
     if (n == 0) {
-        if (m.text.len > 0) { ui.print_in(u, geom.rect(list.x + 1, list.y, geom.max(list.w - 1, 0), 1), "nothing matches", th.muted(?u.theme)); }
+        if (m.text.len > 0 && m.items.len > 0) { ui.print_in(u, geom.rect(list.x + 1, list.y, geom.max(list.w - 1, 0), 1), "nothing matches", th.muted(?u.theme)); }
         ret;
     }
     layout.push(u, list, ui.Axis.column{}, 0);

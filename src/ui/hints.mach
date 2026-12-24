@@ -17,21 +17,22 @@ use std.types.size.usize;
 use std.types.string.str;
 
 # where a hint on the key bar applies
-pub val AT_EDITOR:  u8 = 0;   # a document
-pub val AT_LIST:    u8 = 1;   # a list: the files, the outline, problems, the debugger
-pub val AT_FIND:    u8 = 2;   # the find bar
-pub val AT_TERM:    u8 = 3;   # a terminal or a running program, which take every key but these
-pub val AT_EMPTY:   u8 = 4;   # a pane with nothing in it, whose chooser takes typing
-pub val AT_PAUSED:  u8 = 5;   # a debugged program is stopped
-pub val AT_RUNNING: u8 = 6;   # something is running
-pub val AT_MENU:    u8 = 7;   # a menu is open
-pub val AT_SET:     u8 = 8;   # the settings view
-pub val AT_FOLDED:  u8 = 9;   # a folded pane
-pub val AT_FILES:   u8 = 10;  # the file tree
-pub val AT_EXT:     u8 = 11;  # the extensions view
-pub val AT_SEARCH:  u8 = 12;  # the extensions view's search
-pub val AT_TASKS:   u8 = 13;  # the tasks view
-pub val AT_VIEW:    u8 = 14;  # a view with nothing to type into, as a terminal whose program ended
+pub val AT_EDITOR:   u8 = 0;   # a document
+pub val AT_LIST:     u8 = 1;   # a list: the files, the outline, problems, the debugger
+pub val AT_FIND:     u8 = 2;   # the find bar
+pub val AT_TERM:     u8 = 3;   # a terminal or a running program, which take every key but these
+pub val AT_EMPTY:    u8 = 4;   # a pane with nothing in it, whose chooser takes typing
+pub val AT_PAUSED:   u8 = 5;   # a debugged program is stopped
+pub val AT_RUNNING:  u8 = 6;   # something is running
+pub val AT_MENU:     u8 = 7;   # a menu is open
+pub val AT_SET:      u8 = 8;   # the settings view
+pub val AT_FOLDED:   u8 = 9;   # a folded pane
+pub val AT_FILES:    u8 = 10;  # the file tree
+pub val AT_EXT:      u8 = 11;  # the extensions view
+pub val AT_SEARCH:   u8 = 12;  # the extensions view's search
+pub val AT_TASKS:    u8 = 13;  # the tasks view
+pub val AT_PROJECTS: u8 = 15;  # the projects view
+pub val AT_VIEW:     u8 = 14;  # a view with nothing to type into, as a terminal whose program ended
 
 # one hint on the key bar
 # ---
@@ -46,7 +47,7 @@ pub rec Hint {
     label:   str;
 }
 
-pub val COUNT: usize       = 89;
+pub val COUNT: usize       = 92;
 pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_MENU, key: "Enter", label: "Accept"},
     Hint{at: AT_MENU, key: "Up/Down", label: "Choose"},
@@ -119,6 +120,9 @@ pub val TABLE: [COUNT]Hint = [COUNT]Hint{
     Hint{at: AT_EXT, command: "pane.left", label: "Panes"},
     Hint{at: AT_EXT, command: "pane.close_tab", label: "Close"},
     Hint{at: AT_EXT, command: "app.palette", label: "Palette"},
+    Hint{at: AT_PROJECTS, command: "pane.left", label: "Panes"},
+    Hint{at: AT_PROJECTS, command: "pane.close_tab", label: "Close"},
+    Hint{at: AT_PROJECTS, command: "app.palette", label: "Palette"},
     Hint{at: AT_TASKS, key: "Tab", label: "Details"},
     Hint{at: AT_TASKS, key: "Enter", label: "Change"},
     Hint{at: AT_TASKS, key: "Delete", label: "Take Away"},

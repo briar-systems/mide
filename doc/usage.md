@@ -39,9 +39,11 @@ layout = "files:28 | (file / problems,terminal:12)"
 
 ## Projects
 
-"Project: Save This Folder as a Project" turns a folder into a project. From then on mide keeps everything as it changes: panes, tabs, cursors, scroll, unsaved text, terminals and canvases. Open it again with `mide <folder>` or `mide -p <name>` and it's all where you left it, even after a crash.
+"Project: Save" makes a project of what's open, one folder or several, under a name you give it. From then on mide keeps everything as it changes: panes, tabs, cursors, scroll, unsaved text, terminals and canvases. Open it again with `mide <folder>` or `mide -p <name>` and it's all where you left it, even after a crash.
 
-`mide projects` lists projects. `mide <folder> -n` opens one fresh without touching its saved state.
+The project's name is over the file tree and in the status bar, where a click opens "View: Projects". That view lists every project with its folder, which one is open here and whose folder is gone. `Enter` opens the one the list is on in this window, `R` renames it and `D` deletes it, which takes away what mide kept and leaves its folders alone. Opening another project first keeps the one that's open, and what runs in its terminals ends as it does when you quit.
+
+"Project: Open" picks one by typing, and "Project: Rename" and "Project: Delete" are for the one that's open. In a shell, `mide projects` lists them and `mide projects --delete <name>` deletes one. `mide <folder> -n` opens one fresh without touching its saved state, unless you save over it with "Project: Save".
 
 ### Several folders
 

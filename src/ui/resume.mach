@@ -136,17 +136,17 @@ pub fun keep_panel(name: str, state: View) {
 # keep a project from here, what its state was read to be written again at the next change
 fun keep(a: *App, p: projects.Project) {
     begin();
-    a.keeps = true;
     if (keeping.on) { projects.project_dnit(?keeping.project); }
     keeping.on       = true;
     keeping.project  = p;
+    a.project        = keeping.project.name;
     keeping.changed  = 0;
     keeping.last.len = 0;
 }
 
 # keep no project from here
 fun drop(a: *App) {
-    a.keeps = false;
+    a.project = nil;
     if (!keeping.on) { ret; }
     projects.project_dnit(?keeping.project);
     keeping.on       = false;
@@ -208,8 +208,8 @@ fun capture(a: *App, out: *kept.State) {
             k.preview = t.preview;
             # a page an extension showed is its to show again, and is kept as nothing
             if (d.page == nil) {
-                if (d.path != nil) { k.path = mem.dup(d.path); }
-                or                 { k.title = mem.dup(d.title); }
+                if (d.path != nil)  { k.path = mem.dup(d.path); }
+                or (d.title != nil) { k.title = mem.dup(d.title); }
                 mem.put_all[doc.Sel](?k.sels, v.sels.data, v.sels.len);
                 k.main = v.main;
                 k.top  = v.top;
@@ -615,20 +615,19 @@ fun named(a: *App, answer: str) {
         ret;
     }
     mem.drop[u8](?why);
-    val was: bool = keeping.on;
     keep(a, p);
     write(a);
-    if (was) { app.say(a, app.INFO, "this project is named ", answer); }
-    or       { app.say(a, app.INFO, "this folder is the project ", answer); }
+    app.say(a, app.INFO, "saved as the project ", answer);
 }
 
 # make the folder opened a project under its own name, when it is not one, for something
-# to be kept for it
+# to be kept for it. one opened without its state is left as it was kept
 # ---
 # ret: whether it is a project now
 fun adopt(a: *App) bool {
     if (keeping.on)        { ret true; }
     if (!a.folders.opened) { ret false; }
+    if (known(a))          { ret false; }
     named(a, paths.leaf(folders.first(?a.folders).path));
     ret keeping.on;
 }
@@ -636,43 +635,72 @@ fun adopt(a: *App) bool {
 # add the project commands to the table, which the table cannot name itself: they reach the
 # views, which reach the table
 pub fun declare() {
-    app.adopt = adopt;
-    commands.add(commands.Command{name: "project.save", title: "Project: Save This Folder as a Project", keys: "", scope: commands.ALWAYS, run: save_as});
-    commands.add(commands.Command{name: "project.delete", title: "Project: Delete", keys: "", scope: commands.ALWAYS, run: delete});
+    app.keeper = app.Keeper{adopt: adopt, write: write, rename: rename, forget: forget};
+    commands.add(commands.Command{name: "project.save", title: "Project: Save", keys: "", scope: commands.ALWAYS, run: save_as});
 }
 
-# Project: Save This Folder as a Project, asking its name, the folder's own by default
+# give a project another name, the one the editor keeps or any other
+# ---
+# a:    the app
+# from: the project's name
+# to:   its new one
+# why:  receives why it was not given it
+# ret:  whether it was
+fun rename(a: *App, from: str, to: str, why: *Bytes) bool {
+    var p: projects.Project;
+    if (!projects.rename(from, to, ?p, why))                  { ret false; }
+    if (keeping.on && str_equals(keeping.project.name, from)) { keep(a, p); }
+    or                                                        { projects.project_dnit(?p); }
+    ret true;
+}
+
+# take a project out of the index with its state, its folder a plain folder again
+# ---
+# a:    the app
+# name: the project's name
+# why:  receives why it was not
+# ret:  whether it was
+fun forget(a: *App, name: str, why: *Bytes) bool {
+    if (!projects.delete(name, why))                          { ret false; }
+    if (keeping.on && str_equals(keeping.project.name, name)) { drop(a); }
+    ret true;
+}
+
+# whether the folder opened is a project already, whose state this window may not have
+fun known(a: *App) bool {
+    var p: projects.Project;
+    if (!projects.of_folder(folders.first(?a.folders).path, ?p)) { ret false; }
+    projects.project_dnit(?p);
+    ret true;
+}
+
+# put this window in place of what is kept of the project its folder is
+fun replaced(a: *App, answer: str) {
+    var p: projects.Project;
+    if (!projects.of_folder(folders.first(?a.folders).path, ?p)) { ret; }
+    named(a, p.name);
+    projects.project_dnit(?p);
+}
+
+# Project: Save, asking a name for a new project, the first folder's by default. one that is
+# open is written as it is
 fun save_as(a: *App, arg: i64) {
+    if (keeping.on) {
+        if (write(a)) { app.say(a, app.INFO, "saved, as it is at every change: the project ", keeping.project.name); }
+        or            { app.say(a, app.ERROR, "not saved: the project cannot be written in the state folder", nil); }
+        ret;
+    }
     if (!a.folders.opened) {
-        app.say(a, app.INFO, "a project is a folder: open one as mide <folder> to make it one", nil);
+        app.say(a, app.INFO, "a project is of folders: open one first, as mide <folder>", nil);
         ret;
     }
-    var start: str = paths.leaf(folders.first(?a.folders).path);
-    if (keeping.on) { start = keeping.project.name; }
+    var p: projects.Project;
+    if (projects.of_folder(folders.first(?a.folders).path, ?p)) {
+        app.asking(a, replaced, nil);
+        app.question(a, app.ASK_EXT, "Replace what was saved with this window, in the project ", p.name);
+        projects.project_dnit(?p);
+        ret;
+    }
     app.asking(a, named, nil);
-    prompt.ask(?a.prompt, app.Q_EXT, "save this folder as a project, named", start, true);
-}
-
-# take the project out of the index with its state, the folder a plain folder again
-fun deleted(a: *App, answer: str) {
-    if (!keeping.on) { ret; }
-    var why:  Bytes = mem.list[u8]();
-    val name: str   = mem.dup(keeping.project.name);
-    if (projects.delete(name, ?why)) {
-        drop(a);
-        app.say(a, app.INFO, "no longer a project: ", name);
-    }
-    or { app.say(a, app.WARNING, "not deleted: ", mem.z(?why)); }
-    mem.free(name);
-    mem.drop[u8](?why);
-}
-
-# Project: Delete, asking first
-fun delete(a: *App, arg: i64) {
-    if (!keeping.on) {
-        app.say(a, app.INFO, "this folder is no project, or was opened without it", nil);
-        ret;
-    }
-    app.asking(a, deleted, nil);
-    app.question(a, app.ASK_EXT, "Delete the project ", keeping.project.name);
+    prompt.ask(?a.prompt, app.Q_EXT, "Save as a Project Named", paths.leaf(folders.first(?a.folders).path), true);
 }

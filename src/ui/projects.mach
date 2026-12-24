@@ -1,0 +1,626 @@
+# the projects view, and the commands that open, rename and delete a project
+#
+# the index of projects is a file every editor on the machine shares, so the list is read
+# again as time goes by while it is shown. opening one has this window go to it: the editor
+# quits as ever and starts again on the project's folder, so nothing of the one it leaves is
+# carried along.
+
+use loom.core.cell;
+use loom.core.geom;
+use loom.core.io;
+use loom.core.layout;
+use th: loom.core.theme;
+use loom.core.ui;
+use loom.widgets.rows;
+use mide.base.clock;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.core.app;
+use mide.core.app.App;
+use mide.core.commands;
+use mide.core.config;
+use mide.core.docs;
+use mide.core.folders;
+use mide.core.kept;
+use mide.core.projects;
+use mide.core.projects.Project;
+use mide.ui.aside;
+use mide.ui.buttons;
+use mide.ui.columns;
+use mide.ui.popup;
+use mide.ui.prompt;
+use std.collections.vector.Vector;
+use fs:       std.filesystem;
+use io_error: std.io.error;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.string.str_starts_with;
+
+val STALE: i64 = 2000;  # milliseconds the list is shown for before it is read again
+val MOST:  i32 = 6;     # rows a folder's path or a sentence takes at most
+
+# what is kept of a project, as the detail says it
+# ---
+# folders: the folders after the first, owned
+# files:   how many tabs of documents
+# unsaved: how many of those hold text that is on no disk but in its state
+rec Held {
+    folders: Vector[str];
+    files:   usize;
+    unsaved: usize;
+}
+
+# the list as it was last read
+# ---
+# made:   the list has been set up
+# all:    the projects
+# gone:   for each, whether its folder is not there
+# at:     when they were read
+# turn:   the turn of the index they were read at
+# row:    the row the list is on
+# picked: the name of the project it is on, owned, or nil
+# held:   what is kept of that one
+# about:  the project a question is open on, owned, or nil
+rec List {
+    made:   bool;
+    all:    Vector[Project];
+    gone:   Vector[bool];
+    at:     i64;
+    turn:   u64;
+    row:    usize;
+    picked: str;
+    held:   Held;
+    about:  str;
+}
+
+var list: List;
+
+# add the view's commands, each on the project the list is on, and those for anywhere
+pub fun declare() {
+    here("projects.open", "Projects: Open", "enter", "Open", open_this);
+    here("projects.rename", "Projects: Rename", "r", "Rename", rename_this);
+    here("projects.delete", "Projects: Delete", "d", "Delete", delete_this);
+    here("projects.save", "Projects: Save This Window as One", "s", "Save", save_here);
+    commands.add(commands.Command{name: "project.open", title: "Project: Open", keys: "", scope: commands.ALWAYS, run: choose});
+    commands.add(commands.Command{name: "project.rename", title: "Project: Rename", keys: "", scope: commands.ALWAYS, run: rename_open});
+    commands.add(commands.Command{name: "project.delete", title: "Project: Delete", keys: "", scope: commands.ALWAYS, run: delete_open});
+}
+
+fun here(name: str, title: str, keys: str, hint: str, run: fun(*App, i64)) {
+    commands.add(commands.Command{name: name, title: title, keys: keys, scope: commands.KIND, kind: app.PROJECTS, hint: hint, run: run});
+}
+
+# whether a folder is on disk
+fun there(folder: str) bool {
+    val got: res[bool, io_error.Error] = fs.is_dir(folder);
+    ret sel got.ok && got.ok;
+}
+
+# read the projects, the list staying on the one it was on, and at first on the one open here
+fun read(a: *App) {
+    if (!list.made) {
+        list.all  = mem.list[Project]();
+        list.gone = mem.list[bool]();
+        list.made = true;
+        if (a.project != nil) { list.picked = mem.dup(a.project); }
+    }
+    var i: usize = 0;
+    for (i < list.all.len) {
+        projects.project_dnit(?list.all.data[i]);
+        i = i + 1;
+    }
+    list.all.len  = 0;
+    list.gone.len = 0;
+    projects.read(?list.all);
+    i = 0;
+    for (i < list.all.len) {
+        mem.push[bool](?list.gone, !there(list.all.data[i].folder));
+        i = i + 1;
+    }
+    list.at   = clock.now();
+    list.turn = projects.turn;
+
+    val at: usize = place(list.picked);
+    if (at != projects.NONE)                          { list.row = at; }
+    or (list.row >= list.all.len && list.all.len > 0) { list.row = list.all.len - 1; }
+    mem.free(list.picked);
+    list.picked = nil;
+}
+
+# the place in the list of a name, or projects.NONE
+fun place(name: str) usize {
+    var i: usize = 0;
+    for (name != nil && i < list.all.len) {
+        if (str_equals(list.all.data[i].name, name)) { ret i; }
+        i = i + 1;
+    }
+    ret projects.NONE;
+}
+
+# note which project the list is on, and what is kept of it
+fun settle() {
+    if (list.row >= list.all.len) { ret; }
+    val p: *Project = ?list.all.data[list.row];
+    if (list.picked != nil && str_equals(list.picked, p.name)) { ret; }
+    mem.free(list.picked);
+    list.picked = mem.dup(p.name);
+    held_dnit(?list.held);
+    list.held = holds(p);
+}
+
+fun held_dnit(h: *Held) {
+    if (h.folders.a == nil) { ret; }
+    var i: usize = 0;
+    for (i < h.folders.len) {
+        mem.free(h.folders.data[i]);
+        i = i + 1;
+    }
+    mem.drop[str](?h.folders);
+}
+
+# what is kept of a project, all none when its state cannot be read
+fun holds(p: *Project) Held {
+    var out:  Held = Held{folders: mem.list[str]()};
+    val file: str  = projects.state_path(p);
+    if (file == nil) { ret out; }
+    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, file);
+    mem.free(file);
+    if (sel got.err) { ret out; }
+    var s: kept.State;
+    if (kept.parse_text(got.ok.data, got.ok.len, ?s)) {
+        var i: usize = 0;
+        for (i < s.folders.len) {
+            mem.push[str](?out.folders, mem.dup(s.folders.data[i]));
+            i = i + 1;
+        }
+        i = 0;
+        for (i < s.tabs.len) {
+            if (s.tabs.data[i].kind == kept.FILE) {
+                out.files = out.files + 1;
+                if (s.tabs.data[i].unsaved) { out.unsaved = out.unsaved + 1; }
+            }
+            i = i + 1;
+        }
+    }
+    kept.dnit(?s);
+    mem.drop[u8](?got.ok);
+    ret out;
+}
+
+# the project the list is on, or nil
+fun picked() *Project {
+    if (list.row >= list.all.len) { ret nil; }
+    ret ?list.all.data[list.row];
+}
+
+# whether a project is the one open in this window
+fun is_open(a: *App, name: str) bool {
+    ret a.project != nil && str_equals(a.project, name);
+}
+
+# note the project the next question is about
+fun ask_about(name: str) {
+    val was: str = list.about;
+    list.about = mem.dup(name);
+    mem.free(was);
+}
+
+# a count with what it counts, appended
+fun count(out: *Bytes, n: usize, one: str, many: str) {
+    mem.puti(out, n::i64);
+    mem.putc(out, ' ');
+    if (n == 1) { mem.puts(out, one); }
+    or          { mem.puts(out, many); }
+}
+
+# a folder as it is shown, the user's home as ~, appended
+fun short(folder: str, out: *Bytes) {
+    var home: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?home); }
+    if (config.home_text(?home) && home.len > 1 && str_starts_with(folder, mem.z(?home)) && (folder[home.len] == '/' || folder[home.len] == '\\')) {
+        mem.putc(out, '~');
+        mem.puts(out, ?folder[home.len]);
+        ret;
+    }
+    mem.puts(out, folder);
+}
+
+# the end of a folder that fits in a width, from one of its parts on where that leaves
+# something, appended: what tells two folders apart is mostly at their ends
+fun ending(folder: str, w: i32, out: *Bytes) {
+    var whole: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?whole); }
+    short(folder, ?whole);
+    val s: str = mem.z(?whole);
+    if (ui.text_width(s) <= w) {
+        mem.puts(out, s);
+        ret;
+    }
+    var i:   usize = 1;
+    var any: usize = 0;
+    for (i < whole.len) {
+        if ((s[i] & 0xC0) != 0x80 && ui.text_width((?s[i])::str) < w) {
+            if (any == 0) { any = i; }
+            if (s[i] == '/' || s[i] == '\\') {
+                any = i;
+                brk;
+            }
+        }
+        i = i + 1;
+    }
+    if (any == 0) { ret; }
+    mem.puts(out, "…");
+    mem.puts(out, (?s[any])::str);
+}
+
+# have this window go to a project, once nothing would be lost by leaving what is open
+fun go(a: *App, name: str) {
+    var p: Project;
+    if (!projects.of_name(name, ?p)) {
+        app.say(a, app.WARNING, "no project is named ", name);
+        ret;
+    }
+    fin { projects.project_dnit(?p); }
+    if (is_open(a, name)) {
+        app.say(a, app.INFO, "open here already: ", name);
+        ret;
+    }
+    if (!there(p.folder)) {
+        var why: Bytes = mem.list[u8]();
+        mem.puts(?why, p.name);
+        mem.puts(?why, " is gone");
+        app.say(a, app.WARNING, "not opened, the folder of ", mem.z(?why));
+        mem.drop[u8](?why);
+        ret;
+    }
+    if (a.project != nil) {
+        # what is unsaved is in the state alone, so the window stays when that is not written
+        if (!app.keeper.write(a)) {
+            app.say(a, app.ERROR, "not opened: the project open here cannot be written in the state folder", nil);
+            ret;
+        }
+    }
+    or (docs.unsaved(a) > 0) {
+        ask_about(name);
+        app.asking(a, discarded, nil);
+        app.question(a, app.ASK_EXT, "Discard unsaved changes and open ", name);
+        ret;
+    }
+    depart(a, p.folder);
+}
+
+fun discarded(a: *App, answer: str) {
+    var p: Project;
+    if (!projects.of_name(list.about, ?p)) { ret; }
+    depart(a, p.folder);
+    projects.project_dnit(?p);
+}
+
+fun depart(a: *App, folder: str) {
+    mem.free(a.next);
+    a.next = mem.dup(folder);
+    a.quit = true;
+}
+
+fun open_this(a: *App, arg: i64) {
+    val p: *Project = picked();
+    if (p != nil) { go(a, p.name); }
+}
+
+# Project: Open, picking one by its name or its folder
+fun choose(a: *App, arg: i64) {
+    read(a);
+    if (list.all.len == 0) {
+        app.say(a, app.INFO, "no projects yet: Project: Save makes one of what is open", nil);
+        ret;
+    }
+    begin(a, "Open a Project", nil);
+    var i:    usize = 0;
+    var text: Bytes = mem.list[u8]();
+    for (i < a.asked.ids.len) {
+        mem.free(a.asked.ids.data[i]);
+        i = i + 1;
+    }
+    a.asked.ids.len = 0;
+    prompt.ask(?a.prompt, app.Q_EXT_PICK, mem.z(?a.asked.title), nil, false);
+    app.asking(a, go, nil);
+    i = 0;
+    for (i < list.all.len) {
+        val p: *Project = ?list.all.data[i];
+        text.len = 0;
+        mark(a, i, ?text);
+        if (text.len > 0) { mem.puts(?text, "  "); }
+        ending(p.folder, prompt.beside(a.u, p.name) - text.len::i32, ?text);
+        prompt.add(?a.prompt, p.name, mem.z(?text), a.asked.ids.len);
+        mem.push[str](?a.asked.ids, mem.dup(p.name));
+        i = i + 1;
+    }
+    mem.drop[u8](?text);
+}
+
+# set the title of the next question
+fun begin(a: *App, title: str, name: str) {
+    a.asked.title.len = 0;
+    mem.puts(?a.asked.title, title);
+    if (name != nil) { mem.puts(?a.asked.title, name); }
+}
+
+# ask for another name for a project
+fun rename(a: *App, name: str) {
+    ask_about(name);
+    begin(a, "Rename the Project ", name);
+    app.asking(a, renamed, nil);
+    prompt.ask(?a.prompt, app.Q_EXT, mem.z(?a.asked.title), name, true);
+}
+
+fun renamed(a: *App, answer: str) {
+    var why: Bytes = mem.list[u8]();
+    if (app.keeper.rename(a, list.about, answer, ?why)) {
+        app.say(a, app.INFO, "the project is now named ", answer);
+        # the list stays on it under its new name
+        if (list.picked != nil && str_equals(list.picked, list.about)) {
+            mem.free(list.picked);
+            list.picked = mem.dup(answer);
+        }
+    }
+    or { app.say(a, app.WARNING, "not renamed: ", mem.z(?why)); }
+    mem.drop[u8](?why);
+}
+
+fun rename_this(a: *App, arg: i64) {
+    val p: *Project = picked();
+    if (p != nil) { rename(a, p.name); }
+}
+
+fun rename_open(a: *App, arg: i64) {
+    if (a.project != nil) { rename(a, a.project); }
+    or                    { none_open(a); }
+}
+
+fun none_open(a: *App) {
+    app.say(a, app.INFO, "no project is open here: View: Projects lists them all", nil);
+}
+
+# ask whether to delete a project, saying what goes with it
+fun delete(a: *App, p: *Project) {
+    ask_about(p.name);
+    var h:    Held  = holds(p);
+    var text: Bytes = mem.list[u8]();
+    mem.puts(?text, p.name);
+    # in the window it is open in the text is still there afterwards
+    if (h.unsaved > 0 && !is_open(a, p.name)) {
+        mem.puts(?text, " and the unsaved text of ");
+        count(?text, h.unsaved, "file", "files");
+    }
+    if (!is_open(a, p.name)) { mem.puts(?text, "? Its files on disk stay as they are"); }
+    or (docs.unsaved(a) > 0) { mem.puts(?text, "? This window stays as it is, but its unsaved text is no longer kept when you quit"); }
+    or                       { mem.puts(?text, "? Its files on disk and this window stay as they are"); }
+    held_dnit(?h);
+    app.asking(a, deleted, nil);
+    app.question(a, app.ASK_EXT, "Delete the project ", mem.z(?text));
+    mem.drop[u8](?text);
+}
+
+fun deleted(a: *App, answer: str) {
+    var why: Bytes = mem.list[u8]();
+    if (app.keeper.forget(a, list.about, ?why)) { app.say(a, app.INFO, "project deleted, its files left as they are: ", list.about); }
+    or                                          { app.say(a, app.WARNING, "not deleted: ", mem.z(?why)); }
+    mem.drop[u8](?why);
+}
+
+fun delete_this(a: *App, arg: i64) {
+    val p: *Project = picked();
+    if (p != nil) { delete(a, p); }
+}
+
+fun delete_open(a: *App, arg: i64) {
+    var p: Project;
+    if (a.project == nil || !projects.of_name(a.project, ?p)) {
+        none_open(a);
+        ret;
+    }
+    delete(a, ?p);
+    projects.project_dnit(?p);
+}
+
+fun save_here(a: *App, arg: i64) {
+    commands.want(a, "project.save");
+}
+
+# what is to be known of a project at a glance, appended, or nothing
+fun mark(a: *App, at: usize, out: *Bytes) {
+    if (is_open(a, list.all.data[at].name)) { mem.puts(out, "open here"); }
+    or (list.gone.data[at])                 { mem.puts(out, "folder gone"); }
+}
+
+# the projects, their columns' names over them
+fun listed(a: *App, leaf: usize, r: geom.Rect) {
+    val u:     *ui.Ui    = a.u;
+    var box:   geom.Rect = r;
+    val top:   geom.Rect = geom.cut_top(?box, 1);
+    var i:     usize     = 0;
+    var names: i32       = 8;
+    for (i < list.all.len) {
+        names = geom.max(names, ui.text_width(list.all.data[i].name));
+        i     = i + 1;
+    }
+    var want:  [3]i32 = [3]i32{geom.min(names, 28) + 1, 12, 0};
+    var heads: [3]str = [3]str{"NAME", "STATE", "FOLDER"};
+    var right: [3]bool;
+    var at:    [3]i32;
+    var wide:  [3]i32;
+    columns.lay(?want[0], 3, top.x + 1, geom.max(top.w - 1, 0), ?at[0], ?wide[0]);
+    columns.header(u, top.y, ?heads[0], ?at[0], ?wide[0], ?right[0], 3, th.title(?u.theme, false));
+
+    var text: Bytes = mem.list[u8]();
+    layout.push(u, box, ui.Axis.column{}, 0);
+    var rw: rows.Rows = rows.begin_id(u, app.widget(a, leaf), list.all.len, layout.fill());
+    if (rw.focused) { app.holding(a, leaf, app.LIST); }
+    for (rows.next(u, ?rw)) {
+        val p:   *Project    = ?list.all.data[rw.index];
+        val rs:  ui.Response = rows.select(u, ?rw, ?list.row);
+        val st:  cell.Style  = rows.style(u, ?rw, list.row);
+        var dim: cell.Style  = st;
+        if (!(rw.index == list.row && rw.focused)) { dim.fg = u.theme.muted; }
+        columns.text(u, geom.rect(at[0], rw.rect.y, wide[0], 1), p.name, st, false);
+        text.len = 0;
+        mark(a, rw.index, ?text);
+        columns.text(u, geom.rect(at[1], rw.rect.y, wide[1], 1), mem.z(?text), dim, false);
+        text.len = 0;
+        val fw: i32 = geom.min(wide[2], geom.max(rw.rect.x + rw.rect.w - at[2], 0));
+        ending(p.folder, fw, ?text);
+        columns.text(u, geom.rect(at[2], rw.rect.y, fw, 1), mem.z(?text), dim, false);
+        if (rs.clicked)   { ui.focus(u, app.widget(a, leaf)); }
+        if (rs.activated) { commands.want(a, "projects.open"); }
+    }
+    rows.end(u, ?rw);
+    layout.pop(u);
+    mem.drop[u8](?text);
+    if (list.all.len == 0) { ui.print_in(u, geom.rect(box.x + 1, box.y, geom.max(box.w - 1, 0), 1), "no projects yet", th.muted(?u.theme)); }
+}
+
+# what is kept of the project the list is on, in words, appended
+fun kept_text(out: *Bytes) {
+    if (list.held.files == 0) { mem.puts(out, "no files"); }
+    or                        { count(out, list.held.files, "file", "files"); }
+    if (list.held.unsaved > 0) {
+        mem.puts(out, ", ");
+        mem.puti(out, list.held.unsaved::i64);
+        mem.puts(out, " with unsaved text");
+    }
+}
+
+# a folder in full, over as many rows as it takes
+# ---
+# r:      the detail
+# y:      the line it starts on
+# folder: the folder
+# ret:    the line after it
+fun folder_at(a: *App, r: geom.Rect, y: i32, folder: str) i32 {
+    var text: Bytes = mem.list[u8]();
+    short(folder, ?text);
+    val h: i32 = geom.min(popup.wrapped(mem.z(?text), r.w, MOST), geom.max(r.y + r.h - y, 0));
+    popup.print_wrapped(a.u, geom.rect(r.x, y, r.w, h), mem.z(?text), th.text(?a.u.theme));
+    mem.drop[u8](?text);
+    ret y + h;
+}
+
+# the project the list is on: its folders, what is kept of it and what can be done with it
+fun detail(a: *App, leaf: usize, r: geom.Rect) {
+    val p: *Project = picked();
+    if (p == nil) { ret; }
+    val u:    *ui.Ui     = a.u;
+    var y:    i32        = r.y;
+    var text: Bytes      = mem.list[u8]();
+    var st:   cell.Style = th.title(?u.theme, true);
+    st.attrs = st.attrs | cell.BOLD;
+    ui.print_in(u, geom.rect(r.x, y, r.w, 1), p.name, st);
+    kept_text(?text);
+    ui.print_in(u, geom.rect(r.x, y + 1, r.w, 1), mem.z(?text), th.muted(?u.theme));
+    y = folder_at(a, r, y + 3, p.folder);
+    var i: usize = 0;
+    for (i < list.held.folders.len) {
+        y = folder_at(a, r, y, list.held.folders.data[i]);
+        i = i + 1;
+    }
+    y = y + 1;
+
+    var bs:  [4]buttons.Button;
+    var why: str = "its folder is gone";
+    if (is_open(a, p.name)) { why = "open here already"; }
+    bs[0] = buttons.Button{label: "Open", command: "projects.open", ok: !is_open(a, p.name) && !list.gone.data[list.row], why: why};
+    bs[1] = buttons.Button{label: "Rename", command: "projects.rename", ok: true};
+    bs[2] = buttons.Button{label: "Delete", command: "projects.delete", ok: true};
+    var n: usize = 3;
+    if (a.folders.opened && a.project == nil) {
+        bs[3] = buttons.Button{label: "Save as a Project", command: "projects.save", ok: true};
+        n     = 4;
+    }
+    val hit: usize = buttons.draw(a, r, ?y, ?bs[0], n);
+    if (hit != buttons.NONE) {
+        aside.leave(a, leaf);
+        commands.want(a, bs[hit].command);
+    }
+    mem.drop[u8](?text);
+}
+
+val ABOUT: str = "a project opens as you left it: its tabs, panes and unsaved text";
+
+# with no project there is, how there comes to be one
+fun begin_one(a: *App, leaf: usize, r: geom.Rect) {
+    val u: *ui.Ui = a.u;
+    var y: i32    = r.y;
+    val h: i32    = geom.min(popup.wrapped(ABOUT, r.w, MOST), r.h);
+    popup.print_wrapped(u, geom.rect(r.x, y, r.w, h), ABOUT, th.muted(?u.theme));
+    y = y + h + 1;
+    var save: buttons.Button = buttons.Button{label: "Save as a Project", command: "projects.save", ok: a.folders.opened, why: "no folder is open"};
+    if (buttons.draw(a, r, ?y, ?save, 1) != buttons.NONE) {
+        ui.focus(u, app.widget(a, leaf));
+        app.holding(a, leaf, app.LIST);
+        commands.want(a, save.command);
+    }
+}
+
+# the foot of a narrow view: what is kept of the project the list is on
+fun foot(a: *App, leaf: usize, r: geom.Rect, opens: bool) {
+    var card: app.Card = app.Card{title: "Project", body: detail};
+    popup.add(?card.keys, "Enter", "Open", popup.NONE);
+    val room: geom.Rect = aside.offer(a, leaf, r, "Tab", ?card, opens);
+    var text: Bytes     = mem.list[u8]();
+    kept_text(?text);
+    ui.print_in(a.u, geom.rect(room.x + 1, room.y, geom.max(room.w - 1, 0), 1), mem.z(?text), th.muted(?a.u.theme));
+    mem.drop[u8](?text);
+}
+
+# the projects view
+# ---
+# a:    the app
+# leaf: the pane it is in
+# r:    where it is drawn
+pub fun view(a: *App, leaf: usize, r: geom.Rect) {
+    val u: *ui.Ui = a.u;
+    if (!list.made || list.turn != projects.turn || clock.now() - list.at >= STALE) { read(a); }
+    settle();
+    val body:   geom.Rect = geom.pad(r, geom.Edges{top: 1, right: 0, bottom: 0, left: 0});
+    var lr:     geom.Rect;
+    var dr:     geom.Rect;
+    val beside: bool      = aside.split(body, ?lr, ?dr);
+    val side:   geom.Rect = geom.pad(dr, geom.Edges{top: 0, right: 0, bottom: 0, left: 1});
+
+    # beside the list there is nothing for tab to go to, and it stays in the view
+    val tab:   bool = ui.active(u) && ui.focused(u, app.widget(a, leaf)) && ui.take(u, io.KEY_TAB);
+    val opens: bool = tab && !beside && list.all.len > 0;
+    listed(a, leaf, lr);
+    settle();
+    if (list.all.len > 0 && beside) { detail(a, leaf, side); }
+    or (list.all.len > 0)           { foot(a, leaf, dr, opens); }
+    or (beside)                     { begin_one(a, leaf, side); }
+    or                              { begin_one(a, leaf, geom.pad(lr, geom.Edges{top: 2, right: 0, bottom: 0, left: 1})); }
+}
+
+# the list as text, a line for each project: its name, its folder, and whether it is open
+# here or its folder is gone
+# ---
+# a:   the app
+# out: receives it
+pub fun text(a: *App, out: *Bytes) {
+    read(a);
+    var i: usize = 0;
+    for (i < list.all.len) {
+        mem.puts(out, list.all.data[i].name);
+        mem.puts(out, "  ");
+        mem.puts(out, list.all.data[i].folder);
+        if (is_open(a, list.all.data[i].name) || list.gone.data[i]) {
+            mem.puts(out, "  (");
+            mark(a, i, out);
+            mem.putc(out, ')');
+        }
+        mem.putc(out, '\n');
+        i = i + 1;
+    }
+}

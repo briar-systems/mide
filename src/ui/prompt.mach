@@ -6,6 +6,7 @@
 # and a prompt opened free takes the text itself when nothing is picked.
 
 use loom.core.cell;
+use loom.core.geom;
 use loom.core.ui;
 use mide.ui.body.matches;
 use mide.ui.popup;
@@ -106,6 +107,16 @@ pub fun typed(p: *Prompt) str {
     ret p.list.text.data;
 }
 
+# the columns the prompt has
+fun across(u: *ui.Ui) i32 {
+    ret geom.max(geom.min(WIDE, u.screen.w - 8), 16);
+}
+
+# the columns there are beside an item's label for its detail, which is left out when wider
+pub fun beside(u: *ui.Ui, label: str) i32 {
+    ret geom.max(across(u) - 8 - ui.text_width(label), 0);
+}
+
 # forget the text typed
 pub fun forget(p: *Prompt) {
     p.list.text.len     = 0;
@@ -127,12 +138,10 @@ pub fun view(u: *ui.Ui, p: *Prompt, look: cell.Style) Answer {
         enter: "Accept",
         esc:   "Cancel",
         look:  look,
-        w:     WIDE,
+        w:     across(u),
         h:     matches.height(?p.list),
         place: popup.Place.top{u.screen}
     };
-    if (h.w > u.screen.w - 8) { h.w = u.screen.w - 8; }
-    if (h.w < 16)             { h.w = 16; }
     matches.keys(?h.keys);
     popup.all(?h, ?p.keys);
 

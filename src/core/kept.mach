@@ -405,13 +405,19 @@ fun tab_of(t: *value.Table, out: *Tab) bool {
     @out       = tab(k::u8);
     out.path   = field(t, "path");
     out.opener = field(t, "opener");
-    out.title  = field(t, "title");
     out.run    = field(t, "run");
     out.cells  = field(t, "cells");
-    out.main   = at_least(number(t, "main", 0), 0)::usize;
-    out.top    = at_least(number(t, "top", 0), 0)::usize;
-    out.from   = at_least(number(t, "from", 0), 0)::usize;
-    out.left   = at_least(number(t, "left", 0), 0)::i32;
+
+    # up to 0.19 a document with no name was kept with an empty one
+    out.title = field(t, "title");
+    if (out.title != nil && out.title[0] == 0) {
+        mem.free(out.title);
+        out.title = nil;
+    }
+    out.main = at_least(number(t, "main", 0), 0)::usize;
+    out.top  = at_least(number(t, "top", 0), 0)::usize;
+    out.from = at_least(number(t, "from", 0), 0)::usize;
+    out.left = at_least(number(t, "left", 0), 0)::i32;
     val preview: opt[bool] = lookup.get_bool(t, "preview");
     out.preview = sel preview.some && preview.some;
     val cursors: *value.Array = array(t, "cursors");
@@ -586,6 +592,10 @@ test kept__a_state_reads_back_as_it_was_written {
     val odd: str = "version = 1\nlayout = \"file#1\"\n[[tab]]\nkind = \"spreadsheet\"\n[[tab]]\nkind = \"file\"\npath = \"/x\"\n";
     var o:   State;
     if (!parse_text(odd, str_len(odd), ?o) || o.tabs.len != 2 || o.tabs.data[0].kind != 0 - 1 || o.tabs.data[1].kind != FILE) { ret 12; }
+    # a document kept with an empty name has none
+    val bare: str = "version = 1\nlayout = \"file#1\"\n[[tab]]\nkind = \"file\"\ntitle = \"\"\n";
+    var e:    State;
+    if (!parse_text(bare, str_len(bare), ?e) || e.tabs.len != 1 || e.tabs.data[0].title != nil) { ret 17; }
     val later: str = "version = 2\nlayout = \"file\"\n";
     var l:     State;
     if (parse_text(later, str_len(later), ?l)) { ret 13; }

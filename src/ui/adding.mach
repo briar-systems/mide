@@ -141,7 +141,7 @@ fun added(a: *App, answer: str) {
     if (!join(a, path, ?why)) { app.say(a, app.WARNING, "not added, ", mem.z(?why)); }
     or {
         # which folders there are is kept with the project
-        val kept: bool = a.keeps || app.adopt != nil && app.adopt(a);
+        val kept: bool = app.adopt(a);
         if (kept) { app.say(a, app.INFO, "added to the project: ", app.name(a, path)); }
         or        { app.say(a, app.INFO, "added until this window closes: ", app.name(a, path)); }
     }
