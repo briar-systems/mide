@@ -38,6 +38,7 @@ use std.types.string.str_equals;
 
 val OPEN:   str = "\xe2\x96\xbe ";  # before a heading that is open
 val FOLDED: str = "\xe2\x96\xb8 ";  # before one that is folded
+val MENU:   str = " \xe2\x96\xbe";  # after what a menu says
 
 # the style a tone gives a run of text drawn over a style
 # ---
@@ -181,9 +182,12 @@ fun parts(l: *Line, from: usize, to: usize, x: i32, end: i32, right: bool, took:
 fun line(l: *Line, fold: bool) usize {
     val u:    *ui.Ui      = l.a.u;
     val r:    *panels.Row = l.r;
-    val end:  i32         = l.box.x + l.box.w;
+    var end:  i32         = l.box.x + l.box.w;
     var x:    i32         = l.box.x + 1 + r.depth::i32 * 2;
     var took: usize       = panels.NONE;
+    # what a menu says leaves its arrow room, so a narrow view still shows it is one
+    val room: i32 = end;
+    if (r.menu) { end = geom.max(end - ui.text_width(MENU), x); }
     if (fold) {
         var arrow: str = OPEN;
         if (r.folded) { arrow = FOLDED; }
@@ -204,6 +208,7 @@ fun line(l: *Line, fold: bool) usize {
             if (c < l.n && l.wide[c] > 0) { parts(l, i, k, l.at[c], geom.min(l.at[c] + l.wide[c], end), l.right[c], ?took); }
             i = k;
         }
+        if (r.menu) { ui.print_in(u, geom.rect(end, l.box.y, geom.max(room - end, 0), 1), MENU, l.st); }
         ret took;
     }
     if (r.n > 0) { x = parts(l, 0, r.n::usize, x, end, false, ?took); }
@@ -211,6 +216,10 @@ fun line(l: *Line, fold: bool) usize {
         var body: cell.Style = l.st;
         if (r.mark == 0 && !l.here) { body = toned(l.a, r.tone, l.st); }
         x = ui.print_in(u, geom.rect(x, l.box.y, geom.max(end - x, 0), 1), panels.said(l.s, r.text), body);
+    }
+    if (r.menu) {
+        x   = ui.print_in(u, geom.rect(x, l.box.y, geom.max(room - x, 0), 1), MENU, l.st);
+        end = room;
     }
     if (r.detail != 0) {
         var dim: cell.Style = l.st;
@@ -436,6 +445,7 @@ fun detail(a: *App, leaf: usize, p: *panels.Panel, r: geom.Rect) {
         if (rs.clicked) {
             ui.focus(u, detail_id(a, p));
             p.inside = true;
+            if (row.menu && row.id != 0) { go = at; }
         }
         var st: cell.Style = rows.style(u, ?list, cur);
         if (row.head) { st.attrs = st.attrs | cell.BOLD; }
@@ -577,6 +587,7 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
         if (rs.clicked) {
             hit = pressed_x(u, list.rect);
             ui.focus(u, id);
+            if (row.menu && row.id != 0) { go = i; }
         }
         var l:    Line = Line{a: a, s: ?p.list, r: row, box: list.rect, st: st, here: on && list.focused && !p.stops, stop: stop, hit: hit, at: ?cols.at[0], wide: ?cols.wide[0], right: ?cols.right[0], n: cols.n};
         val fold: bool = panels.foldable(p, row);

@@ -310,10 +310,11 @@ fun opened(c: *calls.Call, at: ptr, gave: ptr) {
 }
 
 fun pick(c: *vm.Call) vm.Value {
-    if (!may_ask(c)) { ret vm.NIL; }
+    if (read.arg_text(c, 3)[0] != 0 && !host.needs(c, vm.host(c), host.V1_7, "a list that opens on an item")) { ret vm.NIL; }
+    if (!may_ask(c))                                                                                          { ret vm.NIL; }
     val m:    *vm.Vm        = c.vm;
     val list: vm.Value      = vm.arg(c, 1);
-    var q:    host.Question = host.Question{kind: host.PICK, title: read.arg_text(c, 0), start: "", items: mem.list[host.Item]()};
+    var q:    host.Question = host.Question{kind: host.PICK, title: read.arg_text(c, 0), start: read.arg_text(c, 3), items: mem.list[host.Item]()};
     fin { mem.drop[host.Item](?q.items); }
     var n: usize = 0;
     if (vm.is_array(list)) { n = vm.len(list)::usize; }

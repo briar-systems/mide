@@ -203,6 +203,7 @@ pub rec Row {
     head:   bool;
     depth:  u8;
     folded: bool;
+    menu:   bool;
     parts:  u32;
     n:      u32;
     cells:  bool;
@@ -221,6 +222,7 @@ one row, its texts places in its sheet's store
 | `head` | `bool` | it is a heading over the rows after it |
 | `depth` | `u8` | how far in it is set |
 | `folded` | `bool` | a heading whose rows are hidden |
+| `menu` | `bool` | choosing it opens a list to pick from, which one press does |
 | `parts` | `u32` | its first part in its sheet |
 | `n` | `u32` | how many parts it has, 0 for a row of text |
 | `cells` | `bool` | its parts are set in the panel's columns, each by its cell |

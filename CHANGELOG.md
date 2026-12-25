@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-24
+
+### Added
+
+- A row of an extension's view can be a menu (`menu: true`): the editor draws ▾ after it and one press chooses it. This is api 1.7 (#213).
+- A list an extension asks to pick from can open on one of its items, as the current one (`at`) (#213).
+
+### Changed
+
+- What a list to pick from says is cut short with … where it does not fit, where the text on the right was left out, and typing finds an item by that text too, after those found by name (#213).
+
 ## [0.20.1] - 2026-12-24
 
 ### Fixed
@@ -374,7 +385,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.20.1...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/briar-systems/mide/compare/v0.20.1...v0.21.0
 [0.20.1]: https://github.com/briar-systems/mide/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/briar-systems/mide/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/briar-systems/mide/compare/v0.18.0...v0.19.0

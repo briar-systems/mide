@@ -60,7 +60,8 @@ pub rec Api {
 # folder, in place of runs. 1.4: what a narrow view says of the row its detail is of. 1.5: the
 # width of a detail and its detail_resized. 1.6: the folders of the project, the one being
 # worked in, the events of both, tasks offered for one of them, and a setting as it holds for a
-# path
+# path. 1.7: rows that are menus, and
+# a list to pick from that opens on one of them
 pub val V1_0: Api = Api{major: 1, minor: 0};
 pub val V1_1: Api = Api{major: 1, minor: 1};
 pub val V1_2: Api = Api{major: 1, minor: 2};
@@ -68,6 +69,7 @@ pub val V1_3: Api = Api{major: 1, minor: 3};
 pub val V1_4: Api = Api{major: 1, minor: 4};
 pub val V1_5: Api = Api{major: 1, minor: 5};
 pub val V1_6: Api = Api{major: 1, minor: 6};
+pub val V1_7: Api = Api{major: 1, minor: 7};
 
 # the release an api was first given in
 # ---
@@ -80,7 +82,7 @@ rec Level {
 
 # the api each release gives, oldest first. a release gives the api of the last row at or
 # before it, so a release that adds to the mide.* modules is a row here
-val LEVELS_N: usize           = 7;
+val LEVELS_N: usize           = 8;
 val LEVELS:   [LEVELS_N]Level = [LEVELS_N]Level{
     Level{mide: Version{major: 0, minor: 1, patch: 0}, api: V1_0},
     Level{mide: Version{major: 0, minor: 2, patch: 0}, api: V1_1},
@@ -88,7 +90,8 @@ val LEVELS:   [LEVELS_N]Level = [LEVELS_N]Level{
     Level{mide: Version{major: 0, minor: 7, patch: 0}, api: V1_3},
     Level{mide: Version{major: 0, minor: 15, patch: 0}, api: V1_4},
     Level{mide: Version{major: 0, minor: 16, patch: 0}, api: V1_5},
-    Level{mide: Version{major: 0, minor: 19, patch: 0}, api: V1_6}
+    Level{mide: Version{major: 0, minor: 19, patch: 0}, api: V1_6},
+    Level{mide: Version{major: 0, minor: 21, patch: 0}, api: V1_7}
 };
 
 # whether one release came before another
@@ -286,7 +289,8 @@ pub rec Item {
 # owner: the extension that asks
 # hook:  the function the answer goes to
 # title: what the box is headed, or the question
-# start: the text a line or a text starts as, "" for none
+# start: the text a line or a text starts as, or for PICK the id of the item the list opens
+#        on, "" for none
 # items: for PICK, what there is to pick among
 # like:  for TEXT, a file's name or ending that says its language, "" for none
 pub rec Question {
@@ -692,10 +696,11 @@ test api_of__a_release_gives_the_api_of_the_last_level_at_or_before_it {
     if (!satisfies(api_of(Version{major: 0, minor: 15, patch: 0}), V1_4) || satisfies(api_of(Version{major: 0, minor: 14, patch: 9}), V1_4)) { ret 8; }
     if (!satisfies(api_of(Version{major: 0, minor: 16, patch: 0}), V1_5) || satisfies(api_of(Version{major: 0, minor: 15, patch: 9}), V1_5)) { ret 9; }
     if (!satisfies(api_of(Version{major: 0, minor: 19, patch: 0}), V1_6) || satisfies(api_of(Version{major: 0, minor: 18, patch: 9}), V1_6)) { ret 10; }
-    if (!satisfies(api(), V1_6))                                                                                                             { ret 3; }
+    if (!satisfies(api_of(Version{major: 0, minor: 21, patch: 0}), V1_7) || satisfies(api_of(Version{major: 0, minor: 20, patch: 9}), V1_7)) { ret 11; }
+    if (!satisfies(api(), V1_7))                                                                                                             { ret 3; }
     var from: Version;
-    if (!given_from(V1_0, ?from) || from.minor != 1 || !given_from(V1_1, ?from) || from.minor != 2 || !given_from(V1_2, ?from) || from.minor != 5 || !given_from(V1_3, ?from) || from.minor != 7 || !given_from(V1_4, ?from) || from.minor != 15 || !given_from(V1_5, ?from) || from.minor != 16 || !given_from(V1_6, ?from) || from.minor != 19) { ret 4; }
-    if (given_from(Api{major: 1, minor: 9}, ?from) || given_from(Api{major: 2, minor: 0}, ?from))                                                                                                                                                                                                                                                 { ret 5; }
+    if (!given_from(V1_0, ?from) || from.minor != 1 || !given_from(V1_1, ?from) || from.minor != 2 || !given_from(V1_2, ?from) || from.minor != 5 || !given_from(V1_3, ?from) || from.minor != 7 || !given_from(V1_4, ?from) || from.minor != 15 || !given_from(V1_5, ?from) || from.minor != 16 || !given_from(V1_6, ?from) || from.minor != 19 || !given_from(V1_7, ?from) || from.minor != 21) { ret 4; }
+    if (given_from(Api{major: 1, minor: 9}, ?from) || given_from(Api{major: 2, minor: 0}, ?from))                                                                                                                                                                                                                                                                                                 { ret 5; }
 }
 
 test version_read__takes_major_minor_patch_and_orders_them {

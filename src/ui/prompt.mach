@@ -97,6 +97,11 @@ pub fun add(p: *Prompt, label: str, detail: str, tag: usize) {
     matches.add(?p.list, label, detail, tag);
 }
 
+# highlight the item a tag names, once it is added
+pub fun light(p: *Prompt, tag: usize) {
+    matches.light(?p.list, tag);
+}
+
 # the label of the item a tag names, borrowed until the next question, or nil
 pub fun label(p: *Prompt, tag: usize) str {
     ret matches.label(?p.list, tag);
@@ -112,7 +117,7 @@ fun across(u: *ui.Ui) i32 {
     ret geom.max(geom.min(WIDE, u.screen.w - 8), 16);
 }
 
-# the columns there are beside an item's label for its detail, which is left out when wider
+# the columns there are beside an item's label for its detail, which is cut short when wider
 pub fun beside(u: *ui.Ui, label: str) i32 {
     ret geom.max(across(u) - 8 - ui.text_width(label), 0);
 }

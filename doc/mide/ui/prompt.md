@@ -26,9 +26,10 @@ Uses types from [`mide.ui.body.matches`](body/matches.md), [`mide.ui.popup`](pop
 | [`edit`](#edit) | have the text the prompt opened on edited, where it would be replaced by the first key |
 | [`offer`](#offer) | offer the text as it stands on a row under the matches |
 | [`add`](#add) | add an item to pick from |
+| [`light`](#light) | highlight the item a tag names, once it is added |
 | [`label`](#label) | the label of the item a tag names, borrowed until the next question, or nil |
 | [`typed`](#typed) | the text typed |
-| [`beside`](#beside) | the columns there are beside an item's label for its detail, which is left out when wider |
+| [`beside`](#beside) | the columns there are beside an item's label for its detail, which is cut short when wider |
 | [`forget`](#forget) | forget the text typed |
 | [`view`](#view) | draw the prompt while it is open and report what came of it |
 
@@ -150,6 +151,14 @@ add an item to pick from
 | `detail` | shown beside it, copied, or nil |
 | `tag` | the host's number for it |
 
+### light
+
+```mach
+pub fun light(p: *Prompt, tag: usize)
+```
+
+highlight the item a tag names, once it is added
+
 ### label
 
 ```mach
@@ -172,7 +181,7 @@ the text typed
 pub fun beside(u: *loom.core.ui.Ui, label: str) i32
 ```
 
-the columns there are beside an item's label for its detail, which is left out when wider
+the columns there are beside an item's label for its detail, which is cut short when wider
 
 ### forget
 
