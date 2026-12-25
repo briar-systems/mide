@@ -171,7 +171,7 @@ a question a program asks, its texts the program's own until the call returns
 | `owner` | `u16` | the extension that asks |
 | `hook` | `u32` | the function the answer goes to |
 | `title` | `str` | what the box is headed, or the question |
-| `start` | `str` | the text a line or a text starts as, "" for none |
+| `start` | `str` | the text a line or a text starts as, or for PICK the id of the item the list opens on, "" for none |
 | `items` | `Vector[Item]` | for PICK, what there is to pick among |
 | `like` | `str` | for TEXT, a file's name or ending that says its language, "" for none |
 

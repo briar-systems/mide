@@ -9,6 +9,7 @@ Source: [`src/text/fuzzy.mach`](../../../src/text/fuzzy.mach)
 | Functions | |
 | :--- | :--- |
 | [`score`](#score) | how well some typed text matches a label: its characters in order, scored higher when they run together and when they start a word, -1 when they are not all there |
+| [`holds`](#holds) | whether a text holds what was typed as it was typed, whatever the case |
 
 ---
 
@@ -29,4 +30,19 @@ they run together and when they start a word, -1 when they are not all there
 | `f` | the typed text |
 | `n` | its length |
 | **returns** | the score, higher the better |
+
+### holds
+
+```mach
+pub fun holds(text: str, f: *u8, n: usize) bool
+```
+
+whether a text holds what was typed as it was typed, whatever the case
+
+| Parameter | |
+| :--- | :--- |
+| `text` | the text |
+| `f` | the typed text |
+| `n` | its length |
+| **returns** | whether it is somewhere in the text |
 

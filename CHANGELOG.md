@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A row of an extension's view can be a menu (`menu: true`): the editor draws ▾ after it and one press chooses it. This is api 1.7 (#213).
+- A list an extension asks to pick from can open on one of its items, as the current one (`at`) (#213).
+
+### Changed
+
+- What a list to pick from says is cut short with … where it does not fit, where the text on the right was left out, and typing finds an item by that text too, after those found by name (#213).
 
 ## [0.20.1] - 2026-12-24
 

@@ -449,6 +449,10 @@ fun ask(ctx: ptr, q: *host.Question) {
     }
     mem.puts(?s.out, "pick");
     word(s, q.title);
+    if (q.start[0] != 0) {
+        mem.puts(?s.out, " at");
+        word(s, q.start);
+    }
     mem.putc(?s.out, '\n');
     var i: usize = 0;
     for (i < q.items.len) {
@@ -2524,6 +2528,10 @@ test play__a_row_is_a_menu_from_the_release_that_gave_it {
         \\
     ;
     if (!str_equals(mem.z(?out), want)) { ret 3; }
+
+    # a list opens on the item it is told of
+    write_as(dir, "main.mevl", "use mide.command\nuse mide.editor\ncommand.add(command.spec{name: \"mn.ask\", title: \"Ask\", run: fun() do\n    editor.pick(\"Which\", [editor.item{id: \"a\", label: \"A\"}, editor.item{id: \"b\", label: \"B\"}], fun(id: str) do end, \"b\")\nend})\n");
+    if (!played(x, "run mn.ask\n", ?out, ?why) || !has(mem.z(?out), "pick Which at b\n")) { ret 6; }
 
     # a heading folds instead, and an older mide has no menus
     write_as(dir, "main.mevl", "use mide.view\nview.add(view.spec{name: \"mn.v\", title: \"V\"})\nview.rows(\"mn.v\", [view.row{id: \"h\", head: true, text: \"H\", menu: true}])\n");

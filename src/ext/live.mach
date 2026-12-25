@@ -32,6 +32,7 @@ use std.types.bool.false;
 use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
+use std.types.string.str_equals;
 use std.types.string.str_len;
 use std.types.view.View;
 
@@ -251,6 +252,11 @@ fun ask(ctx: ptr, q: *host.Question) {
         if (detail[0] == 0) { detail = nil; }
         prompt.add(?a.prompt, it.label, detail, a.asked.ids.len);
         mem.push[str](?a.asked.ids, mem.dup(it.id));
+        i = i + 1;
+    }
+    i = 0;
+    for (q.start[0] != 0 && i < q.items.len) {
+        if (str_equals(q.items.data[i].id, q.start)) { prompt.light(?a.prompt, i); }
         i = i + 1;
     }
 }

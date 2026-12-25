@@ -4,7 +4,8 @@
 
 a popup's body that narrows a list as text is typed over it
 
-the list is narrowed and ordered by a fuzzy match of the text, the best first. the text as
+the list is narrowed and ordered by a fuzzy match of the text, the best first, with those
+whose detail alone holds it after them. the text as
 it stands can be offered on a row of its own under the matches, so it can be chosen over
 them. a match pressed or entered confirms the popup, and chosen says what it was.
 
@@ -31,6 +32,7 @@ Uses types from [`mide.ui.popup`](../popup.md).
 | [`hit`](#hit-1) | the label of a match, the best first |
 | [`listed`](#listed) | the rows listed: the matches, and the text as it stands where that is offered |
 | [`chosen`](#chosen-1) | what the highlighted row is |
+| [`light`](#light) | highlight the item a tag names, where it is among the matches |
 | [`height`](#height) | the rows the body takes: the text, and the list under it |
 | [`keys`](#keys) | name the keys the body takes |
 | [`body`](#body) | draw the text and the list under it and take their keys |
@@ -60,7 +62,7 @@ one thing to pick
 | Field | Type | |
 | :--- | :--- | :--- |
 | `label` | `str` | what is matched and shown, owned |
-| `detail` | `str` | shown faint beside it, owned, or nil |
+| `detail` | `str` | shown faint beside it, and matched where the label is not, owned, or nil |
 | `tag` | `usize` | the caller's own number for it |
 
 ### Hit
@@ -221,6 +223,14 @@ pub fun chosen(m: *Matches) Chosen
 ```
 
 what the highlighted row is
+
+### light
+
+```mach
+pub fun light(m: *Matches, tag: usize)
+```
+
+highlight the item a tag names, where it is among the matches
 
 ### height
 

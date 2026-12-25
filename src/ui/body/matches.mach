@@ -1,6 +1,7 @@
 # a popup's body that narrows a list as text is typed over it
 #
-# the list is narrowed and ordered by a fuzzy match of the text, the best first. the text as
+# the list is narrowed and ordered by a fuzzy match of the text, the best first, with those
+# whose detail alone holds it after them. the text as
 # it stands can be offered on a row of its own under the matches, so it can be chosen over
 # them. a match pressed or entered confirms the popup, and chosen says what it was.
 
@@ -26,11 +27,15 @@ pub val CAP: usize = 512;  # bytes of text typed
 
 val SHOWN_MAX: usize = 400;  # matches kept, the best first
 val TALL:      i32   = 14;   # rows of list shown at most
+val GAP:       i32   = 2;    # columns between a label and its detail
+
+val BESIDE:   i32   = 0 - 1000000;  # the score of a match by the detail alone, under any by a label
+val BESIDE_N: usize = 2;            # the least typed that is looked for in details
 
 # one thing to pick
 # ---
 # label:  what is matched and shown, owned
-# detail: shown faint beside it, owned, or nil
+# detail: shown faint beside it, and matched where the label is not, owned, or nil
 # tag:    the caller's own number for it
 pub rec Item {
     label:  str;
@@ -171,13 +176,28 @@ pub fun chosen(m: *Matches) Chosen {
     ret Chosen.nothing{};
 }
 
+# highlight the item a tag names, where it is among the matches
+pub fun light(m: *Matches, tag: usize) {
+    if (m.stale) { narrow(m); }
+    var i: usize = 0;
+    for (i < m.hits.len) {
+        if (m.items.data[m.hits.data[i].item].tag == tag) {
+            m.row = i;
+            ret;
+        }
+        i = i + 1;
+    }
+}
+
 # work out which items the text matches, best first
 fun narrow(m: *Matches) {
     m.hits.len = 0;
     var i: usize = 0;
     for (i < m.items.len) {
-        val sc: i32 = fuzzy.score(m.items.data[i].label, m.text.data, m.text.len);
-        if (sc >= 0 || m.text.len == 0) {
+        val it: *Item = ?m.items.data[i];
+        var sc: i32   = fuzzy.score(it.label, m.text.data, m.text.len);
+        if (sc < 0 && m.text.len >= BESIDE_N && it.detail != nil && fuzzy.holds(it.detail, m.text.data, m.text.len)) { sc = BESIDE; }
+        if (sc >= 0 || sc == BESIDE || m.text.len == 0) {
             # insertion into the best SHOWN_MAX, the order of equals kept
             var at: usize = m.hits.len;
             for (at > 0 && m.hits.data[at - 1].score < sc) { at = at - 1; }
@@ -255,12 +275,16 @@ pub fun body(u: *ui.Ui, pop: *popup.Popup, m: *Matches) {
         if (pick.clicked) { popup.confirm(pop); }
         val line: geom.Rect  = geom.pad(rw.rect, geom.Edges{top: 0, right: 1, bottom: 0, left: 1});
         val st:   cell.Style = rows.style(u, ?rw, m.row);
-        val end:  i32        = ui.print_in(u, line, label, st);
-        if (detail != nil) {
+        # where the two do not fit, each is cut short, and neither under half of the line
+        var dw: i32 = 0;
+        if (detail != nil && detail[0] != 0) { dw = ui.text_width(detail) + GAP; }
+        val lw: i32 = ui.text_width(label);
+        if (lw + dw > line.w) { dw = geom.min(dw, geom.max(line.w - lw, line.w / 2)); }
+        ui.print_in(u, geom.rect(line.x, line.y, line.w - dw, 1), label, st);
+        if (dw > GAP) {
             var faint: cell.Style = th.muted(?u.theme);
             if (rw.index == m.row) { faint = st; }
-            val dw: i32 = ui.text_width(detail);
-            if (line.x + line.w - dw > end + 1) { ui.print(u, line.x + line.w - dw, line.y, detail, faint); }
+            ui.print_in(u, geom.rect(line.x + line.w - dw + GAP, line.y, dw - GAP, 1), detail, faint);
         }
     }
     rows.end(u, ?rw);
@@ -300,5 +324,32 @@ test chosen__is_the_match_then_the_text_offered {
     val typed: Chosen = chosen(?m);
     if (!sel typed.typed || listed(?m) != 1) { ret 3; }
     if (height(?m) != 2)                     { ret 4; }
+    free(?m);
+}
+
+test narrow__lists_a_match_by_the_detail_after_those_by_the_label {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 9; }
+    mem.a = ?al;
+
+    var m: Matches;
+    init(?m);
+    begin(?m, nil);
+    add(?m, "web", "trunk", 1);
+    add(?m, "left", "fix/9", 2);
+    add(?m, "trunk-tools", "main", 3);
+    # a list opens on the one it is told of
+    light(?m, 2);
+    if (m.row != 1) { ret 1; }
+
+    field.set(?m.text, "Trunk", 5);
+    m.stale = true;
+    if (listed(?m) != 2 || m.items.data[m.hits.data[0].item].tag != 3 || m.items.data[m.hits.data[1].item].tag != 1) { ret 2; }
+
+    # one letter is too little to look for in details
+    field.set(?m.text, "9", 1);
+    m.stale = true;
+    if (listed(?m) != 0) { ret 3; }
     free(?m);
 }

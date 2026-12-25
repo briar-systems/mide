@@ -60,7 +60,8 @@ pub rec Api {
 # folder, in place of runs. 1.4: what a narrow view says of the row its detail is of. 1.5: the
 # width of a detail and its detail_resized. 1.6: the folders of the project, the one being
 # worked in, the events of both, tasks offered for one of them, and a setting as it holds for a
-# path. 1.7: rows that are menus
+# path. 1.7: rows that are menus, and
+# a list to pick from that opens on one of them
 pub val V1_0: Api = Api{major: 1, minor: 0};
 pub val V1_1: Api = Api{major: 1, minor: 1};
 pub val V1_2: Api = Api{major: 1, minor: 2};
@@ -288,7 +289,8 @@ pub rec Item {
 # owner: the extension that asks
 # hook:  the function the answer goes to
 # title: what the box is headed, or the question
-# start: the text a line or a text starts as, "" for none
+# start: the text a line or a text starts as, or for PICK the id of the item the list opens
+#        on, "" for none
 # items: for PICK, what there is to pick among
 # like:  for TEXT, a file's name or ending that says its language, "" for none
 pub rec Question {
