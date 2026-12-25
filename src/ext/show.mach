@@ -209,6 +209,7 @@ fun take_row(c: *vm.Call, x: *Ext, m: *vm.Vm, of: vm.Value, s: *panels.Sheet, ce
     r.head   = read.flag(m, of, "head");
     r.depth  = read.count(m, of, "depth", DEEPEST)::u8;
     r.folded = read.flag(m, of, "folded");
+    r.menu   = read.flag(m, of, "menu");
     r.tone   = panels.PLAIN;
     val t: usize = tone(c, x, read.text(m, of, "tone"));
     if (t == panels.TONES && c != nil) { ret false; }
@@ -216,7 +217,12 @@ fun take_row(c: *vm.Call, x: *Ext, m: *vm.Vm, of: vm.Value, s: *panels.Sheet, ce
     val parts: usize = read.len(m, of, "parts");
     val given: usize = read.len(m, of, "cells");
     if ((parts > 0 || given > 0 || r.folded) && c != nil && !host.needs(c, x, host.V1_1, "a row of parts, of cells or folded")) { ret false; }
-    if (parts > 0 && !add_parts(c, x, m, vm.at(m, of, "parts"), s, ?r, 0))                                                      { ret false; }
+    if (r.menu && c != nil && !host.needs(c, x, host.V1_7, "a row that is a menu"))                                             { ret false; }
+    if (r.menu && r.head && c != nil) {
+        vm.fail(c, "a heading folds, so it cannot be a menu");
+        ret false;
+    }
+    if (parts > 0 && !add_parts(c, x, m, vm.at(m, of, "parts"), s, ?r, 0)) { ret false; }
     if (given > 0 && parts == 0) {
         r.cells = true;
         var k: usize = 0;

@@ -793,6 +793,7 @@ fun put_parts(s: *panels.Sheet, r: *panels.Row, stop: usize, out: *Bytes) {
         mem.puts(out, panels.TONE_NAMES[r.tone]);
     }
     if (r.head && r.folded) { mem.puts(out, " folded"); }
+    if (r.menu)             { mem.puts(out, " menu"); }
     mem.putc(out, '\n');
 }
 
@@ -2483,4 +2484,51 @@ test run_file__an_authors_own_test_is_given_the_disk_and_input_the_editor_holds_
     if (load.start(x) || !has(mem.z(?x.said), "'std.file.read'")) { ret 5; }
     write_as(dir, "main.mevl", "use std.console\nfun ask() str do ret console.read() end\n");
     if (load.start(x) || !has(mem.z(?x.said), "'std.console.read'")) { ret 6; }
+}
+
+test play__a_row_is_a_menu_from_the_release_that_gave_it {
+    var al:   A.Allocator;
+    val made: err[A.Error] = pages.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    val dir: str = load.scratch();
+    if (dir == nil) { ret 70; }
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+    val source: str =
+        \\use mide.editor
+        \\use mide.view
+        \\
+        \\view.add(view.spec{name: "mn.v", title: "V", pick: fun(id: str) do editor.say("open {id}") end})
+        \\view.rows("mn.v", [view.row{id: "of", text: "main", menu: true}, view.row{id: "b", text: "b"}])
+    ;
+    write_as(dir, "extension.toml", "id = \"mn\"\nmide = \"0.21.0\"\n");
+    write_as(dir, "main.mevl", source);
+    val x:   *Ext  = host.at(dir, host.LOCAL);
+    var out: Bytes = mem.list[u8]();
+    var why: Bytes = mem.list[u8]();
+    fin {
+        mem.drop[u8](?out);
+        mem.drop[u8](?why);
+    }
+    if (!played(x, "choose mn.v of\n", ?out, ?why)) { ret 2; }
+    val want: str =
+        \\> start
+        \\view mn.v V
+        \\> row main id of menu
+        \\  row b id b
+        \\> choose mn.v of
+        \\say "open of"
+        \\
+    ;
+    if (!str_equals(mem.z(?out), want)) { ret 3; }
+
+    # a heading folds instead, and an older mide has no menus
+    write_as(dir, "main.mevl", "use mide.view\nview.add(view.spec{name: \"mn.v\", title: \"V\"})\nview.rows(\"mn.v\", [view.row{id: \"h\", head: true, text: \"H\", menu: true}])\n");
+    if (played(x, "", ?out, ?why) || !has(mem.z(?why), "a heading folds, so it cannot be a menu")) { ret 4; }
+    write_as(dir, "extension.toml", "id = \"mn\"\nmide = \"0.20.0\"\n");
+    write_as(dir, "main.mevl", source);
+    if (played(x, "", ?out, ?why) || !has(mem.z(?why), "a row that is a menu")) { ret 5; }
 }

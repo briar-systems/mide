@@ -116,6 +116,7 @@ pub rec Part {
 # head:   it is a heading over the rows after it
 # depth:  how far in it is set
 # folded: a heading whose rows are hidden
+# menu:   choosing it opens a list to pick from, which one press does
 # parts:  its first part in its sheet
 # n:      how many parts it has, 0 for a row of text
 # cells:  its parts are set in the panel's columns, each by its cell
@@ -128,6 +129,7 @@ pub rec Row {
     head:   bool;
     depth:  u8;
     folded: bool;
+    menu:   bool;
     parts:  u32;
     n:      u32;
     cells:  bool;
