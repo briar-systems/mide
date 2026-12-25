@@ -1,6 +1,6 @@
 [project]
 id = "mide"
-version = "0.21.0"
+version = "0.21.1"
 mach = "^8.24.0"
 src = "src"
 work = "out/{target.name}/{profile.name}"
@@ -73,7 +73,7 @@ pin = "6c01fa4db15c80ab4dbf29b76c6c513d00f53ae4"
 [dep.mevl]
 git = "https://github.com/briar-systems/mevl"
 version = "^0.11.0"
-pin = "97f871366018c7bfaf8d3366dc19a8f8aa828766"
+pin = "3afae203e8418c72395927a6e57ae1be50172edf"
 
 [dep.regex]
 git = "https://github.com/briar-systems/mach-regex"

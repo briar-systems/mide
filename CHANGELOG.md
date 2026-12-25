@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-25
+
+### Fixed
+
+- A session no longer ends with a segfault now and then as an extension works, as the Git extension does each time the repository changes (#215).
+- An `int` an extension writes as a field of a plain record is stored as itself, and an `any` holding an `int` compares right with a constant in a condition. Both come with mevl 0.11.1.
+
 ## [0.21.0] - 2026-12-24
 
 ### Added
@@ -385,7 +392,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.21.1...HEAD
+[0.21.1]: https://github.com/briar-systems/mide/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/briar-systems/mide/compare/v0.20.1...v0.21.0
 [0.20.1]: https://github.com/briar-systems/mide/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/briar-systems/mide/compare/v0.19.0...v0.20.0
