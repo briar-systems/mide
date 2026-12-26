@@ -18,6 +18,7 @@ Source: [`src/ui/names.mach`](../../../src/ui/names.mach)
 
 | Functions | |
 | :--- | :--- |
+| [`latest`](#latest) | the name that leads a row where the view goes to the latest of its things by itself |
 | [`draw`](#draw) | draw a row of names along the top of a view |
 
 ---
@@ -69,6 +70,18 @@ what was done to a row
 | `shut` | `usize` | the name pressed with the middle button, as closes a tab, or NONE |
 
 ## Functions
+
+### latest
+
+```mach
+pub fun latest(on: bool) Name
+```
+
+the name that leads a row where the view goes to the latest of its things by itself
+
+| Parameter | |
+| :--- | :--- |
+| `on` | it does, none having been picked |
 
 ### draw
 

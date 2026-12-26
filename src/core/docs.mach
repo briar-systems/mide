@@ -201,17 +201,48 @@ fun tuck(a: *App, d: *Doc, stay: views.Stay) {
     if (panes.at(?a.lay, leaf).tabs.len > 1) { panes.at(?a.lay, leaf).tab = was; }
 }
 
+# take back the tabs lent for what an agent left unsaved, once it is saved. one that was
+# looked at is the user's from then on
+fun lent_back(a: *App) {
+    var i: usize = 0;
+    for (i < a.lay.nodes.len) {
+        var k: usize = 0;
+        for (panes.leaf(?a.lay, i) && k < panes.at(?a.lay, i).tabs.len) {
+            val p:    *panes.Node = panes.at(?a.lay, i);
+            val t:    *panes.Tab  = ?p.tabs.data[k];
+            val mine: bool        = p.tab == k && !p.folded;
+            if (t.lent && mine) { t.lent = false; }
+            if (!t.lent || doc.dirty((t.item::*doc.View).doc)) {
+                k = k + 1;
+                cnt;
+            }
+            # the document stays, in no tab, as it was before
+            views.take(a, i, k);
+        }
+        i = i + 1;
+    }
+}
+
+# mark the tab a document was just given as lent
+fun lend(a: *App, d: *Doc) {
+    var tab:  usize = 0;
+    val leaf: usize = panes.find(?a.lay, app.DOC, d.v, ?tab);
+    if (leaf != panes.NONE) { panes.at(?a.lay, leaf).tabs.data[tab].lent = true; }
+}
+
 # look after the tabs that are previews, and the documents that have no tab, which an agent left so
 #
 # a preview that was changed is kept.
 #
 # the user sees what is unsaved, and a project keeps it, by its tab, so one with changes not
-# on disk is given one. the others are kept for their undo, the newest BARE of them, and one
-# whose file is gone is let go of, as there is nothing left it is a copy of.
+# on disk is lent one until they are saved. the others are kept for their undo, the newest
+# BARE of them and those an agent is in, and one whose file is gone is let go of, as there is
+# nothing left it is a copy of.
 # ---
 # a: the app
 pub fun tend(a: *App) {
     views.settle(a);
+    lent_back(a);
     var bare: usize = 0;
     var i:    usize = a.docs.len;
     for (i > 0) {
@@ -220,8 +251,10 @@ pub fun tend(a: *App) {
         if (app.tabbed(a, d)) { cnt; }
         if (doc.dirty(d)) {
             tuck(a, d, views.KEPT);
+            lend(a, d);
             cnt;
         }
+        if (d.guests.len > 0) { cnt; }
         bare = bare + 1;
         if (bare > BARE || !d.disk.there) { views.let_go(a, d); }
     }
@@ -564,7 +597,8 @@ pub fun save(a: *App, d: *Doc) bool {
         ret false;
     }
     d.saved = d.rev;
-    views.keep(a, d);
+    # an agent saving what it changed leaves a preview one
+    if (!d.theirs) { views.keep(a, d); }
     disk.matched(d);
     servers.saved(a, d);
     calls.event(calls.SAVE, d.path);

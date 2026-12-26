@@ -100,6 +100,7 @@ pub rec Tab {
     kind:    u8;
     item:    ptr;
     preview: bool;
+    lent:    bool;
 }
 ```
 
@@ -110,6 +111,7 @@ one tab
 | `kind` | `u8` | what it shows |
 | `item` | `ptr` | which one, for a kind with several, or nil |
 | `preview` | `bool` | it shows a file that is only looked at, and the next one looked at takes its place. a pane has one such at most |
+| `lent` | `bool` | it is there for as long as what an agent left in it is not saved, and is not the user's until they look at it |
 
 ### Node
 

@@ -33,6 +33,7 @@ use mide.mcp.bridge;
 use mide.sys.proc;
 use looks: mide.sys.watch;
 use mide.ui.adding;
+use mide.ui.agentfile;
 use mide.ui.choosing;
 use extview: mide.ui.extensions;
 use mide.ui.layout;
@@ -368,6 +369,7 @@ fun begin(argc: i64, argv: **u8) i64 {
     projview.declare();
     extview.declare();
     shellview.declare();
+    agentfile.declare();
     settings.declare();
     host.settings = ?a.cfg;
     host.attach(running.editor(?a));

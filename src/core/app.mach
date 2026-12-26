@@ -14,6 +14,7 @@ use loom.core.io;
 use loom.core.session;
 use loom.core.ui;
 use loom.widgets.field;
+use mide.base.clock;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.pairs;
@@ -59,6 +60,7 @@ use std.types.bool.true;
 use std.types.error.err;
 use std.types.size.usize;
 use std.types.string.str;
+use std.types.string.str_equals;
 use std.types.string.str_len;
 
 # what holds the keyboard
@@ -87,9 +89,12 @@ pub val PANEL:      Kind  = 9;  # a list an extension fills, which one its item 
 pub val TASKS:      Kind  = 10;
 pub val PROJECTS:   Kind  = 11;
 pub val SHELL:      Kind  = 12;
-pub val CANVAS:     Kind  = 13;
-pub val KINDS:      usize = 14;
-pub val OPENED:     usize = 13;  # the kinds a user opens and an arrangement names: the rest are an agent's
+pub val AGENT_FILE: Kind  = 13;
+pub val CANVAS:     Kind  = 14;
+pub val KINDS:      usize = 15;
+pub val OPENED:     usize = 14;  # the kinds a user opens and an arrangement names: the rest are an agent's
+
+val REST: i64 = 600000;  # how long one of a client's agents is still before it is taken to be done
 
 pub val CHOOSE_CAP: usize = 128;  # bytes of an empty pane's search
 
@@ -110,6 +115,7 @@ pub rec Chooser {
 pub val DOCK_NONE:   u8 = 0;  # where a document was last
 pub val DOCK_LEFT:   u8 = 1;
 pub val DOCK_BOTTOM: u8 = 2;
+pub val DOCK_BESIDE: u8 = 3;  # beside the documents, whose pane it halves
 
 # one kind of view: a row here and its function in the shell's table are all a new one takes
 # ---
@@ -146,6 +152,7 @@ pub val VIEWS: [KINDS]Info = [KINDS]Info{
     Info{name: "tasks", title: "Tasks", widget: "tasks", zone: LIST, dock: DOCK_NONE, group: 0, about: "what builds, runs and tests, to read and change", shows: "view.tasks"},
     Info{name: "projects", title: "Projects", widget: "projects", zone: LIST, dock: DOCK_NONE, group: 0, about: "the projects there are, to open and change", shows: "view.projects"},
     Info{name: "shell", title: "Agent Shell", widget: "shells", zone: DRAWN, dock: DOCK_BOTTOM, group: 3, about: "the commands agents ran", shows: "view.shell"},
+    Info{name: "agent-file", title: "Agent File", widget: "agentfile", zone: LIST, dock: DOCK_BESIDE, group: 0, about: "the file an agent is in, as it works", shows: "view.agent_file"},
     Info{name: "canvas", title: "Canvas", zone: DRAWN, dock: DOCK_BOTTOM, group: 3}
 };
 
@@ -570,19 +577,41 @@ pub rec Filing {
     title: Bytes;
 }
 
-# another at work in the editor beside the user: an agent, with a place of its own
+# another at work in the editor beside the user: an agent, with a place of its own. the
+# agents that share a client's connection are told apart by the names they give
 # ---
-# who:   the client it is
-# name:  what it calls itself, owned, or nil
-# view:  its cursor in the document it is in, which the document owns, or nil when it is in none
-# moved: how many times it has moved, for what follows it
-# seen:  the move the user's view last followed
+# id:   its number, never given twice in a run
+# who:  the client it is
+# part: which of the client's agents it is, owned, or nil for the client itself
+# name: what the client calls itself, owned, or nil
+# view: its cursor in the document it is in, which the document owns, or nil when it is in none
+# read: a file it read since with no document made for it, owned, or nil
+# from: where it read that from
+# turn: when it last moved, as its place among all the moves there were
+# at:   when that was, by the clock
 pub rec Guest {
-    who:   usize;
-    name:  str;
-    view:  *doc.View;
-    moved: u64;
-    seen:  u64;
+    id:   u64;
+    who:  usize;
+    part: str;
+    name: str;
+    view: *doc.View;
+    read: str;
+    from: Pos;
+    turn: u64;
+    at:   i64;
+}
+
+# whose file the Agent File view shows
+# ---
+# shown:  the agent it went to by itself, by its number
+# picked: the one the user picked, or 0 to have it go by itself
+# doc:    the document last drawn, by its name
+# until:  the user scrolled it, so it stays where they look until then
+pub rec Watched {
+    shown:  u64;
+    picked: u64;
+    doc:    u64;
+    until:  i64;
 }
 
 # where the user is: the pane with the keyboard, and in a document the cursor and its text
@@ -675,7 +704,9 @@ pub rec Where {
 # waited:     the last frame's keys were kept for this one, as a box had just gone
 # guests:     the agents at work in the editor, each with its place
 # shells:     what the commands they ran wrote, which the Agent Shell view shows
-# follow:     the user's view goes where an agent goes
+# moves:      how many moves the guests have made
+# met:        how many guests there have been
+# watched:    whose file the Agent File view shows
 # was:        where the user was before the frame's keys and pointer were acted on
 # acted:      how many frames the user has moved or changed something in, for what waits on them
 # set:        the settings view
@@ -763,7 +794,9 @@ pub rec App {
     waited:     bool;
     guests:     Vector[Guest];
     shells:     shells.Shells;
-    follow:     bool;
+    moves:      u64;
+    met:        u64;
+    watched:    Watched;
     was:        Where;
     acted:      u64;
     set:        Settings;
@@ -848,7 +881,9 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.status       = mem.list[u8]();
     a.guests       = mem.list[Guest]();
     a.shells       = shells.none();
-    a.follow       = false;
+    a.moves        = 0;
+    a.met          = 0;
+    a.watched      = Watched{};
     a.turn         = mem.list[io.Key]();
     a.set.filter   = mem.list[u8]();
     a.filing.at    = nil;
@@ -1090,6 +1125,7 @@ pub fun info_of(kind: Kind, item: ptr) Info {
         i.dock  = DOCK_NONE;
         i.group = 0;
     }
+    if (p.side == panels.BESIDE) { i.dock = DOCK_BESIDE; }
     ret i;
 }
 
@@ -1272,13 +1308,50 @@ pub fun share_clip(a: *App) {
 # who: the client
 # ret: the guest, good until the next one is made or goes
 pub fun guest(a: *App, who: usize) *Guest {
+    ret guest_of(a, who, nil);
+}
+
+# the guest one of a client's agents is, made when it is not one yet
+# ---
+# a:    the app
+# who:  the client
+# part: what the agent calls itself, which is copied, or nil for the client itself
+# ret:  the guest, good until the next one is made or goes
+pub fun guest_of(a: *App, who: usize, part: str) *Guest {
     var i: usize = 0;
     for (i < a.guests.len) {
-        if (a.guests.data[i].who == who) { ret ?a.guests.data[i]; }
+        val g: *Guest = ?a.guests.data[i];
+        if (g.who == who && (g.part == part || g.part != nil && part != nil && str_equals(g.part, part))) { ret g; }
         i = i + 1;
     }
-    mem.push[Guest](?a.guests, Guest{who: who});
+    a.met = a.met + 1;
+    var new: Guest = Guest{id: a.met, who: who};
+    if (part != nil) { new.part = mem.dup(part); }
+    mem.push[Guest](?a.guests, new);
     ret ?a.guests.data[a.guests.len - 1];
+}
+
+# append what a guest is called: the name it gave, else its client's, with a number where one
+# before it is called the same
+pub fun guest_name(a: *App, g: *Guest, out: *Bytes) {
+    val said: str   = called(g);
+    var nth:  usize = 1;
+    var i:    usize = 0;
+    for (i < a.guests.len && ?a.guests.data[i] != g) {
+        if (str_equals(called(?a.guests.data[i]), said)) { nth = nth + 1; }
+        i = i + 1;
+    }
+    mem.puts(out, said);
+    if (nth > 1) {
+        mem.putc(out, ' ');
+        mem.puti(out, nth::i64);
+    }
+}
+
+fun called(g: *Guest) str {
+    if (g.part != nil) { ret g.part; }
+    if (g.name != nil) { ret g.name; }
+    ret "agent";
 }
 
 # put a guest at a place in a document, as one cursor or one selection
@@ -1297,25 +1370,69 @@ pub fun guest_at(a: *App, g: *Guest, d: *Doc, anchor: Pos, head: Pos) {
     d.told              = true;
     g.view.sels.len     = 1;
     g.view.sels.data[0] = doc.Sel{anchor: tb.clamp(?d.buf, anchor), head: tb.clamp(?d.buf, head), want: -1};
-    g.moved             = g.moved + 1;
+    if (g.read != nil) { mem.free(g.read); }
+    g.read = nil;
+    guest_moved(a, g);
     ui.redraw(a.u);
 }
 
-# forget a guest whose client has gone
+fun guest_moved(a: *App, g: *Guest) {
+    a.moves = a.moves + 1;
+    g.turn  = a.moves;
+    g.at    = clock.now();
+}
+
+# note that a guest read a file that is not open, for a user who follows it later
+# ---
+# a:    the app
+# g:    the guest
+# path: the file, which is copied
+# from: where it read it from
+pub fun guest_read(a: *App, g: *Guest, path: str, from: Pos) {
+    val was: str = g.read;
+    g.read = mem.dup(path);
+    g.from = from;
+    if (was != nil) { mem.free(was); }
+    guest_moved(a, g);
+}
+
+# forget the guests of a client that has gone
 pub fun guest_gone(a: *App, who: usize) {
     shells.left(?a.shells, who);
     var i: usize = 0;
     for (i < a.guests.len) {
-        val g: *Guest = ?a.guests.data[i];
-        if (g.who != who) {
-            i = i + 1;
-            cnt;
-        }
-        if (g.view != nil) { doc.unguest(g.view.doc, g.view); }
-        if (g.name != nil) { mem.free(g.name); }
-        mem.cut[Guest](?a.guests, i, 1);
-        ui.redraw(a.u);
+        if (a.guests.data[i].who == who) { guest_drop(a, i); }
+        or                               { i = i + 1; }
     }
+}
+
+fun guest_drop(a: *App, i: usize) {
+    val g: *Guest = ?a.guests.data[i];
+    if (g.view != nil) { doc.unguest(g.view.doc, g.view); }
+    if (g.name != nil) { mem.free(g.name); }
+    if (g.part != nil) { mem.free(g.part); }
+    if (g.read != nil) { mem.free(g.read); }
+    mem.cut[Guest](?a.guests, i, 1);
+    ui.redraw(a.u);
+}
+
+# forget those of a client's agents that have not moved for long, as nothing says when one is
+# done. the one whose file the user looks at stays
+pub fun guests_rest(a: *App) {
+    val now: i64   = clock.now();
+    var i:   usize = 0;
+    for (i < a.guests.len) {
+        val g:  *Guest = ?a.guests.data[i];
+        val on: bool   = g.id == a.watched.picked || g.id == a.watched.shown;
+        if (g.part != nil && !on && now - g.at > REST) { guest_drop(a, i); }
+        or                                             { i = i + 1; }
+    }
+}
+
+# whether the user follows the agents, which is having the Agent File view open
+pub fun follows(a: *App) bool {
+    var tab: usize = 0;
+    ret panes.find(?a.lay, AGENT_FILE, nil, ?tab) != panes.NONE;
 }
 
 # note that a document is closing, which takes the guests' views of it with it

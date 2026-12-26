@@ -135,7 +135,7 @@ pub fun keep(a: *App, d: *Doc) {
     }
 }
 
-# keep the previews that were changed, and all of them where the settings want none
+# keep the previews the user changed, and all of them where the settings want none
 pub fun settle(a: *App) {
     var i: usize = 0;
     for (i < a.lay.nodes.len) {
@@ -143,7 +143,8 @@ pub fun settle(a: *App) {
         if (panes.leaf(?a.lay, i)) { at = panes.preview(?a.lay, i); }
         if (at != panes.NONE) {
             val t: *panes.Tab = ?panes.at(?a.lay, i).tabs.data[at];
-            if (!a.cfg.previews || changed(t)) { t.preview = false; }
+            # what an agent changes is not the user's doing, and is kept if it is to be taken unsaved
+            if (!a.cfg.previews || changed(t) && !(t.item::*doc.View).doc.theirs) { t.preview = false; }
         }
         i = i + 1;
     }
@@ -285,7 +286,8 @@ pub fun dock(a: *App, kind: app.Kind) usize {
 
 # the pane a view opens in by what it is, a panel's side and group being its own
 pub fun dock_as(a: *App, want: app.Info) usize {
-    if (want.dock == app.DOCK_NONE) { ret home(a); }
+    if (want.dock == app.DOCK_BESIDE && panes.leaf(?a.lay, a.editor)) { ret panes.split(?a.lay, a.editor, panes.ROW, false, panes.SHARE, 500); }
+    if (want.dock == app.DOCK_NONE || want.dock == app.DOCK_BESIDE)   { ret home(a); }
     var near:  usize = panes.NONE;
     var left:  usize = panes.NONE;
     var first: bool  = false;
@@ -417,6 +419,7 @@ pub val OWN: [app.KINDS]Own = [app.KINDS]Own{
     Own{},
     Own{},
     Own{},
+    Own{},
     Own{end: canvas_end}
 };
 
@@ -463,9 +466,7 @@ pub fun show_panel(a: *App, p: *panels.Panel, grab: bool, stay: Stay) usize {
     var tab:  usize = 0;
     var leaf: usize = panes.find(?a.lay, app.PANEL, p, ?tab);
     if (leaf == panes.NONE) {
-        # one beside the document being worked on halves its pane
-        if (p.side == panels.BESIDE && panes.leaf(?a.lay, a.editor)) { leaf = panes.split(?a.lay, a.editor, panes.ROW, false, panes.SHARE, 500); }
-        or                                                           { leaf = dock_as(a, app.info_of(app.PANEL, p)); }
+        leaf = dock_as(a, app.info_of(app.PANEL, p));
         # one that opens by itself does not take the place of what is being worked on
         val was:  usize = panes.at(?a.lay, leaf).tab;
         val busy: bool  = !grab && leaf == a.lay.focus && panes.at(?a.lay, leaf).tabs.len > 0;

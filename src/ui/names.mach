@@ -38,6 +38,18 @@ pub rec Name {
     dim:  bool;
 }
 
+val LATEST:  str = "Latest";
+val FOLLOWS: str = "\xe2\x97\x89";  # Latest is on
+val PICKED:  str = "\xe2\x97\x8b";  # and it is not, one having been picked
+
+# the name that leads a row where the view goes to the latest of its things by itself
+# ---
+# on: it does, none having been picked
+pub fun latest(on: bool) Name {
+    if (on) { ret Name{text: LATEST, mark: FOLLOWS}; }
+    ret Name{text: LATEST, mark: PICKED};
+}
+
 # what was done to a row
 # ---
 # pick: the name pressed, or NONE

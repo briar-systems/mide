@@ -53,6 +53,7 @@ use mide.text.buffer.Pos;
 use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.text.edit;
+use mide.ui.agentfile;
 use mide.ui.arrange;
 use mide.ui.aside;
 use mide.ui.body.yesno;
@@ -102,6 +103,10 @@ fun label(a: *App, t: *panes.Tab, out: *Bytes) {
             mem.put(out, c.title.data, c.title.len);
             ret;
         }
+    }
+    if (t.kind == app.AGENT_FILE) {
+        agentfile.label(a, out);
+        ret;
     }
     mem.puts(out, app.info(t).title);
     if (t.kind == app.PROBLEMS && a.problems.len > 0) {
@@ -396,16 +401,66 @@ fun find_buttons(a: *App, r: geom.Rect) {
     or                          { search.replace_one(a); }
 }
 
+# the file an agent is in, as the agent sees it
+fun agent_file_view(a: *App, leaf: usize, r: geom.Rect) {
+    agentfile.catch_up(a);
+    var body: geom.Rect  = r;
+    val g:    *app.Guest = agentfile.shown(a);
+    if (g == nil) {
+        hint(a, leaf, r, "no agent is in a file yet: what one reads or changes next shows here", app.LIST);
+        ret;
+    }
+    agentfile.row(a, leaf, ?body, g);
+
+    # the agent's view is the acting one for as long as it is drawn
+    val d:   *Doc      = g.view.doc;
+    val was: *doc.View = d.v;
+    d.v = g.view;
+    agentfile.steady(a, g);
+    val out: editor.Out = text_view(a, leaf, body, d, true);
+    d.v = was;
+    if (out.turned) { agentfile.turned(a, g); }
+    if (out.rs.focused) {
+        app.holding(a, leaf, app.LIST);
+        agentfile.typed(a);
+    }
+    val m: *io.Mouse = ui.pressed(a.u, body, io.BUTTON_LEFT);
+    if (m != nil && m.clicks == 2) { agentfile.open_tab(a, 0); }
+}
+
 # a document, the find bar under the one being worked on
 fun doc_view(a: *App, leaf: usize, r: geom.Rect) {
-    val u:    *ui.Ui    = a.u;
     var area: geom.Rect = r;
     if (a.find.open && leaf == a.editor && area.h > 2) { find(a, geom.cut_bottom(?area, 1)); }
     val d: *Doc = app.doc_of(panes.shown(?a.lay, leaf));
     if (d == nil)         { ret; }
     if (leaf == a.editor) { a.page = geom.max(area.h - 1, 1)::usize; }
 
+    val out: editor.Out = text_view(a, leaf, area, d, false);
+    if (out.gutter != editor.NONE) { debug.toggle(a, d, out.gutter); }
+    if (out.menu) {
+        app.focus(a, leaf);
+        menu.open(a, menu.DOC);
+    }
+    if (out.rs.focused) { app.holding(a, leaf, app.EDITOR); }
+    if (leaf == a.editor) {
+        a.cx = out.cx;
+        a.cy = out.cy;
+    }
+}
+
+# draw a document through its acting view, with what the editor knows of it
+# ---
+# a:     the app
+# leaf:  the pane
+# area:  where
+# d:     the document
+# still: it is only looked at
+# ret:   what the view did
+fun text_view(a: *App, leaf: usize, area: geom.Rect, d: *Doc, still: bool) editor.Out {
+    val u:    *ui.Ui = a.u;
     var look: editor.Look;
+    look.still      = still;
     look.syntax     = ?a.cfg.syntax[0];
     look.selection  = a.cfg.selection;
     look.gutter     = a.cfg.gutter;
@@ -462,16 +517,7 @@ fun doc_view(a: *App, leaf: usize, r: geom.Rect) {
     mem.drop[usize](?stops);
     mem.drop[doc.Sel](?others);
     mem.drop[Pos](?hits);
-    if (out.gutter != editor.NONE) { debug.toggle(a, d, out.gutter); }
-    if (out.menu) {
-        app.focus(a, leaf);
-        menu.open(a, menu.DOC);
-    }
-    if (out.rs.focused) { app.holding(a, leaf, app.EDITOR); }
-    if (leaf == a.editor) {
-        a.cx = out.cx;
-        a.cy = out.cy;
-    }
+    ret out;
 }
 
 # a part of the status bar's right side that a click acts on
@@ -592,10 +638,11 @@ fun status(a: *App, r: geom.Rect) {
     }
     val after: usize = right.len;
     # who else has hands on this editor, or could have
-    if (agent.count() > 0) {
+    val agents: usize = agent.count(a);
+    if (agents > 0) {
         val from: usize = right.len;
-        if (a.follow) { mem.puts(?right, "following "); }
-        mem.counted(?right, agent.count(), "agent");
+        mem.counted(?right, agents, "agent");
+        if (app.follows(a)) { mem.puts(?right, ", following"); }
         part(?parts, from, right.len, "agent.follow");
         mem.puts(?right, "   ");
     }
@@ -1086,7 +1133,7 @@ fun chooser(a: *App, leaf: usize, r: geom.Rect) {
 
 # what draws each kind of view, in the order of the app's kinds
 val DRAW: [app.KINDS]fun(*App, usize, geom.Rect) = [app.KINDS]fun(*App, usize, geom.Rect){
-    doc_view, files_view, outline_view, problems_view, terminal_view, output_view, debug_view, settings.view, extensions.view, panel.view, taskview.view, projview.view, runs_view, canvas_view
+    doc_view, files_view, outline_view, problems_view, terminal_view, output_view, debug_view, settings.view, extensions.view, panel.view, taskview.view, projview.view, runs_view, agent_file_view, canvas_view
 };
 
 # a node of the panes: a leaf's tabs and view, or a split's two sides
@@ -1542,32 +1589,6 @@ fun changes(a: *App) {
     }
 }
 
-# bring where an agent has gone into view, when the user follows it
-#
-# its document is scrolled to it in a pane that shows it, else shown where documents open.
-# the keyboard stays in the pane it is in, and the user's own cursor where it is.
-fun follow(a: *App) {
-    var i: usize = 0;
-    for (i < a.guests.len) {
-        val g: *app.Guest = ?a.guests.data[i];
-        i = i + 1;
-        if (g.moved == g.seen) { cnt; }
-        g.seen = g.moved;
-        if (!a.follow || g.view == nil) { cnt; }
-        var leaf: usize = docs.seen(a, g.view.doc);
-        # what it changed stays, saved already or not
-        var stay: views.Stay = views.PREVIEW;
-        if (g.view.doc.undo.len > 0) { stay = views.KEPT; }
-        if (leaf == panes.NONE)      { leaf = docs.show(a, g.view.doc, stay); }
-        # the pane with the keyboard keeps it, on the tab it now shows
-        if (leaf == a.lay.focus) { app.reach(a, leaf); }
-        val v: *doc.View = panes.shown(?a.lay, leaf).item;
-        v.seek   = g.view.sels.data[0].head;
-        v.sought = true;
-        ui.redraw(a.u);
-    }
-}
-
 # run one frame
 # ---
 # a: the app
@@ -1580,7 +1601,6 @@ pub fun frame(a: *App) {
     run.frame(a);
     manage.tick(a);
     commands.follow(a);
-    follow(a);
     a.was = app.where(a);
     app.worked(a);
     commands.dispatch(a);
@@ -1634,10 +1654,5 @@ pub fun frame(a: *App) {
     val now: app.Where = app.where(a);
     if (!app.stayed(?a.was, ?now)) {
         a.acted = a.acted + 1;
-        # a user at work in a document is not taken from it to where an agent goes
-        if (a.follow && now.doc != 0) {
-            a.follow = false;
-            app.say(a, app.INFO, "no longer following the agent, as you are at work here", nil);
-        }
     }
 }

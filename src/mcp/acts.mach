@@ -111,12 +111,27 @@ pub fun open(a: *App, args: *js.Value, k: *Ask) {
         ask.did(k);
         ret;
     }
-    val d: *Doc = docs.open(a, path, stay);
+    # a user who follows the agent sees it where they follow, and keeps their own place
+    val line:  *js.Value = js.get(args, "line");
+    val aside: bool      = stay == views.PREVIEW && app.follows(a);
+    var d:     *Doc      = nil;
+    if (aside) { d = docs.loaded(a, path); }
+    or         { d = docs.open(a, path, stay); }
     if (d == nil) {
         ask.refuse(k, "cannot read ", app.name(a, path));
         ret;
     }
-    val line: *js.Value = js.get(args, "line");
+    if (aside) {
+        var at:  Pos = Pos{line: 0, col: 0};
+        var col: i64 = js.int(js.get(args, "col"));
+        if (col < 1)     { col = 1; }
+        if (line != nil) { at = sight.place(d, js.int(line), col); }
+        app.guest_at(a, sight.me(a, args, k), d, at, at);
+        sight.header(a, d, ?k.out);
+        mem.puts(?k.out, "\nin the Agent File view, where the user follows you. give keep to open it in a tab of theirs\n");
+        ask.did(k);
+        ret;
+    }
     if (line != nil) {
         var col: i64 = js.int(js.get(args, "col"));
         if (col < 1) { col = 1; }
@@ -143,8 +158,8 @@ fun fresh(d: *Doc, args: *js.Value, k: *Ask) bool {
 # start a change an agent makes to a document
 #
 # it is made through the agent's own view, so no view of the user's goes to its cursor for it.
-fun begin(a: *App, d: *Doc, k: *Ask, at: Pos) {
-    val g: *app.Guest = app.guest(a, k.who);
+fun begin(a: *App, d: *Doc, args: *js.Value, k: *Ask, at: Pos) {
+    val g: *app.Guest = sight.me(a, args, k);
     app.guest_at(a, g, d, at, at);
     d.by = g.view;
     doc.group(d, doc.OTHER);
@@ -164,7 +179,7 @@ fun store(a: *App, d: *Doc, k: *Ask) bool {
 fun changed(a: *App, d: *Doc, args: *js.Value, k: *Ask, at: Pos) {
     d.by = nil;
     doc.settle(d);
-    app.guest_at(a, app.guest(a, k.who), d, at, at);
+    app.guest_at(a, sight.me(a, args, k), d, at, at);
     servers.sync(a, d);
     ask.did(k);
     # the change stands whether or not the save asked for with it could be made
@@ -177,7 +192,7 @@ fun changed(a: *App, d: *Doc, args: *js.Value, k: *Ask, at: Pos) {
     mem.putc(?k.out, '\n');
     if (saved) { mem.puts(?k.out, "saved\n"); }
     # the user is never left with changes there is no tab for
-    if (doc.dirty(d) && !app.tabbed(a, d)) { mem.puts(?k.out, "given a tab, as it is unsaved: set save too for a change that leaves none\n"); }
+    if (doc.dirty(d) && !app.tabbed(a, d)) { mem.puts(?k.out, "in a tab until it is saved: set save too for a change that needs none\n"); }
 }
 
 # one replacement asked for
@@ -357,6 +372,7 @@ fun spots_all(d: *Doc, k: *Ask, swaps: *Vector[Swap], spots: *Vector[Spot]) {
 }
 
 pub fun replace(a: *App, args: *js.Value, k: *Ask) {
+    if (!ask.titled(args, k)) { ret; }
     var swaps: Vector[Swap] = mem.list[Swap]();
     var spots: Vector[Spot] = mem.list[Spot]();
     fin {
@@ -371,7 +387,7 @@ pub fun replace(a: *App, args: *js.Value, k: *Ask) {
     if (k.failed) { ret; }
 
     # from the last to the first, so a place found is still where it was
-    begin(a, d, k, spots.data[0].from);
+    begin(a, d, args, k, spots.data[0].from);
     var at: Pos   = spots.data[0].from;
     var i:  usize = spots.len;
     for (i > 0) {
@@ -390,6 +406,7 @@ pub fun replace(a: *App, args: *js.Value, k: *Ask) {
 }
 
 pub fun edit(a: *App, args: *js.Value, k: *Ask) {
+    if (!ask.titled(args, k)) { ret; }
     val text: str = ask.text_of(args, "text");
     if (text == nil || js.get(args, "version") == nil || js.get(args, "line") == nil) {
         ask.refuse(k, "an edit by place gives text, line, and the version the place was read at, since places move as a document changes", nil);
@@ -409,7 +426,7 @@ pub fun edit(a: *App, args: *js.Value, k: *Ask) {
         }
         if (tb.before(to, from)) { ask.refuse(k, "the place it ends is before the place it starts", nil); }
         or {
-            begin(a, d, k, from);
+            begin(a, d, args, k, from);
             changed(a, d, args, k, doc.edit(d, from, to, text, str_len(text)));
         }
     }
@@ -417,13 +434,12 @@ pub fun edit(a: *App, args: *js.Value, k: *Ask) {
 }
 
 pub fun cursor(a: *App, args: *js.Value, k: *Ask) {
+    if (!ask.titled(args, k)) { ret; }
     if (js.get(args, "line") == nil) {
         ask.refuse(k, "line is where the cursor goes, and col. to_line and to_col select from there to them", nil);
         ret;
     }
-    var how: sight.Opening = sight.OPEN_TAB;
-    if (a.follow) { how = sight.OPEN_LOOK; }
-    val d: *Doc = sight.doc_for(a, args, k, how);
+    val d: *Doc = sight.doc_for(a, args, k, sight.OPEN_BARE);
     if (d == nil) { ret; }
     var col: i64 = js.int(js.get(args, "col"));
     if (col < 1) { col = 1; }
@@ -434,7 +450,7 @@ pub fun cursor(a: *App, args: *js.Value, k: *Ask) {
         if (to_col < 1) { to_col = 1; }
         head = sight.place(d, js.int(js.get(args, "to_line")), to_col);
     }
-    app.guest_at(a, app.guest(a, k.who), d, anchor, head);
+    app.guest_at(a, sight.me(a, args, k), d, anchor, head);
     sight.header(a, d, ?k.out);
     mem.putc(?k.out, '\n');
     ask.did(k);
@@ -449,6 +465,7 @@ pub fun save(a: *App, args: *js.Value, k: *Ask) {
 }
 
 pub fun write(a: *App, args: *js.Value, k: *Ask) {
+    if (!ask.titled(args, k)) { ret; }
     val text: str = ask.text_of(args, "text");
     if (text == nil) {
         ask.refuse(k, "text is what the file is to hold, all of it", nil);
@@ -467,7 +484,7 @@ pub fun write(a: *App, args: *js.Value, k: *Ask) {
     val held: bool = d != nil && (tb.count(?d.buf) > 1 || tb.line(?d.buf, 0).len > 0);
     if (held && js.get(args, "version") == nil) { ask.refuse(k, "it holds text: `read` it, and give the version you read it at, so nothing written since is lost", nil); }
     or (d != nil && fresh(d, args, k)) {
-        begin(a, d, k, Pos{line: 0, col: 0});
+        begin(a, d, args, k, Pos{line: 0, col: 0});
         diff.replace(d, Pos{line: 0, col: 0}, tb.end(?d.buf), text, str_len(text));
         changed(a, d, args, k, Pos{line: 0, col: 0});
     }

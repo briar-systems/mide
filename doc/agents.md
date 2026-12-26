@@ -23,7 +23,11 @@ With several editors running, a call goes to the one with a folder that holds th
 
 ## What an agent sees and does
 
-An agent has a cursor of its own, drawn in blue beside yours. It never moves your cursor or scrolls your view. Each change it makes is one step that `Ctrl+Z` takes back, and stays unsaved until it saves. "Agent: Follow the Agent, or Stop" has your view follow its cursor until you move.
+An agent has a cursor of its own, drawn in blue beside yours. It never moves your cursor or scrolls your view. Each change it makes is one step that `Ctrl+Z` takes back, and stays unsaved until it saves.
+
+To watch an agent, click on "1 agent" in the status bar, or run "Agent: Follow in the Agent File View, or Stop". The Agent File view opens beside your documents and shows the file the agent is in, where its cursor is, as it reads and changes things. Your own files stay as you have them and you can go on working. The view is a tab like any other, so you can move it, beside the Agent Shell for one. It only scrolls: `Enter` or a double click opens the file in a tab of your own, at the same place. Scroll it and it stays where you are for a few seconds, whatever the agent does. A second click on "1 agent, following" closes it.
+
+With several agents, a row of their names runs along the top. Latest goes to whichever acted last, once the one on view has been still for three seconds, and a click on a name, or scrolling, stays with that one. Agents that work through one client are told apart by the `name` they give with `read`, `replace`, `write`, `edit` and `cursor`, the same as for `shell`.
 
 The first tools are your own eyes and hands. They act on the pane you're in, as your keyboard and mouse do.
 
@@ -55,11 +59,11 @@ The rest work by name and need no screen.
 
 With [several folders](usage.md#several-folders) open, `state` lists them, paths start with their folder's name, and `files` and `search` go through all of them unless `folder` names one, or a folder in one. `shell` starts in the first folder unless `folder` says where, whatever you're looking at, so it doesn't move under the agent.
 
-`open` shows a file in a [preview tab](usage.md#preview-tabs), which the next file looked at takes over, unless `keep` is set. While you follow an agent, what it reads goes by in the same one tab, and the files it changes stay.
+`open` shows a file in a [preview tab](usage.md#preview-tabs), which the next file looked at takes over, unless `keep` is set. While you follow an agent, it's shown in the Agent File view instead.
 
 `read` gives 400 lines unless `count` says otherwise, and with `max_bytes` no more than that many bytes, for a client that puts long answers aside. A cut answer ends by saying which line is next.
 
-`replace` takes one `old` and `new`, or a list of them as `edits`, made as one undo step or not at all. A file that isn't open is opened in a tab behind what you're looking at. With `tab` false and `save`, the change is made and saved with no tab left, which suits a change across many files. Its undo is there when you open the file, for the last 64 changed this way. A file with unsaved changes always has a tab.
+`replace` takes one `old` and `new`, or a list of them as `edits`, made as one undo step or not at all. A file that isn't open is changed without a tab, and its undo is there when you open the file, for the last 64 changed this way. A file the agent leaves unsaved has a tab until it's saved, and keeps it if you've looked at it. With `tab`, the file is opened in a tab behind what you're looking at.
 
 What agents run shows in one tab, Agent Shell. Each agent has a shell of its own there, under the name its client gives. An agent can give `shell` a `name`, and those commands go to a shell called that, which is how to tell apart the agents that work through one client. With several shells, a row of their names runs along the top. `▸` marks one with a command running, and `•` one that wrote something you haven't seen. The view shows the shell a command last started in until you click a name, and Latest goes back to that. `+3` at the end says three names don't fit, and a click there goes to the next of them. A middle click lets go of a shell with nothing running, as "Agent Shell: Close Idle Shells" does for all of them. Closing the tab loses nothing: the next command opens it again, or "View: Agent Shell" does.
 

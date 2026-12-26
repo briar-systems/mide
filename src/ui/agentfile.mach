@@ -1,0 +1,266 @@
+# the Agent File view: the document an agent is in, seen where its cursor is
+#
+# it is one view whatever the number of agents and of files they go through, and it shows a
+# document through the agent's own place in it. so it gives a file no tab, and never moves a
+# view of the user's. having it open is what following an agent is.
+#
+# with several agents a row of their names picks whose file it shows. until one is picked it
+# is the one that acted last, but one still at work is not left for another before it rests.
+
+use loom.core.geom;
+use loom.core.io;
+use loom.core.ui;
+use mide.base.clock;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.core.app;
+use mide.core.app.App;
+use mide.core.app.Guest;
+use mide.core.commands;
+use mide.core.docs;
+use mide.text.doc;
+use mide.ui.names;
+use mide.ui.names.Name;
+use mide.ui.panes;
+use mide.ui.views;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+
+val READING: i64 = 5000;  # how long the view stays where the user scrolled it, whatever the agent does
+val REST:    i64 = 3000;  # how long an agent is still before the view leaves it for one that acted since
+
+# add the view's commands
+pub fun declare() {
+    commands.add(commands.Command{name: "agent.follow", title: "Agent: Follow in the Agent File View, or Stop", keys: "", scope: commands.ALWAYS, run: follow});
+    commands.add(commands.Command{name: "agent.open_file", title: "Agent File: Open in a Tab", keys: "enter", scope: commands.KIND, kind: app.AGENT_FILE, hint: "Open in a Tab", run: open_tab});
+}
+
+# show the view, or close it when it is in sight
+fun follow(a: *App, arg: i64) {
+    var tab:  usize = 0;
+    val leaf: usize = panes.find(?a.lay, app.AGENT_FILE, nil, ?tab);
+    if (leaf != panes.NONE && panes.at(?a.lay, leaf).tab == tab && !panes.at(?a.lay, leaf).folded) {
+        views.close_tab(a, leaf, tab);
+        ret;
+    }
+    views.show(a, app.AGENT_FILE, false);
+    ui.redraw(a.u);
+}
+
+# the agent of an id that is in a document, or nil
+fun placed(a: *App, id: u64) *Guest {
+    var i: usize = 0;
+    for (i < a.guests.len) {
+        val g: *Guest = ?a.guests.data[i];
+        if (g.id == id && g.view != nil) { ret g; }
+        i = i + 1;
+    }
+    ret nil;
+}
+
+# the agent in a document that acted last, or nil when none is in one
+fun last(a: *App) *Guest {
+    var got: *Guest = nil;
+    var i:   usize  = 0;
+    for (i < a.guests.len) {
+        val g: *Guest = ?a.guests.data[i];
+        if (g.view != nil && (got == nil || g.turn > got.turn)) { got = g; }
+        i = i + 1;
+    }
+    ret got;
+}
+
+# the agent whose file is to be shown at a time, or nil when none is in one
+fun choose(a: *App, now: i64) *Guest {
+    val picked: *Guest = placed(a, a.watched.picked);
+    if (picked != nil) { ret picked; }
+    val on:  *Guest = placed(a, a.watched.shown);
+    val new: *Guest = last(a);
+    if (on != nil && now - on.at < REST) { ret on; }
+    if (new != nil)                      { a.watched.shown = new.id; }
+    ret new;
+}
+
+# the agent whose file the view shows, or nil
+pub fun shown(a: *App) *Guest {
+    ret choose(a, clock.now());
+}
+
+# how long until the view may go to another agent with nothing else happening, in
+# milliseconds, or -1 when it will not
+pub fun nap(a: *App) i64 {
+    if (!app.follows(a) || placed(a, a.watched.picked) != nil) { ret -1; }
+    val on: *Guest = placed(a, a.watched.shown);
+    if (on == nil || on == last(a)) { ret -1; }
+    val left: i64 = on.at + REST - clock.now();
+    if (left < 1) { ret 1; }
+    ret left;
+}
+
+# go to the files agents read before anyone followed them, each in its turn
+pub fun catch_up(a: *App) {
+    var i: usize = 0;
+    for (i < a.guests.len) {
+        val g: *Guest = ?a.guests.data[i];
+        i = i + 1;
+        if (g.read == nil) { cnt; }
+        val d:    *doc.Doc = docs.loaded(a, g.read);
+        val turn: u64      = g.turn;
+        val at:   i64      = g.at;
+        if (d != nil) { app.guest_at(a, g, d, g.from, g.from); }
+        or {
+            mem.free(g.read);
+            g.read = nil;
+        }
+        g.turn = turn;
+        g.at   = at;
+        ui.redraw(a.u);
+    }
+}
+
+# before the view is drawn: have it stay where it is while the user reads what they scrolled to
+pub fun steady(a: *App, g: *Guest) {
+    val v: *doc.View = g.view;
+    if (a.watched.doc == v.doc.id && clock.now() < a.watched.until) {
+        v.shown  = v.sels.data[0].head;
+        v.jumped = false;
+    }
+    a.watched.doc = v.doc.id;
+}
+
+# the user scrolled the view: it is where they look, and with several agents it stays with this one
+pub fun turned(a: *App, g: *Guest) {
+    a.watched.until = clock.now() + READING;
+    if (several(a)) { a.watched.picked = g.id; }
+}
+
+# whether more than one agent is in a file
+fun several(a: *App) bool {
+    var n: usize = 0;
+    var i: usize = 0;
+    for (i < a.guests.len) {
+        if (a.guests.data[i].view != nil) { n = n + 1; }
+        i = i + 1;
+    }
+    ret n > 1;
+}
+
+# the view has the keyboard: say why typing in it does nothing
+pub fun typed(a: *App) {
+    var i: usize = 0;
+    for (i < a.u.in.nkeys) {
+        val k: *io.Key = ui.key_at(a.u, i);
+        i = i + 1;
+        if (k == nil || k.code <= 0x20 || k.code == 0x7F || k.code >= io.KEY_ENTER || (k.mods & ~io.MOD_SHIFT) != 0) { cnt; }
+        app.say(a, app.INFO, "the Agent File view is only to look at: Enter opens the file in a tab", nil);
+        ret;
+    }
+}
+
+# append what the view's tab says
+pub fun label(a: *App, out: *Bytes) {
+    mem.puts(out, app.VIEWS[app.AGENT_FILE].title);
+    val g: *Guest = shown(a);
+    if (g == nil) { ret; }
+    mem.puts(out, ": ");
+    mem.puts(out, app.short(a, g.view.doc));
+    if (doc.dirty(g.view.doc)) { mem.puts(out, " \xe2\x97\x8f"); }
+}
+
+# the row of the agents that are in a document, where there are several
+# ---
+# a:    the app
+# leaf: the pane the view is in
+# r:    the view, which has what the row leaves of it after
+# on:   the one whose file is shown
+pub fun row(a: *App, leaf: usize, r: *geom.Rect, on: *Guest) {
+    var texts: Vector[Bytes] = mem.list[Bytes]();
+    var ids:   Vector[u64]   = mem.list[u64]();
+    var tags:  Vector[Name]  = mem.list[Name]();
+    var at:    usize         = 0;
+    var i:     usize         = 0;
+    for (i < a.guests.len) {
+        val g: *Guest = ?a.guests.data[i];
+        i = i + 1;
+        if (g.view == nil) { cnt; }
+        if (g == on)       { at = ids.len; }
+        var text: Bytes = mem.list[u8]();
+        app.guest_name(a, g, ?text);
+        mem.push[Bytes](?texts, text);
+        mem.push[u64](?ids, g.id);
+    }
+
+    if (ids.len > 1) {
+        mem.push[Name](?tags, names.latest(placed(a, a.watched.picked) == nil));
+        i = 0;
+        for (i < texts.len) {
+            mem.push[Name](?tags, Name{text: mem.z(?texts.data[i]), on: i == at});
+            i = i + 1;
+        }
+        val did: names.Did = names.draw(a, r, ?tags, true, a.lay.focus == leaf);
+        if (did.pick == 0)          { a.watched.picked = 0; }
+        or (did.pick != names.NONE) { a.watched.picked = ids.data[did.pick - 1]; }
+        if (did.pick != names.NONE) { ui.redraw(a.u); }
+    }
+
+    i = 0;
+    for (i < texts.len) {
+        mem.drop[u8](?texts.data[i]);
+        i = i + 1;
+    }
+    mem.drop[Bytes](?texts);
+    mem.drop[u64](?ids);
+    mem.drop[Name](?tags);
+}
+
+# open the file shown in a tab of the user's, at the same place, with the keyboard in it
+pub fun open_tab(a: *App, arg: i64) {
+    val g: *Guest = shown(a);
+    if (g == nil) { ret; }
+    val d:    *doc.Doc  = g.view.doc;
+    val from: *doc.View = g.view;
+    var leaf: usize     = docs.seen(a, d);
+    if (leaf == panes.NONE) { leaf = docs.show(a, d, views.KEPT); }
+    views.keep(a, d);
+    app.focus(a, leaf);
+    val v: *doc.View = panes.shown(?a.lay, leaf).item;
+    d.v    = v;
+    v.top  = from.top;
+    v.from = from.from;
+    docs.jump(a, d, from.sels.data[0].head);
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+
+test choose__stays_with_one_at_work_and_with_the_one_picked {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    val a: *App = mem.new[App]();
+    a.guests = mem.list[Guest]();
+    if (choose(a, 0) != nil) { ret 2; }
+    var v: doc.View;
+    mem.push[Guest](?a.guests, Guest{id: 1, view: ?v, turn: 1, at: 1000});
+    mem.push[Guest](?a.guests, Guest{id: 2, turn: 9, at: 9000});
+    if (choose(a, 1000).id != 1) { ret 3; }
+
+    # another acts: it is gone to once the one shown rests
+    mem.push[Guest](?a.guests, Guest{id: 3, view: ?v, turn: 2, at: 2000});
+    if (choose(a, 1000 + REST - 1).id != 1) { ret 4; }
+    if (choose(a, 1000 + REST).id != 3)     { ret 5; }
+
+    # one picked is kept to while it is in a file
+    a.watched.picked = 1;
+    if (choose(a, 900000).id != 1) { ret 6; }
+    a.guests.data[0].view = nil;
+    if (choose(a, 900000).id != 3) { ret 7; }
+}

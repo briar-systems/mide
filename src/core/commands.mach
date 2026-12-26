@@ -382,7 +382,6 @@ val OWN:   [OWN_N]Command = [OWN_N]Command{
     Command{name: "layout.keep_mine", title: "Layout: Keep This Arrangement as My Default", keys: "", scope: ALWAYS, run: layout_keep, arg: 1},
     Command{name: "layout.back", title: "Layout: Back to the Kept Arrangement", keys: "", scope: ALWAYS, run: layout_back},
     Command{name: "mcp.toggle", title: "MCP: Turn On or Off", keys: "", scope: ALWAYS, run: mcp_toggle},
-    Command{name: "agent.follow", title: "Agent: Follow the Agent, or Stop", keys: "", scope: ALWAYS, run: agent_follow},
     Command{name: "canvas.again", title: "Canvas: Run Its Program Again", keys: "", scope: CANVAS, run: canvas_program, arg: 0},
     Command{name: "canvas.stop", title: "Canvas: End Its Program", keys: "", scope: CANVAS, run: canvas_program, arg: 1},
     Command{name: "files.new", title: "Files: New File Here", keys: "ctrl+n", scope: TREE, run: filing.create, arg: 0},
@@ -410,6 +409,7 @@ val OWN:   [OWN_N]Command = [OWN_N]Command{
     Command{name: "view.terminal", title: "View: Terminal", keys: "", scope: APP, run: arrange.view, arg: 4},
     Command{name: "view.output", title: "View: Program Output", keys: "", scope: APP, run: arrange.view, arg: 5},
     Command{name: "view.shell", title: "View: Agent Shell", keys: "", scope: APP, run: arrange.view, arg: 12},
+    Command{name: "view.agent_file", title: "View: Agent File", keys: "", scope: APP, run: arrange.view, arg: 13},
     Command{name: "view.debug", title: "View: Debugger", keys: "", scope: APP, run: arrange.view, arg: 6},
     Command{name: "view.settings", title: "View: Settings", keys: "", scope: APP, run: arrange.view, arg: 7},
     Command{name: "view.tasks", title: "View: Tasks", keys: "", scope: APP, run: arrange.view, arg: 10},
@@ -951,6 +951,7 @@ fun file_save(a: *App, arg: i64) {
     }
     # a file the server formats is written once the server has answered
     if (app.settings_of(a, d.path).format_on_save && code.format(a, true)) { ret; }
+    views.keep(a, d);
     write(a, d);
 }
 
@@ -1202,22 +1203,6 @@ fun canvas_program(a: *App, arg: i64) {
         ret;
     }
     if (!paint.again(a, c)) { app.say(a, app.WARNING, "this canvas has no program the editor ran, which is all it can run again", nil); }
-}
-
-# have the view go where an agent goes, or stop
-fun agent_follow(a: *App, arg: i64) {
-    a.follow = !a.follow;
-    if (!a.follow) {
-        app.say(a, app.INFO, "no longer following the agent", nil);
-        ret;
-    }
-    # where it is now is the first place to go
-    var i: usize = 0;
-    for (i < a.guests.len) {
-        a.guests.data[i].seen = a.guests.data[i].moved - 1;
-        i                     = i + 1;
-    }
-    app.say(a, app.INFO, "following the agent: the view goes where it goes", nil);
 }
 
 # arrange the panes as the kept arrangement has them

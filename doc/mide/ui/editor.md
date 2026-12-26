@@ -62,6 +62,7 @@ pub rec Look {
     track:      loom.core.cell.Style;
     thumb:      loom.core.cell.Style;
     found:      loom.core.color.Color;
+    still:      bool;
 }
 ```
 
@@ -85,6 +86,7 @@ how the text is drawn
 | `track` | `loom.core.cell.Style` | the bar's track |
 | `thumb` | `loom.core.cell.Style` | its thumb |
 | `found` | `loom.core.color.Color` | the color of a search match marked in the track |
+| `still` | `bool` | it is only looked at: it scrolls, and takes no press and no typing |
 
 ### Mark
 
@@ -143,6 +145,7 @@ pub rec Out {
     menu:   bool;
     cx:     i32;
     cy:     i32;
+    turned: bool;
 }
 ```
 
@@ -155,6 +158,7 @@ what the view did this frame
 | `menu` | `bool` | the right button was pressed over it, the cursor put where it was unless that is inside a selection |
 | `cx` | `i32` | the screen column of the primary cursor, -1 when it is out of view |
 | `cy` | `i32` | its row |
+| `turned` | `bool` | the user scrolled it |
 
 ## Functions
 

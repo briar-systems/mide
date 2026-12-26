@@ -5,6 +5,7 @@
 | Module | |
 | :--- | :--- |
 | [`adding`](adding.md) | adding folders to a window and taking them out of it |
+| [`agentfile`](agentfile.md) | the Agent File view: the document an agent is in, seen where its cursor is |
 | [`arrange`](arrange.md) | arranging the panes: what the keys that move, cut, fold and close them do |
 | [`aside`](aside.md) | aside: a view's body parted into its list and the detail of what the list is on |
 | [`buttons`](buttons.md) | buttons: what can be done, each naming the key it is on, drawn in rows |

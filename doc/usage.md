@@ -22,9 +22,9 @@ Nothing opens by itself. A failed build or a test run reports in the status bar,
 
 ### Preview tabs
 
-A file you only look at opens in a preview tab, its name in italics, and the next file you look at takes that tab over. That goes for a click in the file tree, going to a definition, a problem or a search result, stopping in the debugger, and following an agent. Each pane has one preview tab at most.
+A file you only look at opens in a preview tab, its name in italics, and the next file you look at takes that tab over. That goes for a click in the file tree, going to a definition, a problem or a search result, and stopping in the debugger. Each pane has one preview tab at most.
 
-It becomes an ordinary tab when you change or save the file, double click the tab or the file in the tree, press `Enter` on the file, move the tab, or press `Alt+K`. A file you name, as with `Ctrl+O`, opens in an ordinary tab from the start. Set `preview_tabs = false` under `[ui]` to have every file do so.
+It becomes an ordinary tab when you change or save the file (an agent's changes don't count), double click the tab or the file in the tree, press `Enter` on the file, move the tab, or press `Alt+K`. A file you name, as with `Ctrl+O`, opens in an ordinary tab from the start. Set `preview_tabs = false` under `[ui]` to have every file do so.
 
 ### Keeping an arrangement
 

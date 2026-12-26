@@ -22,7 +22,7 @@ Source: [`src/mcp/agent.mach`](../../../src/mcp/agent.mach)
 | Functions | |
 | :--- | :--- |
 | [`on`](#on) | whether mcp is on, and agents can connect |
-| [`count`](#count) | how many agents are connected: every client but the programs that draw |
+| [`count`](#count) | how many agents are at work: every client but the programs that draw, and in place of one that is in no file itself, those of its agents that gave a name |
 | [`before`](#before) | before a frame: take what clients sent, begin the first ask, and feed the editor the next of the input it has waiting |
 | [`after`](#after) | after a frame: answer what is done |
 | [`end`](#end) | shut the door as the editor ends |
@@ -42,10 +42,11 @@ whether mcp is on, and agents can connect
 ### count
 
 ```mach
-pub fun count() usize
+pub fun count(a: *App) usize
 ```
 
-how many agents are connected: every client but the programs that draw
+how many agents are at work: every client but the programs that draw, and in place of one
+that is in no file itself, those of its agents that gave a name
 
 ### before
 

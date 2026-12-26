@@ -146,8 +146,9 @@ look after the tabs that are previews, and the documents that have no tab, which
 a preview that was changed is kept.
 
 the user sees what is unsaved, and a project keeps it, by its tab, so one with changes not
-on disk is given one. the others are kept for their undo, the newest BARE of them, and one
-whose file is gone is let go of, as there is nothing left it is a copy of.
+on disk is lent one until they are saved. the others are kept for their undo, the newest
+BARE of them and those an agent is in, and one whose file is gone is let go of, as there is
+nothing left it is a copy of.
 
 | Parameter | |
 | :--- | :--- |
