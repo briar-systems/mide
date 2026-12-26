@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-26
+
+### Changed
+
+- Terminals run on mach-std's `std.process.pty`, where mide had its own code for each system (#218). A terminal task's program is looked up on the `PATH` the task's `env` sets, as other programs mide starts are.
+
+### Fixed
+
+- Ctrl-C works in a terminal when mide itself was started where Ctrl-C is ignored, as from a script's background job (#218).
+- On Windows, what a finished program left running on its own goes on when its terminal ends, as on Linux and macOS (#218). A variable a task sets replaces the one that differs only in case.
+
 ## [0.22.0] - 2026-12-26
 
 ### Changed
@@ -420,7 +431,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.22.1...HEAD
+[0.22.1]: https://github.com/briar-systems/mide/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/briar-systems/mide/compare/v0.21.2...v0.22.0
 [0.21.2]: https://github.com/briar-systems/mide/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/briar-systems/mide/compare/v0.21.0...v0.21.1

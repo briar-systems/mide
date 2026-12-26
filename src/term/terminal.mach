@@ -16,16 +16,19 @@ use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.pairs.Pair;
 use mide.sys.proc;
-use mide.sys.pty;
 use A: std.allocator;
 use std.collections.slice.Slice;
 use std.collections.vector.Vector;
+use io_error: std.io.error;
+use std.process.exec;
+use std.process.pty;
 use std.system.os;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
 use std.types.error.err;
 use std.types.option.opt;
+use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
 use vt_cell:   vt.cell;
@@ -35,6 +38,19 @@ use vt_screen: vt.screen;
 
 val WHEEL:   usize = 3;     # lines one step of the wheel scrolls
 val HISTORY: usize = 5000;  # lines kept above the screen
+
+# the shell a terminal runs where none is named, and the variable that names the user's
+$if ($mach.build.sys == $mach.sys.windows) {
+    pub val SHELL:     str = "cmd.exe";
+    pub val SHELL_VAR: str = "COMSPEC";
+}
+$or {
+    pub val SHELL:     str = "/bin/sh";
+    pub val SHELL_VAR: str = "SHELL";
+}
+
+# the variables that tell a child what the emulator speaks, which windows has no use for
+val SPOKEN: [2]str = [2]str{"TERM=xterm-256color", "COLORTERM=truecolor"};
 
 # one terminal
 # ---
@@ -136,36 +152,101 @@ pub fun init(t: *Terminal) {
     t.tap  = nil;
 }
 
-# whether the program has ended, its code kept once it has
-fun reaped(t: *Terminal) bool {
-    # a terminal lent out has no program of its own to wait for
-    if (pty.lent(?t.pty)) {
-        pty.release(?t.pty);
-        t.live = false;
-        ret true;
+# whether a close was refused for its program still running
+fun running(closed: err[pty.Error]) bool {
+    if (sel closed.ok)      { ret false; }
+    if (!sel closed.err.io) { ret false; }
+    ret closed.err.io.kind == io_error.BUSY;
+}
+
+# read a pty's output for a pipe, which from names
+fun read_output(from: usize, to: *u8, n: usize) i64 {
+    val got: res[usize, pty.Error] = pty.read(from::*pty.Output, to, n);
+    if (sel got.err) { ret -1; }
+    ret got.ok::i64;
+}
+
+# close the output a pipe read
+fun shut_output(from: usize) {
+    val o:    *pty.Output    = from::*pty.Output;
+    val shut: err[pty.Error] = pty.close_output(o);
+    mem.del[pty.Output](o);
+}
+
+# take a session's program and read what it writes
+# ---
+# t:    the terminal
+# made: the session, or why there is none
+# ret:  whether there is one and it is read
+fun attach(t: *Terminal, made: res[pty.Session, pty.Error]) bool {
+    if (sel made.err) { ret false; }
+    t.pty = made.ok.pty;
+
+    # the pipe owns the output, which can outlast the terminal
+    val o: *pty.Output = mem.new[pty.Output]();
+    @o     = made.ok.output;
+    t.pipe = proc.listen_to(o::usize, read_output, shut_output);
+    t.live = t.pipe != nil;
+    if (!t.live) { val gone: err[pty.Error] = pty.close(?t.pty); }
+    ret t.live;
+}
+
+# the exit code a status is shown as, 128 and the signal for one that ended by a signal
+fun code_of(st: exec.ExitStatus) i32 {
+    if (exec.signaled(st)) { ret 128 + exec.signal(st); }
+    ret exec.code(st)::i32;
+}
+
+# the environment of a program on a terminal: the editor's own, with what the emulator
+# speaks and the names given set over it
+# ---
+# given: names to set, or nil
+# ret:   the variables, to be let go with proc.env_free
+fun environment(given: *Vector[Pair]) proc.Env {
+    var over: Vector[str] = mem.list[str]();
+    var i:    usize       = 0;
+    for (given != nil && i < given.len) {
+        var b: Bytes = mem.list[u8]();
+        mem.puts(?b, given.data[i].key);
+        mem.putc(?b, '=');
+        mem.puts(?b, given.data[i].value);
+        mem.push[str](?over, mem.dup(mem.z(?b)));
+        mem.drop[u8](?b);
+        i = i + 1;
     }
-    if (!pty.ended(?t.pty, ?t.code)) { ret false; }
-    t.live = false;
-    ret true;
+
+    # one that was given stands
+    $if ($mach.build.sys != $mach.sys.windows) {
+        val named: usize = over.len;
+        var s:     usize = 0;
+        for (s < 2) {
+            var had: bool  = false;
+            var k:   usize = 0;
+            for (k < named && !had) {
+                had = proc.same_name(over.data[k], SPOKEN[s]);
+                k   = k + 1;
+            }
+            if (!had) { mem.push[str](?over, mem.dup(SPOKEN[s])); }
+            s = s + 1;
+        }
+    }
+    val e: proc.Env = proc.env_over(over.data, over.len);
+    for (over.len > 0) {
+        over.len = over.len - 1;
+        mem.free(over.data[over.len]);
+    }
+    mem.drop[str](?over);
+    ret e;
 }
 
 # end the program, the screen staying for reading
 pub fun stop(t: *Terminal) {
-    if (!t.live)          { ret; }
-    if (pty.lent(?t.pty)) { pty.release(?t.pty); }
-    or {
-        pty.stop(?t.pty);
-        var tries: usize = 0;
-        for (t.live && tries < 200) {
-            if (reaped(t)) { brk; }
-            os.sleep(1000000);
-            tries = tries + 1;
-        }
-    }
+    if (!t.live) { ret; }
+    val closed: err[pty.Error] = pty.close(?t.pty);
+    if (t.pty.exited) { t.code = code_of(t.pty.status); }
     t.live = false;
     proc.hang_up(t.pipe);
     t.pipe = nil;
-    pty.close(?t.pty);
 }
 
 # end the program and drop the screen
@@ -190,10 +271,18 @@ pub fun start(t: *Terminal, argv: *str, n: usize, cwd: str, env: *Vector[Pair], 
     vt_check(vt_screen.init(?t.vt, mem.a, geom.max(rows, 2), geom.max(cols, 10), HISTORY));
     t.open = true;
     t.back = 0;
-    if (!pty.open(?t.pty, argv, n, cwd, env, t.vt.rows::u16, t.vt.cols::u16)) { ret false; }
-    t.pipe = proc.listen(pty.output(?t.pty));
-    t.live = t.pipe != nil;
-    ret t.live;
+    t.code = 0;
+
+    var vars: proc.Env = environment(env);
+    fin { proc.env_free(?vars); }
+    val list: *str = proc.env_list(?vars);
+    var cmd:  proc.Command;
+    if (!proc.command(?cmd, argv, n, list)) { ret false; }
+    fin { mem.free(cmd.path); }
+
+    var given: os.Environment = os.Environment.inherit{};
+    if (list != nil) { given = os.Environment.given{list}; }
+    ret attach(t, pty.spawn(cmd.path, ?cmd.args[0], given, pty.Options{cwd: cwd, rows: t.vt.rows::u16, cols: t.vt.cols::u16}));
 }
 
 # start a fresh screen on a terminal that something else puts a program on
@@ -208,10 +297,11 @@ pub fun lend(t: *Terminal, rows: i32, cols: i32, name: *Bytes) bool {
     vt_check(vt_screen.init(?t.vt, mem.a, geom.max(rows, 2), geom.max(cols, 10), HISTORY));
     t.open = true;
     t.back = 0;
-    if (!pty.lend(?t.pty, t.vt.rows::u16, t.vt.cols::u16, name)) { ret false; }
-    t.pipe = proc.listen(pty.output(?t.pty));
-    t.live = t.pipe != nil;
-    ret t.live;
+    t.code = 0;
+    if (!attach(t, pty.lend(t.vt.rows::u16, t.vt.cols::u16))) { ret false; }
+    name.len = 0;
+    mem.puts(name, pty.slave_path(?t.pty));
+    ret true;
 }
 
 # a fresh screen with no program, for text the editor is handed
@@ -252,12 +342,8 @@ pub fun note(t: *Terminal, a: str, n: i64, b: str) {
 
 # send bytes to the program
 pub fun send(t: *Terminal, p: *u8, n: usize) {
-    var at: usize = 0;
-    for (t.live && at < n) {
-        val w: i64 = pty.write(?t.pty, ?p[at], n - at);
-        if (w <= 0) { brk; }
-        at = at + w::usize;
-    }
+    if (!t.live) { ret; }
+    val sent: err[pty.Error] = pty.write_all(?t.pty, p, n);
 }
 
 # read what the program wrote since the last poll
@@ -279,11 +365,19 @@ pub fun poll(t: *Terminal) bool {
     mem.drop[u8](?got);
     if (!proc.over(t.pipe)) { ret any; }
 
-    # the pty closed, so the program is gone or going
-    if (!reaped(t)) { ret any; }
+    # the pty closed, so the program is gone or going. what it left running off the
+    # terminal goes on, as a server a shell put in the background
+    val closed: err[pty.Error] = pty.close_ended(?t.pty);
+    if (t.pty.open) {
+        if (running(closed)) { ret any; }
+
+        # one that cannot be asked has nothing more to say
+        val ended: err[pty.Error] = pty.close(?t.pty);
+    }
+    if (t.pty.exited) { t.code = code_of(t.pty.status); }
+    t.live = false;
     proc.hang_up(t.pipe);
     t.pipe = nil;
-    pty.close(?t.pty);
     ret true;
 }
 
@@ -354,7 +448,7 @@ pub fun view(u: *ui.Ui, id: u64, r: geom.Rect, t: *Terminal) ui.Response {
 pub fun fit(t: *Terminal, rows: i32, cols: i32) {
     if (!t.open || rows < 1 || cols < 1 || (rows == t.vt.rows && cols == t.vt.cols)) { ret; }
     vt_check(vt_screen.resize(?t.vt, rows, cols));
-    if (t.live) { pty.resize(?t.pty, t.vt.rows::u16, t.vt.cols::u16); }
+    if (t.live) { val sized: err[pty.Error] = pty.resize(?t.pty, t.vt.rows::u16, t.vt.cols::u16); }
 }
 
 # fit a terminal's screen to a rect and draw it there, the wheel moving through what scrolled away
@@ -419,7 +513,7 @@ use std.memory;
 #[testing]
 use sp: std.print;
 #[testing]
-use std.types.result.res;
+use std.types.string.str_equals;
 #[testing]
 use std.types.string.str_len;
 
@@ -446,7 +540,6 @@ fun holds(b: *Bytes, s: str) bool {
 }
 
 test start__runs_a_program_on_a_pty_to_its_end {
-    if (!pty.supported()) { ret 77; }
     var al:   A.Allocator;
     val made: err[A.Error] = page.make(?al);
     if (sel made.err) { ret 9; }
@@ -488,7 +581,6 @@ test start__runs_a_program_on_a_pty_to_its_end {
 }
 
 test stop__ends_a_program_that_runs_on {
-    if (!pty.supported()) { ret 77; }
     var al:   A.Allocator;
     val made: err[A.Error] = page.make(?al);
     if (sel made.err) { ret 9; }
@@ -506,6 +598,96 @@ test stop__ends_a_program_that_runs_on {
     stop(?t);
     if (t.live) { ret 2; }
     close(?t);
+}
+
+$if ($mach.build.sys != $mach.sys.windows) {
+    test poll__leaves_what_an_ended_program_left_running {
+        var al:   A.Allocator;
+        val made: err[A.Error] = page.make(?al);
+        if (sel made.err) { ret 9; }
+        mem.a = ?al;
+
+        var t: Terminal;
+        init(?t);
+        var argv: [3]str = [3]str{"/bin/sh", "-c", "trap '' HUP; sleep 30 </dev/null >/dev/null 2>&1 & exit 0"};
+        if (!start(?t, ?argv[0], 3, nil, nil, 24, 80)) { ret 1; }
+        val group: i64   = pty.pid(?t.pty);
+        var tries: usize = 0;
+        for (t.live && tries < 10000) {
+            poll(?t);
+            os.sleep(1000000);
+            tries = tries + 1;
+        }
+        if (t.live) { ret 2; }
+        val left: i64 = os.probe_group(group);
+        os.kill_group(group);
+        close(?t);
+        if (left != 0) { ret 3; }
+    }
+
+    test lend__shows_what_another_program_writes_until_it_is_stopped {
+        var al:   A.Allocator;
+        val made: err[A.Error] = page.make(?al);
+        if (sel made.err) { ret 9; }
+        mem.a = ?al;
+
+        var t:    Terminal;
+        var seen: Bytes = mem.list[u8]();
+        var name: Bytes = mem.list[u8]();
+        init(?t);
+        t.tap = ?seen;
+        if (!lend(?t, 24, 80, ?name)) { ret 1; }
+
+        # opened twice, as it is kept open between. the shell runs until it is told, since
+        # macos takes a terminal from everyone once a session that opened it ends
+        var cmd: Bytes = mem.list[u8]();
+        mem.puts(?cmd, "echo lent-one >");
+        mem.puts(?cmd, mem.z(?name));
+        mem.puts(?cmd, "; echo lent-two >");
+        mem.puts(?cmd, mem.z(?name));
+        mem.puts(?cmd, "; read x");
+        var argv: [3]str = [3]str{"/bin/sh", "-c", mem.z(?cmd)};
+        var c:    proc.Child;
+        if (!proc.start(?c, ?argv[0], 3, nil, nil, true)) { ret 2; }
+        var tries: usize = 0;
+        for (!holds(?seen, "lent-two") && tries < 5000) {
+            poll(?t);
+            os.sleep(1000000);
+            tries = tries + 1;
+        }
+        val live: bool = t.live;
+        stop(?t);
+        proc.stop(?c);
+        if (!holds(?seen, "lent-one")) { ret 3; }
+        if (!holds(?seen, "lent-two")) { ret 4; }
+        if (!live)                     { ret 5; }
+        if (t.live || t.pty.open)      { ret 6; }
+        close(?t);
+    }
+
+    test environment__says_what_the_emulator_speaks_under_the_names_given {
+        var al:   A.Allocator;
+        val made: err[A.Error] = page.make(?al);
+        if (sel made.err) { ret 9; }
+        mem.a = ?al;
+
+        var given: Vector[Pair] = mem.list[Pair]();
+        mem.push[Pair](?given, Pair{key: "COLORTERM", value: "no"});
+        var e:    proc.Env = environment(?given);
+        var seen: usize    = 0;
+        var i:    usize    = 0;
+        for (e.list.data[i] != nil) {
+            val v: str = e.list.data[i];
+            if (proc.same_name(v, "TERM"))      { seen = seen + 1; }
+            if (proc.same_name(v, "COLORTERM")) { seen = seen + 10; }
+            if (str_equals(v, SPOKEN[0]))       { seen = seen + 100; }
+            if (str_equals(v, "COLORTERM=no"))  { seen = seen + 1000; }
+            i = i + 1;
+        }
+        proc.env_free(?e);
+        mem.drop[Pair](?given);
+        if (seen != 1111) { ret 1; }
+    }
 }
 
 test to_style__maps_colors_and_attributes {

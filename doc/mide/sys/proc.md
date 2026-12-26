@@ -21,6 +21,7 @@ Source: [`src/sys/proc.mach`](../../../src/sys/proc.mach)
 | [`Spout`](#spout) | `rec` | one stream being written by a thread of its own, so that a reader that stops reading holds up nobody but itself: what it has no room for is not written |
 | [`Meal`](#meal) | `rec` | all of a child's input, written by a thread and then closed, so that a program that writes before it has read all of it holds up nobody |
 | [`Child`](#child) | `rec` | a running process |
+| [`Command`](#command) | `rec` | a program found on the PATH and its arguments, as the system wants them |
 | [`Env`](#env) | `rec` | the variables a child is given: this process's own, with some set over them |
 
 | Functions | |
@@ -31,6 +32,7 @@ Source: [`src/sys/proc.mach`](../../../src/sys/proc.mach)
 | [`take`](#take) | move what a pipe has read into a buffer |
 | [`over`](#over) | whether a pipe's stream ended and everything it read was taken |
 | [`hang_up`](#hang_up) | stop reading a stream whose writers are gone or going |
+| [`command`](#command-1) | find a program and lay out its arguments |
 | [`become`](#become) | go on as another program, with this one's terminal, folder and environment |
 | [`start`](#start) | start a process with its streams behind pipes |
 | [`spout`](#spout-1) | have a child's input written by a thread, for input its program may never read |
@@ -40,6 +42,7 @@ Source: [`src/sys/proc.mach`](../../../src/sys/proc.mach)
 | [`hush`](#hush) | close a child's input, so that what reads it finds its end |
 | [`exited`](#exited) | whether a child has exited, its code kept once it has |
 | [`stop`](#stop) | end a child and everything it started, and stop reading it |
+| [`same_name`](#same_name) | whether two name=value, or a name alone, say the same name |
 | [`env_over`](#env_over) | this process's variables with others set over them |
 | [`env_list`](#env_list) | the variables as start takes them, nil for this process's own |
 | [`env_free`](#env_free) | let go of variables |
@@ -163,6 +166,22 @@ a running process
 | `live` | `bool` | it has not been seen to exit |
 | `code` | `i32` | its exit code once it has |
 
+### Command
+
+```mach
+pub rec Command {
+    path: str;
+    args: [64]str;
+}
+```
+
+a program found on the PATH and its arguments, as the system wants them
+
+| Field | Type | |
+| :--- | :--- | :--- |
+| `path` | `str` | the program's file, owned |
+| `args` | `[64]str` | the program and its arguments as given, a nil after the last |
+
 ### Env
 
 ```mach
@@ -247,6 +266,22 @@ stop reading a stream whose writers are gone or going
 
 the thread ends when the last writer closes. one that has not ended after a moment is
 left running with its pipe, which costs the pipe's memory and nothing else.
+
+### command
+
+```mach
+pub fun command(c: *Command, argv: *str, n: usize, env: *str) bool
+```
+
+find a program and lay out its arguments
+
+| Parameter | |
+| :--- | :--- |
+| `c` | receives the command, whose path the caller frees |
+| `argv` | the program and its arguments |
+| `n` | how many, 63 at most |
+| `env` | the environment whose PATH it is looked up on, or nil for this process's |
+| **returns** | whether there is such a program |
 
 ### become
 
@@ -366,6 +401,14 @@ pub fun stop(c: *Child)
 ```
 
 end a child and everything it started, and stop reading it
+
+### same_name
+
+```mach
+pub fun same_name(a: str, b: str) bool
+```
+
+whether two name=value, or a name alone, say the same name
 
 ### env_over
 
