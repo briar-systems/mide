@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.24.0] - 2026-12-26
+## [0.24.1] - 2026-12-26
+
+0.24.0 was tagged and never published, as a test failed in its release build (#235). This is it, with that test fixed.
 
 ### Changed
 
@@ -449,8 +451,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.24.0...HEAD
-[0.24.0]: https://github.com/briar-systems/mide/compare/v0.23.0...v0.24.0
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.24.1...HEAD
+[0.24.1]: https://github.com/briar-systems/mide/compare/v0.23.0...v0.24.1
 [0.23.0]: https://github.com/briar-systems/mide/compare/v0.22.1...v0.23.0
 [0.22.1]: https://github.com/briar-systems/mide/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/briar-systems/mide/compare/v0.21.2...v0.22.0

@@ -46,13 +46,6 @@ pub fun trim(x: *Ext) {
     or                 { x.why = 0; }
 }
 
-# the seconds a call runs before the frame goes on to be drawn and the rest of the call is done
-# a turn at a time. most end in it, so what they change is on screen in the frame they are made
-val FIRST: f64 = 0.03;
-
-# the seconds of each frame after that the calls under way share
-val TURN: f64 = 0.008;
-
 # make one call, which may run on in the frames to come
 # ---
 # c: the call, taken over here
@@ -78,7 +71,7 @@ fun make(c: *calls.Call) {
     val f: vm.Value = x.hooks.data[c.hook];
     if (host.turns) {
         vm.limit(m, 0.0);
-        vm.pause(m, FIRST);
+        vm.pause(m, host.FIRST);
     }
     or { vm.limit(m, host.LIMIT); }
     x.since   = clock.now();
@@ -140,7 +133,7 @@ pub fun go_on() bool {
         i = i + 1;
         if (!ready(x))    { cnt; }
         if (x.job != nil) { host.user = x.job.user; }
-        vm.pause(x.vm, TURN / n::f64);
+        vm.pause(x.vm, host.TURN / n::f64);
         var gave: vm.Value = vm.NIL;
         val ok:   bool     = vm.resume(x.vm, ?gave);
         host.user = false;

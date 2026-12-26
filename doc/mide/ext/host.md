@@ -82,6 +82,9 @@ Uses types from [`mide.core.calls`](../core/calls.md), [`mide.core.config`](../c
 | Name | Type | Value | |
 | :--- | :--- | :--- | :--- |
 | `turns` | `bool` | `false` | whether a program is run a turn at a time, as in an editor a person is at: one that runs for long goes on in the frames after, for as long as it takes |
+| `FIRST` | `f64` | `0.03` | the seconds a call runs before the frame goes on to be drawn and the rest of the call is done a turn at a time |
+| `FIRST_LOAD` | `f64` | `0.25` | the same for a load, before which there is little of the extension's to draw |
+| `TURN` | `f64` | `0.008` | the seconds of each frame after that the calls and loads under way share |
 | `LIMIT` | `f64` | `60.0` | the seconds a tool runs a program as it loads or a function it left before it is cut off, as no one is there to stop one that never ends |
 | `editor` | `*Editor` | `nil` | the editor programs reach, set as it starts |
 | `user` | `bool` | `false` | whether a person asked for what is running now, by a key or a press, so that it may take the keyboard |
