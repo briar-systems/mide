@@ -11,7 +11,7 @@ the wheel.
 
 Source: [`src/term/terminal.mach`](../../../src/term/terminal.mach)
 
-Uses types from [`mide.sys.proc`](../sys/proc.md), [`mide.sys.pty`](../sys/pty.md), [`mide.term.vt`](vt.md).
+Uses types from [`mide.sys.proc`](../sys/proc.md), [`mide.sys.pty`](../sys/pty.md).
 
 | Type | | |
 | :--- | :--- | :--- |
@@ -41,7 +41,7 @@ Uses types from [`mide.sys.proc`](../sys/proc.md), [`mide.sys.pty`](../sys/pty.m
 
 ```mach
 pub rec Terminal {
-    vt:   mide.term.vt.Vt;
+    vt:   vt.screen.Vt;
     pty:  mide.sys.pty.Pty;
     pipe: *mide.sys.proc.Pipe;
     open: bool;
@@ -56,7 +56,7 @@ one terminal
 
 | Field | Type | |
 | :--- | :--- | :--- |
-| `vt` | `mide.term.vt.Vt` | the emulator |
+| `vt` | `vt.screen.Vt` | the emulator |
 | `pty` | `mide.sys.pty.Pty` | the pty and its child |
 | `pipe` | `*mide.sys.proc.Pipe` | what the child writes |
 | `open` | `bool` | it has a screen, whether or not its program still runs |
