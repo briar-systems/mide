@@ -157,11 +157,10 @@ pub def Opening: u8;
 pub val OPEN_NOT:  Opening = 0;  # the ask is refused
 pub val OPEN_TAB:  Opening = 1;  # it is opened in a tab, which is not shown
 pub val OPEN_BARE: Opening = 2;  # it is opened in no tab, until it is left unsaved
-pub val OPEN_LOOK: Opening = 3;  # it is opened in a tab the next file looked at takes
 
-# how an ask that changes a file has it opened: in a tab, unless it says otherwise
+# how an ask that changes a file has it opened: in no tab, unless it asks for one
 pub fun opening(args: *js.Value) Opening {
-    if (ask.flag(args, "tab", true)) { ret OPEN_TAB; }
+    if (ask.flag(args, "tab", false)) { ret OPEN_TAB; }
     ret OPEN_BARE;
 }
 
@@ -169,23 +168,22 @@ pub fun opening(args: *js.Value) Opening {
 # ---
 # a:    the app
 # path: the file's whole path, which need not exist yet
-# how:  OPEN_TAB, OPEN_BARE or OPEN_LOOK
+# how:  OPEN_TAB or OPEN_BARE
 # ret:  the document, or nil when the file is there and cannot be read
 pub fun opened(a: *App, path: str, how: Opening) *Doc {
     if (how == OPEN_BARE) { ret docs.loaded(a, path); }
-    if (how == OPEN_LOOK) { ret docs.hold(a, path, views.PREVIEW); }
     ret docs.hold(a, path, views.KEPT);
 }
 
 # the document an ask names: by `doc`, by `path`, or with neither the one shown
 #
-# a path that is a file and not open yet is opened when the ask is to change it: in a tab,
-# without showing it, so what an agent touches is there for the user to see, or in none.
+# a path that is a file and not open yet is opened when the ask is to change it, in no tab, or
+# in one that is not shown.
 # ---
 # a:    the app
 # args: the ask's arguments
 # k:    the ask, refused when it names none
-# how:  what is done with a file that is not open: OPEN_NOT, OPEN_TAB, OPEN_BARE or OPEN_LOOK
+# how:  what is done with a file that is not open: OPEN_NOT, OPEN_TAB or OPEN_BARE
 # ret:  the document, or nil
 pub fun doc_for(a: *App, args: *js.Value, k: *Ask, how: Opening) *Doc {
     val named: *js.Value = js.get(args, "doc");
@@ -482,6 +480,10 @@ pub fun state(a: *App, args: *js.Value, k: *Ask) {
             js.key(b, "name");
             js.string(b, g.name);
         }
+        if (g.part != nil) {
+            js.key(b, "name");
+            js.string(b, g.part);
+        }
         if (g.view != nil) {
             val s: *doc.Sel = ?g.view.sels.data[0];
             js.key(b, "doc");
@@ -496,7 +498,7 @@ pub fun state(a: *App, args: *js.Value, k: *Ask) {
     }
     js.close(b, ']');
     js.key(b, "following");
-    js.flag(b, a.follow);
+    js.flag(b, app.follows(a));
     js.key(b, "waiting");
     waiting(a, b);
     js.key(b, "note");
@@ -868,10 +870,26 @@ val TEXT: [app.KINDS]fun(*App, *panes.Tab, Part, *Bytes) = [app.KINDS]fun(*App, 
     tasks_text,
     projects_text,
     runs_text,
+    nil,
     canvas_text
 };
 
+# where a part of a text starts
+fun first_of(p: Part) Pos {
+    if (p.from > 0) { ret Pos{line: (p.from - 1)::usize, col: 0}; }
+    ret Pos{line: 0, col: 0};
+}
+
+# who asks: the client, or the one of its agents the ask names
+pub fun me(a: *App, args: *js.Value, k: *Ask) *app.Guest {
+    val name: str        = ask.text_of(args, "name");
+    val g:    *app.Guest = app.guest_of(a, k.who, name);
+    if (name != nil) { mem.free(name); }
+    ret g;
+}
+
 pub fun read(a: *App, args: *js.Value, k: *Ask) {
+    if (!ask.titled(args, k)) { ret; }
     val some: Part = part_of(args);
 
     # a kind of view is read by its name, whether a pane shows it or not
@@ -948,7 +966,7 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
     # a file that is not open is read as it is on disk, and stays not open, unless the user
     # follows the agent and so is to see what it reads
     val path: str = path_of(a, args);
-    if (path != nil && js.get(args, "doc") == nil && docs.doc_at(a, path) == nil && !a.follow) {
+    if (path != nil && js.get(args, "doc") == nil && docs.doc_at(a, path) == nil && !app.follows(a)) {
         var f:   Disk                        = Disk{text: mem.list[u8](), lines: mem.list[usize]()};
         var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
         if (sel got.err) {
@@ -964,6 +982,7 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
         mem.puti(?k.out, f.lines.len::i64);
         mem.putc(?k.out, '\n');
         numbered(?k.out, f.lines.len, some, disk_line, ?f);
+        app.guest_read(a, me(a, args, k), path, first_of(some));
         mem.drop[u8](?f.text);
         mem.drop[usize](?f.lines);
         mem.free(path);
@@ -972,16 +991,15 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
     if (path != nil) { mem.free(path); }
 
     var how: Opening = OPEN_NOT;
-    if (a.follow) { how = OPEN_LOOK; }
+    if (app.follows(a)) { how = OPEN_BARE; }
     val d: *Doc = doc_for(a, args, k, how);
     if (d == nil) { ret; }
     header(a, d, ?k.out);
     mem.putc(?k.out, '\n');
     numbered(?k.out, tb.count(?d.buf), some, doc_line, d);
     # the agent is where it reads, for whoever watches it
-    var at: Pos = Pos{line: 0, col: 0};
-    if (some.from > 0) { at.line = (some.from - 1)::usize; }
-    app.guest_at(a, app.guest(a, k.who), d, at, at);
+    val at: Pos = first_of(some);
+    app.guest_at(a, me(a, args, k), d, at, at);
 }
 
 # write the problems of a file, or of every file, a line each

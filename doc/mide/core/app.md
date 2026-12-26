@@ -41,6 +41,7 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | [`Menu`](#menu) | `rec` | the menu a press of the right button opened |
 | [`Filing`](#filing) | `rec` | what a question about a file in the tree is about |
 | [`Guest`](#guest) | `rec` | another at work in the editor beside the user: an agent, with a place of its own |
+| [`Watched`](#watched) | `rec` | whose file the Agent File view shows |
 | [`Where`](#where) | `rec` | where the user is: the pane with the keyboard, and in a document the cursor and its text |
 | [`App`](#app) | `rec` | everything the editor is |
 | [`Keeper`](#keeper) | `rec` | what the module that keeps projects does for the rest, which cannot name it, as it reaches the views |
@@ -85,8 +86,13 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | [`question`](#question) | ask a yes or no question, a yes doing what an ASK_ value names |
 | [`share_clip`](#share_clip) | hand the copied text to the terminal's clipboard too, by OSC 52 |
 | [`guest`](#guest-1) | the guest a client is, made when it is not one yet |
+| [`guest_of`](#guest_of) | the guest one of a client's agents is, made when it is not one yet |
+| [`guest_name`](#guest_name) | append what a guest is called: the name it gave, else its client's, with a number where one before it is called the same |
 | [`guest_at`](#guest_at) | put a guest at a place in a document, as one cursor or one selection |
-| [`guest_gone`](#guest_gone) | forget a guest whose client has gone |
+| [`guest_read`](#guest_read) | note that a guest read a file that is not open, for a user who follows it later |
+| [`guest_gone`](#guest_gone) | forget the guests of a client that has gone |
+| [`guests_rest`](#guests_rest) | forget those of a client's agents that have not moved for long, as nothing says when one is done |
+| [`follows`](#follows) | whether the user follows the agents, which is having the Agent File view open |
 | [`guests_left`](#guests_left) | note that a document is closing, which takes the guests' views of it with it |
 | [`where`](#where-1) | where the user is now |
 | [`stayed`](#stayed) | whether the user is where they were |
@@ -118,13 +124,15 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | `TASKS` | `Kind` | `10` |  |
 | `PROJECTS` | `Kind` | `11` |  |
 | `SHELL` | `Kind` | `12` |  |
-| `CANVAS` | `Kind` | `13` |  |
-| `KINDS` | `usize` | `14` |  |
-| `OPENED` | `usize` | `13` | the kinds a user opens and an arrangement names: the rest are an agent's |
+| `AGENT_FILE` | `Kind` | `13` |  |
+| `CANVAS` | `Kind` | `14` |  |
+| `KINDS` | `usize` | `15` |  |
+| `OPENED` | `usize` | `14` | the kinds a user opens and an arrangement names: the rest are an agent's |
 | `CHOOSE_CAP` | `usize` | `128` | bytes of an empty pane's search |
 | `DOCK_NONE` | `u8` | `0` | the side of the screen a kind opens at |
 | `DOCK_LEFT` | `u8` | `1` |  |
 | `DOCK_BOTTOM` | `u8` | `2` |  |
+| `DOCK_BESIDE` | `u8` | `3` | beside the documents, whose pane it halves |
 | `VIEWS` | `[KINDS]Info` | `[KINDS]Info{...}` |  |
 | `THEN_NOTHING` | `u8` | `0` | what follows a build that succeeds |
 | `THEN_RUN` | `u8` | `1` |  |
@@ -736,23 +744,52 @@ what a question about a file in the tree is about
 
 ```mach
 pub rec Guest {
-    who:   usize;
-    name:  str;
-    view:  *mide.text.doc.View;
-    moved: u64;
-    seen:  u64;
+    id:   u64;
+    who:  usize;
+    part: str;
+    name: str;
+    view: *mide.text.doc.View;
+    read: str;
+    from: Pos;
+    turn: u64;
+    at:   i64;
 }
 ```
 
-another at work in the editor beside the user: an agent, with a place of its own
+another at work in the editor beside the user: an agent, with a place of its own. the
+agents that share a client's connection are told apart by the names they give
 
 | Field | Type | |
 | :--- | :--- | :--- |
+| `id` | `u64` | its number, never given twice in a run |
 | `who` | `usize` | the client it is |
-| `name` | `str` | what it calls itself, owned, or nil |
+| `part` | `str` | which of the client's agents it is, owned, or nil for the client itself |
+| `name` | `str` | what the client calls itself, owned, or nil |
 | `view` | `*mide.text.doc.View` | its cursor in the document it is in, which the document owns, or nil when it is in none |
-| `moved` | `u64` | how many times it has moved, for what follows it |
-| `seen` | `u64` | the move the user's view last followed |
+| `read` | `str` | a file it read since with no document made for it, owned, or nil |
+| `from` | `Pos` | where it read that from |
+| `turn` | `u64` | when it last moved, as its place among all the moves there were |
+| `at` | `i64` | when that was, by the clock |
+
+### Watched
+
+```mach
+pub rec Watched {
+    shown:  u64;
+    picked: u64;
+    doc:    u64;
+    until:  i64;
+}
+```
+
+whose file the Agent File view shows
+
+| Field | Type | |
+| :--- | :--- | :--- |
+| `shown` | `u64` | the agent it went to by itself, by its number |
+| `picked` | `u64` | the one the user picked, or 0 to have it go by itself |
+| `doc` | `u64` | the document last drawn, by its name |
+| `until` | `i64` | the user scrolled it, so it stays where they look until then |
 
 ### Where
 
@@ -855,7 +892,9 @@ pub rec App {
     waited:     bool;
     guests:     Vector[Guest];
     shells:     mide.ui.shells.Shells;
-    follow:     bool;
+    moves:      u64;
+    met:        u64;
+    watched:    Watched;
     was:        Where;
     acted:      u64;
     set:        Settings;
@@ -946,7 +985,9 @@ everything the editor is
 | `waited` | `bool` | the last frame's keys were kept for this one, as a box had just gone |
 | `guests` | `Vector[Guest]` | the agents at work in the editor, each with its place |
 | `shells` | `mide.ui.shells.Shells` | what the commands they ran wrote, which the Agent Shell view shows |
-| `follow` | `bool` | the user's view goes where an agent goes |
+| `moves` | `u64` | how many moves the guests have made |
+| `met` | `u64` | how many guests there have been |
+| `watched` | `Watched` | whose file the Agent File view shows |
 | `was` | `Where` | where the user was before the frame's keys and pointer were acted on |
 | `acted` | `u64` | how many frames the user has moved or changed something in, for what waits on them |
 | `set` | `Settings` | the settings view |
@@ -1337,6 +1378,30 @@ the guest a client is, made when it is not one yet
 | `who` | the client |
 | **returns** | the guest, good until the next one is made or goes |
 
+### guest_of
+
+```mach
+pub fun guest_of(a: *App, who: usize, part: str) *Guest
+```
+
+the guest one of a client's agents is, made when it is not one yet
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `who` | the client |
+| `part` | what the agent calls itself, which is copied, or nil for the client itself |
+| **returns** | the guest, good until the next one is made or goes |
+
+### guest_name
+
+```mach
+pub fun guest_name(a: *App, g: *Guest, out: *Bytes)
+```
+
+append what a guest is called: the name it gave, else its client's, with a number where one
+before it is called the same
+
 ### guest_at
 
 ```mach
@@ -1353,13 +1418,45 @@ put a guest at a place in a document, as one cursor or one selection
 | `anchor` | where its selection starts, the same as head for a cursor alone |
 | `head` | where its cursor is |
 
+### guest_read
+
+```mach
+pub fun guest_read(a: *App, g: *Guest, path: str, from: Pos)
+```
+
+note that a guest read a file that is not open, for a user who follows it later
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `g` | the guest |
+| `path` | the file, which is copied |
+| `from` | where it read it from |
+
 ### guest_gone
 
 ```mach
 pub fun guest_gone(a: *App, who: usize)
 ```
 
-forget a guest whose client has gone
+forget the guests of a client that has gone
+
+### guests_rest
+
+```mach
+pub fun guests_rest(a: *App)
+```
+
+forget those of a client's agents that have not moved for long, as nothing says when one is
+done. the one whose file the user looks at stays
+
+### follows
+
+```mach
+pub fun follows(a: *App) bool
+```
+
+whether the user follows the agents, which is having the Agent File view open
 
 ### guests_left
 

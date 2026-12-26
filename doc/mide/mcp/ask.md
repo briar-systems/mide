@@ -27,6 +27,7 @@ Uses types from [`mide.base.js`](../base/js.md).
 | [`shows`](#shows) | answer with the screen when the ask says to |
 | [`did`](#did) | mark that an ask's tool changed the editor, so its answer waits for the screen to be still |
 | [`drop`](#drop) | release what an ask holds |
+| [`titled`](#titled) | whether the name an ask gives, if it gives one, is one the user can be shown, the ask refused when it is not |
 
 ---
 
@@ -35,6 +36,7 @@ Uses types from [`mide.base.js`](../base/js.md).
 | Name | Type | Value | |
 | :--- | :--- | :--- | :--- |
 | `SAID` | `usize` | `2048` | the most bytes of what a tool is for, and of what is said of them all, that a client shows |
+| `TITLE` | `usize` | `40` | the longest name an agent gives itself or a shell |
 | `NEVER` | `u8` | `0` | it does not take the arguments that ask for the screen |
 | `SHOWN` | `u8` | `1` | the screen comes with its answer unless it is told not to |
 | `ASKED` | `u8` | `2` | the screen comes with its answer when it is asked for |
@@ -202,4 +204,13 @@ pub fun drop(k: *Ask)
 ```
 
 release what an ask holds
+
+### titled
+
+```mach
+pub fun titled(args: *mide.base.js.Value, k: *Ask) bool
+```
+
+whether the name an ask gives, if it gives one, is one the user can be shown, the ask
+refused when it is not
 

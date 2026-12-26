@@ -31,6 +31,7 @@ use mide.mcp.paint;
 use mide.mcp.runs;
 use mide.mcp.tools;
 use mide.sys.proc;
+use mide.ui.agentfile;
 use mide.ui.canvas;
 use mide.ui.panes;
 use std.collections.vector.Vector;
@@ -336,12 +337,26 @@ pub fun on() bool {
     ret door.on;
 }
 
-# how many agents are connected: every client but the programs that draw
-pub fun count() usize {
+# how many agents are at work: every client but the programs that draw, and in place of one
+# that is in no file itself, those of its agents that gave a name
+pub fun count(a: *App) usize {
     var n: usize = link.count(?door);
     var i: usize = 0;
     for (i < streams.len) {
         if (n > 0 && link.here(?door, streams.data[i].who)) { n = n - 1; }
+        i = i + 1;
+    }
+    i = 0;
+    for (i < a.guests.len) {
+        val g:     *app.Guest = ?a.guests.data[i];
+        var parts: usize      = 0;
+        var k:     usize      = 0;
+        for (g.part == nil && k < a.guests.len) {
+            if (a.guests.data[k].who == g.who && a.guests.data[k].part != nil) { parts = parts + 1; }
+            k = k + 1;
+        }
+        n = n + parts;
+        if (parts > 0 && g.view == nil && n > 0) { n = n - 1; }
         i = i + 1;
     }
     ret n;
@@ -412,6 +427,7 @@ pub fun after(a: *App, out: io.Output) i64 {
         if (link.here(?door, a.guests.data[i].who)) { i = i + 1; }
         or                                          { app.guest_gone(a, a.guests.data[i].who); }
     }
+    app.guests_rest(a);
     i = 0;
     for (i < waits.len) {
         val w:    *Ask = ?waits.data[i];
@@ -431,7 +447,10 @@ pub fun after(a: *App, out: io.Output) i64 {
     if (work)          { nap = 0; }
     # a run that ends with nothing more to say is seen only by looking
     if (nap < 0 && runs.live()) { nap = 100; }
-    if (asks.len == 0)          { ret nap; }
+    # the Agent File view goes to another agent once the one it shows rests
+    val turn: i64 = agentfile.nap(a);
+    if (turn > 0 && (nap < 0 || turn < nap)) { nap = turn; }
+    if (asks.len == 0)                       { ret nap; }
 
     val k: *Ask = ?asks.data[0];
     if (!link.here(?door, k.who)) {

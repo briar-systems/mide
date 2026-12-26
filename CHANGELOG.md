@@ -7,13 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-26
+
 ### Changed
 
 - What agents run shows in one Agent Shell tab, with a row of names to pick from, where each agent and each name had a tab of its own (#225). Its place is kept with the panes, and closing it loses nothing.
+- Following an agent opens the Agent File view, which shows the file it is in beside your own, where following moved your view and stopped as you typed (#226).
+- An agent's changes open no tab. A file it leaves unsaved has one until it is saved, and a preview an agent changes stays a preview (#226).
 
 ### Added
 
 - The status bar says how many extensions have updates, and a click there, or "Extensions: Show Updates", lists them. The indexes are read once a day while mide is open as well as when it starts. `check_updates = false` under `[extensions]` turns both off (#212).
+- Agents that share one client can each have a cursor of their own, by giving their `name` with what they read and change (#226).
 
 ### Fixed
 
@@ -415,7 +420,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.21.1...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/briar-systems/mide/compare/v0.21.2...v0.22.0
+[0.21.2]: https://github.com/briar-systems/mide/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/briar-systems/mide/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/briar-systems/mide/compare/v0.20.1...v0.21.0
 [0.20.1]: https://github.com/briar-systems/mide/compare/v0.20.0...v0.20.1

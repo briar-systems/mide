@@ -158,6 +158,7 @@ pub rec Stamp {
 # stated:  how many lines' states are known, the first always
 # version: rises with every edit, for the language server and for agents. a document starts past
 #          every version one that was closed had, so no file is ever at one version twice
+# theirs:  the last change made to it was another's, through a guest's view
 # told:    an agent was told of its text, and may ask to change it by the version it has
 # changes: the edits the language server has not been told of
 # synced:  the language server has the document open
@@ -191,6 +192,7 @@ pub rec Doc {
     states:  Vector[syntax.State];
     stated:  usize;
     version: i64;
+    theirs:  bool;
     told:    bool;
     changes: Vector[Change];
     synced:  bool;
@@ -571,7 +573,8 @@ pub fun edit(d: *Doc, from: Pos, to: Pos, text: *u8, n: usize) Pos {
     steps_free(?d.redo);
 
     # a revision no undo reaches again, so an edit after an undo never reads as saved
-    d.rev = d.version::u64 << 32;
+    d.rev    = d.version::u64 << 32;
+    d.theirs = d.by != nil;
     ret s.stop;
 }
 

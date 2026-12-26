@@ -25,12 +25,8 @@ use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
 
-val LATEST: str = "Latest";
-
-val FOLLOWS: str = "\xe2\x97\x89";  # Latest is on
-val PICKED:  str = "\xe2\x97\x8b";  # and it is not, one having been picked
-val RUNS:    str = "\xe2\x96\xb8";  # a command runs in the shell
-val NEWS:    str = "\xe2\x80\xa2";  # it has what was not seen yet
+val RUNS: str = "\xe2\x96\xb8";  # a command runs in the shell
+val NEWS: str = "\xe2\x80\xa2";  # it has what was not seen yet
 
 # add the view's commands
 pub fun declare() {
@@ -70,9 +66,7 @@ fun row(a: *App, leaf: usize, r: *geom.Rect, on: *Shell) {
     }
 
     # Latest is the first, so each shell is one after its place
-    var how: str = PICKED;
-    if (shells.at(g, g.picked) == nil) { how = FOLLOWS; }
-    mem.push[Name](?tags, Name{text: LATEST, mark: how});
+    mem.push[Name](?tags, names.latest(shells.at(g, g.picked) == nil));
     i = 0;
     for (i < g.list.len) {
         val s: *Shell = g.list.data[i];

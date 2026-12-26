@@ -44,6 +44,8 @@ pub rec Tool {
 # Claude Code cuts either there
 pub val SAID: usize = 2048;
 
+pub val TITLE: usize = 40;  # the longest name an agent gives itself or a shell
+
 pub val NEVER: u8 = 0;  # it does not take the arguments that ask for the screen
 pub val SHOWN: u8 = 1;  # the screen comes with its answer unless it is told not to
 pub val ASKED: u8 = 2;  # the screen comes with its answer when it is asked for
@@ -163,4 +165,17 @@ pub fun drop(k: *Ask) {
     mem.drop[Event](?k.feed);
     mem.drop[u8](?k.out);
     if (k.hold != nil && k.free != nil) { k.free(k.hold); }
+}
+
+# whether the name an ask gives, if it gives one, is one the user can be shown, the ask
+# refused when it is not
+pub fun titled(args: *js.Value, k: *Ask) bool {
+    val name: str = text_of(args, "name");
+    if (name == nil) { ret true; }
+    var n: usize = 0;
+    for (name[n] >= 0x20 && name[n] != 0x7F && n <= TITLE) { n = n + 1; }
+    val good: bool = name[n] == 0 && n > 0;
+    mem.free(name);
+    if (!good) { refuse(k, "name is 1 to 40 bytes of text on one line", nil); }
+    ret good;
 }

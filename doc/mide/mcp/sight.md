@@ -17,7 +17,7 @@ what a kind of view holds as text is a row of TEXT, so a new kind is read by add
 
 Source: [`src/mcp/sight.mach`](../../../src/mcp/sight.mach)
 
-Uses types from [`mide.base.js`](../base/js.md).
+Uses types from [`mide.base.js`](../base/js.md), [`mide.core.app`](../core/app.md).
 
 | Type | | |
 | :--- | :--- | :--- |
@@ -31,12 +31,14 @@ Uses types from [`mide.base.js`](../base/js.md).
 | [`doc_named`](#doc_named) | the document with a name, or nil |
 | [`path_of`](#path_of) | the whole path an ask's argument names, owned, or nil when it gives none |
 | [`folder_of`](#folder_of) | the whole path of the folder an ask's argument names, for what is kept to one or starts in one |
-| [`opening`](#opening-1) | how an ask that changes a file has it opened: in a tab, unless it says otherwise |
+| [`opening`](#opening-1) | how an ask that changes a file has it opened: in no tab, unless it asks for one |
 | [`opened`](#opened) | have a file's document, one that is open left in the tabs it has |
 | [`doc_for`](#doc_for) | the document an ask names: by `doc`, by `path`, or with neither the one shown |
 | [`header`](#header) | write the line that says which document some text is of, and at which version |
 | [`waiting`](#waiting) | write what has the keyboard over the panes and waits to be answered, or null |
-| [`state`](#state), [`commands_list`](#commands_list), [`read`](#read), [`problems_list`](#problems_list), [`user`](#user), [`code_ask`](#code_ask) | |
+| [`state`](#state), [`commands_list`](#commands_list) | |
+| [`me`](#me) | who asks: the client, or the one of its agents the ask names |
+| [`read`](#read), [`problems_list`](#problems_list), [`user`](#user), [`code_ask`](#code_ask) | |
 
 ---
 
@@ -47,7 +49,6 @@ Uses types from [`mide.base.js`](../base/js.md).
 | `OPEN_NOT` | `Opening` | `0` | the ask is refused |
 | `OPEN_TAB` | `Opening` | `1` | it is opened in a tab, which is not shown |
 | `OPEN_BARE` | `Opening` | `2` | it is opened in no tab, until it is left unsaved |
-| `OPEN_LOOK` | `Opening` | `3` | it is opened in a tab the next file looked at takes |
 
 ## Types
 
@@ -141,7 +142,7 @@ the whole path of the folder an ask's argument names, for what is kept to one or
 pub fun opening(args: *mide.base.js.Value) Opening
 ```
 
-how an ask that changes a file has it opened: in a tab, unless it says otherwise
+how an ask that changes a file has it opened: in no tab, unless it asks for one
 
 ### opened
 
@@ -155,7 +156,7 @@ have a file's document, one that is open left in the tabs it has
 | :--- | :--- |
 | `a` | the app |
 | `path` | the file's whole path, which need not exist yet |
-| `how` | OPEN_TAB, OPEN_BARE or OPEN_LOOK |
+| `how` | OPEN_TAB or OPEN_BARE |
 | **returns** | the document, or nil when the file is there and cannot be read |
 
 ### doc_for
@@ -166,15 +167,15 @@ pub fun doc_for(a: *App, args: *mide.base.js.Value, k: *Ask, how: Opening) *Doc
 
 the document an ask names: by `doc`, by `path`, or with neither the one shown
 
-a path that is a file and not open yet is opened when the ask is to change it: in a tab,
-without showing it, so what an agent touches is there for the user to see, or in none.
+a path that is a file and not open yet is opened when the ask is to change it, in no tab, or
+in one that is not shown.
 
 | Parameter | |
 | :--- | :--- |
 | `a` | the app |
 | `args` | the ask's arguments |
 | `k` | the ask, refused when it names none |
-| `how` | what is done with a file that is not open: OPEN_NOT, OPEN_TAB, OPEN_BARE or OPEN_LOOK |
+| `how` | what is done with a file that is not open: OPEN_NOT, OPEN_TAB or OPEN_BARE |
 | **returns** | the document, or nil |
 
 ### header
@@ -211,6 +212,14 @@ pub fun state(a: *App, args: *mide.base.js.Value, k: *Ask)
 ```mach
 pub fun commands_list(a: *App, args: *mide.base.js.Value, k: *Ask)
 ```
+
+### me
+
+```mach
+pub fun me(a: *App, args: *mide.base.js.Value, k: *Ask) *mide.core.app.Guest
+```
+
+who asks: the client, or the one of its agents the ask names
 
 ### read
 

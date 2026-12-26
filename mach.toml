@@ -1,6 +1,6 @@
 [project]
 id = "mide"
-version = "0.21.2"
+version = "0.22.0"
 mach = "^8.24.0"
 src = "src"
 work = "out/{target.name}/{profile.name}"

@@ -23,7 +23,7 @@ Uses types from [`mide.core.app`](../core/app.md), [`mide.core.panels`](../core/
 | [`add`](#add) | add a tab to a pane and show it |
 | [`add_file`](#add_file) | add a file's tab to a pane and show it |
 | [`keep`](#keep) | keep every tab of a document that is a preview |
-| [`settle`](#settle) | keep the previews that were changed, and all of them where the settings want none |
+| [`settle`](#settle) | keep the previews the user changed, and all of them where the settings want none |
 | [`lodge`](#lodge) | give something an agent made a tab of its own |
 | [`lift`](#lift) | lift a tab out of its pane without ending what it shows, as a move does |
 | [`take`](#take) | take a tab that is closing out of its pane |
@@ -148,7 +148,7 @@ keep every tab of a document that is a preview
 pub fun settle(a: *App)
 ```
 
-keep the previews that were changed, and all of them where the settings want none
+keep the previews the user changed, and all of them where the settings want none
 
 ### lodge
 

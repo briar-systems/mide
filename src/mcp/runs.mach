@@ -57,7 +57,6 @@ val KEPT:     usize = 8;        # the runs remembered after they end
 val WAIT:     i64   = 10000;    # how long an ask waits on a run when it does not say
 val WAIT_MAX: i64   = 60000;
 val EXITED:   i64   = 1;        # a run that ended of itself, whose code is said
-val TITLE:    usize = 40;       # the longest name of a shell
 val LINE:     usize = 4194304;  # the longest line of a run that draws is looked at as a message
 
 # what a command line is given to
@@ -653,16 +652,6 @@ fun ended(a: *App, k: *Ask, late: bool) bool {
     ret true;
 }
 
-# whether a text can be the title of a shell
-fun titles(s: str) bool {
-    var n: usize = 0;
-    for (s[n] != 0) {
-        if (s[n] < 0x20 || s[n] == 0x7F || n == TITLE) { ret false; }
-        n = n + 1;
-    }
-    ret n > 0;
-}
-
 pub fun shell(a: *App, args: *js.Value, k: *Ask) {
     var r: *Run = nil;
     if (js.get(args, "run") != nil) {
@@ -698,8 +687,7 @@ pub fun shell(a: *App, args: *js.Value, k: *Ask) {
             ret;
         }
         val name: str = ask.text_of(args, "name");
-        if (name != nil && !titles(name)) {
-            ask.refuse(k, "name is what the shell is called: 1 to 40 bytes of text on one line", nil);
+        if (!ask.titled(args, k)) {
             mem.free(name);
             mem.free(cmd);
             ret;
