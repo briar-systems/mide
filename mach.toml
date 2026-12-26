@@ -118,4 +118,4 @@ pin = "7dbb0693d7af86083b498649c33697486bc247f9"
 [dep.vt]
 git = "https://github.com/briar-systems/mach-vt"
 version = "^0.1.0"
-pin = "ddb60806f5a541e6ce7dc25ded1916fd87df03f2"
+pin = "b34eb68fec202b4e4bba7dc78275df4856979c63"

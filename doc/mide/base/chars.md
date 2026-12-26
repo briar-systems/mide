@@ -19,7 +19,6 @@ Source: [`src/base/chars.mach`](../../../src/base/chars.mach)
 | [`put`](#put) | append a character's utf-8 |
 | [`cells`](#cells) | the cells a character takes, 0 for one that is drawn as nothing |
 | [`draw`](#draw) | draw a character |
-| [`join`](#join) | the number of a character with a code point added, as a program writes one bit by bit |
 
 ---
 
@@ -81,19 +80,4 @@ draw a character
 | `y` | the row |
 | `ch` | its number |
 | `st` | how it is drawn |
-
-### join
-
-```mach
-pub fun join(ch: u32, cp: u32, to: *u32) bool
-```
-
-the number of a character with a code point added, as a program writes one bit by bit
-
-| Parameter | |
-| :--- | :--- |
-| `ch` | the character |
-| `cp` | the code point that came after it |
-| `to` | receives the number of the two as one |
-| **returns** | whether they are one character |
 
