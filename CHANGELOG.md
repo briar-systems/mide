@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.2] - 2026-12-26
+
+### Fixed
+
+- mide no longer reads freed memory after an extension is loaded again, updated or removed, which could end it with a segmentation fault (#237). The fix is in mevl 0.12.1.
+
 ## [0.24.1] - 2026-12-26
 
 0.24.0 was tagged and never published, as a test failed in its release build (#235). This is it, with that test fixed.
@@ -451,7 +457,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.24.1...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.24.2...HEAD
+[0.24.2]: https://github.com/briar-systems/mide/compare/v0.24.1...v0.24.2
 [0.24.1]: https://github.com/briar-systems/mide/compare/v0.23.0...v0.24.1
 [0.23.0]: https://github.com/briar-systems/mide/compare/v0.22.1...v0.23.0
 [0.22.1]: https://github.com/briar-systems/mide/compare/v0.22.0...v0.22.1
