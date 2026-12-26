@@ -41,6 +41,7 @@ use projview: mide.ui.projects;
 use mide.ui.resume;
 use mide.ui.settings;
 use mide.ui.shell;
+use mide.ui.shellview;
 use taskview: mide.ui.tasks;
 use mide.ui.views;
 use A: std.allocator;
@@ -366,6 +367,7 @@ fun begin(argc: i64, argv: **u8) i64 {
     taskview.declare();
     projview.declare();
     extview.declare();
+    shellview.declare();
     settings.declare();
     host.settings = ?a.cfg;
     host.attach(running.editor(?a));

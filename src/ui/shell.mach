@@ -63,6 +63,8 @@ use mide.ui.extensions;
 use mide.ui.fit;
 use mide.ui.hints;
 use mide.ui.menu;
+use mide.ui.names;
+use mide.ui.names.Name;
 use mide.ui.panel;
 use mide.ui.panes;
 use mide.ui.popup;
@@ -70,7 +72,7 @@ use projview: mide.ui.projects;
 use mide.ui.prompt;
 use mide.ui.search;
 use mide.ui.settings;
-use mide.ui.shells;
+use mide.ui.shellview;
 use taskview: mide.ui.tasks;
 use mide.ui.views;
 use std.collections.vector.Vector;
@@ -100,10 +102,6 @@ fun label(a: *App, t: *panes.Tab, out: *Bytes) {
             mem.put(out, c.title.data, c.title.len);
             ret;
         }
-    }
-    if (t.kind == app.SHELL) {
-        shells.label(t.item, out);
-        ret;
     }
     mem.puts(out, app.info(t).title);
     if (t.kind == app.PROBLEMS && a.problems.len > 0) {
@@ -762,11 +760,9 @@ fun canvas_view(a: *App, leaf: usize, r: geom.Rect) {
     if (rs.focused) { app.holding(a, leaf, app.DRAWN); }
 }
 
-# what the commands an agent runs write, as it comes
+# what the commands agents run write, as it comes
 fun runs_view(a: *App, leaf: usize, r: geom.Rect) {
-    val s:  *shells.Shell = panes.shown(?a.lay, leaf).item;
-    val rs: ui.Response   = tape.view(a.u, app.widget(a, leaf), r, s.tape);
-    if (rs.focused) { app.holding(a, leaf, app.DRAWN); }
+    if (!shellview.view(a, leaf, r)) { hint(a, leaf, r, "no agent shells", app.VIEW); }
 }
 
 # what starts the output: a button each for build, build and run, and test
@@ -804,10 +800,7 @@ fun output_view(a: *App, leaf: usize, r: geom.Rect) {
         i = i + 1;
     }
     var body: geom.Rect = r;
-    if (own > 0 && r.h > 2) {
-        output_tabs(a, geom.rect(r.x, r.y, r.w, 1));
-        body = geom.rect(r.x, r.y + 1, r.w, r.h - 1);
-    }
+    if (own > 0 && r.h > 2) { output_tabs(a, leaf, ?body); }
     var t: *terminal.Terminal = ?a.runner;
     if (a.job_shown != tasks.NONE) { t = a.jobs.data[a.job_shown].term; }
     val rs: ui.Response = terminal.view(a.u, app.widget(a, leaf), body, t);
@@ -820,23 +813,14 @@ fun typed_into(t: *terminal.Terminal) app.Zone {
     ret app.VIEW;
 }
 
-# one name in the row of the Output view's terminals
-fun output_tab(a: *App, r: geom.Rect, x: *i32, name: str, t: *terminal.Terminal, at: usize) {
-    val u:    *ui.Ui     = a.u;
-    var look: cell.Style = a.cfg.part[config.P_TAB];
-    if (at == a.job_shown) { look = a.cfg.part[config.P_TAB_ACTIVE]; }
-    if (!t.live)           { look.attrs = look.attrs | cell.DIM; }
-    val w:   i32       = ui.text_width(name) + 2;
-    val box: geom.Rect = geom.rect(@x, r.y, geom.min(w, r.x + r.w - @x), 1);
-    ui.print_in(u, geom.rect(@x + 1, r.y, geom.max(box.w - 1, 0), 1), name, look);
-    if (ui.pressed(u, box, io.BUTTON_LEFT) != nil) { a.job_shown = at; }
-    @x = @x + w;
-}
-
 # the row of the Output view's terminals: the chosen task's, then each other task's
-fun output_tabs(a: *App, r: geom.Rect) {
-    ui.fill(a.u, r, a.cfg.part[config.P_TAB]);
-    var x: i32 = r.x;
+# ---
+# a:    the app
+# leaf: the pane the view is in
+# r:    the view, which has what the row leaves of it after
+fun output_tabs(a: *App, leaf: usize, r: *geom.Rect) {
+    var row: Vector[Name]  = mem.list[Name]();
+    var of:  Vector[usize] = mem.list[usize]();
     if (a.runner.open) {
         var name: str   = "run";
         var i:    usize = 0;
@@ -844,14 +828,22 @@ fun output_tabs(a: *App, r: geom.Rect) {
             if (a.jobs.data[i].main && a.jobs.data[i].term == ?a.runner) { name = a.jobs.data[i].task.name; }
             i = i + 1;
         }
-        output_tab(a, r, ?x, name, ?a.runner, tasks.NONE);
+        mem.push[Name](?row, Name{text: name, on: a.job_shown == tasks.NONE, dim: !a.runner.live});
+        mem.push[usize](?of, tasks.NONE);
     }
     var i: usize = 0;
-    for (i < a.jobs.len && x < r.x + r.w) {
+    for (i < a.jobs.len) {
         val j: *app.Job = ?a.jobs.data[i];
-        if (j.own) { output_tab(a, r, ?x, j.task.name, j.term, i); }
+        if (j.own) {
+            mem.push[Name](?row, Name{text: j.task.name, on: a.job_shown == i, dim: !j.term.live});
+            mem.push[usize](?of, i);
+        }
         i = i + 1;
     }
+    val did: names.Did = names.draw(a, r, ?row, false, a.lay.focus == leaf);
+    if (did.pick != names.NONE) { a.job_shown = of.data[did.pick]; }
+    mem.drop[Name](?row);
+    mem.drop[usize](?of);
 }
 
 # the debugger's own commands, a button each, those its state does not take greyed
@@ -1094,7 +1086,7 @@ fun chooser(a: *App, leaf: usize, r: geom.Rect) {
 
 # what draws each kind of view, in the order of the app's kinds
 val DRAW: [app.KINDS]fun(*App, usize, geom.Rect) = [app.KINDS]fun(*App, usize, geom.Rect){
-    doc_view, files_view, outline_view, problems_view, terminal_view, output_view, debug_view, settings.view, extensions.view, panel.view, taskview.view, projview.view, canvas_view, runs_view
+    doc_view, files_view, outline_view, problems_view, terminal_view, output_view, debug_view, settings.view, extensions.view, panel.view, taskview.view, projview.view, runs_view, canvas_view
 };
 
 # a node of the panes: a leaf's tabs and view, or a split's two sides

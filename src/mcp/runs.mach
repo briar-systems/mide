@@ -97,12 +97,10 @@ rec Run {
     deaf:   usize;
 }
 
-# list:   the runs, oldest first
-# born:   how many there have been
-# opened: how many shells there have been
-var list:   Vector[*Run];
-var born:   u64;
-var opened: u64;
+# list: the runs, oldest first
+# born: how many there have been
+var list: Vector[*Run];
+var born: u64;
 
 fun find(id: u64) *Run {
     var i: usize = 0;
@@ -118,6 +116,7 @@ fun free(a: *App, r: *Run) {
         var leaf: usize = 0;
         var tab:  usize = 0;
         proc.stop(?r.child);
+        shells.stopped(?a.shells, r.shell);
         if (paint.mine(a, r.canvas, r.id, heard)) { paint.stop(a, paint.find(a, r.canvas, ?leaf, ?tab)); }
     }
     mem.free(r.cmd);
@@ -160,101 +159,32 @@ fun heard(a: *App, who: u64, p: *u8, n: usize) {
     if (r != nil) { tell_lines(r, p, n); }
 }
 
-# the shell of some number, or nil when its tab was closed
-fun shell_at(a: *App, id: u64) *Shell {
-    var i: usize = 0;
-    for {
-        val s: *Shell = nth_shell(a, i);
-        if (s == nil || s.id == id) { ret s; }
-        i = i + 1;
-    }
-}
-
-# one of the shells there are, by its place among them as the panes hold them, or nil past
-# the last
-fun nth_shell(a: *App, at: usize) *Shell {
-    var seen: usize = 0;
-    var i:    usize = 0;
-    for (i < a.lay.nodes.len) {
-        var k: usize = 0;
-        for (panes.leaf(?a.lay, i) && k < panes.at(?a.lay, i).tabs.len) {
-            val t: *panes.Tab = ?panes.at(?a.lay, i).tabs.data[k];
-            if (t.kind == app.SHELL) {
-                if (seen == at) { ret t.item; }
-                seen = seen + 1;
-            }
-            k = k + 1;
-        }
-        i = i + 1;
-    }
-    ret nil;
-}
-
-# whether a shell is anybody's to take: its agent has gone, and nothing runs in it
-fun spare(a: *App, s: *Shell) bool {
-    var i: usize = 0;
-    for (i < a.guests.len) {
-        if (a.guests.data[i].who == s.who) { ret false; }
-        i = i + 1;
-    }
-    i = 0;
-    for (i < list.len) {
-        if (list.data[i].live && list.data[i].shell == s.id) { ret false; }
-        i = i + 1;
-    }
-    ret true;
-}
-
-# the shell a command is to be shown in: the client's own of that name, else one of that
-# name nobody has any more, else a new one
+# the shell a command is to be shown in, the view that shows them opened when it is not
 # ---
 # a:      the app
 # who:    the client, or 0 when no agent asked
 # name:   what the shell is called, or nil
-# behind: leave the pane a new one goes in as it is
+# behind: leave the pane the view goes in as it is
 # ret:    the shell's number
 fun place(a: *App, who: usize, name: str, behind: bool) u64 {
-    var free: *Shell = nil;
-    var nth:  usize  = 1;
-    var i:    usize  = 0;
-    var s:    *Shell = nth_shell(a, 0);
-    for (s != nil) {
-        if (str_equals(mem.z(?s.name), name)) {
-            if (s.who == who)               { ret s.id; }
-            if (free == nil && spare(a, s)) { free = s; }
-        }
-        # the least number no other with no name has
-        if (name == nil && s.nth == nth) {
-            nth = nth + 1;
-            i   = 0;
-        }
-        or { i = i + 1; }
-        s = nth_shell(a, i);
-    }
-    if (free != nil) {
-        free.who = who;
-        ret free.id;
-    }
+    var client: str = nil;
+    if (who != 0) { client = app.guest(a, who).name; }
+    val s:    *Shell = shells.claim(?a.shells, who, client, name);
+    var tab:  usize  = 0;
+    var leaf: usize  = panes.find(?a.lay, app.SHELL, nil, ?tab);
+    if (leaf == panes.NONE) { leaf = views.lodge(a, panes.NONE, app.SHELL, nil, behind); }
+    shells.started(?a.shells, s);
 
-    if (name != nil) { nth = 0; }
-    opened = opened + 1;
-    s      = shells.make(opened, who, name, nth);
-    val leaf: usize = views.lodge(a, panes.NONE, app.SHELL, s, behind);
     # a pane that was there has a width for it already, and a row at least when it is folded,
     # so that what is written to it is read whether or not it has been looked at
     val r: geom.Rect = panes.at(?a.lay, leaf).r;
-    var h: i32       = r.h - 1;
-    if (h < 1)                               { h = 1; }
-    if (panes.at(?a.lay, leaf).tabs.len > 1) { tape.size(s.tape, r.w, h); }
+    if (s.tape.w == 0) { tape.size(s.tape, r.w, geom.max(r.h - 2, 1)); }
     ret s.id;
 }
 
 # write in a shell, when it is still there
 fun show(a: *App, id: u64, p: *u8, n: usize) {
-    val s: *Shell = shell_at(a, id);
-    if (s == nil || n == 0) { ret; }
-    tape.write(s.tape, p, n);
-    ui.redraw(a.u);
+    if (shells.write(?a.shells, id, p, n)) { ui.redraw(a.u); }
 }
 
 fun note(a: *App, id: u64, text: str, n: i64) {
@@ -337,6 +267,7 @@ fun over(a: *App, r: *Run, why: str, code: i64) {
     proc.stop(?r.child);
     r.code = r.child.code;
     r.live = false;
+    shells.stopped(?a.shells, r.shell);
     paint.part(a, r.id, heard, r.code);
     if (r.out.len > 0 && r.out.data[r.out.len - 1] != '\n') { show(a, r.shell, "\n", 1); }
     if (code == EXITED)                                     { note(a, r.shell, why, r.code::i64); }
@@ -768,7 +699,7 @@ pub fun shell(a: *App, args: *js.Value, k: *Ask) {
         }
         val name: str = ask.text_of(args, "name");
         if (name != nil && !titles(name)) {
-            ask.refuse(k, "name is the title of a tab: 1 to 40 bytes of text on one line", nil);
+            ask.refuse(k, "name is what the shell is called: 1 to 40 bytes of text on one line", nil);
             mem.free(name);
             mem.free(cmd);
             ret;

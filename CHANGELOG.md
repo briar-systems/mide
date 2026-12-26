@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- What agents run shows in one Agent Shell tab, with a row of names to pick from, where each agent and each name had a tab of its own (#225). Its place is kept with the panes, and closing it loses nothing.
+
 ### Added
 
 - The status bar says how many extensions have updates, and a click there, or "Extensions: Show Updates", lists them. The indexes are read once a day while mide is open as well as when it starts. `check_updates = false` under `[extensions]` turns both off (#212).

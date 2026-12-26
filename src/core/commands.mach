@@ -361,7 +361,7 @@ pub fun drop(owner: u16) {
     }
 }
 
-val OWN_N: usize          = 144;
+val OWN_N: usize          = 145;
 val OWN:   [OWN_N]Command = [OWN_N]Command{
     Command{name: "file.new", title: "File: New", keys: "ctrl+n", scope: APP, run: file_new},
     Command{name: "file.save", title: "File: Save", keys: "ctrl+s", scope: APP, run: file_save},
@@ -409,6 +409,7 @@ val OWN:   [OWN_N]Command = [OWN_N]Command{
     Command{name: "view.problems", title: "View: Problems", keys: "", scope: APP, run: arrange.view, arg: 3},
     Command{name: "view.terminal", title: "View: Terminal", keys: "", scope: APP, run: arrange.view, arg: 4},
     Command{name: "view.output", title: "View: Program Output", keys: "", scope: APP, run: arrange.view, arg: 5},
+    Command{name: "view.shell", title: "View: Agent Shell", keys: "", scope: APP, run: arrange.view, arg: 12},
     Command{name: "view.debug", title: "View: Debugger", keys: "", scope: APP, run: arrange.view, arg: 6},
     Command{name: "view.settings", title: "View: Settings", keys: "", scope: APP, run: arrange.view, arg: 7},
     Command{name: "view.tasks", title: "View: Tasks", keys: "", scope: APP, run: arrange.view, arg: 10},

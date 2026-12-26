@@ -20,7 +20,6 @@ use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.ui.canvas;
 use mide.ui.panes;
-use mide.ui.shells;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
@@ -389,11 +388,6 @@ fun canvas_end(item: ptr) {
     canvas.end(c);
 }
 
-fun shell_end(item: ptr) {
-    val s: *shells.Shell = item;
-    shells.end(s);
-}
-
 # what a kind does with the item each of its tabs has, nil for what it has none of
 # ---
 # make: start one in a new tab of a pane, for a kind a user makes
@@ -422,8 +416,8 @@ pub val OWN: [app.KINDS]Own = [app.KINDS]Own{
     Own{},
     Own{},
     Own{},
-    Own{end: canvas_end},
-    Own{end: shell_end}
+    Own{},
+    Own{end: canvas_end}
 };
 
 # put a view in a pane: a new one of a kind with several, the one there is of the others

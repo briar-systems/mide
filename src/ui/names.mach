@@ -1,0 +1,190 @@
+# names: a row of names over a view that shows one of several things, a press picking one
+#
+# it goes on to more lines where one has no room for them all, up to a third of the view.
+# past that the lines are those around the name that is on, and the last says how many names
+# are out of sight, a press there going to the next of them. a row may lead with a name that is
+# not one of the things, which is then always in sight, with the others beside it.
+
+use loom.core.cell;
+use loom.core.geom;
+use loom.core.io;
+use loom.core.ui;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.core.app.App;
+use mide.core.config;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.size.usize;
+use std.types.string.str;
+
+pub val NONE: usize = 0 - 1;  # no name
+
+val AIR:  i32 = 3;  # the cells a name has besides its own: its two marks and a blank
+val MORE: i32 = 6;  # the cells kept for how many names are out of sight
+
+# a name in the row
+# ---
+# text: what it says, borrowed until it is drawn
+# mark: a mark before it, of one cell, or nil
+# tail: a mark after it, of one cell, or nil
+# on:   what it names is what the view shows
+# dim:  what it names is over
+pub rec Name {
+    text: str;
+    mark: str;
+    tail: str;
+    on:   bool;
+    dim:  bool;
+}
+
+# what was done to a row
+# ---
+# pick: the name pressed, or NONE
+# shut: the name pressed with the middle button, as closes a tab, or NONE
+pub rec Did {
+    pick: usize;
+    shut: usize;
+}
+
+# the cells a name takes
+fun wide(n: *Name) i32 {
+    ret ui.text_width(n.text) + AIR;
+}
+
+# the line each name goes on, where a line is so wide
+# ---
+# names: the names
+# from:  the first of them to lay
+# w:     the width
+# lines: receives the line of each from there on
+# ret:   how many lines there are
+fun flow(names: *Vector[Name], from: usize, w: i32, lines: *Vector[i32]) i32 {
+    var x:  i32   = 0;
+    var at: i32   = 0;
+    var i:  usize = from;
+    for (i < names.len) {
+        val n: i32 = wide(?names.data[i]);
+        if (x > 0 && x + n > w) {
+            x  = 0;
+            at = at + 1;
+        }
+        mem.push[i32](lines, at);
+        x = x + n;
+        i = i + 1;
+    }
+    ret at + 1;
+}
+
+# draw a name, and see whether it was pressed
+fun one(a: *App, r: geom.Rect, n: *Name, at: usize, held: bool, did: *Did) {
+    var look: cell.Style = a.cfg.part[config.P_TAB];
+    if (n.on && held) { look = a.cfg.part[config.P_TAB_ACTIVE]; }
+    or (n.on)         { look = a.cfg.part[config.P_TAB_SHOWN]; }
+    if (n.dim)        { look.attrs = look.attrs | cell.DIM; }
+    val text: i32 = ui.text_width(n.text);
+    ui.fill(a.u, geom.intersect(r, geom.rect(r.x, r.y, text + AIR - 1, 1)), look);
+    if (n.mark != nil) { ui.print_in(a.u, geom.intersect(r, geom.rect(r.x, r.y, 1, 1)), n.mark, look); }
+    ui.print_in(a.u, geom.intersect(r, geom.rect(r.x + 1, r.y, text, 1)), n.text, look);
+    if (n.tail != nil)                               { ui.print_in(a.u, geom.intersect(r, geom.rect(r.x + 1 + text, r.y, 1, 1)), n.tail, look); }
+    if (ui.pressed(a.u, r, io.BUTTON_LEFT) != nil)   { did.pick = at; }
+    if (ui.pressed(a.u, r, io.BUTTON_MIDDLE) != nil) { did.shut = at; }
+}
+
+# draw a row of names along the top of a view
+# ---
+# a:     the app
+# r:     the view, which has what the row leaves of it after
+# names: the names
+# leads: the first of them is always in sight
+# held:  the view has the keyboard
+# ret:   what the user did to them
+pub fun draw(a: *App, r: *geom.Rect, names: *Vector[Name], leads: bool, held: bool) Did {
+    var did: Did = Did{pick: NONE, shut: NONE};
+    if (r.h < 2 || names.len == 0) { ret did; }
+    var from: usize = 0;
+    var x0:   i32   = 0;
+    if (leads) {
+        from = 1;
+        x0   = wide(?names.data[0]);
+    }
+    var lines: Vector[i32] = mem.list[i32]();
+    fin { mem.drop[i32](?lines); }
+    val room: i32 = geom.max(r.w - x0, 1);
+    val top:  i32 = geom.max(r.h / 3, 1);
+    var all:  i32 = flow(names, from, room, ?lines);
+    # where they are not all in sight, each line leaves room to say so
+    val cut: bool = all > top;
+    if (cut) {
+        lines.len = 0;
+        all       = flow(names, from, geom.max(room - MORE, 1), ?lines);
+    }
+    val most: i32 = geom.min(all, top);
+
+    # the lines in sight end with that of the name that is on, where it is past the first ones
+    var first: i32   = 0;
+    var i:     usize = from;
+    for (i < names.len) {
+        if (names.data[i].on) { first = geom.max(lines.data[i - from] - most + 1, 0); }
+        i = i + 1;
+    }
+
+    val bar: geom.Rect = geom.cut_top(r, most);
+    ui.fill(a.u, bar, a.cfg.part[config.P_TAB]);
+    if (leads) { one(a, geom.intersect(bar, geom.rect(bar.x, bar.y, x0, 1)), ?names.data[0], 0, held, ?did); }
+    var clear: geom.Rect = bar;
+    if (cut) { clear.w = geom.max(bar.w - MORE, 1); }
+    var x:      i32   = 0;
+    var line:   i32   = 0;
+    var hidden: usize = 0;
+    var next:   usize = NONE;
+    i = from;
+    for (i < names.len) {
+        val at: i32 = lines.data[i - from];
+        val w:  i32 = wide(?names.data[i]);
+        if (at != line) {
+            line = at;
+            x    = 0;
+        }
+        if (at >= first && at < first + most) { one(a, geom.intersect(clear, geom.rect(bar.x + x0 + x, bar.y + at - first, w, 1)), ?names.data[i], i, held, ?did); }
+        or {
+            # the next out of sight is the first past those in it, else the first of all
+            if (next == NONE || (at >= first + most && lines.data[next - from] < first)) { next = i; }
+            hidden = hidden + 1;
+        }
+        x = x + w;
+        i = i + 1;
+    }
+    if (hidden > 0) {
+        var text: Bytes = mem.list[u8]();
+        mem.putc(?text, '+');
+        mem.puti(?text, hidden::i64);
+        val box: geom.Rect = geom.intersect(bar, geom.rect(bar.x + bar.w - MORE + 1, bar.y + most - 1, MORE - 1, 1));
+        ui.print_in(a.u, box, mem.z(?text), a.cfg.part[config.P_TAB]);
+        if (ui.pressed(a.u, box, io.BUTTON_LEFT) != nil) { did.pick = next; }
+        mem.drop[u8](?text);
+    }
+    ret did;
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+
+test flow__goes_on_to_a_line_where_there_is_room {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var names: Vector[Name] = mem.list[Name]();
+    var lines: Vector[i32]  = mem.list[i32]();
+    mem.push[Name](?names, Name{text: "abc"});
+    mem.push[Name](?names, Name{text: "abc"});
+    mem.push[Name](?names, Name{text: "a name wider than all of it"});
+    mem.push[Name](?names, Name{text: "a"});
+    if (flow(?names, 0, 12, ?lines) != 3)                                                     { ret 2; }
+    if (lines.data[0] != 0 || lines.data[1] != 0 || lines.data[2] != 1 || lines.data[3] != 2) { ret 3; }
+}
