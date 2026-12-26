@@ -16,6 +16,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A window takes in what another one installed, updated or removed. It offered an update already made, and could write `extensions.lock` back as it was before (#212).
 - Windows that read an index at the same time no longer break each other's copy of it, which left one of them with no index or a failed read (#212).
 
+## [0.21.2] - 2026-12-26
+
+### Changed
+
+- A terminal's screen is kept by mach-vt 0.1.1, where mide had an emulator of its own (#217, #220). A program that clears the scrollback, as `clear` does, now clears it.
+
+### Fixed
+
+- Exclude shell-populated environment variables (`SHELL`, `PWD`, `SHLVL`, `_`, `IFS`, `OPTIND`, `PPID`) from `mide.sys.proc`'s inherited environment test helper (#221).
+
 ## [0.21.1] - 2026-12-25
 
 ### Fixed
