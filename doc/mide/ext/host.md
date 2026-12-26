@@ -68,6 +68,7 @@ Uses types from [`mide.core.config`](../core/config.md), [`mide.core.panels`](..
 | `V1_5` | `Api` | `Api{...}` |  |
 | `V1_6` | `Api` | `Api{...}` |  |
 | `V1_7` | `Api` | `Api{...}` |  |
+| `V1_8` | `Api` | `Api{...}` |  |
 | `LINE` | `Kind` | `0` | a line of text, handed to the function |
 | `PICK` | `Kind` | `1` | one of a list, whose id is handed to the function |
 | `YES` | `Kind` | `2` | a yes or a no, the function called on a yes |

@@ -13,6 +13,7 @@ use mide.base.mem.Bytes;
 use mide.core.app;
 use mide.core.app.App;
 use mide.core.calls;
+use mide.core.panels;
 use mide.ext.hear;
 use mide.ext.host;
 use mide.ext.host.Ext;
@@ -28,6 +29,7 @@ use std.types.view.View;
 
 val FRAME_MS:    i64   = 4;
 val FRAME_CALLS: usize = 64;
+val FILL_ROUNDS: usize = 8;  # and the most times it goes on for rows a view on screen has none of
 var dispatching: bool;
 
 val SAID: usize = 64 << 10;  # the bytes kept of what an extension wrote and why it failed
@@ -121,7 +123,16 @@ pub fun frame(a: *App) {
     val until: i64 = clock.now() + FRAME_MS;
     spawn.poll();
     hear.poll();
-    if (dispatch(until)) { ui.redraw(a.u); }
+    fin { panels.undraw(); }
+    if (!dispatch(until)) { ret; }
+    # rows those calls let go of are filled before the views they are in are drawn, past the
+    # frame's time when they must be, as each round makes a call at least
+    var round: usize = 0;
+    for (round < FILL_ROUNDS && panels.again()) {
+        dispatch(until);
+        round = round + 1;
+    }
+    ui.redraw(a.u);
 }
 
 # make the calls that wait

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-26
+
+### Added
+
+- An extension's view is told which of its rows are on screen with `scrolled`, so it can lay its columns out for those (api 1.8, #231).
+
+### Fixed
+
+- A view whose extension sets its columns or rows anew no longer goes blank for a frame (#231).
+
 ## [0.22.1] - 2026-12-26
 
 ### Changed
@@ -431,7 +441,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.22.1...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/briar-systems/mide/compare/v0.22.1...v0.23.0
 [0.22.1]: https://github.com/briar-systems/mide/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/briar-systems/mide/compare/v0.21.2...v0.22.0
 [0.21.2]: https://github.com/briar-systems/mide/compare/v0.21.1...v0.21.2

@@ -973,10 +973,11 @@ fun demand(s: *Stage) {
         # a view on screen is drawn at a width as the editor draws it
         if (p.width == 0 && on_screen(s, p))  { panels.resize(p, WIDTH); }
         if (p.dwidth == 0 && on_screen(s, p)) { panels.detail_resize(p, DETAIL); }
-        if (!panels.on_demand(p))             { cnt; }
         val d: *Drawn = drawn_of(s, p);
         d.from   = panels.sight(p, d.from, d.n);
         p.reveal = false;
+        if (on_screen(s, p))      { panels.look(p, d.from, d.n); }
+        if (!panels.on_demand(p)) { cnt; }
         panels.want(p, d.from, d.n);
     }
 }
@@ -2273,6 +2274,55 @@ test play__api_1_5_a_detail_is_told_its_width {
     if (played(x, "", ?out, ?why) || !has(mem.z(?why), "came in api 1.5, which mide 0.16.0 gives")) { ret 5; }
     write_as(dir, "main.mevl", "use mide.view\nview.add(view.spec{name: \"dw.v\", title: \"V\"})\nview.detail_width(\"dw.v\")\n");
     if (played(x, "", ?out, ?why) || !has(mem.z(?why), "came in api 1.5, which mide 0.16.0 gives")) { ret 6; }
+}
+
+test play__a_view_is_told_the_rows_on_screen_and_lays_out_for_them {
+    var al:   A.Allocator;
+    val made: err[A.Error] = pages.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    val dir: str = load.scratch();
+    if (dir == nil) { ret 70; }
+    fin {
+        fs.remove_all(mem.a, dir);
+        mem.free(dir);
+    }
+    write_as(dir, "extension.toml", "id = \"sc\"\nmide = \"0.23.0\"\n");
+    write_as(
+        dir,
+        "main.mevl",
+        \\use mide.command
+        \\use mide.view
+        \\
+        \\var said: str = "none"
+        \\fun columns() []view.column do ret [view.column{name: said}] end
+        \\view.add(view.spec{name: "sc.v", title: "V", count: 50, columns: columns(),
+        \\    fill: fun(from: num, n: num) []view.row do
+        \\        var out: []view.row = []
+        \\        for i in from..from + n - 1 do out.push(view.row{id: "{i}", cells: ["{said} {i}"]}) end
+        \\        ret out
+        \\    end,
+        \\    scrolled: fun(first: num, last: num) do
+        \\        said = "{first} to {last}"
+        \\        view.columns("sc.v", columns())
+        \\    end})
+        \\command.add(command.spec{name: "sc.show", title: "Show", run: fun() do view.show("sc.v") end})
+        );
+    val x:   *Ext  = host.at(dir, host.LOCAL);
+    var out: Bytes = mem.list[u8]();
+    var why: Bytes = mem.list[u8]();
+    fin {
+        mem.drop[u8](?out);
+        mem.drop[u8](?why);
+    }
+    if (!played(x, "run sc.show\nscroll sc.v 10 2\nscroll sc.v 49 9\n", ?out, ?why)) { ret 2; }
+    if (!has(mem.z(?out), "1 to 20 20"))                                             { ret 3; }
+    if (!has(mem.z(?out), "10 to 11 11"))                                            { ret 4; }
+    # the last on screen is no further than the last there is
+    if (!has(mem.z(?out), "49 to 50 50")) { ret 5; }
+    # an extension that names an older mide has none of it
+    write_as(dir, "extension.toml", "id = \"sc\"\nmide = \"0.22.0\"\n");
+    if (played(x, "", ?out, ?why) || !has(mem.z(?why), "came in api 1.8, which mide 0.23.0 gives")) { ret 6; }
 }
 
 test play__a_call_a_person_makes_waits_for_where_the_cursor_went {
