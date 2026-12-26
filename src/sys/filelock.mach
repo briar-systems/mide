@@ -1,0 +1,91 @@
+# filelock: a lock on a file that every window of the editor honors, for what they share on disk
+#
+# the system lets go of one when its holder ends, however it ends. a host or a file system
+# that keeps no locks gives none, and what one was for goes on without it.
+
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use std.io.error;
+use std.system.os;
+use std.types.bool.bool;
+#[testing]
+use std.types.bool.false;
+#[testing]
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+pub val NONE: usize = os.INVALID_HANDLE;  # no lock
+
+# take a lock, waiting while another holder has it
+# ---
+# path:   what it is for
+# ending: what the lock's own file is named by after that. it is made when it is not there,
+#         in a folder that is, and left
+# shared: others may have it as shared too
+# ret:    the lock, or NONE
+pub fun take(path: str, ending: str, shared: bool) usize {
+    var name: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?name); }
+    mem.puts(?name, path);
+    mem.puts(?name, ending);
+    var h: usize = NONE;
+    if (os.open(os.working_dir(), mem.z(?name), os.O_CREAT | os.O_RDWR, 0o600, ?h) < 0) { ret NONE; }
+
+    var how: i32 = os.LOCK_EX;
+    if (shared) { how = os.LOCK_SH; }
+    for {
+        val got: i64 = os.lock_fd(h, how);
+        if (got >= 0) { ret h; }
+        # a signal is no answer
+        if (os.error_kind(got) != error.INTERRUPTED) { brk; }
+    }
+    os.close(h);
+    ret NONE;
+}
+
+# let go of a lock. NONE is no lock
+pub fun leave(h: usize) {
+    if (h != NONE) { os.close(h); }
+}
+
+#[testing]
+use mide.base.paths;
+#[testing]
+use mide.ext.load;
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use fs: std.filesystem;
+#[testing]
+use std.types.error.err;
+
+test take__is_shared_by_those_who_say_so_and_no_one_else {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    val dir: str = load.scratch();
+    if (dir == nil) { ret 70; }
+    val path: str   = paths.absolute(dir, "x");
+    val one:  usize = take(path, ".lock", true);
+    val two:  usize = take(path, ".lock", true);
+    if (one == NONE || two == NONE) { ret 2; }
+
+    # another handle cannot have it alone until both let go
+    var h:    usize = NONE;
+    val lock: str   = paths.absolute(dir, "x.lock");
+    if (os.open(os.working_dir(), lock, os.O_RDWR, 0, ?h) < 0)                      { ret 3; }
+    if (os.error_kind(os.lock_fd(h, os.LOCK_EX | os.LOCK_NB)) != error.WOULD_BLOCK) { ret 4; }
+    leave(one);
+    leave(two);
+    if (os.lock_fd(h, os.LOCK_EX | os.LOCK_NB) != 0) { ret 5; }
+    os.close(h);
+
+    # a folder that is not there has no lock, and nothing is waited for
+    if (take("/no/such/folder/x", ".lock", false) != NONE) { ret 6; }
+    leave(NONE);
+    val swept: err[fs.FsError] = fs.remove_all(mem.a, dir);
+}

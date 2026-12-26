@@ -59,7 +59,7 @@ read a lock's text
 ### read
 
 ```mach
-pub fun read(out: *Vector[Entry], why: *Bytes)
+pub fun read(out: *Vector[Entry], why: *Bytes) bool
 ```
 
 read the lock, which need not be there
@@ -68,6 +68,7 @@ read the lock, which need not be there
 | :--- | :--- |
 | `out` | receives each pin, owned |
 | `why` | receives what in it is not a pin |
+| **returns** | whether it is TOML, or is not there |
 
 ### text
 

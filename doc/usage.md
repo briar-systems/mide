@@ -158,6 +158,8 @@ Some `Ctrl+Shift` keys only reach mide in terminals that report keys in full: ki
 
 "Extensions: Show" opens the list of installed and available extensions. Pick one and press `i` to install, `u` to update, `d` to remove. `Ctrl+U` updates everything, and `r` reads the indexes again for what is new. What there is to know of the one the list is on is beside the list, or, when the view is under 100 columns wide, in a box that `Enter` opens. The view's own commands are buttons over its list too. Each extension may start only the programs its manifest names, and you're asked before it can.
 
+mide reads the indexes as it starts and once a day while it's open. When extensions have updates this mide can take, the status bar says how many, and a click there ("Extensions: Show Updates") lists them. Nothing is updated until you say so. With `check_updates = false` under `[extensions]` in your own settings, the indexes are read only when you ask, with `r` or by updating everything, and the status bar says nothing.
+
 An extension can open files in a view of its own, as the hex extension does binary files. `[files] open_with` says which files open where, a file pattern to an opener's id or `text`, in any of the three settings files, each over the one before. The longest pattern that fits a file's name is chosen first, before the extensions' own patterns and the check for binary files, however the file is opened. "File: Open With..." (also on the file tree's and a tab's right-click menu) opens a file in any opener that can take it, or as text, and can keep the choice as a pattern.
 
 ```toml

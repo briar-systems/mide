@@ -136,14 +136,17 @@ pub fun parse_text(text: *u8, n: usize, out: *Vector[Entry], why: *Bytes) bool {
 # ---
 # out: receives each pin, owned
 # why: receives what in it is not a pin
-pub fun read(out: *Vector[Entry], why: *Bytes) {
+# ret: whether it is TOML, or is not there
+pub fun read(out: *Vector[Entry], why: *Bytes) bool {
     val file: str = path();
-    if (file == nil) { ret; }
+    if (file == nil) { ret true; }
     var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, file);
     mem.free(file);
-    if (sel got.err)                                    { ret; }
-    if (!parse_text(got.ok.data, got.ok.len, out, why)) { mem.puts(why, "extensions.lock is not valid TOML\n"); }
+    if (sel got.err) { ret true; }
+    val whole: bool = parse_text(got.ok.data, got.ok.len, out, why);
+    if (!whole) { mem.puts(why, "extensions.lock is not valid TOML\n"); }
     mem.drop[u8](?got.ok);
+    ret whole;
 }
 
 fun quoted(b: *Bytes, key: str, v: str) {

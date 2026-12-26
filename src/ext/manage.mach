@@ -3,10 +3,11 @@
 # which there are and what each says, loading one again when its files change, and getting
 # them from the indexes the settings name. each index is a git repository of pins, kept as
 # a copy beside the settings and brought up to date in the background as the editor
-# starts. an extension is installed from its own repository at the commit its pin names,
-# once its files hash to what the pin says and its manifest starts no program the pin does
-# not name. what is installed is kept in extensions.lock, which installs the same pins
-# where they are missing.
+# starts and once a day while it is open, unless the settings say not to. an extension is
+# installed from its own repository at the commit its pin names, once its files hash to what
+# the pin says and its manifest starts no program the pin does not name. what is installed
+# is kept in extensions.lock, which installs the same pins where they are missing. every
+# window of the editor shares that file, so each reads it again when another wrote it.
 #
 # all of it is done in the Extensions view, which lists what is installed and what the
 # indexes have besides. the list and what each extension is are kept here, and the view
@@ -38,7 +39,9 @@ use mide.ext.lock;
 use mide.ext.manifest;
 use mide.ext.read;
 use mide.lang.language;
+use mide.sys.filelock;
 use mide.sys.watch;
+use mide.text.doc.Stamp;
 use mide.ui.menu;
 use mide.ui.prompt;
 use mide.ui.views;
@@ -67,6 +70,9 @@ val INSTALL: Aim = 0;  # a person asked for an index's entry
 val UPDATE:  Aim = 1;  # an installed extension moves to its index's newer pin
 val RESTORE: Aim = 2;  # the lock names a pin that is not installed
 val URL:     Aim = 3;  # a person asked for a repository no index names, at its default branch
+
+val DAY:  i64 = 86400000;  # how long the indexes are left before they are read again by themselves
+val HOUR: i64 = 3600000;   # and after one could not be read
 
 # a source being fetched, and what it is to become
 # ---
@@ -158,6 +164,10 @@ var arranged: Vector[str];             # [extensions] dev as the extensions were
 var heard:    u64   = 0;               # the settings' reading the dev list was last compared at
 var listed:   bool  = false;           # the list was made for the first time
 var stamp:    usize = 0;               # the last staging folder's number
+var due:      i64   = 0;               # when the indexes are next read by themselves, as clock.now has it
+var quiet:    bool  = false;           # no one waits on the read under way, so a failure is said in the view alone
+var files:    [2]*watch.Look;          # the lock, and what was agreed to
+var files_at: [2]Stamp;                # each as it was last read
 
 # say what an extension is and what it adds
 # ---
@@ -479,7 +489,9 @@ fun survey(a: *App) {
         r = r + 1;
         var got: Vector[Entry] = mem.list[Entry]();
         val dir: str           = copy_of(url);
+        val h:   usize         = filelock.take(dir, fetch.SWAP, true);
         index.read(dir, url, ?got, ?odd);
+        filelock.leave(h);
         mem.free(dir);
         var k: usize = 0;
         for (k < got.len) {
@@ -659,6 +671,37 @@ fun relist(a: *App) {
     ui.redraw(a.u);
 }
 
+# whether an item is installed and has a newer pin this mide can take
+pub fun waits(it: *Item) bool {
+    ret it.x != nil && it.to[0] != 0 && !it.needs;
+}
+
+# how many extensions wait to be brought up to date, those being fetched left out
+pub fun waiting() usize {
+    var n: usize = 0;
+    var i: usize = 0;
+    for (items.a != nil && i < items.len) {
+        if (waits(?items.data[i]) && !items.data[i].busy) { n = n + 1; }
+        i = i + 1;
+    }
+    ret n;
+}
+
+# what the indexes leave to say where a list they fill is empty: that none is set, that one
+# is being read, was not read yet or could not be, or nil when every one was read
+pub fun lacking() str {
+    if (indexes.a == nil || indexes.len == 0) { ret "no index is set"; }
+    if (reading())                            { ret "the indexes are being read"; }
+    var i: usize = 0;
+    for (i < indexes.len) {
+        val ix: *Index = ?indexes.data[i];
+        i = i + 1;
+        if (ix.why.len > 0) { ret "an index could not be read: R tries again"; }
+        if (ix.at == 0)     { ret "the indexes have not been read yet: R reads them"; }
+    }
+    ret nil;
+}
+
 # bring the view on screen with the keyboard in it
 fun show(a: *App, arg: i64) {
     views.show(a, app.EXTENSIONS, true);
@@ -746,13 +789,8 @@ fun index_dnit(ix: *Index) {
     mem.drop[u8](?ix.why);
 }
 
-# fetch every index the settings name, each into its copy, an index read before keeping
-# when that was
-fun read_all(a: *App) {
-    if (reading()) {
-        app.say(a, app.INFO, "the indexes are being read already", nil);
-        ret;
-    }
+# list the indexes the settings name, one read before keeping when that was
+fun name_indexes(a: *App) {
     var next: Vector[Index] = mem.list[Index]();
     var r:    usize         = 0;
     for (r < a.cfg.registries.len) {
@@ -773,7 +811,17 @@ fun read_all(a: *App) {
     }
     mem.drop[Index](?indexes);
     indexes = next;
-    i       = 0;
+}
+
+# fetch every index the settings name, each into its copy
+# ---
+# a:     the app
+# alone: no one asked for it
+fun read_all(a: *App, alone: bool) {
+    name_indexes(a);
+    quiet = alone;
+    due   = clock.now() + DAY;
+    var i: usize = 0;
     for (i < indexes.len) {
         val ix:  *Index = ?indexes.data[i];
         val dir: str    = copy_of(ix.url);
@@ -1098,6 +1146,7 @@ fun keep_held(a: *App, answer: str) {
     var g: Getting = held.data[0];
     mem.cut[Getting](?held, 0, 1);
     var why: Bytes = mem.list[u8]();
+    catch_up(a);
     if (settle_in(?g, ?why)) { app.say(a, app.INFO, "installed ", g.pin.id); }
     or                       { app.say(a, app.ERROR, "not installed: ", mem.z(?why)); }
     mem.drop[u8](?why);
@@ -1125,6 +1174,8 @@ fun landed(a: *App, g: *Getting) {
         if (held.len == 1) { ask_held(a); }
         ret;
     }
+    # the lock is written whole, so what another window put in it is taken in first
+    catch_up(a);
     if (settle_in(g, ?why)) {
         tally(?done, g.pin.id, nil);
         # one installed by url has no tag
@@ -1408,7 +1459,9 @@ fun update_this(a: *App, arg: i64) {
 }
 
 fun update_all(a: *App, arg: i64) {
-    if (!defer(a, UPDATE, nil)) { update(a, nil); }
+    # where they are not read by themselves, asking for what is newer is what reads them
+    if (!a.cfg.check_updates && !reading()) { read_all(a, false); }
+    if (!defer(a, UPDATE, nil))             { update(a, nil); }
 }
 
 # hold an install or update while the indexes are read, saying so
@@ -1458,7 +1511,11 @@ fun undefer(a: *App) {
 }
 
 fun read_ask(a: *App, arg: i64) {
-    read_all(a);
+    if (reading()) {
+        app.say(a, app.INFO, "the indexes are being read already", nil);
+        ret;
+    }
+    read_all(a, false);
 }
 
 # open the settings view on the settings of the extension the view is on
@@ -1560,6 +1617,7 @@ fun removed(a: *App, answer: str) {
     val x: *Ext = host.find(mem.z(?chosen));
     if (x == nil || x.dev != nil) { ret; }
     load.away(x);
+    catch_up(a);
     val gone: err[fs.FsError] = fs.remove_all(mem.a, x.dir);
     var i:    usize           = 0;
     for (i < pins.len) {
@@ -1701,17 +1759,59 @@ pub fun begin(a: *App) {
         app.say(a, app.WARNING, "not loaded, as an extension is kept in a folder of its account's, extensions/<account>/<name>: ", mem.z(?named));
         mem.drop[u8](?named);
     }
-    var odd: Bytes = mem.list[u8]();
-    lock.read(?pins, ?odd);
-    if (odd.len > 0) {
-        odd.len = odd.len - 1;
-        app.say(a, app.WARNING, "extensions.lock: ", mem.z(?odd));
-    }
-    mem.drop[u8](?odd);
-    approved.read(?grants);
+    val lock_file: str = lock.path();
+    val yes_file:  str = approved.path();
+    if (lock_file != nil) { files[0] = watch.look(lock_file, fw.FILE); }
+    if (yes_file != nil)  { files[1] = watch.look(yes_file, fw.FILE); }
+    mem.free(lock_file);
+    mem.free(yes_file);
+    catch_up(a);
     restore(a);
     survey(a);
-    read_all(a);
+    name_indexes(a);
+}
+
+# read the lock and what was agreed to when either is not as it was last read, as when
+# another window installed something. a lock that is not whole leaves the pins as they were
+# ---
+# ret: whether either was read
+fun catch_up(a: *App) bool {
+    var i:   usize = 0;
+    var new: [2]bool;
+    for (i < 2) {
+        if (files[i] != nil) {
+            val now: Stamp = disk.stamp(files[i].path);
+            new[i]      = !disk.same(now, files_at[i]);
+            files_at[i] = now;
+        }
+        i = i + 1;
+    }
+    if (new[0]) {
+        var next:  Vector[Entry] = mem.list[Entry]();
+        var odd:   Bytes         = mem.list[u8]();
+        val whole: bool          = lock.read(?next, ?odd);
+        if (odd.len > 0) {
+            odd.len = odd.len - 1;
+            app.say(a, app.WARNING, "extensions.lock: ", mem.z(?odd));
+        }
+        mem.drop[u8](?odd);
+        if (whole) {
+            i = 0;
+            for (i < pins.len) {
+                index.entry_dnit(?pins.data[i]);
+                i = i + 1;
+            }
+            mem.drop[Entry](?pins);
+            pins = next;
+        }
+        or { mem.drop[Entry](?next); }
+    }
+    if (new[1]) {
+        approved.grants_dnit(?grants);
+        grants = mem.list[approved.Grant]();
+        approved.read(?grants);
+    }
+    ret new[0] || new[1];
 }
 
 # load again the extensions whose files changed, and go on with what is being fetched
@@ -1722,6 +1822,12 @@ pub fun tick(a: *App) {
         listed = true;
         relist(a);
     }
+    # another window's install is no update this one still has to make
+    val one_file: watch.Why = watch.take(files[0]);
+    val two_file: watch.Why = watch.take(files[1]);
+    if ((one_file != watch.NONE || two_file != watch.NONE) && catch_up(a)) { relist(a); }
+    # the first read is said when it fails, and those after it only in the view
+    if (a.cfg.check_updates && clock.now() >= due && !reading()) { read_all(a, due != 0); }
     # a change to [extensions] dev, as `mide ext dev` makes from another terminal, loads by it
     if (a.loaded != heard) {
         heard = a.loaded;
@@ -1754,7 +1860,8 @@ pub fun tick(a: *App) {
         if (ix.job.ok) { ix.at = clock.now(); }
         or {
             mem.put(?ix.why, ix.job.why.data, ix.job.why.len);
-            app.say(a, app.WARNING, "an index could not be read: ", mem.z(?ix.why));
+            due = clock.now() + HOUR;
+            if (!quiet) { app.say(a, app.WARNING, "an index could not be read: ", mem.z(?ix.why)); }
         }
         changed = true;
         fetch.job_dnit(ix.job);
@@ -1811,6 +1918,12 @@ pub fun end() {
         i = i + 1;
     }
     held.len = 0;
+    i        = 0;
+    for (i < 2) {
+        watch.drop(files[i]);
+        files[i] = nil;
+        i        = i + 1;
+    }
 }
 
 #[testing]
@@ -1943,6 +2056,40 @@ test hold__keeps_an_update_only_while_an_index_is_read {
     if (!hold(UPDATE, "ann/c") || !hold(INSTALL, "ann/go") || !hold(UPDATE, nil)) { ret 3; }
     if (deferred.len != 3 || !str_equals(deferred.data[0].id, "ann/c"))           { ret 4; }
     if (deferred.data[1].aim != INSTALL || deferred.data[2].id != nil)            { ret 5; }
+}
+
+test waiting__counts_only_what_can_be_brought_up_to_date_now {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 9; }
+    mem.a = ?al;
+    items = mem.list[Item]();
+    var x: Ext;
+    # one that waits, one being fetched, one for a newer mide, one up to date, one not installed
+    mem.push[Item](?items, Item{x: ?x, to: "v2"});
+    mem.push[Item](?items, Item{x: ?x, to: "v2", busy: true});
+    mem.push[Item](?items, Item{x: ?x, to: "v2", needs: true});
+    mem.push[Item](?items, Item{x: ?x, to: ""});
+    mem.push[Item](?items, Item{x: nil, to: ""});
+    if (waiting() != 1)                                  { ret 1; }
+    if (!waits(?items.data[1]) || waits(?items.data[2])) { ret 2; }
+    mem.drop[Item](?items);
+}
+
+test lacking__says_why_a_list_may_be_short {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 9; }
+    mem.a   = ?al;
+    indexes = mem.list[Index]();
+    if (!str_equals(lacking(), "no index is set")) { ret 1; }
+    mem.push[Index](?indexes, Index{url: mem.dup("https://x/i"), at: 5, why: mem.list[u8]()});
+    if (lacking() != nil) { ret 2; }
+    mem.push[Index](?indexes, Index{url: mem.dup("https://x/j"), at: 0, why: mem.list[u8]()});
+    if (!str_equals(lacking(), "the indexes have not been read yet: R reads them")) { ret 3; }
+    # one read before that could not be read again is said too
+    mem.puts(?indexes.data[0].why, "no network");
+    if (!str_equals(lacking(), "an index could not be read: R tries again")) { ret 4; }
 }
 
 test index_name__is_the_last_part_of_the_url {

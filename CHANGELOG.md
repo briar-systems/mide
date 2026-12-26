@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The status bar says how many extensions have updates, and a click there, or "Extensions: Show Updates", lists them. The indexes are read once a day while mide is open as well as when it starts. `check_updates = false` under `[extensions]` turns both off (#212).
+
+### Fixed
+
+- A window takes in what another one installed, updated or removed. It offered an update already made, and could write `extensions.lock` back as it was before (#212).
+- Windows that read an index at the same time no longer break each other's copy of it, which left one of them with no index or a failed read (#212).
+
 ## [0.21.2] - 2026-12-26
 
 ### Changed

@@ -195,6 +195,7 @@ pub rec Config {
     semantic:        bool;
     shell:           str;
     registries:      Vector[str];
+    check_updates:   bool;
     dev:             Vector[str];
     debugger:        Vector[str];
     tasks:           Vector[mide.core.tasks.Task];
@@ -243,6 +244,7 @@ every setting
 | `semantic` | `bool` | color names by what a language server says they are |
 | `shell` | `str` | the terminal's shell, empty for $SHELL, or %COMSPEC% on Windows |
 | `registries` | `Vector[str]` | the indexes extensions are installed from, each a git repository |
+| `check_updates` | `bool` | the indexes are read by themselves, and the status bar counts the updates there are |
 | `dev` | `Vector[str]` | the folders extensions are loaded from as they are written, each a path or account=path |
 | `debugger` | `Vector[str]` | the debug adapter's command line, {tty} in it standing for the terminal the program is put on |
 | `tasks` | `Vector[mide.core.tasks.Task]` | the [[task]] tables, each file's over those before |

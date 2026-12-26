@@ -518,6 +518,39 @@ fun pressed_part(a: *App, text: *Bytes, parts: *Vector[Part], x: i32, y: i32) {
     }
 }
 
+val LEAST: i32 = 20;  # the columns the updates of extensions leave the left side at the least
+
+# say how many extensions can be brought up to date, among what the right side says already
+# ---
+# w:     the status bar's columns
+# at:    where in the text it goes
+# text:  the right side's text
+# parts: its parts, those from there on moved along
+fun updates_said(w: i32, at: usize, text: *Bytes, parts: *Vector[Part]) {
+    var said: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?said); }
+    mem.counted(?said, manage.waiting(), "extension update");
+    val to: usize = at + said.len;
+    mem.puts(?said, "   ");
+    if (ui.text_width(mem.z(text)) + ui.text_width(mem.z(?said)) + LEAST > w) { ret; }
+
+    var i: usize = 0;
+    for (i < said.len) {
+        mem.insert[u8](text, at + i, said.data[i]);
+        i = i + 1;
+    }
+    i = 0;
+    for (i < parts.len) {
+        val p: *Part = ?parts.data[i];
+        if (p.from >= at) {
+            p.from = p.from + said.len;
+            p.to   = p.to + said.len;
+        }
+        i = i + 1;
+    }
+    part(parts, at, to, "extensions.show_updates");
+}
+
 val ROOMY: i32 = 100;  # the columns the status bar has room for the project's name in
 
 val NAMED: i32 = 24;  # and the most it takes there
@@ -559,6 +592,7 @@ fun status(a: *App, r: geom.Rect) {
         part(?parts, 0, right.len, "view.projects");
         mem.puts(?right, "   ");
     }
+    val after: usize = right.len;
     # who else has hands on this editor, or could have
     if (agent.count() > 0) {
         val from: usize = right.len;
@@ -612,6 +646,8 @@ fun status(a: *App, r: geom.Rect) {
         part(?parts, from, right.len, "settings.indent");
         if (d.buf.crlf) { mem.puts(?right, "   crlf"); }
     }
+    # the updates there are can wait, so they are said only where the left side keeps its room
+    if (a.cfg.check_updates && manage.waiting() > 0) { updates_said(r.w, after, ?right, ?parts); }
     val rw: i32 = ui.text_width(mem.z(?right));
     val rx: i32 = r.x + r.w - rw - 1;
     ui.print_in(u, geom.rect(rx, r.y, rw + 1, 1), mem.z(?right), bar);
