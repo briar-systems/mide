@@ -11,7 +11,7 @@ all of it goes when the extension does.
 
 Source: [`src/ext/host.mach`](../../../src/ext/host.mach)
 
-Uses types from [`mide.core.config`](../core/config.md), [`mide.core.panels`](../core/panels.md), [`mide.sys.watch`](../sys/watch.md), [`mide.text.doc`](../text/doc.md).
+Uses types from [`mide.core.calls`](../core/calls.md), [`mide.core.config`](../core/config.md), [`mide.core.panels`](../core/panels.md), [`mide.sys.watch`](../sys/watch.md), [`mide.text.doc`](../text/doc.md).
 
 | Type | | |
 | :--- | :--- | :--- |
@@ -23,6 +23,7 @@ Uses types from [`mide.core.config`](../core/config.md), [`mide.core.panels`](..
 | [`Page`](#page) | `rec` | a text shown in a tab that is no file's |
 | [`Run`](#run) | `rec` | a program to start, its texts the caller's |
 | [`Editor`](#editor) | `rec` | the editor's side of the mide.* modules: everything a program's call does past what the modules keep themselves |
+| [`Landed`](#landed) | `def` | what is done once a load that ran on past the frame it began in has ended: given the extension, and why it did not load, or nil when it did |
 | [`Ext`](#ext) | `rec` | an extension |
 | [`Place`](#place) | `rec` | a folder an extension is loaded from as it is written, in place of one installed of its id |
 
@@ -45,6 +46,7 @@ Uses types from [`mide.core.config`](../core/config.md), [`mide.core.panels`](..
 | [`now`](#now) | the time by the editor's clock in milliseconds, the system's where there is no editor |
 | [`identify`](#identify) | set an extension's id from its account and its manifest's id |
 | [`at`](#at) | the extension in a folder, made when there is none yet |
+| [`busy`](#busy) | whether an extension's program is in the middle of a call or of loading, and so takes no call until that has ended |
 | [`of`](#of) | the extension of a number, or nil |
 | [`hold`](#hold) | keep a function a program handed over, to be called later |
 | [`mine`](#mine) | whether a name begins with an extension's local id and a dot, as everything it adds does |
@@ -79,12 +81,13 @@ Uses types from [`mide.core.config`](../core/config.md), [`mide.core.panels`](..
 
 | Name | Type | Value | |
 | :--- | :--- | :--- | :--- |
-| `LIMIT` | `f64` | `2.0` | the seconds a program may run as it loads, before it is cut off |
-| `CALL_LIMIT` | `f64` | `0.25` | the seconds a function it left may run each time it is called |
+| `turns` | `bool` | `false` | whether a program is run a turn at a time, as in an editor a person is at: one that runs for long goes on in the frames after, for as long as it takes |
+| `LIMIT` | `f64` | `60.0` | the seconds a tool runs a program as it loads or a function it left before it is cut off, as no one is there to stop one that never ends |
 | `editor` | `*Editor` | `nil` | the editor programs reach, set as it starts |
 | `user` | `bool` | `false` | whether a person asked for what is running now, by a key or a press, so that it may take the keyboard |
 | `all` | `Vector[*Ext]` |  | every extension there is, each at an address it keeps |
 | `settings` | `*mide.core.config.Config` | `nil` | the editor's settings, set as it starts, which every extension reads its own from |
+| `settled` | `bool` | `false` | an extension ended its load after the frame that began it, so what lists them is behind |
 
 ## Types
 
@@ -308,6 +311,15 @@ what it is asked and answers from a script. every function takes ctx first
 | `keep` | `fun(ptr, str, View)` | keep a text for a view, by its full name, with the project's state |
 | `focused` | `fun(ptr) *mide.core.panels.Panel` | the panel whose tab has the keyboard, or nil |
 
+### Landed
+
+```mach
+pub def Landed: fun(*Ext, *Bytes)
+```
+
+what is done once a load that ran on past the frame it began in has ended: given the
+extension, and why it did not load, or nil when it did
+
 ### Ext
 
 ```mach
@@ -325,6 +337,9 @@ pub rec Ext {
     vm:        *mevl.vm.Vm;
     peak_wait: i64;
     keeps:     usize;
+    job:       *mide.core.calls.Call;
+    loading:   Landed;
+    since:     i64;
     hooks:     Vector[mevl.vm.Value];
     status:    Bytes;
     said:      Bytes;
@@ -358,11 +373,14 @@ an extension
 | `vm` | `*mevl.vm.Vm` | the vm its program runs in, or nil when it holds none |
 | `peak_wait` | `i64` | longest time a callback waited in the queue in milliseconds |
 | `keeps` | `usize` | how many functions of its program the editor holds to call |
+| `job` | `*mide.core.calls.Call` | the call its program is in the middle of, which goes on in the next frame, or nil |
+| `loading` | `Landed` | what is done once its program has loaded, while it is in the middle of that and goes on in the next frame, or nil |
+| `since` | `i64` | when that call or that load began, by clock |
 | `hooks` | `Vector[mevl.vm.Value]` | those functions, each known to the editor by its place here |
 | `status` | `Bytes` | what it keeps on the status bar |
 | `said` | `Bytes` | what it wrote and why it failed, for a person to read |
 | `why` | `usize` | where in that the last failure begins |
-| `ok` | `bool` | its program loaded and ran |
+| `ok` | `bool` | its program loaded and ran, or is loading |
 | `cfg` | `*mide.core.config.Config` | the settings as they now are, which its program reads its own from |
 | `seen` | `[2]*mide.sys.watch.Look` | the watches on its manifest and its program, so it is loaded again when one changes |
 | `was` | `[2]mide.text.doc.Stamp` | those two files as they were when it was last loaded |
@@ -577,6 +595,15 @@ again, but for one set aside, which comes back only once no dev folder holds its
 | :--- | :--- |
 | `dir` | its folder |
 | `account` | who publishes it |
+
+### busy
+
+```mach
+pub fun busy(owner: u16) bool
+```
+
+whether an extension's program is in the middle of a call or of loading, and so takes no
+call until that has ended
 
 ### of
 

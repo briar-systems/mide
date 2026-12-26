@@ -336,7 +336,8 @@ fun again(a: *App, x: *Ext) {
     var said: Bytes = mem.list[u8]();
     mem.puts(?said, x.id);
     if (ok) {
-        mem.puts(?said, ": loaded again");
+        if (x.loading != nil) { mem.puts(?said, ": loading again"); }
+        or                    { mem.puts(?said, ": loaded again"); }
         app.say(a, app.INFO, mem.z(?said), nil);
     }
     or {
@@ -1836,6 +1837,10 @@ pub fun tick(a: *App) {
             report(a, "extensions loaded by [extensions] dev as it now is");
             relist(a);
         }
+    }
+    if (host.settled) {
+        host.settled = false;
+        relist(a);
     }
     var i: usize = 0;
     for (host.all.a != nil && i < host.all.len) {

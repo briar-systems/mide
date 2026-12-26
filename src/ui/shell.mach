@@ -37,6 +37,7 @@ use mide.core.keymap;
 use mide.core.panels;
 use mide.core.runner;
 use mide.core.tasks;
+use mide.ext.host.Ext;
 use mide.ext.manage;
 use mide.ext.run;
 use mide.lang.code;
@@ -693,10 +694,6 @@ fun status(a: *App, r: geom.Rect) {
     }
     # the updates there are can wait, so they are said only where the left side keeps its room
     if (a.cfg.check_updates && manage.waiting() > 0) { updates_said(r.w, after, ?right, ?parts); }
-    val rw: i32 = ui.text_width(mem.z(?right));
-    val rx: i32 = r.x + r.w - rw - 1;
-    ui.print_in(u, geom.rect(rx, r.y, rw + 1, 1), mem.z(?right), bar);
-    pressed_part(a, ?right, ?parts, rx, r.y);
 
     # what is running has a place of its own, which no message covers
     var doing: str        = nil;
@@ -718,6 +715,19 @@ fun status(a: *App, r: geom.Rect) {
         if (ui.pressed(u, box, io.BUTTON_LEFT) != nil) { commands.want(a, shows); }
     }
 
+    # the right side gives way to what stops an extension that has run for long
+    var least: i32 = long_least();
+    if (least > 0) {
+        if (a.note.len > 0) { least = least + LEAST; }
+        yield(r.w - (lx - r.x) - least, ?right, ?parts);
+    }
+    val rw: i32 = ui.text_width(mem.z(?right));
+    val rx: i32 = r.x + r.w - rw - 1;
+    ui.print_in(u, geom.rect(rx, r.y, rw + 1, 1), mem.z(?right), bar);
+    pressed_part(a, ?right, ?parts, rx, r.y);
+
+    lx = lx + long_said(a, geom.rect(lx, r.y, geom.max(r.x + r.w - lx, 0), 1), r.w - rw - 2 - (lx - r.x));
+
     val left: geom.Rect = geom.rect(lx + 1, r.y, geom.max(r.w - rw - 4 - (lx - r.x), 0), 1);
     if (a.note.len > 0) {
         var st: cell.Style = bar;
@@ -737,8 +747,74 @@ fun status(a: *App, r: geom.Rect) {
         var called: str = app.name(a, d.path);
         if (d.path == nil && d.title != nil) { called = d.title; }
         val e: i32 = ui.print_in(u, left, called, bar);
-        if (doc.dirty(d)) { ui.print_in(u, geom.rect(e + 1, r.y, 2, 1), "\xe2\x97\x8f", bar); }
+        if (doc.dirty(d) && e + 1 < left.x + left.w) { ui.print_in(u, geom.rect(e + 1, r.y, 2, 1), "\xe2\x97\x8f", bar); }
     }
+}
+
+val LONG_MS: i64 = 5000;  # how long an extension runs before the status bar says so
+
+# the extension that has run for long enough to say so, or nil
+# ---
+# ms: receives for how long, in milliseconds
+fun long_one(ms: *i64) *Ext {
+    val x: *Ext = run.longest(ms);
+    if (x == nil || @ms < LONG_MS) { ret nil; }
+    ret x;
+}
+
+val STOP: str = " Stop ";  # the button that stops it
+
+# the columns saying that takes at the least, a blank after it, or 0 when there is none
+fun long_least() i32 {
+    var ms: i64  = 0;
+    val x:  *Ext = long_one(?ms);
+    if (x == nil) { ret 0; }
+    ret ui.text_width(STOP) + ui.text_width(x.name) + 2;
+}
+
+# take what the right side says away from its right end, one thing at a time, until it fits:
+# how the text is set goes first, and what is wrong with it stays the longest
+# ---
+# room:  the columns there are for it
+# text:  its text, each thing it says parted from the next by three blanks
+# parts: its parts, which go with what they are of
+fun yield(room: i32, text: *Bytes, parts: *Vector[Part]) {
+    for (text.len > 0 && ui.text_width(mem.z(text)) + 1 > room) {
+        for (text.len > 0 && text.data[text.len - 1] == ' ') { text.len = text.len - 1; }
+        for (text.len > 0 && !(text.len > 2 && text.data[text.len - 1] == ' ' && text.data[text.len - 2] == ' ' && text.data[text.len - 3] == ' ')) { text.len = text.len - 1; }
+        for (text.len > 0 && text.data[text.len - 1] == ' ') { text.len = text.len - 1; }
+        for (parts.len > 0 && parts.data[parts.len - 1].to > text.len) { parts.len = parts.len - 1; }
+    }
+}
+
+# say that an extension has run for long, with what stops it. it is never stopped by itself
+# ---
+# a:    the app
+# r:    the status bar from where this goes to its right end
+# room: the columns before the right side's text, past which only what stops it may go
+# ret:  the columns it took
+fun long_said(a: *App, r: geom.Rect, room: i32) i32 {
+    var ms: i64  = 0;
+    val x:  *Ext = long_one(?ms);
+    if (x == nil || r.w == 0) { ret 0; }
+    # the button comes first, so it stays where it is as the seconds count up
+    val box: geom.Rect = geom.rect(r.x, r.y, geom.min(ui.text_width(STOP), r.w), 1);
+    ui.print_in(a.u, box, STOP, a.cfg.part[config.P_STATUS_PAUSED]);
+    if (ui.pressed(a.u, box, io.BUTTON_LEFT) != nil) { commands.want(a, "extensions.stop"); }
+
+    var said: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?said); }
+    mem.putc(?said, ' ');
+    mem.puts(?said, x.name);
+    val named: usize = said.len;
+    mem.puts(?said, " has run for ");
+    mem.puti(?said, ms / 1000);
+    mem.puts(?said, " s");
+    # where there is no room for how long, whose it is stays
+    if (box.w + ui.text_width(mem.z(?said)) > room) { said.len = named; }
+    val rest: geom.Rect = geom.rect(r.x + box.w, r.y, geom.min(ui.text_width(mem.z(?said)), r.w - box.w), 1);
+    ui.print_in(a.u, rest, mem.z(?said), a.cfg.part[config.P_STATUS_WARN]);
+    ret box.w + rest.w;
 }
 
 # a line said in a view that has nothing to show, which still takes the keyboard

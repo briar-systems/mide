@@ -373,6 +373,7 @@ fun begin(argc: i64, argv: **u8) i64 {
     settings.declare();
     host.settings = ?a.cfg;
     host.attach(running.editor(?a));
+    host.turns = true;
     val home: str = config.extensions_path();
     if (home != nil) {
         manage.settle(home);

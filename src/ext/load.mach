@@ -8,6 +8,7 @@
 
 use mc: mevl.compile;
 use mevl.vm;
+use mide.base.clock;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.paths;
@@ -188,6 +189,7 @@ fun say(ctx: ptr, text: View) {
 
 # end an extension's program, what it added left as it is
 fun rest(x: *Ext) {
+    run.leave(x);
     if (x.vm == nil) { ret; }
     vm.dnit(x.vm);
     mem.del[vm.Vm](x.vm);
@@ -227,6 +229,10 @@ fun held(v: *vm.Vm) {
         i = i + 1;
     }
 }
+
+# the seconds an extension loads for before the editor goes on and the rest of its load is done
+# a turn at a time
+val FIRST: f64 = 0.25;
 
 # how an extension's program is loaded. the editor loads it from main.mevl, and a tool may
 # from another of its files, as its own tests are. what it is given, the mide.* modules at
@@ -339,7 +345,8 @@ fun compiled(x: *Ext, path: str, text: *Vector[u8], made: *mc.Result) bool {
 # ---
 # x:   the extension
 # way: its first file, and how long it may run and where what it writes goes
-# ret: whether it loaded and ran. when not, said holds why, and nothing of it is left
+# ret: whether it loaded and ran, or runs on in the frames to come, which its loading says.
+#      when not, said holds why, and nothing of it is left
 pub fun begin(x: *Ext, way: Way) bool {
     stop(x);
     x.said.len = 0;
@@ -355,7 +362,16 @@ pub fun begin(x: *Ext, way: Way) bool {
     var image: mc.Result;
     var ok:    bool = compiled(x, mem.z(?path), ?text, ?image);
     if (ok) {
+        if (host.turns) {
+            vm.limit(x.vm, 0.0);
+            vm.pause(x.vm, FIRST);
+            x.since = clock.now();
+        }
         ok = vm.load(x.vm, image.image);
+        if (!ok && vm.paused(x.vm)) {
+            x.loading = loaded;
+            ok        = true;
+        }
         if (!ok) { failed(x, vm.failure(x.vm)); }
     }
     mc.dnit(?image);
@@ -371,17 +387,34 @@ pub fun begin(x: *Ext, way: Way) bool {
 # compile and run an extension's program, in place of the one it was running
 # ---
 # x:   the extension
-# ret: whether it loaded and ran. when not, said holds why, and nothing of it is left
+# ret: whether it loaded and ran, or runs on in the frames to come, after which loaded has the
+#      rest. when not, said holds why, and nothing of it is left
 pub fun start(x: *Ext) bool {
-    val main: str = paths.absolute(x.dir, "main.mevl");
-    # a program that runs on is cut off, so no extension holds the editor up
-    val ok: bool = begin(x, Way{entry: main, limit: host.LIMIT});
+    val main: str  = paths.absolute(x.dir, "main.mevl");
+    val ok:   bool = begin(x, Way{entry: main, limit: host.LIMIT});
     mem.free(main);
     if (!ok) { ret false; }
-    # one that left nothing to call has said all it has to, and its program is let go
-    if (x.keeps == 0) { rest(x); }
     x.ok = true;
+    # one that left nothing to call has said all it has to, and its program is let go
+    if (x.loading == nil && x.keeps == 0) { rest(x); }
     ret true;
+}
+
+# an extension whose load ran on past the frame it began in has ended it
+# ---
+# x:   the extension
+# why: why it did not load, or nil when it did
+fun loaded(x: *Ext, why: *Bytes) {
+    x.loading    = nil;
+    host.settled = true;
+    if (why != nil) {
+        failed(x, View{data: why.data, len: why.len});
+        stop(x);
+        ret;
+    }
+    if (x.keeps == 0) { rest(x); }
+    # the settings may have been read while it loaded, before it asked to be told
+    calls.tell(calls.SETTINGS, x.owner, "");
 }
 
 # compile an extension's program as start loads it, against the same mide.* and natives
@@ -720,7 +753,7 @@ test start__a_program_adds_a_language_and_takes_it_away_and_a_bad_one_says_why {
         );
     host.LIMIT = 0.2;
     if (start(x) || language.find("lua") != language.NONE || x.vm != nil) { ret 31; }
-    host.LIMIT = 2.0;
+    host.LIMIT = 60.0;
     stop(x);
     var kind: config.Kind;
     if (config.extra(?cfg, "local/lua", "path", ?kind) != nil) { ret 19; }
@@ -977,10 +1010,10 @@ test start__a_function_left_is_called_in_its_turn_cut_off_when_it_runs_on_and_go
     if (!said(x, "saved /x/y.txt") || !said(x, "timed")) { ret 13; }
 
     # a function that runs on is cut off, said, and the program is still there to call
-    host.CALL_LIMIT = 0.05;
+    host.LIMIT = 0.05;
     commands.all.data[spin].run(nil, commands.all.data[spin].arg);
     run.drain();
-    host.CALL_LIMIT = 0.25;
+    host.LIMIT = 60.0;
     val was: usize = x.said.len;
     commands.all.data[count].run(nil, commands.all.data[count].arg);
     run.drain();
@@ -1351,4 +1384,135 @@ test all__a_dev_folder_loads_in_place_of_an_installed_one_and_gives_it_back {
     write(work, "use std.console\n");
     all(home, ?dev, false);
     if (host.find("bob/lua") != d || !d.ok || host.find("ann/lua") != x || !x.ok) { ret 11; }
+}
+
+# make the turns an extension is owed until it has ended what it is in the middle of
+#[testing]
+fun turns(x: *Ext) usize {
+    var n: usize = 0;
+    for (host.busy(x.owner) && n < 100000) {
+        run.go_on();
+        n = n + 1;
+    }
+    ret n;
+}
+
+test turns__a_long_call_goes_on_over_frames_and_only_a_person_stops_it {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    val dir:   str = scratch();
+    val other: str = scratch();
+    if (dir == nil || other == nil) { ret 70; }
+    host.turns = true;
+    fin {
+        host.turns = false;
+        fs.remove_all(mem.a, dir);
+        fs.remove_all(mem.a, other);
+        mem.free(dir);
+        mem.free(other);
+    }
+    write_as(dir, "extension.toml", "id = \"slow\"\napi = 1\n");
+    write(
+        dir,
+        \\use mide.command
+        \\use std.console
+        \\command.add(command.spec{name: "slow.long", title: "Long", run: fun() do
+        \\    var i: num = 0
+        \\    for i < 6000000 do i = i + 1 end
+        \\    console.print("counted {i}")
+        \\end})
+        \\command.add(command.spec{name: "slow.ever", title: "Ever", run: fun() do for do end end})
+        \\command.add(command.spec{name: "slow.short", title: "Short", run: fun() do console.print("short") end})
+        );
+    write_as(other, "extension.toml", "id = \"quick\"\napi = 1\n");
+    write(
+        other,
+        \\use mide.command
+        \\use std.console
+        \\command.add(command.spec{name: "quick.quick", title: "Quick", run: fun() do console.print("quick") end})
+        );
+    val x: *Ext = host.at(dir, host.LOCAL);
+    val y: *Ext = host.at(other, host.LOCAL);
+    if (!start(x) || !start(y)) { ret 2; }
+    turns(x);
+    turns(y);
+    val long:  *commands.Command = ?commands.all.data[commands.find("local/slow.long")];
+    val ever:  *commands.Command = ?commands.all.data[commands.find("local/slow.ever")];
+    val short: *commands.Command = ?commands.all.data[commands.find("local/slow.short")];
+    val quick: *commands.Command = ?commands.all.data[commands.find("local/quick.quick")];
+
+    # a long call gives back before it has ended, and what is asked of it after waits, while
+    # another extension's calls are made
+    long.run(nil, long.arg);
+    short.run(nil, short.arg);
+    quick.run(nil, quick.arg);
+    run.drain();
+    if (!host.busy(x.owner) || said(x, "counted") || said(x, "short")) { ret 3; }
+    if (!said(y, "quick") || calls.count() != 1)                       { ret 4; }
+    if (calls.waiting(host.busy) || run.due() != 0)                    { ret 5; }
+    var ms: i64 = 0;
+    if (run.longest(?ms) != x || ms <= 0) { ret 6; }
+    # it ends where it would have, and what waited is made then
+    if (turns(x) < 2 || !said(x, "counted 6000000") || said(x, "short")) { ret 7; }
+    run.drain();
+    if (!said(x, "short") || run.longest(?ms) != nil) { ret 8; }
+
+    # one with no end goes on until it is stopped, and the extension is still there to call
+    ever.run(nil, ever.arg);
+    run.drain();
+    var i: usize = 0;
+    for (i < 20) {
+        run.go_on();
+        i = i + 1;
+    }
+    if (!host.busy(x.owner)) { ret 9; }
+    run.halt(x);
+    if (host.busy(x.owner) || !x.ok) { ret 10; }
+    x.said.len = 0;
+    short.run(nil, short.arg);
+    run.drain();
+    if (!said(x, "short")) { ret 11; }
+
+    # one that ends in the middle of a call leaves nothing of it
+    ever.run(nil, ever.arg);
+    run.drain();
+    stop(x);
+    if (host.busy(x.owner) || x.vm != nil || x.job != nil) { ret 12; }
+
+    # a long load goes on as a call does, and its functions are there to call after
+    write(
+        dir,
+        \\use mide.command
+        \\use std.console
+        \\var i: num = 0
+        \\for i < 60000000 do i = i + 1 end
+        \\command.add(command.spec{name: "slow.short", title: "Short", run: fun() do console.print("loaded {i}") end})
+        );
+    if (!start(x) || x.loading == nil || !x.ok) { ret 13; }
+    turns(x);
+    if (!x.ok || x.loading != nil || !host.settled) { ret 14; }
+    val again: *commands.Command = ?commands.all.data[commands.find("local/slow.short")];
+    again.run(nil, again.arg);
+    run.drain();
+    if (!said(x, "loaded 60000000")) { ret 15; }
+
+    # one that fails in the middle says why, and one with no end is stopped
+    write(
+        dir,
+        \\var i: any = 0
+        \\var n: num = 0
+        \\for n < 60000000 do n = n + 1 end
+        \\n = nil + 1
+        );
+    if (!start(x) || x.loading == nil) { ret 16; }
+    turns(x);
+    if (x.ok || x.vm != nil || x.said.len == 0) { ret 17; }
+    write(dir, "for do end\n");
+    if (!start(x) || x.loading == nil) { ret 18; }
+    run.halt(x);
+    if (x.ok || x.vm != nil || x.loading != nil || !said(x, "it was stopped")) { ret 19; }
+    stop(y);
 }

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-26
+
+### Changed
+
+- An extension may work for as long as it needs, where mide ended each call after a quarter of a second and each load after two (#233). One that takes longer than a moment goes on for a few milliseconds of each frame, so you can keep typing. After 5 seconds the status bar says so with a Stop button, which "Extensions: Stop the One Running Longest" presses from the keyboard. mide never stops one by itself. A stopped extension stays loaded.
+- `mide ext` commands give a program 60 seconds before they end it, so a slow machine no longer changes what a test writes (#233).
+- mevl 0.12.0, which can run a call a turn at a time.
+
 ## [0.23.0] - 2026-12-26
 
 ### Added
@@ -441,7 +449,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/briar-systems/mide/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/briar-systems/mide/compare/v0.22.1...v0.23.0
 [0.22.1]: https://github.com/briar-systems/mide/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/briar-systems/mide/compare/v0.21.2...v0.22.0

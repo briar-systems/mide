@@ -30,6 +30,7 @@ use mide.ext.host.Ext;
 use mide.ext.index.Entry;
 use mide.ext.manage;
 use mide.ext.manage.Item;
+use mide.ext.run;
 use mide.ui.aside;
 use mide.ui.buttons;
 use mide.ui.columns;
@@ -84,6 +85,19 @@ fun begin() {
 # add the command that shows what can be brought up to date
 pub fun declare() {
     commands.add(commands.Command{name: "extensions.show_updates", title: "Extensions: Show Updates", keys: "", scope: commands.APP, run: show_updates});
+    commands.add(commands.Command{name: "extensions.stop", title: "Extensions: Stop the One Running Longest", keys: "", scope: commands.ALWAYS, run: stop_longest});
+}
+
+# end what the extension that has run the longest is in the middle of
+fun stop_longest(a: *App, arg: i64) {
+    var ms: i64  = 0;
+    val x:  *Ext = run.longest(?ms);
+    if (x == nil) {
+        app.say(a, app.INFO, "no extension is running", nil);
+        ret;
+    }
+    app.say(a, app.INFO, "stopped ", x.name);
+    run.halt(x);
 }
 
 fun show_updates(a: *App, arg: i64) {
