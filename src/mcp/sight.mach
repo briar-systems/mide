@@ -12,7 +12,6 @@
 # what a kind of view holds as text is a row of TEXT, so a new kind is read by adding one.
 
 use loom.core.io;
-use mide.base.chars;
 use mide.base.clock;
 use mide.base.js;
 use mide.base.mem;
@@ -32,7 +31,6 @@ use mide.mcp.ask;
 use mide.mcp.ask.Ask;
 use mide.term.terminal;
 use mide.term.terminal.Terminal;
-use mide.term.vt;
 use tb: mide.text.buffer;
 use mide.text.buffer.Pos;
 use mide.text.doc;
@@ -46,12 +44,15 @@ use mide.ui.prompt;
 use mide.ui.shells;
 use taskview: mide.ui.tasks;
 use mide.ui.views;
+use A: std.allocator;
+use std.collections.slice.Slice;
 use std.collections.vector.Vector;
 use fs:       std.filesystem;
 use io_error: std.io.error;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
+use std.types.error.err;
 use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
@@ -59,6 +60,8 @@ use std.types.string.str;
 use std.types.string.str_ends_with;
 use std.types.string.str_equals;
 use std.types.string.str_len;
+use vt_cell:   vt.cell;
+use vt_screen: vt.screen;
 
 val LINES:    i64   = 400;     # the lines a read gives when it is not told how many
 val ROOM:     usize = 262144;  # the bytes of text one answer holds at most
@@ -653,23 +656,29 @@ fun disk_line(ctx: ptr, l: usize, out: *Bytes) {
     mem.put(out, ?f.text.data[from], to - from);
 }
 
-fun glyphs(out: *Bytes, g: *vt.Glyph, n: usize) {
+fun glyphs(v: *vt_screen.Vt, out: *Bytes, g: *vt_cell.Glyph, n: usize) {
+    if (g == nil) { ret; }
     var end: usize = n;
     for (end > 0 && (g[end - 1].ch == ' ' || g[end - 1].ch == 0)) { end = end - 1; }
     var i: usize = 0;
     for (i < end) {
-        if (g[i].ch != 0) { chars.put(out, g[i].ch); }
+        if (g[i].ch != 0) {
+            val e: err[A.Error] = vt_screen.cell_bytes(v, g[i].ch, out);
+            if (sel e.err) { mem.refused(); }
+        }
         i = i + 1;
     }
 }
 
 fun term_line(ctx: ptr, l: usize, out: *Bytes) {
-    val t: *Terminal = ctx;
-    if (l < t.vt.history.len) {
-        glyphs(out, t.vt.history.data[l].data, t.vt.history.data[l].len);
+    val t:        *Terminal = ctx;
+    val hist_len: usize     = vt_screen.history_len(?t.vt);
+    if (l < hist_len) {
+        val row: Slice[vt_cell.Glyph] = vt_screen.history_row(?t.vt, l);
+        glyphs(?t.vt, out, row.data, row.size);
         ret;
     }
-    glyphs(out, vt.at(?t.vt, 0, (l - t.vt.history.len)::i32), t.vt.cols::usize);
+    glyphs(?t.vt, out, vt_screen.at(?t.vt, 0, (l - hist_len)::i32), t.vt.cols::usize);
 }
 
 # the first of the last lines that a read has room for, one at the least, from 1
@@ -706,14 +715,14 @@ fun term_text(t: *Terminal, p: Part, runs: bool, out: *Bytes) {
         var blank: bool = true;
         var x:     i32  = 0;
         for (x < t.vt.cols) {
-            val ch: u32 = vt.at(?t.vt, x, (rows - 1)::i32).ch;
+            val ch: u32 = vt_screen.at(?t.vt, x, (rows - 1)::i32).ch;
             if (ch != ' ' && ch != 0) { blank = false; }
             x = x + 1;
         }
         if (!blank) { brk; }
         rows = rows - 1;
     }
-    val total: usize = t.vt.history.len + rows;
+    val total: usize = vt_screen.history_len(?t.vt) + rows;
     mem.puts(out, "lines ");
     mem.puti(out, total::i64);
     # a terminal with a program of its own says whether it still runs
@@ -1122,11 +1131,7 @@ test columns__count_characters_from_one_and_come_back_to_the_same_byte {
 }
 
 #[testing]
-use A: std.allocator;
-#[testing]
 use std.allocator.page;
-#[testing]
-use std.types.error.err;
 
 # what a read of a text gives, compared with what it should
 #[testing]

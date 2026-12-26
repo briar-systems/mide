@@ -6,6 +6,8 @@
 # the wheel.
 
 use loom.core.buffer;
+use loom.core.cell;
+use loom.core.color;
 use loom.core.geom;
 use loom.core.io;
 use loom.core.ui;
@@ -15,16 +17,24 @@ use mide.base.mem.Bytes;
 use mide.base.pairs.Pair;
 use mide.sys.proc;
 use mide.sys.pty;
-use mide.term.vt;
+use A: std.allocator;
+use std.collections.slice.Slice;
 use std.collections.vector.Vector;
 use std.system.os;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
+use std.types.error.err;
+use std.types.option.opt;
 use std.types.size.usize;
 use std.types.string.str;
+use vt_cell:   vt.cell;
+use vt_color:  vt.color;
+use vt_key:    vt.key;
+use vt_screen: vt.screen;
 
-val WHEEL: usize = 3;  # lines one step of the wheel scrolls
+val WHEEL:   usize = 3;     # lines one step of the wheel scrolls
+val HISTORY: usize = 5000;  # lines kept above the screen
 
 # one terminal
 # ---
@@ -37,7 +47,7 @@ val WHEEL: usize = 3;  # lines one step of the wheel scrolls
 # back: lines scrolled back from the bottom
 # tap:  receives a copy of what the program writes, or nil
 pub rec Terminal {
-    vt:   vt.Vt;
+    vt:   vt_screen.Vt;
     pty:  pty.Pty;
     pipe: *proc.Pipe;
     open: bool;
@@ -45,6 +55,76 @@ pub rec Terminal {
     code: i32;
     back: usize;
     tap:  *Bytes;
+}
+
+# abide by mide's allocator policy on a vt error
+fun vt_check(e: err[A.Error]) {
+    if (sel e.err) { mem.refused(); }
+}
+
+# map a vt color to a loom color
+fun to_color(c: vt_color.Color) color.Color {
+    if (sel c.default) { ret color.Color.none{}; }
+    or (sel c.ansi)    { ret color.Color.ansi{c.ansi}; }
+    or (sel c.index)   { ret color.Color.index{c.index}; }
+    ret color.Color.rgb{color.Rgb{r: c.rgb.r, g: c.rgb.g, b: c.rgb.b}};
+}
+
+# map a vt style to a loom style
+fun to_style(s: vt_cell.Style) cell.Style {
+    var attrs: u8 = 0;
+    if ((s.attrs & vt_cell.BOLD) != 0)      { attrs = attrs | cell.BOLD; }
+    if ((s.attrs & vt_cell.DIM) != 0)       { attrs = attrs | cell.DIM; }
+    if ((s.attrs & vt_cell.ITALIC) != 0)    { attrs = attrs | cell.ITALIC; }
+    if ((s.attrs & vt_cell.UNDERLINE) != 0) { attrs = attrs | cell.UNDERLINE; }
+    if ((s.attrs & vt_cell.REVERSE) != 0)   { attrs = attrs | cell.REVERSE; }
+    if ((s.attrs & vt_cell.STRIKE) != 0)    { attrs = attrs | cell.STRIKE; }
+    ret cell.style(to_color(s.fg), to_color(s.bg), attrs);
+}
+
+# map loom key modifiers to vt key modifiers
+fun to_mods(m: u8) u8 {
+    var out: u8 = 0;
+    if ((m & io.MOD_SHIFT) != 0) { out = out | vt_key.SHIFT; }
+    if ((m & io.MOD_ALT) != 0)   { out = out | vt_key.ALT; }
+    if ((m & io.MOD_CTRL) != 0)  { out = out | vt_key.CTRL; }
+    ret out;
+}
+
+# map a loom key to a vt key, or none for an unmapped key code
+fun to_key(k: io.Key) opt[vt_key.Key] {
+    val mods: u8 = to_mods(k.mods);
+    if (io.is_char(k)) { ret opt[vt_key.Key].some{vt_key.char(k.code, mods)}; }
+
+    val c: u32 = k.code;
+    if (c >= io.KEY_F1 && c < io.KEY_F1 + 12) {
+        ret opt[vt_key.Key].some{vt_key.special(vt_key.fn_key((c - io.KEY_F1 + 1)::u8), mods)};
+    }
+
+    var sp: vt_key.Special = 0;
+    if (c == io.KEY_ENTER)     { sp = vt_key.ENTER; }
+    or (c == io.KEY_TAB)       { sp = vt_key.TAB; }
+    or (c == io.KEY_BACKSPACE) { sp = vt_key.BACKSPACE; }
+    or (c == io.KEY_ESCAPE)    { sp = vt_key.ESCAPE; }
+    or (c == io.KEY_UP)        { sp = vt_key.UP; }
+    or (c == io.KEY_DOWN)      { sp = vt_key.DOWN; }
+    or (c == io.KEY_LEFT)      { sp = vt_key.LEFT; }
+    or (c == io.KEY_RIGHT)     { sp = vt_key.RIGHT; }
+    or (c == io.KEY_HOME)      { sp = vt_key.HOME; }
+    or (c == io.KEY_END)       { sp = vt_key.END; }
+    or (c == io.KEY_PAGE_UP)   { sp = vt_key.PAGE_UP; }
+    or (c == io.KEY_PAGE_DOWN) { sp = vt_key.PAGE_DOWN; }
+    or (c == io.KEY_INSERT)    { sp = vt_key.INSERT; }
+    or (c == io.KEY_DELETE)    { sp = vt_key.DELETE; }
+    if (sp == 0)               { ret opt[vt_key.Key].none{}; }
+    ret opt[vt_key.Key].some{vt_key.special(sp, mods)};
+}
+
+# encode a loom key into vt escape bytes
+fun encode_key(t: *Terminal, k: io.Key, out: *Bytes) {
+    val mapped: opt[vt_key.Key] = to_key(k);
+    if (sel mapped.none) { ret; }
+    vt_check(vt_screen.encode_key(?t.vt, mapped.some, out));
 }
 
 # set up with no screen
@@ -91,7 +171,7 @@ pub fun stop(t: *Terminal) {
 # end the program and drop the screen
 pub fun close(t: *Terminal) {
     stop(t);
-    if (t.open) { vt.free(?t.vt); }
+    if (t.open) { vt_screen.dnit(?t.vt); }
     t.open = false;
 }
 
@@ -107,7 +187,7 @@ pub fun close(t: *Terminal) {
 # ret:  whether it started
 pub fun start(t: *Terminal, argv: *str, n: usize, cwd: str, env: *Vector[Pair], rows: i32, cols: i32) bool {
     close(t);
-    vt.init(?t.vt, geom.max(rows, 2), geom.max(cols, 10));
+    vt_check(vt_screen.init(?t.vt, mem.a, geom.max(rows, 2), geom.max(cols, 10), HISTORY));
     t.open = true;
     t.back = 0;
     if (!pty.open(?t.pty, argv, n, cwd, env, t.vt.rows::u16, t.vt.cols::u16)) { ret false; }
@@ -125,7 +205,7 @@ pub fun start(t: *Terminal, argv: *str, n: usize, cwd: str, env: *Vector[Pair], 
 # ret:  whether there is such a terminal
 pub fun lend(t: *Terminal, rows: i32, cols: i32, name: *Bytes) bool {
     close(t);
-    vt.init(?t.vt, geom.max(rows, 2), geom.max(cols, 10));
+    vt_check(vt_screen.init(?t.vt, mem.a, geom.max(rows, 2), geom.max(cols, 10), HISTORY));
     t.open = true;
     t.back = 0;
     if (!pty.lend(?t.pty, t.vt.rows::u16, t.vt.cols::u16, name)) { ret false; }
@@ -137,7 +217,7 @@ pub fun lend(t: *Terminal, rows: i32, cols: i32, name: *Bytes) bool {
 # a fresh screen with no program, for text the editor is handed
 pub fun blank(t: *Terminal, rows: i32, cols: i32) {
     close(t);
-    vt.init(?t.vt, geom.max(rows, 2), geom.max(cols, 10));
+    vt_check(vt_screen.init(?t.vt, mem.a, geom.max(rows, 2), geom.max(cols, 10), HISTORY));
     t.open = true;
     t.back = 0;
 }
@@ -152,8 +232,8 @@ pub fun print(t: *Terminal, p: *u8, n: usize) {
         mem.putc(?text, p[i]);
         i = i + 1;
     }
-    vt.feed(?t.vt, text.data, text.len);
-    t.vt.reply.len = 0;
+    vt_check(vt_screen.feed(?t.vt, text.data, text.len));
+    vt_screen.clear_reply(?t.vt);
     mem.drop[u8](?text);
 }
 
@@ -166,7 +246,7 @@ pub fun note(t: *Terminal, a: str, n: i64, b: str) {
     if (n >= 0) { mem.puti(?text, n); }
     mem.puts(?text, b);
     mem.puts(?text, "\x1b[0m\r\n");
-    vt.feed(?t.vt, text.data, text.len);
+    vt_check(vt_screen.feed(?t.vt, text.data, text.len));
     mem.drop[u8](?text);
 }
 
@@ -189,11 +269,11 @@ pub fun poll(t: *Terminal) bool {
     var got: Bytes = mem.list[u8]();
     val any: bool  = proc.take(t.pipe, ?got);
     if (any) {
-        vt.feed(?t.vt, got.data, got.len);
+        vt_check(vt_screen.feed(?t.vt, got.data, got.len));
         if (t.tap != nil) { mem.put(t.tap, got.data, got.len); }
         if (t.vt.reply.len > 0) {
             send(t, t.vt.reply.data, t.vt.reply.len);
-            t.vt.reply.len = 0;
+            vt_screen.clear_reply(?t.vt);
         }
     }
     mem.drop[u8](?got);
@@ -214,7 +294,7 @@ fun type(u: *ui.Ui, t: *Terminal) {
     for (i < u.in.nkeys) {
         val k: *io.Key = ui.key_at(u, i);
         if (k != nil) {
-            vt.encode(?t.vt, @k, ?out);
+            encode_key(t, @k, ?out);
             ui.take_at(u, i);
         }
         i = i + 1;
@@ -249,8 +329,8 @@ pub fun view(u: *ui.Ui, id: u64, r: geom.Rect, t: *Terminal) ui.Response {
         var keys: Bytes = mem.list[u8]();
         var k:    i32   = 0;
         for (k < 3) {
-            if (turn < 0) { vt.encode(?t.vt, io.Key{code: io.KEY_UP, mods: 0}, ?keys); }
-            or            { vt.encode(?t.vt, io.Key{code: io.KEY_DOWN, mods: 0}, ?keys); }
+            if (turn < 0) { encode_key(t, io.Key{code: io.KEY_UP, mods: 0}, ?keys); }
+            or            { encode_key(t, io.Key{code: io.KEY_DOWN, mods: 0}, ?keys); }
             k = k + 1;
         }
         send(t, keys.data, keys.len);
@@ -272,8 +352,8 @@ pub fun view(u: *ui.Ui, id: u64, r: geom.Rect, t: *Terminal) ui.Response {
 
 # give a terminal's screen a size, and tell its pty
 pub fun fit(t: *Terminal, rows: i32, cols: i32) {
-    if (rows == t.vt.rows && cols == t.vt.cols) { ret; }
-    vt.resize(?t.vt, rows, cols);
+    if (!t.open || rows < 1 || cols < 1 || (rows == t.vt.rows && cols == t.vt.cols)) { ret; }
+    vt_check(vt_screen.resize(?t.vt, rows, cols));
     if (t.live) { pty.resize(?t.pty, t.vt.rows::u16, t.vt.cols::u16); }
 }
 
@@ -285,29 +365,45 @@ pub fun fit(t: *Terminal, rows: i32, cols: i32) {
 # turn: how far the wheel turned over it
 pub fun paint(u: *ui.Ui, r: geom.Rect, t: *Terminal, turn: i32) {
     fit(t, r.h, r.w);
+    if (!t.open)  { ret; }
     if (turn < 0) { t.back = t.back + WHEEL; }
     or (turn > 0) {
         if (t.back > WHEEL) { t.back = t.back - WHEEL; }
         or                  { t.back = 0; }
     }
-    if (t.back > t.vt.history.len) { t.back = t.vt.history.len; }
+    val hist_len: usize = vt_screen.history_len(?t.vt);
+    if (t.back > hist_len) { t.back = hist_len; }
+
+    var buf: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?buf); }
 
     ui.push_clip(u, r);
     var y: i32 = 0;
     for (y < r.h) {
         # the rows shown are the last of history followed by the screen
-        var cells: *vt.Glyph = nil;
-        var n:     i32       = t.vt.cols;
+        var cells: *vt_cell.Glyph = nil;
+        var n:     i32            = t.vt.cols;
         if (y::usize < t.back) {
-            val line: *vt.Glyph = t.vt.history.data[t.vt.history.len - t.back + y::usize].data;
-            n     = geom.min(t.vt.history.data[t.vt.history.len - t.back + y::usize].len::i32, t.vt.cols);
-            cells = line;
+            val line: Slice[vt_cell.Glyph] = vt_screen.history_row(?t.vt, hist_len - t.back + y::usize);
+            n     = geom.min(line.size::i32, t.vt.cols);
+            cells = line.data;
         }
-        or { cells = vt.at(?t.vt, 0, y - t.back::i32); }
-        var x: i32 = 0;
-        for (x < n) {
-            if (cells[x].ch != 0) { chars.draw(?u.buf, r.x + x, r.y + y, cells[x].ch, cells[x].st); }
-            x = x + 1;
+        or { cells = vt_screen.at(?t.vt, 0, y - t.back::i32); }
+        if (cells != nil) {
+            var x: i32 = 0;
+            for (x < n) {
+                val ch: u32 = cells[x].ch;
+                if (ch != 0) {
+                    var glyph: u32 = ch;
+                    if (ch >= 0x80) {
+                        buf.len = 0;
+                        vt_check(vt_screen.cell_bytes(?t.vt, ch, ?buf));
+                        glyph = chars.of(buf.data, buf.len);
+                    }
+                    chars.draw(?u.buf, r.x + x, r.y + y, glyph, to_style(cells[x].st));
+                }
+                x = x + 1;
+            }
         }
         y = y + 1;
     }
@@ -315,17 +411,17 @@ pub fun paint(u: *ui.Ui, r: geom.Rect, t: *Terminal, turn: i32) {
 }
 
 #[testing]
-use A: std.allocator;
-#[testing]
 use std.allocator.page;
 #[testing]
 use std.format.FormatError;
 #[testing]
+use std.memory;
+#[testing]
 use sp: std.print;
 #[testing]
-use std.types.error.err;
-#[testing]
 use std.types.result.res;
+#[testing]
+use std.types.string.str_len;
 
 $if ($mach.build.sys == $mach.sys.windows) {
     #[testing]
@@ -409,5 +505,71 @@ test stop__ends_a_program_that_runs_on {
     if (!start(?t, ?argv[0], 3, nil, nil, 24, 80)) { ret 1; }
     stop(?t);
     if (t.live) { ret 2; }
+    close(?t);
+}
+
+test to_style__maps_colors_and_attributes {
+    val vs: vt_cell.Style = vt_cell.style(
+        vt_color.rgb(10, 20, 30),
+        vt_color.index(42),
+        vt_cell.BOLD | vt_cell.REVERSE | vt_cell.STRIKE | vt_cell.BLINK | vt_cell.HIDDEN);
+    val ls: cell.Style = to_style(vs);
+    if (!sel ls.fg.rgb)                                              { ret 1; }
+    if (ls.fg.rgb.r != 10 || ls.fg.rgb.g != 20 || ls.fg.rgb.b != 30) { ret 1; }
+    if (!sel ls.bg.index)                                            { ret 2; }
+    if (ls.bg.index != 42)                                           { ret 2; }
+    if (ls.attrs != (cell.BOLD | cell.REVERSE | cell.STRIKE))        { ret 3; }
+    val def_s: cell.Style = to_style(vt_cell.Style{});
+    if (!sel def_s.fg.none || !sel def_s.bg.none || def_s.attrs != 0) { ret 4; }
+}
+
+test encode_key__maps_loom_keys_and_modifiers {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var t: Terminal;
+    init(?t);
+    blank(?t, 4, 16);
+    var out: Bytes = mem.list[u8]();
+    encode_key(?t, io.Key{code: 'c', mods: io.MOD_CTRL}, ?out);
+    encode_key(?t, io.Key{code: io.KEY_UP, mods: 0}, ?out);
+    encode_key(?t, io.Key{code: io.KEY_RIGHT, mods: io.MOD_CTRL}, ?out);
+    encode_key(?t, io.Key{code: io.KEY_DELETE, mods: 0}, ?out);
+    encode_key(?t, io.Key{code: io.f(5), mods: 0}, ?out);
+    val want: str = "\x03\x1b[A\x1b[1;5C\x1b[3~\x1b[15~";
+    if (out.len != str_len(want) || !memory.equal[u8](out.data, want, out.len)) { ret 2; }
+    mem.drop[u8](?out);
+    close(?t);
+}
+
+test paint__draws_ascii_graphemes_styles_and_history {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+
+    var t: Terminal;
+    init(?t);
+    blank(?t, 2, 10);
+    val msg: str = "\x1b[7;9mhi\x1b[0m e\xCC\x81\nline2\nline3";
+    print(?t, msg, str_len(msg));
+
+    var u: ui.Ui;
+    ui.init(?u, ?al);
+    ui.begin(?u, io.Input{cols: 10, rows: 2});
+    paint(?u, geom.rect(0, 0, 10, 2), ?t, 0);
+    val c0: *cell.Cell = buffer.at(?u.buf, 0, 0);
+    if (c0.len != 1 || c0.glyph[0] != 'l') { ret 2; }
+
+    # scroll back into history to verify history_row and grapheme rendering
+    paint(?u, geom.rect(0, 0, 10, 2), ?t, -1);
+    val hi: *cell.Cell = buffer.at(?u.buf, 0, 0);
+    if (hi.glyph[0] != 'h' || hi.style.attrs != (cell.REVERSE | cell.STRIKE)) { ret 3; }
+    val ac: *cell.Cell = buffer.at(?u.buf, 3, 0);
+    if (ac.len != 3 || ac.glyph[0] != 'e' || ac.glyph[1] != 0xCC || ac.glyph[2] != 0x81) { ret 4; }
+    ui.end(?u);
+    ui.free(?u);
     close(?t);
 }
