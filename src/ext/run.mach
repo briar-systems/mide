@@ -13,6 +13,7 @@ use mide.base.mem.Bytes;
 use mide.core.app;
 use mide.core.app.App;
 use mide.core.calls;
+use mide.core.panels;
 use mide.ext.hear;
 use mide.ext.host;
 use mide.ext.host.Ext;
@@ -121,7 +122,11 @@ pub fun frame(a: *App) {
     val until: i64 = clock.now() + FRAME_MS;
     spawn.poll();
     hear.poll();
-    if (dispatch(until)) { ui.redraw(a.u); }
+    if (!dispatch(until)) { ret; }
+    # rows those calls let go of are filled before the views they are in are drawn
+    panels.again();
+    dispatch(until);
+    ui.redraw(a.u);
 }
 
 # make the calls that wait

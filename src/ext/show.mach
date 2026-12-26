@@ -404,8 +404,11 @@ fun add(c: *vm.Call) vm.Value {
     p.resized = host.hold(x, vm.at(m, of, "resized"));
     if (vm.is_fun(vm.at(m, of, "detail_resized")) && !host.needs(c, x, host.V1_5, "a view's detail_resized")) { ret vm.NIL; }
     p.dresized = host.hold(x, vm.at(m, of, "detail_resized"));
-    # a view drawn already is told its widths at once
+    if (vm.is_fun(vm.at(m, of, "scrolled")) && !host.needs(c, x, host.V1_8, "a view's scrolled")) { ret vm.NIL; }
+    p.scrolled = host.hold(x, vm.at(m, of, "scrolled"));
+    # a view drawn already is told its widths and the rows on screen at once
     panels.resized(p);
+    panels.scrolled(p);
     panels.detail_resized(p);
     p.stops = str_equals(cursor, "part");
     p.fill  = host.hold(x, fill);

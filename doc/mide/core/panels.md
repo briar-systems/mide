@@ -79,6 +79,10 @@ Source: [`src/core/panels.mach`](../../../src/core/panels.mach)
 | [`resized`](#resized) | tell a panel's program the width it has, when it has one and the program asked to be told |
 | [`detail_resize`](#detail_resize) | a panel's detail is drawn, or would be, with rows so many cells wide, which its program is told when it changed |
 | [`detail_resized`](#detail_resized) | tell a panel's program the width its detail is drawn at, once it has been drawn |
+| [`look`](#look) | a panel is drawn with these rows on screen, which its program is told when they are not the ones it was told of |
+| [`scrolled`](#scrolled) | tell a panel's program which rows are on screen, once it has been drawn with any |
+| [`near`](#near) | ask for the rows on screen and a page either side of them, those that are not filled |
+| [`again`](#again) | ask at once for the rows of each panel on screen whose program let go of them, so they are filled before the panel is drawn again and it does not blink |
 | [`owes`](#owes) | whether a panel owes its program where the cursor went: it moved to a row not filled yet, and is told once the fill brings it in |
 | [`choose_detail`](#choose_detail) | the detail's row the cursor is on, a chosen one's id going to the program |
 | [`header_at`](#header_at) | where the header of a sheet's columns goes: before its first row set in them, or NONE when it has none or no columns |
@@ -342,6 +346,11 @@ pub rec Panel {
     reveal:   bool;
     width:    usize;
     resized:  u32;
+    top:      usize;
+    tall:     usize;
+    drawn:    bool;
+    scrolled: u32;
+    seen_at:  [2]usize;
     dwidth:   usize;
     dresized: u32;
 }
@@ -397,6 +406,11 @@ a panel
 | `reveal` | `bool` | the cursor's row is to be scrolled into view |
 | `width` | `usize` | the cells a row set in no further has, as it was last drawn, 0 until it is |
 | `resized` | `u32` | the function called with the width as it changes |
+| `top` | `usize` | the first of the rows on screen, among those shown, as it was last drawn |
+| `tall` | `usize` | how many rows the screen has room for, 0 until it is drawn |
+| `drawn` | `bool` | it was drawn since its program was last answered, so it is on screen now |
+| `scrolled` | `u32` | the function called with the first and last row on screen as they change |
+| `seen_at` | `[2]usize` | the rows scrolled was last called with, or would have been |
 | `dwidth` | `usize` | the cells a row of its detail has, beside the rows or in a box, 0 until it is drawn |
 | `dresized` | `u32` | the function called with that as it changes |
 
@@ -841,6 +855,46 @@ pub fun detail_resized(p: *Panel)
 ```
 
 tell a panel's program the width its detail is drawn at, once it has been drawn
+
+### look
+
+```mach
+pub fun look(p: *Panel, first: usize, n: usize)
+```
+
+a panel is drawn with these rows on screen, which its program is told when they are not the
+ones it was told of
+
+| Parameter | |
+| :--- | :--- |
+| `p` | the panel |
+| `first` | the first of them, among the rows shown |
+| `n` | how many the screen has room for |
+
+### scrolled
+
+```mach
+pub fun scrolled(p: *Panel)
+```
+
+tell a panel's program which rows are on screen, once it has been drawn with any
+
+### near
+
+```mach
+pub fun near(p: *Panel)
+```
+
+ask for the rows on screen and a page either side of them, those that are not filled
+
+### again
+
+```mach
+pub fun again()
+```
+
+ask at once for the rows of each panel on screen whose program let go of them, so they are
+filled before the panel is drawn again and it does not blink
 
 ### owes
 

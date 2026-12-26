@@ -224,6 +224,11 @@ pub def Source: fun(*Panel, usize, usize);
 # reveal:   the cursor's row is to be scrolled into view
 # width:    the cells a row set in no further has, as it was last drawn, 0 until it is
 # resized:  the function called with the width as it changes
+# top:      the first of the rows on screen, among those shown, as it was last drawn
+# tall:     how many rows the screen has room for, 0 until it is drawn
+# drawn:    it was drawn since its program was last answered, so it is on screen now
+# scrolled: the function called with the first and last row on screen as they change
+# seen_at:  the rows scrolled was last called with, or would have been
 # dwidth:   the cells a row of its detail has, beside the rows or in a box, 0 until it is drawn
 # dresized: the function called with that as it changes
 pub rec Panel {
@@ -273,6 +278,11 @@ pub rec Panel {
     reveal:   bool;
     width:    usize;
     resized:  u32;
+    top:      usize;
+    tall:     usize;
+    drawn:    bool;
+    scrolled: u32;
+    seen_at:  [2]usize;
     dwidth:   usize;
     dresized: u32;
 }
@@ -387,8 +397,10 @@ pub fun named(name: str) *Panel {
     p.restore  = calls.NONE;
     p.resized  = calls.NONE;
     p.dresized = calls.NONE;
+    p.scrolled = calls.NONE;
     p.handed   = false;
     p.told[0]  = NONE;
+    p.seen_at  = [2]usize{NONE, NONE};
     p.dtold    = NONE;
     mem.push[*Panel](?all, p);
     ret p;
@@ -903,6 +915,57 @@ pub fun detail_resized(p: *Panel) {
     calls.post(c);
 }
 
+# a panel is drawn with these rows on screen, which its program is told when they are not the
+# ones it was told of
+# ---
+# p:     the panel
+# first: the first of them, among the rows shown
+# n:     how many the screen has room for
+pub fun look(p: *Panel, first: usize, n: usize) {
+    p.top   = first;
+    p.tall  = n;
+    p.drawn = true;
+    val has: usize = shown(p);
+    if (n == 0 || first >= has) { ret; }
+    var end: usize = first + n;
+    if (end > has) { end = has; }
+    val lo: usize = nth_shown(p, first);
+    val hi: usize = nth_shown(p, end - 1);
+    if (lo == p.seen_at[0] && hi == p.seen_at[1]) { ret; }
+    p.seen_at[0] = lo;
+    p.seen_at[1] = hi;
+    scrolled(p);
+}
+
+# tell a panel's program which rows are on screen, once it has been drawn with any
+pub fun scrolled(p: *Panel) {
+    if (p.owner == 0 || p.scrolled == calls.NONE || p.seen_at[0] == NONE) { ret; }
+    var c: calls.Call = calls.to(p.owner, p.scrolled, false);
+    calls.num(?c, (p.seen_at[0] + 1)::f64);
+    calls.num(?c, (p.seen_at[1] + 1)::f64);
+    calls.post(c);
+}
+
+# ask for the rows on screen and a page either side of them, those that are not filled
+pub fun near(p: *Panel) {
+    val first: usize = sight(p, p.top, p.tall);
+    var lo:    usize = 0;
+    if (first > p.tall) { lo = first - p.tall; }
+    want(p, lo, first + 2 * p.tall - lo);
+}
+
+# ask at once for the rows of each panel on screen whose program let go of them, so they are
+# filled before the panel is drawn again and it does not blink
+pub fun again() {
+    var i: usize = 0;
+    for (all.a != nil && i < all.len) {
+        val p: *Panel = all.data[i];
+        i = i + 1;
+        if (p.drawn) { near(p); }
+        p.drawn = false;
+    }
+}
+
 # whether a panel owes its program where the cursor went: it moved to a row not filled yet,
 # and is told once the fill brings it in. a person's calls to the program wait on it while
 # the panel has the keyboard
@@ -1013,8 +1076,9 @@ pub fun recount(p: *Panel, count: usize) {
 # screen and its row filled
 pub fun sight(p: *Panel, first: usize, n: usize) usize {
     if (!p.reveal || n == 0) { ret first; }
-    if (p.at < first)        { ret p.at; }
-    if (p.at >= first + n)   { ret p.at + 1 - n; }
+    val at: usize = place(p, p.at);
+    if (at < first)      { ret at; }
+    if (at >= first + n) { ret at + 1 - n; }
     ret first;
 }
 
@@ -1160,6 +1224,7 @@ pub fun orphan(owner: u16) {
         p.restore  = calls.NONE;
         p.resized  = calls.NONE;
         p.dresized = calls.NONE;
+        p.scrolled = calls.NONE;
         p.source   = nil;
         p.count    = 0;
         p.stops    = false;
@@ -1319,6 +1384,44 @@ test want__asks_for_only_the_rows_not_filled_and_keeps_a_window {
     got = rows_of(2995, 10);
     filled_in(p, p.gen, 2995, ?got);
     if (p.list.rows.len != 5) { ret 12; }
+    remove(p);
+}
+
+test look__tells_the_rows_on_screen_once_and_again_fills_them_before_the_next_draw {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 99; }
+    mem.a = ?al;
+    val p: *Panel = named("t.look");
+    p.owner    = 1;
+    p.fill     = 0;
+    p.scrolled = 7;
+    demand(p, source, 100);
+    val was: usize = calls.count();
+    look(p, 0, 30);
+    if (calls.count() != was + 1 || p.seen_at[0] != 0 || p.seen_at[1] != 29) { ret 1; }
+    # the same rows are not told again, and the last are cut at the count
+    look(p, 0, 30);
+    if (calls.count() != was + 1) { ret 2; }
+    look(p, 90, 30);
+    if (calls.count() != was + 2 || p.seen_at[0] != 90 || p.seen_at[1] != 99) { ret 3; }
+    # rows let go of on a panel just drawn are asked for with a page before them
+    refill(p);
+    asked[1] = 0;
+    again();
+    if (asked[0] != 60 || asked[1] != 40) { ret 4; }
+    # and on one that was not drawn since, not
+    refill(p);
+    asked[1] = 0;
+    again();
+    if (asked[1] != 0) { ret 5; }
+    # a panel with no room or no rows says nothing
+    look(p, 0, 0);
+    recount(p, 0);
+    look(p, 0, 30);
+    if (calls.count() != was + 2) { ret 6; }
+    var c: calls.Call;
+    for (calls.take(calls.boundary(), ?c)) { calls.free(?c); }
     remove(p);
 }
 
