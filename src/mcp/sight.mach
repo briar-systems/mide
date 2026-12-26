@@ -278,16 +278,30 @@ fun tab_out(a: *App, t: *panes.Tab, b: *Bytes) {
         }
     }
     if (t.kind == app.SHELL) {
-        val s:     *shells.Shell = t.item;
-        var title: Bytes         = mem.list[u8]();
-        shells.label(s, ?title);
-        js.key(b, "title");
-        js.str_n(b, title.data, title.len);
-        mem.drop[u8](?title);
-        if (s.who != 0) {
-            js.key(b, "agent");
-            js.num(b, s.who::i64);
+        val on: *shells.Shell = shells.shown(?a.shells);
+        js.key(b, "shells");
+        js.open(b, '[');
+        var i: usize = 0;
+        for (i < a.shells.list.len) {
+            val s:    *shells.Shell = a.shells.list.data[i];
+            var name: Bytes         = mem.list[u8]();
+            shells.label(s, ?name);
+            js.open(b, '{');
+            js.key(b, "name");
+            js.str_n(b, name.data, name.len);
+            mem.drop[u8](?name);
+            if (s.who != 0 && !s.gone) {
+                js.key(b, "agent");
+                js.num(b, s.who::i64);
+            }
+            js.key(b, "running");
+            js.num(b, s.live::i64);
+            js.key(b, "shown");
+            js.flag(b, s == on);
+            js.close(b, '}');
+            i = i + 1;
         }
+        js.close(b, ']');
     }
     js.close(b, '}');
 }
@@ -772,9 +786,36 @@ fun canvas_line(ctx: ptr, l: usize, out: *Bytes) {
     canvas.line(c, l, out);
 }
 
+# the shell the user sees
 fun runs_text(a: *App, t: *panes.Tab, p: Part, out: *Bytes) {
-    val s: *shells.Shell = t.item;
-    term_text(?s.tape.term, p, false, out);
+    val s: *shells.Shell = shells.shown(?a.shells);
+    if (s != nil) { term_text(?s.tape.term, p, false, out); }
+}
+
+# read a shell by what it is called, else the last of the one who asks, else the one shown
+fun shell_read(a: *App, args: *js.Value, p: Part, k: *Ask) {
+    val name: str           = ask.text_of(args, "name");
+    var s:    *shells.Shell = nil;
+    var i:    usize         = 0;
+    for (i < a.shells.list.len) {
+        val has: *shells.Shell = a.shells.list.data[i];
+        val own: bool          = has.who == k.who && !has.gone;
+        i = i + 1;
+        if (name == nil) {
+            if (own && (s == nil || !(s.id == a.shells.last))) { s = has; }
+            cnt;
+        }
+        # its own by the name it gave, and any by what the row calls it
+        var called: Bytes = mem.list[u8]();
+        shells.label(has, ?called);
+        if (own && str_equals(mem.z(?has.name), name) || s == nil && str_equals(mem.z(?called), name)) { s = has; }
+        mem.drop[u8](?called);
+    }
+    if (s == nil && name == nil) { s = shells.shown(?a.shells); }
+    if (s != nil)                { term_text(?s.tape.term, p, false, ?k.out); }
+    or (name != nil)             { ask.refuse(k, "no shell is called that. `state` lists the ones there are, on the shell tab", nil); }
+    or                           { ask.refuse(k, "no command was run with `shell` yet", nil); }
+    if (name != nil)             { mem.free(name); }
 }
 
 # a panel's rows, each as it reads: its mark, its text and what is said after it
@@ -826,14 +867,9 @@ val TEXT: [app.KINDS]fun(*App, *panes.Tab, Part, *Bytes) = [app.KINDS]fun(*App, 
     panel_text,
     tasks_text,
     projects_text,
-    canvas_text,
-    runs_text
+    runs_text,
+    canvas_text
 };
-
-# whether a shell shows the commands of a client
-fun owned(s: *shells.Shell, who: usize) bool {
-    ret s.who == who;
-}
 
 pub fun read(a: *App, args: *js.Value, k: *Ask) {
     val some: Part = part_of(args);
@@ -856,24 +892,22 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
             ask.refuse(k, "view is output, problems, terminal, extensions, canvas or shell. a document is read by `path` or `doc`, and the rest from the `screen`", nil);
             ret;
         }
+        if (kind == app.SHELL::usize) {
+            shell_read(a, args, some, k);
+            ret;
+        }
         var tab: panes.Tab = panes.Tab{kind: kind::u8, item: nil};
         if (app.VIEWS[kind].widget == nil) {
-            # a kind there can be several of: the first there is, as the panes lie, but for a
-            # shell the first of the one who asks when it has any
-            var own:    bool          = false;
+            # a kind there can be several of: the first there is, as the panes lie
             var leaves: Vector[usize] = mem.list[usize]();
             panes.leaves(?a.lay, a.lay.root, ?leaves);
             var i: usize = 0;
-            for (i < leaves.len && !own) {
+            for (i < leaves.len && tab.item == nil) {
                 val p: *panes.Node = panes.at(?a.lay, leaves.data[i]);
                 var j: usize       = 0;
-                for (j < p.tabs.len && !own) {
+                for (j < p.tabs.len && tab.item == nil) {
                     val t: *panes.Tab = ?p.tabs.data[j];
-                    if (t.kind == kind::u8) {
-                        own = true;
-                        if (t.kind == app.SHELL)    { own = owned(t.item, k.who); }
-                        if (own || tab.item == nil) { tab.item = t.item; }
-                    }
+                    if (t.kind == kind::u8) { tab.item = t.item; }
                     j = j + 1;
                 }
                 i = i + 1;

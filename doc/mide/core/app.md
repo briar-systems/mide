@@ -13,7 +13,7 @@ is asked for and is not on screen, and any pane takes any kind.
 
 Source: [`src/core/app.mach`](../../../src/core/app.mach)
 
-Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), [`mide.core.folders`](folders.md), [`mide.core.keymap`](keymap.md), [`mide.core.tasks`](tasks.md), [`mide.lang.build`](../lang/build.md), [`mide.lang.dap`](../lang/dap.md), [`mide.lang.language`](../lang/language.md), [`mide.lang.lsp`](../lang/lsp.md), [`mide.lang.problems`](../lang/problems.md), [`mide.lang.shape`](../lang/shape.md), [`mide.sys.watch`](../sys/watch.md), [`mide.term.terminal`](../term/terminal.md), [`mide.text.doc`](../text/doc.md), [`mide.text.edit`](../text/edit.md), [`mide.ui.body.choice`](../ui/body/choice.md), [`mide.ui.body.chord`](../ui/body/chord.md), [`mide.ui.body.color`](../ui/body/color.md), [`mide.ui.body.entries`](../ui/body/entries.md), [`mide.ui.body.number`](../ui/body/number.md), [`mide.ui.body.table`](../ui/body/table.md), [`mide.ui.body.text`](../ui/body/text.md), [`mide.ui.body.yesno`](../ui/body/yesno.md), [`mide.ui.panes`](../ui/panes.md), [`mide.ui.popup`](../ui/popup.md), [`mide.ui.prompt`](../ui/prompt.md).
+Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), [`mide.core.folders`](folders.md), [`mide.core.keymap`](keymap.md), [`mide.core.tasks`](tasks.md), [`mide.lang.build`](../lang/build.md), [`mide.lang.dap`](../lang/dap.md), [`mide.lang.language`](../lang/language.md), [`mide.lang.lsp`](../lang/lsp.md), [`mide.lang.problems`](../lang/problems.md), [`mide.lang.shape`](../lang/shape.md), [`mide.sys.watch`](../sys/watch.md), [`mide.term.terminal`](../term/terminal.md), [`mide.text.doc`](../text/doc.md), [`mide.text.edit`](../text/edit.md), [`mide.ui.body.choice`](../ui/body/choice.md), [`mide.ui.body.chord`](../ui/body/chord.md), [`mide.ui.body.color`](../ui/body/color.md), [`mide.ui.body.entries`](../ui/body/entries.md), [`mide.ui.body.number`](../ui/body/number.md), [`mide.ui.body.table`](../ui/body/table.md), [`mide.ui.body.text`](../ui/body/text.md), [`mide.ui.body.yesno`](../ui/body/yesno.md), [`mide.ui.panes`](../ui/panes.md), [`mide.ui.popup`](../ui/popup.md), [`mide.ui.prompt`](../ui/prompt.md), [`mide.ui.shells`](../ui/shells.md).
 
 | Type | | |
 | :--- | :--- | :--- |
@@ -117,10 +117,10 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | `PANEL` | `Kind` | `9` | a list an extension fills, which one its item says |
 | `TASKS` | `Kind` | `10` |  |
 | `PROJECTS` | `Kind` | `11` |  |
-| `CANVAS` | `Kind` | `12` |  |
-| `SHELL` | `Kind` | `13` |  |
+| `SHELL` | `Kind` | `12` |  |
+| `CANVAS` | `Kind` | `13` |  |
 | `KINDS` | `usize` | `14` |  |
-| `OPENED` | `usize` | `12` | the kinds a user opens and an arrangement names: the rest are an agent's |
+| `OPENED` | `usize` | `13` | the kinds a user opens and an arrangement names: the rest are an agent's |
 | `CHOOSE_CAP` | `usize` | `128` | bytes of an empty pane's search |
 | `DOCK_NONE` | `u8` | `0` | the side of the screen a kind opens at |
 | `DOCK_LEFT` | `u8` | `1` |  |
@@ -854,6 +854,7 @@ pub rec App {
     status:     Bytes;
     waited:     bool;
     guests:     Vector[Guest];
+    shells:     mide.ui.shells.Shells;
     follow:     bool;
     was:        Where;
     acted:      u64;
@@ -944,6 +945,7 @@ everything the editor is
 | `wanted` | `Vector[usize]` | commands asked for by name, run with the frame's keys and before them |
 | `waited` | `bool` | the last frame's keys were kept for this one, as a box had just gone |
 | `guests` | `Vector[Guest]` | the agents at work in the editor, each with its place |
+| `shells` | `mide.ui.shells.Shells` | what the commands they ran wrote, which the Agent Shell view shows |
 | `follow` | `bool` | the user's view goes where an agent goes |
 | `was` | `Where` | where the user was before the frame's keys and pointer were acted on |
 | `acted` | `u64` | how many frames the user has moved or changed something in, for what waits on them |

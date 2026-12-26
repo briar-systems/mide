@@ -192,7 +192,7 @@ fun leaf(p: *Parse) usize {
     var kinds: usize = app.OPENED;
     if (p.numbered) {
         most  = MANY;
-        kinds = app.CANVAS::usize + 1;
+        kinds = app.KINDS;
     }
     for {
         skip(p);
@@ -533,10 +533,8 @@ pub fun write(l: *panes.Layout, editor: usize, out: *Bytes) {
 # whether a tab is kept in a numbered line, and whether it is with its number
 # ---
 # t:   the tab
-# ret: 0 for not kept, which is what an agent's runs are, 1 for by its view's name, 2
-#      numbered. a view of a file an extension opened is numbered as a file is
+# ret: 0 for not kept, 1 for by its view's name, 2 numbered. a view of a file an extension opened is numbered as a file is
 fun kept_as(t: *panes.Tab) u8 {
-    if (t.kind == app.SHELL)                                    { ret 0; }
     if (t.kind == app.PANEL && panels.of_file(t.item))          { ret 2; }
     if (t.kind == app.PANEL || app.VIEWS[t.kind].widget != nil) { ret 1; }
     ret 2;

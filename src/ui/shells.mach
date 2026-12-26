@@ -1,65 +1,354 @@
-# an agent's shell: the tab the commands an agent runs are watched in
+# agents' shells: what the commands agents run are watched in
 #
-# it is a tape with whose it is and what it is called. an agent has one, and one more for
-# each name it gives, which is how the agents that share a client's connection are told
-# apart. what is run and where it is written is the caller's.
+# a shell is a tape with whose it is and what it is called. an agent has one, and one more
+# for each name it gives, which is how the agents that share a client's connection are told
+# apart. the editor owns them all and one view shows them, a row of their names over the one
+# shown, so they are there whether or not a tab shows the view. what is run and where it is
+# written is the caller's.
+#
+# the shell shown is the one a command last started in, until the user picks one.
 
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.term.tape;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
+use std.types.string.str_equals;
 
-val TITLE: str = "Agent Shell";
+val SPARE: usize = 4;  # the shells kept that are nobody's any more, the oldest going first
 
 # one shell
 # ---
-# id:   its number, never given twice in a run, which what writes to it holds
-# who:  the client whose commands it shows, or 0 for those no agent asked for
-# name: what the agent called it, empty for one it did not name
-# nth:  which it is of those with no name, from 1, or 0 for one with a name
-# tape: what the commands wrote
+# id:     its number, never given twice in a run, which what writes to it holds
+# who:    the client whose commands it shows, or 0 for those no agent asked for
+# client: what the client calls itself, empty where it does not say
+# name:   what the agent called it, empty for one it did not name
+# nth:    which it is of those called the same, from 1
+# gone:   its agent has left
+# live:   how many commands run in it
+# news:   it was written to since it was last seen
+# tape:   what the commands wrote
 pub rec Shell {
-    id:   u64;
-    who:  usize;
-    name: Bytes;
-    nth:  usize;
-    tape: *tape.Tape;
+    id:     u64;
+    who:    usize;
+    client: Bytes;
+    name:   Bytes;
+    nth:    usize;
+    gone:   bool;
+    live:   usize;
+    news:   bool;
+    tape:   *tape.Tape;
 }
 
-# a new shell with nothing on it, which the tab that shows it owns
+# the shells there are
 # ---
-# id:   its number
-# who:  the client, or 0
-# name: what it is called, which is copied, or nil
-# nth:  which it is of those with no name
-pub fun make(id: u64, who: usize, name: str, nth: usize) *Shell {
-    val s: *Shell = mem.new[Shell]();
-    s.id   = id;
-    s.who  = who;
-    s.name = mem.list[u8]();
-    s.nth  = nth;
-    s.tape = tape.make();
-    if (name != nil) { mem.puts(?s.name, name); }
-    ret s;
+# list:   each, in the order they were made
+# made:   how many there have been
+# last:   the one a command last started in, by its number
+# picked: the one the user picked, by its number, or 0 to show the last
+pub rec Shells {
+    list:   Vector[*Shell];
+    made:   u64;
+    last:   u64;
+    picked: u64;
 }
 
-# end a shell and free it
-pub fun end(s: *Shell) {
+# no shells
+pub fun none() Shells {
+    ret Shells{list: mem.list[*Shell]()};
+}
+
+fun end(s: *Shell) {
     tape.end(s.tape);
+    mem.drop[u8](?s.client);
     mem.drop[u8](?s.name);
     mem.del[Shell](s);
 }
 
-# append what a shell's tab says
-pub fun label(s: *Shell, out: *Bytes) {
-    if (s.name.len > 0) {
-        mem.put(out, s.name.data, s.name.len);
-        ret;
+# end every shell
+pub fun dnit(g: *Shells) {
+    var i: usize = 0;
+    for (i < g.list.len) {
+        end(g.list.data[i]);
+        i = i + 1;
     }
-    mem.puts(out, TITLE);
+    mem.drop[*Shell](?g.list);
+}
+
+# the place of a shell in the list by its number, or the list's length
+fun find(g: *Shells, id: u64) usize {
+    var i: usize = 0;
+    for (i < g.list.len && g.list.data[i].id != id) { i = i + 1; }
+    ret i;
+}
+
+# the shell of a number, or nil when it was let go of
+pub fun at(g: *Shells, id: u64) *Shell {
+    val i: usize = find(g, id);
+    if (i == g.list.len) { ret nil; }
+    ret g.list.data[i];
+}
+
+# the shell to look at, or nil when there is none
+pub fun shown(g: *Shells) *Shell {
+    val chosen: *Shell = at(g, g.picked);
+    if (chosen != nil) { ret chosen; }
+    val last: *Shell = at(g, g.last);
+    if (last != nil || g.list.len == 0) { ret last; }
+    ret g.list.data[g.list.len - 1];
+}
+
+# let go of a shell nothing runs in
+# ---
+# g:   the shells
+# i:   its place in the list
+# ret: whether it went, which one with a command running does not
+pub fun forget(g: *Shells, i: usize) bool {
+    if (i >= g.list.len || g.list.data[i].live > 0) { ret false; }
+    end(g.list.data[i]);
+    mem.cut[*Shell](?g.list, i, 1);
+    ret true;
+}
+
+# let go of every shell nothing runs in
+pub fun clear(g: *Shells) {
+    var i: usize = 0;
+    for (i < g.list.len) {
+        if (!forget(g, i)) { i = i + 1; }
+    }
+}
+
+# let go of the oldest of those nobody has any more, past the most kept
+fun thin(g: *Shells) {
+    var spare: usize = 0;
+    var i:     usize = g.list.len;
+    for (i > 0) {
+        i = i - 1;
+        val s: *Shell = g.list.data[i];
+        if (!s.gone || s.live > 0) { cnt; }
+        spare = spare + 1;
+        if (spare > SPARE) { forget(g, i); }
+    }
+}
+
+# the shell a client's command is to be shown in: its own of that name, else one so called
+# whose agent has left, else a new one
+# ---
+# g:      the shells
+# who:    the client, or 0 when no agent asked
+# client: what it calls itself, or nil
+# name:   what the shell is called, or nil
+# ret:    the shell, which has the client from here
+pub fun claim(g: *Shells, who: usize, client: str, name: str) *Shell {
+    var said: str = name;
+    var from: str = client;
+    if (said == nil) { said = ""; }
+    if (from == nil) { from = ""; }
+
+    var free: *Shell = nil;
+    var i:    usize  = 0;
+    for (i < g.list.len) {
+        val s: *Shell = g.list.data[i];
+        i = i + 1;
+        if (!str_equals(mem.z(?s.name), said)) { cnt; }
+        if (s.who == who && !s.gone)           { ret s; }
+        # one with no name is told by its client's, so only another of that takes it
+        if (free == nil && s.gone && s.live == 0 && str_equals(mem.z(?s.client), from)) { free = s; }
+    }
+    if (free != nil) {
+        free.who  = who;
+        free.gone = false;
+        ret free;
+    }
+
+    g.made = g.made + 1;
+    val s: *Shell = mem.new[Shell]();
+    s.id     = g.made;
+    s.who    = who;
+    s.client = mem.list[u8]();
+    s.name   = mem.list[u8]();
+    s.tape   = tape.make();
+    mem.puts(?s.client, from);
+    mem.puts(?s.name, said);
+    s.nth = unused(g, s);
+    mem.push[*Shell](?g.list, s);
+    thin(g);
+    ret s;
+}
+
+# whether two shells are called the same but for their numbers
+fun alike(x: *Shell, y: *Shell) bool {
+    if (x.name.len > 0 || y.name.len > 0) { ret str_equals(mem.z(?x.name), mem.z(?y.name)); }
+    ret str_equals(mem.z(?x.client), mem.z(?y.client));
+}
+
+# the least number no other shell called the same as one has
+fun unused(g: *Shells, s: *Shell) usize {
+    var nth: usize = 1;
+    var i:   usize = 0;
+    for (i < g.list.len) {
+        val o: *Shell = g.list.data[i];
+        i = i + 1;
+        if (o != s && o.nth == nth && alike(o, s)) {
+            nth = nth + 1;
+            i   = 0;
+        }
+    }
+    ret nth;
+}
+
+# a command starts in a shell
+pub fun started(g: *Shells, s: *Shell) {
+    s.live = s.live + 1;
+    g.last = s.id;
+}
+
+# a command that ran in a shell is over
+pub fun stopped(g: *Shells, id: u64) {
+    val s: *Shell = at(g, id);
+    if (s != nil && s.live > 0) { s.live = s.live - 1; }
+}
+
+# a client has left, and what was its own is anybody's
+pub fun left(g: *Shells, who: usize) {
+    var i: usize = 0;
+    for (i < g.list.len) {
+        if (g.list.data[i].who == who) { g.list.data[i].gone = true; }
+        i = i + 1;
+    }
+    thin(g);
+}
+
+# write in a shell, when it is still there
+# ---
+# g:   the shells
+# id:  its number
+# p:   the bytes
+# n:   how many
+# ret: whether it is
+pub fun write(g: *Shells, id: u64, p: *u8, n: usize) bool {
+    val s: *Shell = at(g, id);
+    if (s == nil || n == 0) { ret false; }
+    tape.write(s.tape, p, n);
+    s.news = true;
+    ret true;
+}
+
+# pick the shell so many after the one shown, going round
+pub fun step(g: *Shells, by: i64) {
+    val s: *Shell = shown(g);
+    if (s == nil) { ret; }
+    val n:  i64 = g.list.len::i64;
+    val to: i64 = ((find(g, s.id)::i64 + by) % n + n) % n;
+    g.picked = g.list.data[to].id;
+}
+
+# append what a shell is called: the name it was given, else its client's, and its number
+# where another was called so before it
+pub fun label(s: *Shell, out: *Bytes) {
+    if (s.name.len > 0)   { mem.put(out, s.name.data, s.name.len); }
+    or (s.client.len > 0) { mem.put(out, s.client.data, s.client.len); }
+    or (s.who == 0)       { mem.puts(out, "canvas"); }
+    or                    { mem.puts(out, "agent"); }
     if (s.nth > 1) {
         mem.putc(out, ' ');
         mem.puti(out, s.nth::i64);
     }
+}
+
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
+#[testing]
+use std.types.error.err;
+
+#[testing]
+fun called(s: *Shell, name: str) bool {
+    var b: Bytes = mem.list[u8]();
+    label(s, ?b);
+    val same: bool = str_equals(mem.z(?b), name);
+    mem.drop[u8](?b);
+    ret same;
+}
+
+test claim__keeps_one_for_each_agent_and_each_name {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var g:   Shells = none();
+    val one: *Shell = claim(?g, 1, "claude", nil);
+    val two: *Shell = claim(?g, 2, "claude", nil);
+    val sub: *Shell = claim(?g, 1, "claude", "tests");
+    if (one == two || sub == one)                                           { ret 2; }
+    if (claim(?g, 1, "claude", nil) != one)                                 { ret 3; }
+    if (claim(?g, 1, "claude", "tests") != sub)                             { ret 4; }
+    if (!called(claim(?g, 2, "claude", "tests"), "tests 2"))                { ret 5; }
+    if (!called(one, "claude") || !called(two, "claude 2"))                 { ret 6; }
+    if (!called(sub, "tests") || !called(claim(?g, 0, nil, nil), "canvas")) { ret 7; }
+
+    # one whose agent left is taken by the next so called, once nothing runs in it
+    started(?g, one);
+    left(?g, 1);
+    if (claim(?g, 3, "claude", nil) == one) { ret 8; }
+    stopped(?g, one.id);
+    if (claim(?g, 4, "other", nil) == one)  { ret 9; }
+    if (claim(?g, 5, "claude", nil) != one) { ret 10; }
+    # a client given the number of one that left has not its shells
+    left(?g, 5);
+    if (claim(?g, 5, "other", nil) == one) { ret 11; }
+    dnit(?g);
+}
+
+test shown__is_the_last_started_until_one_is_picked {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var g: Shells = none();
+    if (shown(?g) != nil) { ret 2; }
+    val one: *Shell = claim(?g, 1, "a", nil);
+    val two: *Shell = claim(?g, 2, "b", nil);
+    started(?g, one);
+    started(?g, two);
+    write(?g, one.id, "x", 1);
+    if (shown(?g) != two) { ret 3; }
+    step(?g, 1);
+    if (shown(?g) != one) { ret 4; }
+    started(?g, two);
+    if (shown(?g) != one) { ret 5; }
+
+    # one with a command running stays, and what is shown without the one picked is the last
+    stopped(?g, one.id);
+    clear(?g);
+    if (g.list.len != 1 || shown(?g) != two) { ret 6; }
+    dnit(?g);
+}
+
+test left__keeps_only_so_many_that_are_nobodys {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var g: Shells = none();
+    var i: usize  = 1;
+    for (i <= SPARE + 3) {
+        claim(?g, i, "a", nil);
+        i = i + 1;
+    }
+    started(?g, g.list.data[0]);
+    val busy: u64 = g.list.data[0].id;
+    i = 1;
+    for (i <= SPARE + 3) {
+        left(?g, i);
+        i = i + 1;
+    }
+    # the one with a command running is kept besides
+    if (g.list.len != SPARE + 1 || at(?g, busy) == nil) { ret 2; }
+    dnit(?g);
 }

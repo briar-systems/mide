@@ -1,0 +1,129 @@
+# the Agent Shell view: what the commands agents ran wrote, one shell at a time
+#
+# a row of names over it says which there are, once there is a choice or a name to tell. the
+# first of them, Latest, is a way to have it show whichever a command last started in, and
+# says by its mark whether it does.
+
+use loom.core.geom;
+use loom.core.ui;
+use mide.base.mem;
+use mide.base.mem.Bytes;
+use mide.core.app;
+use mide.core.app.App;
+use mide.core.commands;
+use mide.term.tape;
+use mide.ui.names;
+use mide.ui.names.Name;
+use mide.ui.shells;
+use mide.ui.shells.Shell;
+use mide.ui.shells.Shells;
+use mide.ui.views;
+use std.collections.vector.Vector;
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+val LATEST: str = "Latest";
+
+val FOLLOWS: str = "\xe2\x97\x89";  # Latest is on
+val PICKED:  str = "\xe2\x97\x8b";  # and it is not, one having been picked
+val RUNS:    str = "\xe2\x96\xb8";  # a command runs in the shell
+val NEWS:    str = "\xe2\x80\xa2";  # it has what was not seen yet
+
+# add the view's commands
+pub fun declare() {
+    commands.add(commands.Command{name: "shells.next", title: "Agent Shell: Next Shell", keys: "", scope: commands.APP, run: step, arg: 1});
+    commands.add(commands.Command{name: "shells.prev", title: "Agent Shell: Previous Shell", keys: "", scope: commands.APP, run: step, arg: -1});
+    commands.add(commands.Command{name: "shells.latest", title: "Agent Shell: Show the Latest", keys: "", scope: commands.APP, run: latest});
+    commands.add(commands.Command{name: "shells.clear", title: "Agent Shell: Close Idle Shells", keys: "", scope: commands.APP, run: clear});
+}
+
+fun step(a: *App, by: i64) {
+    shells.step(?a.shells, by);
+    views.show(a, app.SHELL, false);
+}
+
+fun latest(a: *App, arg: i64) {
+    a.shells.picked = 0;
+    views.show(a, app.SHELL, false);
+}
+
+fun clear(a: *App, arg: i64) {
+    shells.clear(?a.shells);
+    ui.redraw(a.u);
+}
+
+# the row of names, and what a press on one does
+fun row(a: *App, leaf: usize, r: *geom.Rect, on: *Shell) {
+    val g:     *Shells       = ?a.shells;
+    var texts: Vector[Bytes] = mem.list[Bytes]();
+    var tags:  Vector[Name]  = mem.list[Name]();
+    var i:     usize         = 0;
+    for (i < g.list.len) {
+        val s:    *Shell = g.list.data[i];
+        var text: Bytes  = mem.list[u8]();
+        shells.label(s, ?text);
+        mem.push[Bytes](?texts, text);
+        i = i + 1;
+    }
+
+    # Latest is the first, so each shell is one after its place
+    var how: str = PICKED;
+    if (shells.at(g, g.picked) == nil) { how = FOLLOWS; }
+    mem.push[Name](?tags, Name{text: LATEST, mark: how});
+    i = 0;
+    for (i < g.list.len) {
+        val s: *Shell = g.list.data[i];
+        var n: Name   = Name{text: mem.z(?texts.data[i]), on: s == on, dim: s.live == 0 && s.gone};
+        if (s.live > 0) { n.mark = RUNS; }
+        if (s.news)     { n.tail = NEWS; }
+        mem.push[Name](?tags, n);
+        i = i + 1;
+    }
+    val did: names.Did = names.draw(a, r, ?tags, true, a.lay.focus == leaf);
+    if (did.pick == 0)          { g.picked = 0; }
+    or (did.pick != names.NONE) { g.picked = g.list.data[did.pick - 1].id; }
+    if (did.shut != names.NONE && did.shut > 0) {
+        if (!shells.forget(g, did.shut - 1)) { app.say(a, app.INFO, "a command is still running there", nil); }
+    }
+    if (did.pick != names.NONE || did.shut != names.NONE) { ui.redraw(a.u); }
+
+    i = 0;
+    for (i < texts.len) {
+        mem.drop[u8](?texts.data[i]);
+        i = i + 1;
+    }
+    mem.drop[Bytes](?texts);
+    mem.drop[Name](?tags);
+}
+
+# draw the view
+# ---
+# a:    the app
+# leaf: the pane it is in
+# r:    where
+# ret:  whether there was a shell to show
+pub fun view(a: *App, leaf: usize, r: geom.Rect) bool {
+    val g:    *Shells   = ?a.shells;
+    var body: geom.Rect = r;
+    var s:    *Shell    = shells.shown(g);
+    if (s == nil) { ret false; }
+    s.news = false;
+    if (g.list.len > 1 || s.name.len > 0) { row(a, leaf, ?body, s); }
+
+    # a press in the row may have let go of it
+    s = shells.shown(g);
+    if (s == nil) { ret false; }
+    val rs: ui.Response = tape.view(a.u, app.widget(a, leaf), body, s.tape);
+    if (rs.focused) { app.holding(a, leaf, app.DRAWN); }
+
+    # the others are read at the width they would be shown at
+    var i: usize = 0;
+    for (i < g.list.len) {
+        if (g.list.data[i] != s) { tape.size(g.list.data[i].tape, body.w, body.h); }
+        i = i + 1;
+    }
+    ret true;
+}
