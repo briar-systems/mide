@@ -272,7 +272,8 @@ pub fun poll() {
             if (ears.data[k].what == e.what && (e.owner == 0 || e.owner == ears.data[k].owner)) {
                 var to: calls.Call = calls.to(ears.data[k].owner, ears.data[k].hook, false);
                 calls.word(?to, e.path);
-                calls.post(to);
+                if (e.what == calls.CHANGE) { calls.once(to); }
+                or                          { calls.post(to); }
             }
             k = k + 1;
         }
@@ -289,7 +290,7 @@ pub fun poll() {
             i = i + 1;
             cnt;
         }
-        calls.plain(t.owner, t.hook, false);
+        calls.once(calls.to(t.owner, t.hook, false));
         if (t.every == 0) {
             mem.cut[Timer](?timers, i, 1);
             cnt;
@@ -311,7 +312,7 @@ pub fun poll() {
         if (!e.changed(e.ctx, eye.look)) { cnt; }
         var to: calls.Call = calls.to(eye.owner, eye.hook, false);
         calls.word(?to, eye.said);
-        calls.post(to);
+        calls.once(to);
     }
 }
 

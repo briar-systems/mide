@@ -32,6 +32,8 @@ Source: [`src/core/calls.mach`](../../../src/core/calls.mach)
 | [`event`](#event-1) | say that something happened to a file, when anything asked to be told |
 | [`tell`](#tell) | say that something happened that one extension alone is told of |
 | [`count`](#count) | number of calls waiting to run |
+| [`once`](#once) | leave a call to be made, but for one the same as a call that waits to be made already: that one is still to see things as they are now |
+| [`anew`](#anew) | start the wait of an extension's calls on their gate again, as one that is in the middle of a call cannot be told what they wait for |
 | [`boundary`](#boundary) | capture the end of a batch before invoking any callbacks |
 | [`take`](#take) | transfer one call to its consumer |
 | [`purge`](#purge) | discard callbacks of an extension that is shutting down |
@@ -307,6 +309,25 @@ number of calls waiting to run
 | :--- | :--- |
 | **returns** | pending calls |
 
+### once
+
+```mach
+pub fun once(c: Call)
+```
+
+leave a call to be made, but for one the same as a call that waits to be made already: that
+one is still to see things as they are now. for what comes round again and again, which
+would pile up behind a call that runs for long
+
+### anew
+
+```mach
+pub fun anew(owner: u16)
+```
+
+start the wait of an extension's calls on their gate again, as one that is in the middle
+of a call cannot be told what they wait for
+
 ### boundary
 
 ```mach
@@ -322,7 +343,7 @@ capture the end of a batch before invoking any callbacks
 ### take
 
 ```mach
-pub fun take(through: u64, out: *Call) bool
+pub fun take(through: u64, busy: Gate, out: *Call) bool
 ```
 
 transfer one call to its consumer
@@ -330,6 +351,7 @@ transfer one call to its consumer
 | Parameter | |
 | :--- | :--- |
 | `through` | last eligible serial |
+| `busy` | whether an extension is in the middle of a call, and so takes no other until it has ended, its calls keeping their order. nil when none ever is |
 | `out` | recipient of the call and its arguments |
 | **returns** | whether a call was transferred |
 
@@ -348,14 +370,15 @@ discard callbacks of an extension that is shutting down
 ### waiting
 
 ```mach
-pub fun waiting() bool
+pub fun waiting(busy: Gate) bool
 ```
 
 whether another frame has work ready
 
 | Parameter | |
 | :--- | :--- |
-| **returns** | true for pending calls or file events |
+| `busy` | as take has it |
+| **returns** | true for calls that can be made or file events |
 
 ### arg_of
 

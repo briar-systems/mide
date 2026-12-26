@@ -105,7 +105,7 @@ made as every extension's is
 | :--- | :--- |
 | `x` | the extension |
 | `way` | its first file, and how long it may run and where what it writes goes |
-| **returns** | whether it loaded and ran. when not, said holds why, and nothing of it is left |
+| **returns** | whether it loaded and ran, or runs on in the frames to come, which its loading says. when not, said holds why, and nothing of it is left |
 
 ### start
 
@@ -118,7 +118,7 @@ compile and run an extension's program, in place of the one it was running
 | Parameter | |
 | :--- | :--- |
 | `x` | the extension |
-| **returns** | whether it loaded and ran. when not, said holds why, and nothing of it is left |
+| **returns** | whether it loaded and ran, or runs on in the frames to come, after which loaded has the rest. when not, said holds why, and nothing of it is left |
 
 ### compile
 

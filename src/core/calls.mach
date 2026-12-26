@@ -304,6 +304,55 @@ pub fun count() usize {
     ret queue.len - head;
 }
 
+# leave a call to be made, but for one the same as a call that waits to be made already: that
+# one is still to see things as they are now. for what comes round again and again, which
+# would pile up behind a call that runs for long
+pub fun once(c: Call) {
+    var own: Call  = c;
+    var i:   usize = head;
+    for (queue.a != nil && i < queue.len) {
+        if (same(?queue.data[i], ?own)) {
+            free(?own);
+            ret;
+        }
+        i = i + 1;
+    }
+    post(own);
+}
+
+# whether two calls that nothing waits on are of one function with the same arguments
+fun same(a: *Call, b: *Call) bool {
+    if (a.owner != b.owner || a.hook != b.hook || a.user != b.user || a.n != b.n || a.back != nil || b.back != nil) { ret false; }
+    var i: usize = 0;
+    for (i < a.n) {
+        val p: *Arg = ?a.args[i];
+        val q: *Arg = ?b.args[i];
+        i = i + 1;
+        if (p.is != q.is) { ret false; }
+        if (!p.is) {
+            if (p.num != q.num || p.bit != q.bit) { ret false; }
+            cnt;
+        }
+        if (p.text.len != q.text.len) { ret false; }
+        var k: usize = 0;
+        for (k < p.text.len) {
+            if (p.text.data[k] != q.text.data[k]) { ret false; }
+            k = k + 1;
+        }
+    }
+    ret true;
+}
+
+# start the wait of an extension's calls on their gate again, as one that is in the middle
+# of a call cannot be told what they wait for
+pub fun anew(owner: u16) {
+    var i: usize = 0;
+    for (i < held.len) {
+        if (held.data[i].owner == owner) { held.data[i].posted = clock.now(); }
+        i = i + 1;
+    }
+}
+
 # capture the end of a batch before invoking any callbacks
 # ---
 # ret: last serial eligible for this batch
@@ -311,15 +360,29 @@ pub fun boundary() u64 {
     ret serial;
 }
 
+# the first call that can be made, by its place in the queue, or the queue's length for none
+fun next(busy: Gate) usize {
+    var i: usize = head;
+    for (i < queue.len && busy != nil && busy(queue.data[i].owner)) { i = i + 1; }
+    ret i;
+}
+
 # transfer one call to its consumer
 # ---
 # through: last eligible serial
+# busy:    whether an extension is in the middle of a call, and so takes no other until it has
+#          ended, its calls keeping their order. nil when none ever is
 # out:     recipient of the call and its arguments
 # ret:     whether a call was transferred
-pub fun take(through: u64, out: *Call) bool {
-    if (head == queue.len || queue.data[head].serial > through) { ret false; }
+pub fun take(through: u64, busy: Gate, out: *Call) bool {
+    val at: usize = next(busy);
+    if (at == queue.len || queue.data[at].serial > through) { ret false; }
 
-    @out = queue.data[head];
+    @out = queue.data[at];
+    if (at != head) {
+        mem.cut[Call](?queue, at, 1);
+        ret true;
+    }
     head = head + 1;
     if (head >= count()) {
         mem.cut[Call](?queue, 0, head);
@@ -359,9 +422,10 @@ pub fun purge(owner: u16) {
 
 # whether another frame has work ready
 # ---
-# ret: true for pending calls or file events
-pub fun waiting() bool {
-    ret count() > 0 || events.len > 0;
+# busy: as take has it
+# ret:  true for calls that can be made or file events
+pub fun waiting(busy: Gate) bool {
+    ret next(busy) < queue.len || events.len > 0;
 }
 
 # the arg of a command that calls a function of an extension
@@ -408,7 +472,7 @@ test post__a_persons_call_waits_on_its_gate_in_order {
     var c:    Call;
     var seen: [5]u32;
     var n:    usize = 0;
-    for (n < 5 && take(boundary(), ?c)) {
+    for (n < 5 && take(boundary(), nil, ?c)) {
         seen[n] = c.hook;
         n       = n + 1;
     }
@@ -427,4 +491,38 @@ test post__a_persons_call_waits_on_its_gate_in_order {
     expire(deadline(), ?late);
     if (holding() != 0 || late.len != 1 || late.data[0] != 1) { ret 6; }
     mem.drop[u16](?late);
+}
+
+test take__an_extension_in_the_middle_of_a_call_takes_no_other_and_keeps_its_order {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 99; }
+    mem.a = ?al;
+    begin();
+    var c: Call;
+    plain(1, 10, false);
+    plain(2, 20, false);
+    plain(1, 11, false);
+    plain(2, 21, false);
+    # the other's calls are taken from behind those that wait, and nothing more can be
+    shut = true;
+    if (!take(boundary(), shut_on_one, ?c) || c.hook != 20) { ret 1; }
+    if (!take(boundary(), shut_on_one, ?c) || c.hook != 21) { ret 2; }
+    if (take(boundary(), shut_on_one, ?c) || count() != 2)  { ret 3; }
+    if (waiting(shut_on_one) || !waiting(nil))              { ret 4; }
+    # what comes round again is left once while it waits
+    once(to(1, 11, false));
+    var said: Call = to(1, 11, false);
+    word(?said, "a");
+    once(said);
+    if (count() != 3) { ret 5; }
+    said = to(1, 11, false);
+    word(?said, "a");
+    once(said);
+    if (count() != 3) { ret 6; }
+    shut = false;
+    if (!take(boundary(), shut_on_one, ?c) || c.hook != 10)             { ret 7; }
+    if (!take(boundary(), shut_on_one, ?c) || c.hook != 11 || c.n != 0) { ret 8; }
+    if (!take(boundary(), shut_on_one, ?c) || c.n != 1 || count() != 0) { ret 9; }
+    free(?c);
 }

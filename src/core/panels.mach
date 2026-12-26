@@ -1435,7 +1435,7 @@ test look__tells_the_rows_on_screen_once_and_again_fills_them_before_the_next_dr
     look(p, 0, 30);
     if (calls.count() != was + 2) { ret 6; }
     var c: calls.Call;
-    for (calls.take(calls.boundary(), ?c)) { calls.free(?c); }
+    for (calls.take(calls.boundary(), nil, ?c)) { calls.free(?c); }
     remove(p);
 }
 

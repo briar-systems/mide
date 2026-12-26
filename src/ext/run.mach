@@ -1,7 +1,8 @@
 # making the calls extensions' programs are owed
 #
 # once a frame, before anything is drawn, the editor takes in what the programs wait on
-# and calls the functions they left, each for no longer than a moment. it is the one place
+# and calls the functions they left. one that takes longer than a moment goes on for a few
+# milliseconds of each frame until it has ended, or until a person stops it. it is the one place
 # a program runs after it has loaded, so the editor is never in the middle of something of
 # its own, and a function may do anything the mide.* modules let it.
 
@@ -45,11 +46,21 @@ pub fun trim(x: *Ext) {
     or                 { x.why = 0; }
 }
 
-# make one call, and say so on the status bar when the function failed or ran on
+# the seconds a call runs before the frame goes on to be drawn and the rest of the call is done
+# a turn at a time. most end in it, so what they change is on screen in the frame they are made
+val FIRST: f64 = 0.03;
+
+# the seconds of each frame after that the calls under way share
+val TURN: f64 = 0.008;
+
+# make one call, which may run on in the frames to come
+# ---
+# c: the call, taken over here
 fun make(c: *calls.Call) {
     val x: *Ext = host.of(c.owner);
     if (x == nil || x.vm == nil || c.hook::usize >= x.hooks.len) {
         if (c.back != nil) { c.back(c, nil, nil); }
+        calls.free(c);
         ret;
     }
     val wait: i64 = clock.now() - c.posted;
@@ -65,20 +76,144 @@ fun make(c: *calls.Call) {
         i = i + 1;
     }
     val f: vm.Value = x.hooks.data[c.hook];
+    if (host.turns) {
+        vm.limit(m, 0.0);
+        vm.pause(m, FIRST);
+    }
+    or { vm.limit(m, host.LIMIT); }
+    x.since   = clock.now();
     host.user = c.user;
-    vm.limit(m, host.CALL_LIMIT);
     var ok:   bool     = false;
     var gave: vm.Value = vm.NIL;
     if (c.n == 0) { ok = vm.call(m, f, ?gave); }
     or (c.n == 1) { ok = vm.call(m, f, ?gave, v[0]); }
     or (c.n == 2) { ok = vm.call(m, f, ?gave, v[0], v[1]); }
     or            { ok = vm.call(m, f, ?gave, v[0], v[1], v[2]); }
+    if (!ok && vm.paused(m)) {
+        x.job     = mem.new[calls.Call]();
+        @x.job    = @c;
+        host.user = false;
+        ret;
+    }
+    ended(x, c, ok, ?gave);
+}
+
+# a call has ended: what waits on it is given what it gave back, and one that failed is said
+fun ended(x: *Ext, c: *calls.Call, ok: bool, gave: *vm.Value) {
+    host.user = c.user;
     if (c.back != nil) {
-        if (ok) { c.back(c, m, ?gave); }
+        if (ok) { c.back(c, x.vm, gave); }
         or      { c.back(c, nil, nil); }
     }
     host.user = false;
-    if (!ok) { complain(x, vm.failure(m)); }
+    if (!ok) { complain(x, vm.failure(x.vm)); }
+    calls.free(c);
+}
+
+# take the call an extension is in the middle of from it
+fun taken(x: *Ext) calls.Call {
+    val c: calls.Call = @x.job;
+    mem.del[calls.Call](x.job);
+    x.job = nil;
+    ret c;
+}
+
+# go on for a turn with every call and load that is under way
+# ---
+# ret: whether any of them ended
+pub fun go_on() bool {
+    if (dispatching) { ret false; }
+    var n: usize = 0;
+    var i: usize = 0;
+    for (i < host.all.len) {
+        if (ready(host.all.data[i])) { n = n + 1; }
+        i = i + 1;
+    }
+    if (n == 0) { ret false; }
+    dispatching = true;
+    fin { dispatching = false; }
+
+    var any: bool = false;
+    i = 0;
+    for (i < host.all.len) {
+        val x: *Ext = host.all.data[i];
+        i = i + 1;
+        if (!ready(x))    { cnt; }
+        if (x.job != nil) { host.user = x.job.user; }
+        vm.pause(x.vm, TURN / n::f64);
+        var gave: vm.Value = vm.NIL;
+        val ok:   bool     = vm.resume(x.vm, ?gave);
+        host.user = false;
+        if (!ok && vm.paused(x.vm)) { cnt; }
+        any = true;
+        if (x.loading != nil) {
+            landed(x, ok);
+            cnt;
+        }
+        var c: calls.Call = taken(x);
+        ended(x, ?c, ok, ?gave);
+    }
+    ret any;
+}
+
+# a load that ran on has ended, or was stopped
+fun landed(x: *Ext, ok: bool) {
+    if (ok) {
+        x.loading(x, nil);
+        ret;
+    }
+    # what the vm says is its own, and goes with it
+    val said: View  = vm.failure(x.vm);
+    var why:  Bytes = mem.list[u8]();
+    mem.put(?why, said.data, said.len);
+    x.loading(x, ?why);
+    say_first(x, View{data: why.data, len: why.len});
+    mem.drop[u8](?why);
+}
+
+# whether an extension is in the middle of something that can go on now, and does not sleep
+fun ready(x: *Ext) bool {
+    ret host.busy(x.owner) && vm.asleep(x.vm) <= 0.0;
+}
+
+# let go of what an extension's program is in the middle of, as the program ends
+pub fun leave(x: *Ext) {
+    x.loading = nil;
+    if (x.job == nil) { ret; }
+    var c: calls.Call = taken(x);
+    if (c.back != nil) { c.back(?c, nil, nil); }
+    calls.free(?c);
+}
+
+# the extension that has been in the middle of one call, or of loading, the longest
+# ---
+# ms:  receives for how long, in milliseconds
+# ret: the extension, or nil when none is
+pub fun longest(ms: *i64) *Ext {
+    var most: *Ext  = nil;
+    var i:    usize = 0;
+    for (host.all.a != nil && i < host.all.len) {
+        val x: *Ext = host.all.data[i];
+        i = i + 1;
+        if (host.busy(x.owner) && (most == nil || x.since < most.since)) { most = x; }
+    }
+    if (most != nil) { @ms = clock.now() - most.since; }
+    ret most;
+}
+
+# end what an extension is in the middle of, as a person asked. one stopped in a call is
+# still there to be called, and one stopped as it loads did not load
+pub fun halt(x: *Ext) {
+    if (dispatching || !host.busy(x.owner)) { ret; }
+    vm.stop(x.vm);
+    if (x.loading != nil) {
+        var why: Bytes = mem.list[u8]();
+        mem.puts(?why, "it was stopped before it had loaded");
+        x.loading(x, ?why);
+        mem.drop[u8](?why);
+        ret;
+    }
+    leave(x);
 }
 
 # keep why with what an extension said, and say its first line on the status bar
@@ -87,6 +222,11 @@ fun complain(x: *Ext, why: View) {
     mem.put(?x.said, why.data, why.len);
     mem.putc(?x.said, '\n');
     trim(x);
+    say_first(x, why);
+}
+
+# say the first line of why on the status bar
+fun say_first(x: *Ext, why: View) {
     val e: *host.Editor = host.editor;
     if (e == nil) { ret; }
     var first: Bytes = mem.list[u8]();
@@ -104,6 +244,12 @@ fun complain(x: *Ext, why: View) {
 pub fun overdue(now: i64) {
     var late: Vector[u16] = mem.list[u16]();
     fin { mem.drop[u16](?late); }
+    # one in the middle of a call is told nothing until it has ended, however long it takes
+    var k: usize = 0;
+    for (host.all.a != nil && k < host.all.len) {
+        if (host.busy(host.all.data[k].owner)) { calls.anew(host.all.data[k].owner); }
+        k = k + 1;
+    }
     calls.expire(now, ?late);
     var i: usize = 0;
     for (i < late.len) {
@@ -120,16 +266,21 @@ pub fun overdue(now: i64) {
 # a: the app
 pub fun frame(a: *App) {
     if (host.all.a == nil || host.all.len == 0) { ret; }
-    val until: i64 = clock.now() + FRAME_MS;
+    var until: i64 = clock.now() + FRAME_MS;
     spawn.poll();
     hear.poll();
     fin { panels.undraw(); }
-    if (!dispatch(until)) { ret; }
+    # what is under way has a time of its own, so neither it nor what waits holds the other up
+    val began: i64  = clock.now();
+    val went:  bool = go_on();
+    until = until + (clock.now() - began);
+    if (!dispatch(until) && !went) { ret; }
     # rows those calls let go of are filled before the views they are in are drawn, past the
     # frame's time when they must be, as each round makes a call at least
     var round: usize = 0;
     for (round < FILL_ROUNDS && panels.again()) {
-        dispatch(until);
+        # what is asked of one in the middle of a call waits for a frame to come
+        if (!dispatch(until)) { brk; }
         round = round + 1;
     }
     ui.redraw(a.u);
@@ -153,9 +304,8 @@ fun dispatch(until: i64) bool {
     val through: u64   = calls.boundary();
     var c:       calls.Call;
     var done:    usize = 0;
-    for (calls.take(through, ?c)) {
+    for (calls.take(through, host.busy, ?c)) {
         make(?c);
-        calls.free(?c);
         done = done + 1;
 
         # let at least one callback run even when polling took the frame
@@ -169,10 +319,20 @@ fun dispatch(until: i64) bool {
 pub fun due() i64 {
     calls.unhold();
     overdue(clock.now());
-    if (calls.waiting() || spawn.owed()) { ret 0; }
-    # a call that waits is let go by its time, should what it waits on never come
+    if (calls.waiting(host.busy) || spawn.owed()) { ret 0; }
     var wait: i64 = hear.due();
-    val by:   i64 = calls.deadline();
+    # what is under way goes on at once, or as it wakes
+    var i: usize = 0;
+    for (host.all.a != nil && i < host.all.len) {
+        val x: *Ext = host.all.data[i];
+        i = i + 1;
+        if (!host.busy(x.owner)) { cnt; }
+        if (ready(x))            { ret 0; }
+        val wakes: i64 = (vm.asleep(x.vm) * 1000.0)::i64 + 1;
+        if (wait < 0 || wakes < wait) { wait = wakes; }
+    }
+    # a call that waits is let go by its time, should what it waits on never come
+    val by: i64 = calls.deadline();
     if (by < 0) { ret wait; }
     var left: i64 = by - clock.now();
     if (left < 0)                { left = 0; }
