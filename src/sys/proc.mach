@@ -654,6 +654,9 @@ fun readable(v: str) bool {
         i = i + 1;
     }
     if (i == 4 && (v[0] | 0x20) == 'p' && (v[1] | 0x20) == 'a' && (v[2] | 0x20) == 't' && (v[3] | 0x20) == 'h') { ret false; }
+    if (same_name(v, "SHELL") || same_name(v, "PWD") || same_name(v, "SHLVL")
+        || same_name(v, "_") || same_name(v, "IFS") || same_name(v, "OPTIND")
+        || same_name(v, "PPID")) { ret false; }
     ret !(i >= 5 && memory.equal[u8](v, "MIDE_", 5));
 }
 
