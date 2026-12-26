@@ -268,6 +268,39 @@ fun search(env: *str) str {
     ret "";
 }
 
+# a program found on the PATH and its arguments, as the system wants them
+# ---
+# path: the program's file, owned
+# args: the program and its arguments as given, a nil after the last
+pub rec Command {
+    path: str;
+    args: [64]str;
+}
+
+# find a program and lay out its arguments
+# ---
+# c:    receives the command, whose path the caller frees
+# argv: the program and its arguments
+# n:    how many, 63 at most
+# env:  the environment whose PATH it is looked up on, or nil for this process's
+# ret:  whether there is such a program
+pub fun command(c: *Command, argv: *str, n: usize, env: *str) bool {
+    if (n == 0 || n > 63) { ret false; }
+    var found: res[str, exec.Error];
+    if (env == nil)    { found = exec.resolve(mem.a, argv[0]); }
+    or                 { found = exec.resolve_in(mem.a, argv[0], search(env)); }
+    if (sel found.err) { ret false; }
+    c.path = found.ok;
+
+    var i: usize = 0;
+    for (i < n) {
+        c.args[i] = argv[i];
+        i         = i + 1;
+    }
+    c.args[i] = nil;
+    ret true;
+}
+
 # go on as another program, with this one's terminal, folder and environment
 #
 # the process becomes it where the system has that. windows has not, so there it is started
@@ -276,26 +309,18 @@ fun search(env: *str) str {
 # argv: the program and its arguments, the program looked up on the PATH
 # n:    how many, 63 at most
 pub fun become(argv: *str, n: usize) {
-    if (n == 0 || n > 63) { ret; }
-    val program: res[str, exec.Error] = exec.resolve(mem.a, argv[0]);
-    if (sel program.err) { ret; }
-    fin { mem.free(program.ok); }
-    var args: [64]str;
-    var i:    usize = 0;
-    for (i < n) {
-        args[i] = argv[i];
-        i       = i + 1;
-    }
-    args[i] = nil;
+    var c: Command;
+    if (!command(?c, argv, n, nil)) { ret; }
+    fin { mem.free(c.path); }
     $if ($mach.build.sys == $mach.sys.windows) {
-        val made: res[exec.Child, exec.Error] = exec.spawn(program.ok, ?args[0], os.Environment.inherit{});
+        val made: res[exec.Child, exec.Error] = exec.spawn(c.path, ?c.args[0], os.Environment.inherit{});
         if (sel made.err) { ret; }
         val ended: res[exec.ExitStatus, exec.Error] = exec.wait(made.ok);
         if (sel ended.err) { ret; }
         os.exit(exec.code(ended.ok));
     }
     $or {
-        host.exec(program.ok, ?args[0], os.Environment.inherit{});
+        host.exec(c.path, ?c.args[0], os.Environment.inherit{});
     }
 }
 
@@ -315,20 +340,9 @@ pub fun start(c: *Child, argv: *str, n: usize, env: *str, cwd: str, merged: bool
     c.live = false;
     c.out  = nil;
     c.errs = nil;
-    if (n == 0 || n > 63) { ret false; }
-    var program: res[str, exec.Error];
-    if (env == nil)      { program = exec.resolve(mem.a, argv[0]); }
-    or                   { program = exec.resolve_in(mem.a, argv[0], search(env)); }
-    if (sel program.err) { ret false; }
-
-    # the argument list as the system wants it, ended by a nil
-    var args: [64]str;
-    var i:    usize = 0;
-    for (i < n) {
-        args[i] = argv[i];
-        i       = i + 1;
-    }
-    args[i] = nil;
+    var cmd: Command;
+    if (!command(?cmd, argv, n, env)) { ret false; }
+    fin { mem.free(cmd.path); }
 
     var in_r:  usize = 0;
     var in_w:  usize = 0;
@@ -337,13 +351,11 @@ pub fun start(c: *Child, argv: *str, n: usize, env: *str, cwd: str, merged: bool
     var err_r: usize = 0;
     var err_w: usize = 0;
     if (os.pipe(?in_r, ?in_w) < 0) {
-        mem.free(program.ok);
         ret false;
     }
     if (os.pipe(?out_r, ?out_w) < 0) {
         os.close(in_r);
         os.close(in_w);
-        mem.free(program.ok);
         ret false;
     }
     err_w = out_w;
@@ -352,7 +364,6 @@ pub fun start(c: *Child, argv: *str, n: usize, env: *str, cwd: str, merged: bool
         os.close(in_w);
         os.close(out_r);
         os.close(out_w);
-        mem.free(program.ok);
         ret false;
     }
 
@@ -365,8 +376,7 @@ pub fun start(c: *Child, argv: *str, n: usize, env: *str, cwd: str, merged: bool
     opts.detached = true;
     var given: os.Environment = os.Environment.inherit{};
     if (env != nil) { given = os.Environment.given{env}; }
-    val made: res[exec.Child, exec.Error] = exec.spawn_with_options(program.ok, ?args[0], given, opts);
-    mem.free(program.ok);
+    val made: res[exec.Child, exec.Error] = exec.spawn_with_options(cmd.path, ?cmd.args[0], given, opts);
     os.close(in_r);
     os.close(out_w);
     if (!merged) { os.close(err_w); }
@@ -668,10 +678,16 @@ pub rec Env {
     list: Vector[str];
 }
 
+# a letter of a name as names are compared, which is without its case on windows
+fun lower(c: u8) u8 {
+    if (FOLD != 0 && c >= 'A' && c <= 'Z') { ret c | FOLD; }
+    ret c;
+}
+
 # whether two name=value, or a name alone, say the same name
-fun same_name(a: str, b: str) bool {
+pub fun same_name(a: str, b: str) bool {
     var i: usize = 0;
-    for (a[i] != 0 && a[i] != '=' && a[i] == b[i]) { i = i + 1; }
+    for (a[i] != 0 && a[i] != '=' && lower(a[i]) == lower(b[i])) { i = i + 1; }
     ret (a[i] == 0 || a[i] == '=') && (b[i] == 0 || b[i] == '=');
 }
 
