@@ -8,6 +8,10 @@ on:
       runners:
         description: runners to test on, as a JSON array, e.g. ["macos-15", "windows-latest"]
         type: string
+      profile:
+        description: build profile, release being what a tag is tested with
+        type: string
+        default: debug
   workflow_call:
     inputs:
       runners:
