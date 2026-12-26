@@ -35,6 +35,7 @@ Source: [`src/ext/fetch.mach`](../../../src/ext/fetch.mach)
 | :--- | :--- | :--- | :--- |
 | `INDEX` | `Kind` | `0` | bring a copy of an index's default branch up to date in dir |
 | `SOURCE` | `Kind` | `1` | write a source's tree at a commit into dir, keep only what an install takes, and hash it |
+| `SWAP` | `str` | `".swap"` | and the lock a copy is put in its place under, and read under |
 
 ## Types
 

@@ -34,6 +34,7 @@ use mide.sys.proc;
 use looks: mide.sys.watch;
 use mide.ui.adding;
 use mide.ui.choosing;
+use extview: mide.ui.extensions;
 use mide.ui.layout;
 use mide.ui.opening;
 use projview: mide.ui.projects;
@@ -364,6 +365,7 @@ fun begin(argc: i64, argv: **u8) i64 {
     choosing.declare();
     taskview.declare();
     projview.declare();
+    extview.declare();
     settings.declare();
     host.settings = ?a.cfg;
     host.attach(running.editor(?a));

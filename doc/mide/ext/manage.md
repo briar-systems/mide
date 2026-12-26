@@ -7,10 +7,11 @@ extensions as a person sees them
 which there are and what each says, loading one again when its files change, and getting
 them from the indexes the settings name. each index is a git repository of pins, kept as
 a copy beside the settings and brought up to date in the background as the editor
-starts. an extension is installed from its own repository at the commit its pin names,
-once its files hash to what the pin says and its manifest starts no program the pin does
-not name. what is installed is kept in extensions.lock, which installs the same pins
-where they are missing.
+starts and once a day while it is open, unless the settings say not to. an extension is
+installed from its own repository at the commit its pin names, once its files hash to what
+the pin says and its manifest starts no program the pin does not name. what is installed
+is kept in extensions.lock, which installs the same pins where they are missing. every
+window of the editor shares that file, so each reads it again when another wrote it.
 
 all of it is done in the Extensions view, which lists what is installed and what the
 indexes have besides. the list and what each extension is are kept here, and the view
@@ -35,6 +36,9 @@ Uses types from [`mide.ext.fetch`](fetch.md).
 | [`installed`](#installed) | the installed copy a dev extension of an id is loaded in place of, or nil |
 | [`index_name`](#index_name) | the name of an index, the last part of its url, owned |
 | [`item_dnit`](#item_dnit) | let go of what an item owns |
+| [`waits`](#waits) | whether an item is installed and has a newer pin this mide can take |
+| [`waiting`](#waiting) | how many extensions wait to be brought up to date, those being fetched left out |
+| [`lacking`](#lacking) | what the indexes leave to say where a list they fill is empty: that none is set, that one is being read, was not read yet or could not be, or nil when every one was read |
 | [`arrange`](#arrange) | load the extensions installed and those of [extensions] dev, each id from one place |
 | [`reading`](#reading) | whether an index is being read |
 | [`installable`](#installable) | whether the entry of an id can be installed by this editor |
@@ -201,6 +205,31 @@ pub fun item_dnit(it: *Item)
 ```
 
 let go of what an item owns
+
+### waits
+
+```mach
+pub fun waits(it: *Item) bool
+```
+
+whether an item is installed and has a newer pin this mide can take
+
+### waiting
+
+```mach
+pub fun waiting() usize
+```
+
+how many extensions wait to be brought up to date, those being fetched left out
+
+### lacking
+
+```mach
+pub fun lacking() str
+```
+
+what the indexes leave to say where a list they fill is empty: that none is set, that one
+is being read, was not read yet or could not be, or nil when every one was read
 
 ### arrange
 

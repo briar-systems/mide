@@ -89,6 +89,7 @@ pub val REGISTRY: str = "https://github.com/briar-systems/mide-ext";
 # semantic:        color names by what a language server says they are
 # shell:           the terminal's shell, empty for $SHELL, or %COMSPEC% on Windows
 # registries:      the indexes extensions are installed from, each a git repository
+# check_updates:   the indexes are read by themselves, and the status bar counts the updates there are
 # dev:             the folders extensions are loaded from as they are written, each a path or account=path
 # debugger:        the debug adapter's command line, {tty} in it standing for the terminal the program is put on
 # tasks:           the [[task]] tables, each file's over those before
@@ -130,6 +131,7 @@ pub rec Config {
     semantic:        bool;
     shell:           str;
     registries:      Vector[str];
+    check_updates:   bool;
     dev:             Vector[str];
     debugger:        Vector[str];
     tasks:           Vector[tasks.Task];
@@ -664,6 +666,7 @@ pub fun rows(c: *Config, out: *Rows) usize {
     row(out, ?n, Row{section: "tools", key: "shell", kind: TEXT, at: (?c.shell)::ptr, about: "the terminal's shell, empty for $SHELL, or %COMSPEC% on Windows", mine: true, cat: C_TOOLS});
     row(out, ?n, Row{section: "tools", key: "debugger", kind: LIST, at: (?c.debugger)::ptr, about: "the debug adapter's command line, {tty} standing for the program's terminal", mine: true, cat: C_TOOLS, check: check_word});
     row(out, ?n, Row{section: "extensions", key: "registries", kind: LIST, at: (?c.registries)::ptr, about: "the indexes extensions are installed from and brought up to date with, each a git repository", mine: true, cat: C_EXTENSIONS, check: check_index});
+    row(out, ?n, Row{section: "extensions", key: "check_updates", kind: BOOL, at: (?c.check_updates)::ptr, about: "read the indexes as mide starts and once a day while it is open, and count the updates there are in the status bar. off, they are read only when you ask", mine: true, cat: C_EXTENSIONS});
     row(out, ?n, Row{section: "extensions", key: "dev", kind: LIST, at: (?c.dev)::ptr, about: "folders of extensions being written, each loaded from where it is in place of an installed one of its id: a path, or account=path to name whose it is. `mide ext dev` keeps it", mine: true, cat: C_EXTENSIONS, check: check_dev});
     row(out, ?n, Row{section: "mcp", key: "enabled", kind: BOOL, at: (?c.mcp)::ptr, about: "let an agent drive this editor over MCP, through `mide mcp`: its keys, its pointer and its screen", mine: true, cat: C_MCP});
     row(out, ?n, Row{section: "theme", key: "background", kind: COLOR, at: (?c.theme.background)::ptr, about: "behind everything", cat: C_THEME});
@@ -757,8 +760,9 @@ pub fun defaults(c: *Config, depth: color.Depth) {
     c.shell          = mem.dup("");
     c.registries     = mem.list[str]();
     mem.push[str](?c.registries, mem.dup(REGISTRY));
-    c.dev      = mem.list[str]();
-    c.debugger = mem.list[str]();
+    c.check_updates = true;
+    c.dev           = mem.list[str]();
+    c.debugger      = mem.list[str]();
     mem.push[str](?c.debugger, mem.dup("gdb"));
     mem.push[str](?c.debugger, mem.dup("-q"));
     mem.push[str](?c.debugger, mem.dup("-i"));

@@ -21,6 +21,7 @@ Uses types from [`mide.ext.manage`](../ext/manage.md).
 
 | Functions | |
 | :--- | :--- |
+| [`declare`](#declare) | add the command that shows what can be brought up to date |
 | [`looking`](#looking) | what the view is searched for and the name of its filter, as a project keeps them |
 | [`look`](#look) | search the view for a text and filter it by a filter's name, as a project kept them |
 | [`fits`](#fits) | whether a filter shows an item |
@@ -42,7 +43,7 @@ Uses types from [`mide.ext.manage`](../ext/manage.md).
 | :--- | :--- | :--- | :--- |
 | `ALL` | `Filter` | `0` |  |
 | `INSTALLED` | `Filter` | `1` |  |
-| `UPDATES` | `Filter` | `2` | installed, with a newer pin in its index |
+| `UPDATES` | `Filter` | `2` | installed, with a newer pin in its index that this mide can take |
 | `AVAILABLE` | `Filter` | `3` | in an index, and not installed |
 | `DEV` | `Filter` | `4` |  |
 | `FILTERS` | `usize` | `5` |  |
@@ -58,6 +59,14 @@ pub def Filter: u8
 which extensions the list shows
 
 ## Functions
+
+### declare
+
+```mach
+pub fun declare()
+```
+
+add the command that shows what can be brought up to date
 
 ### looking
 

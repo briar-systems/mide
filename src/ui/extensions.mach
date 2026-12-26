@@ -34,6 +34,7 @@ use mide.ui.aside;
 use mide.ui.buttons;
 use mide.ui.columns;
 use mide.ui.popup;
+use mide.ui.views;
 use std.collections.vector.Vector;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -47,7 +48,7 @@ use std.types.string.str_len;
 pub def Filter: u8;
 pub val ALL:       Filter = 0;
 pub val INSTALLED: Filter = 1;
-pub val UPDATES:   Filter = 2;  # installed, with a newer pin in its index
+pub val UPDATES:   Filter = 2;  # installed, with a newer pin in its index that this mide can take
 pub val AVAILABLE: Filter = 3;  # in an index, and not installed
 pub val DEV:       Filter = 4;
 pub val FILTERS:   usize  = 5;
@@ -78,6 +79,20 @@ fun begin() {
     made_s = mem.list[u8]();
     search = field.text(?data[0], CAP, nil);
     made   = 0 - 1;
+}
+
+# add the command that shows what can be brought up to date
+pub fun declare() {
+    commands.add(commands.Command{name: "extensions.show_updates", title: "Extensions: Show Updates", keys: "", scope: commands.APP, run: show_updates});
+}
+
+fun show_updates(a: *App, arg: i64) {
+    begin();
+    filter     = UPDATES;
+    search.len = 0;
+    data[0]    = 0;
+    row        = 0;
+    views.show(a, app.EXTENSIONS, true);
 }
 
 # what the view is searched for and the name of its filter, as a project keeps them
@@ -123,7 +138,7 @@ fun holds(text: str, needle: *u8, n: usize) bool {
 # whether a filter shows an item
 pub fun fits(it: *Item, f: Filter) bool {
     if (f == INSTALLED) { ret it.x != nil; }
-    if (f == UPDATES)   { ret it.x != nil && it.to[0] != 0; }
+    if (f == UPDATES)   { ret manage.waits(it); }
     if (f == AVAILABLE) { ret it.x == nil; }
     if (f == DEV)       { ret it.dev[0] != 0; }
     ret true;
@@ -432,8 +447,12 @@ fun listed(a: *App, leaf: usize, r: geom.Rect) bool {
     mem.drop[u8](?text);
     if (shown.len == 0) {
         var says: str = "nothing here";
-        if (search.len > 0)   { says = "nothing is found: Esc in the search clears it"; }
-        or (manage.reading()) { says = "the indexes are being read"; }
+        if (search.len > 0) { says = "nothing is found: Esc in the search clears it"; }
+        or (filter == ALL || filter == UPDATES || filter == AVAILABLE) {
+            val lacks: str = manage.lacking();
+            if (lacks != nil)      { says = lacks; }
+            or (filter == UPDATES) { says = "no updates to install"; }
+        }
         ui.print_in(u, geom.rect(box.x + 1, box.y, geom.max(box.w - 1, 0), 1), says, th.muted(?u.theme));
     }
     ret went;
