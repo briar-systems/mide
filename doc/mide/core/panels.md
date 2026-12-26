@@ -83,6 +83,7 @@ Source: [`src/core/panels.mach`](../../../src/core/panels.mach)
 | [`scrolled`](#scrolled) | tell a panel's program which rows are on screen, once it has been drawn with any |
 | [`near`](#near) | ask for the rows on screen and a page either side of them, those that are not filled |
 | [`again`](#again) | ask at once for the rows of each panel on screen whose program let go of them, so they are filled before the panel is drawn again and it does not blink |
+| [`undraw`](#undraw) | a frame begins, and no panel is on screen until it is drawn in it |
 | [`owes`](#owes) | whether a panel owes its program where the cursor went: it moved to a row not filled yet, and is told once the fill brings it in |
 | [`choose_detail`](#choose_detail) | the detail's row the cursor is on, a chosen one's id going to the program |
 | [`header_at`](#header_at) | where the header of a sheet's columns goes: before its first row set in them, or NONE when it has none or no columns |
@@ -408,7 +409,7 @@ a panel
 | `resized` | `u32` | the function called with the width as it changes |
 | `top` | `usize` | the first of the rows on screen, among those shown, as it was last drawn |
 | `tall` | `usize` | how many rows the screen has room for, 0 until it is drawn |
-| `drawn` | `bool` | it was drawn since its program was last answered, so it is on screen now |
+| `drawn` | `bool` | it was drawn in the last frame, so it is on screen now |
 | `scrolled` | `u32` | the function called with the first and last row on screen as they change |
 | `seen_at` | `[2]usize` | the rows scrolled was last called with, or would have been |
 | `dwidth` | `usize` | the cells a row of its detail has, beside the rows or in a box, 0 until it is drawn |
@@ -859,7 +860,7 @@ tell a panel's program the width its detail is drawn at, once it has been drawn
 ### look
 
 ```mach
-pub fun look(p: *Panel, first: usize, n: usize)
+pub fun look(p: *Panel, first: usize, n: usize) bool
 ```
 
 a panel is drawn with these rows on screen, which its program is told when they are not the
@@ -870,6 +871,7 @@ ones it was told of
 | `p` | the panel |
 | `first` | the first of them, among the rows shown |
 | `n` | how many the screen has room for |
+| **returns** | whether its program is told, which may lay the rows out anew |
 
 ### scrolled
 
@@ -890,11 +892,23 @@ ask for the rows on screen and a page either side of them, those that are not fi
 ### again
 
 ```mach
-pub fun again()
+pub fun again() bool
 ```
 
 ask at once for the rows of each panel on screen whose program let go of them, so they are
 filled before the panel is drawn again and it does not blink
+
+| Parameter | |
+| :--- | :--- |
+| **returns** | whether one of them has none of its rows until those asked for come in |
+
+### undraw
+
+```mach
+pub fun undraw()
+```
+
+a frame begins, and no panel is on screen until it is drawn in it
 
 ### owes
 

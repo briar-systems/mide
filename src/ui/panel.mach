@@ -559,8 +559,9 @@ pub fun view(a: *App, leaf: usize, r: geom.Rect) {
     # the rows on screen and a page either side are filled, when they are not, the screen
     # taken where it scrolls to for a cursor to be seen, which is from the next frame
     val page: usize = geom.max(list.area.h, 0)::usize;
-    panels.look(p, panels.sight(p, list.first, page), page);
-    panels.near(p);
+    # a program told of them may lay them out anew, so they are asked for once it was, by
+    # panels.again
+    if (!panels.look(p, panels.sight(p, list.first, page), page)) { panels.near(p); }
     if (p.reveal) {
         rows.reveal(u, ?list, cur);
         p.reveal = false;
