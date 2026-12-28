@@ -461,8 +461,12 @@ fun begin(argc: i64, argv: **u8) i64 {
 
     var wait: i64 = 0;
     for (!a.quit) {
-        val got: res[io.Input, session.Error] = session.poll(?s, wait);
-        if (sel got.err) { ret 3; }
+        # input the last frame kept goes before anything newer, which stays unread for now
+        val owed: bool = app.owed(?a);
+        if (!owed) {
+            val got: res[io.Input, session.Error] = session.poll(?s, wait);
+            if (sel got.err) { ret 3; }
+        }
         # what woke the loop is taken off the queue, or it would wake it again at once
         val drained: res[bool, io_error.Error] = events.wait(?src, 0);
         for {
@@ -475,9 +479,9 @@ fun begin(argc: i64, argv: **u8) i64 {
         if (a.quit) { brk; }
 
         # what an agent sends joins what the terminal sent
-        agent.before(?a);
+        if (!owed) { agent.before(?a); }
         var in: io.Input = session.input(?s);
-        app.resume(?a, ?in);
+        if (owed) { app.resume(?a, ?in); }
         ui.begin(?u, in);
         shell.frame(?a);
         val out: io.Output = ui.end(?u);
@@ -495,8 +499,8 @@ fun begin(argc: i64, argv: **u8) i64 {
         val due: i64 = run.due();
         if (due >= 0 && due < wait) { wait = due; }
         # nor is the state of a project that is owed a write
-        val owed: i64 = resume.due();
-        if (owed >= 0 && owed < wait) { wait = owed; }
+        val write: i64 = resume.due();
+        if (write >= 0 && write < wait) { wait = write; }
     }
     # what a project is as the editor ends is what it opens to next
     resume.leave(?a);
