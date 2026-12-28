@@ -1,6 +1,6 @@
 [project]
 id = "mide"
-version = "0.24.3"
+version = "0.24.4"
 mach = "^8.24.0"
 src = "src"
 work = "out/{target.name}/{profile.name}"
@@ -87,17 +87,17 @@ pin = "d97e300f83e627117bd6262527715a6aae37eafe"
 
 [dep.git]
 git = "https://github.com/briar-systems/mach-git"
-version = "^0.7.0"
-pin = "23ab34f4593b00d7e21ccba6e32a4e06493e1654"
+version = "^0.10.1"
+pin = "a9435c00b8416906187834d14cc01994fe887f0e"
 
 [dep.deflate]
-pin = "09260e1c617a64dd5c800f061bbd66e0e4ec15a4"
+pin = "4c6980e8d8fdf7db5cf7eb3f93eaa797d807530a"
 
 [dep.fetch]
-pin = "b2628226a04ef6cf20dcf01fc14ba31611040d1b"
+pin = "0aaccb024891f7363a02722976eab3fb19b35259"
 
 [dep.http]
-pin = "799930006e289c883de6fa9f5b79454b01e1dca1"
+pin = "e27e9aff4938377407b0a6977c2c373042d4af75"
 
 [dep.pki]
 pin = "6117a5b39808402d57b71076533798c2bae0281d"
@@ -107,15 +107,21 @@ pin = "db176959068e4957d39ab71e1c5a6d84bc6b63bd"
 
 [dep.tls]
 git = "https://github.com/briar-systems/mach-tls"
-version = "^0.20.0"
-pin = "5aa1616b52ba98aa34afaac08b7678e6abfa44d6"
+version = "^0.21.3"
+pin = "3edabbb0233a7d84240b40bba257bb58abe4ecf5"
 
 [dep.crypto]
 git = "https://github.com/briar-systems/mach-crypto"
-version = "^0.31.0"
-pin = "7dbb0693d7af86083b498649c33697486bc247f9"
+version = "^0.31.5"
+pin = "dbc4dd6e93140ded63bbf9d5aae3c1b9d44a8771"
 
 [dep.vt]
 git = "https://github.com/briar-systems/mach-vt"
 version = "^0.1.0"
 pin = "b34eb68fec202b4e4bba7dc78275df4856979c63"
+
+[dep.quic]
+pin = "e708489d7c61536cab20885f1e83487b7fbe3ff5"
+
+[dep.zstd]
+pin = "8731fec92710a0e3dce457767d4370c39b242e3f"
