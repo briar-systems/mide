@@ -631,6 +631,20 @@ pub rec Where {
     more:    usize;
 }
 
+# input of one frame that is acted on in another
+# ---
+# keys:  the keys, in their order
+# paste: pasted text, which came after them
+pub rec Kept {
+    keys:  Vector[io.Key];
+    paste: Bytes;
+}
+
+# nothing kept
+fun kept() Kept {
+    ret Kept{keys: mem.list[io.Key](), paste: mem.list[u8]()};
+}
+
 # everything the editor is
 # ---
 # u:          the ui
@@ -698,10 +712,11 @@ pub rec Where {
 # shaping:    the file a format was asked for, owned, or nil
 # dbg:        the debugger
 # outline:    the outline view's symbols
-# later:      keys of a frame kept for the one after, so a burst is acted on in its order
-# turn:       the keys of this frame, those kept from the last one first
+# later:      input of a frame kept for the one after, so a burst is acted on in its order
+# turn:       what was kept, while the frame it was kept for runs
 # wanted:     commands asked for by name, run with the frame's keys and before them
-# waited:     the last frame's keys were kept for this one, as a box had just gone
+# waited:     the last frame's input was kept for this one, as a box had just gone or the keyboard
+#             was on its way to another pane
 # guests:     the agents at work in the editor, each with its place
 # shells:     what the commands they ran wrote, which the Agent Shell view shows
 # moves:      how many moves the guests have made
@@ -786,8 +801,8 @@ pub rec App {
     shaping:    str;
     dbg:        Debug;
     outline:    Outline;
-    later:      Vector[io.Key];
-    turn:       Vector[io.Key];
+    later:      Kept;
+    turn:       Kept;
     wanted:     Vector[usize];
     asked:      Asked;
     status:     Bytes;
@@ -868,7 +883,7 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.trail        = mem.list[lsp.Location]();
     a.shaping      = nil;
     a.outline      = Outline{rows: mem.list[Symbol]()};
-    a.later        = mem.list[io.Key]();
+    a.later        = kept();
     a.wanted       = mem.list[usize]();
     a.asked.owner  = 0;
     a.asked.then   = nil;
@@ -884,7 +899,7 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.moves        = 0;
     a.met          = 0;
     a.watched      = Watched{};
-    a.turn         = mem.list[io.Key]();
+    a.turn         = kept();
     a.set.filter   = mem.list[u8]();
     a.filing.at    = nil;
     a.filing.title = mem.list[u8]();
@@ -1185,18 +1200,30 @@ pub fun reach(a: *App, leaf: usize) {
     used(a, leaf);
 }
 
-# put the keys kept from the last frame before this frame's
+# whether the last frame kept input for the next, which then takes nothing newer
+pub fun owed(a: *App) bool {
+    ret a.later.keys.len > 0 || a.later.paste.len > 0;
+}
+
+# give a frame the input the last one kept, in place of what is in it
+#
+# nothing newer goes in with it, or a paste or a click would overtake the keys that came
+# before it.
 # ---
-# a:  the app
-# in: the frame's input, its keys replaced by the joined list
+# a:  the app, which owes a frame input
+# in: the frame's input, its size left as it is
 pub fun resume(a: *App, in: *io.Input) {
-    if (a.later.len == 0) { ret; }
-    a.turn.len = 0;
-    mem.put_all[io.Key](?a.turn, a.later.data, a.later.len);
-    mem.put_all[io.Key](?a.turn, in.keys, in.nkeys);
-    a.later.len = 0;
-    in.keys     = a.turn.data;
-    in.nkeys    = a.turn.len;
+    val turn: Kept = a.later;
+    a.later           = a.turn;
+    a.turn            = turn;
+    a.later.keys.len  = 0;
+    a.later.paste.len = 0;
+
+    in.keys   = a.turn.keys.data;
+    in.nkeys  = a.turn.keys.len;
+    in.paste  = a.turn.paste.data;
+    in.npaste = a.turn.paste.len;
+    in.nmouse = 0;
 }
 
 # a pane's widget holds the keyboard, unless it is already on its way elsewhere

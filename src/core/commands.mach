@@ -760,21 +760,30 @@ fun flush(a: *App, text: *Bytes) {
     text.len = 0;
 }
 
-# keep the keys of this frame from an index on for the frame after, in their order
+# keep the keys of this frame from an index on for the frame after, in their order, and
+# the paste, which comes after them
 fun hold(a: *App, from: usize) {
-    val u:   *ui.Ui = a.u;
-    var any: bool   = false;
-    var i:   usize  = from;
+    val u: *ui.Ui = a.u;
+    var i: usize  = from;
     for (i < u.in.nkeys) {
-        val k: *io.Key = ui.key_at(u, i);
-        if (k != nil) {
-            mem.push[io.Key](?a.later, @k);
+        if (!u.taken.data[i]) {
+            mem.push[io.Key](?a.later.keys, u.in.keys[i]);
             ui.take_at(u, i);
-            any = true;
         }
         i = i + 1;
     }
-    if (any) { ui.redraw(u); }
+    mem.put(?a.later.paste, u.in.paste, u.in.npaste);
+    u.in.npaste = 0;
+    if (app.owed(a)) { ui.redraw(u); }
+}
+
+# how many of this frame's keys a box can act on before it is drawn again: a run of text
+# when it has a field to type in, else one, as that one may close it or move what it shows
+fun boxful(u: *ui.Ui) usize {
+    var n: usize = 0;
+    for (u.typed && n < u.in.nkeys && io.is_text(u.in.keys[n])) { n = n + 1; }
+    if (n == 0 && u.in.nkeys > 0) { ret 1; }
+    ret n;
 }
 
 # run this frame's keys, in order: a bound chord its command, text into the document
@@ -789,19 +798,18 @@ pub fun dispatch(a: *App) {
         # under it takes a key yet: what came since waits the one frame, and no more than one
         val wait: bool = !boxed && !a.menu.open && !a.waited;
         a.waited = wait;
-        var i: usize = 0;
-        for (wait && i < u.in.nkeys) {
-            if (!u.taken.data[i]) {
-                mem.push[io.Key](?a.later, u.in.keys[i]);
-                ui.take_at(u, i);
-                ui.redraw(u);
-            }
-            i = i + 1;
-        }
+        if (wait)                                             { hold(a, 0); }
+        or ((boxed || a.menu.open) && boxful(u) < u.in.nkeys) { hold(a, boxful(u)); }
         ret;
     }
-    a.waited = false;
     if (boxed) {
+        a.waited = false;
+        hold(a, 0);
+        ret;
+    }
+    # nor does a pane the keyboard is on its way to have it before this frame is drawn
+    a.waited = a.refocus && !a.waited && (u.in.nkeys > 0 || u.in.npaste > 0);
+    if (a.waited) {
         hold(a, 0);
         ret;
     }
@@ -1429,4 +1437,63 @@ test names__the_words_the_editors_own_commands_are_under_are_taken {
     # a word an extension's command is under is not the editor's
     add(Command{name: "lua.run", title: "Lua: Run", keys: "", scope: APP, owner: 3});
     if (names("lua")) { ret 3; }
+}
+
+test dispatch__a_box_has_one_key_a_frame_and_what_follows_waits_for_it_to_go {
+    var al: A.Allocator;
+    val m:  err[A.Error] = page.make(?al);
+    if (sel m.err) { ret 1; }
+    mem.a = ?al;
+    var u: ui.Ui;
+    var a: App;
+    ui.init(?u, ?al);
+    app.init(?a, ?u, nil);
+
+    # a box that was drawn last frame is over the panes in this one
+    ui.begin(?u, io.Input{cols: 80, rows: 24});
+    ui.end_layer(?u, ui.begin_layer(?u, 7));
+    ui.end(?u);
+    var keys: [2]io.Key;
+    keys[0].code  = io.KEY_ENTER;
+    keys[1].code  = 'x';
+    a.prompt.open = true;
+    ui.begin(?u, io.Input{cols: 80, rows: 24, keys: ?keys[0], nkeys: 2});
+    dispatch(?a);
+    if (u.taken.data[0] || !u.taken.data[1]) { ret 2; }
+    if (!app.owed(?a))                       { ret 3; }
+
+    # it went, and what comes next waits for the panes, the paste as well
+    ui.end_layer(?u, ui.begin_layer(?u, 7));
+    ui.end(?u);
+    a.prompt.open = false;
+    var in: io.Input = io.Input{cols: 80, rows: 24};
+    app.resume(?a, ?in);
+    if (in.nkeys != 1 || in.keys[0].code != 'x' || app.owed(?a)) { ret 4; }
+    in.paste  = "ab";
+    in.npaste = 2;
+    ui.begin(?u, in);
+    dispatch(?a);
+    ui.end(?u);
+    if (a.later.keys.len != 1 || a.later.paste.len != 2 || u.in.npaste != 0) { ret 5; }
+
+    # a frame given what was kept has nothing newer, and keeps its size
+    var next: io.Input = io.Input{cols: 80, rows: 24, nmouse: 3};
+    app.resume(?a, ?next);
+    if (next.nkeys != 1 || next.npaste != 2 || next.paste[1] != 'b') { ret 6; }
+    if (next.nmouse != 0 || next.cols != 80)                         { ret 7; }
+
+    # a pane the keyboard is on its way to has it a frame later, and no more than one
+    ui.begin(?u, io.Input{cols: 80, rows: 24});
+    dispatch(?a);
+    ui.end(?u);
+    a.refocus = true;
+    ui.begin(?u, next);
+    dispatch(?a);
+    ui.end(?u);
+    if (a.later.keys.len != 1 || a.later.paste.len != 2) { ret 8; }
+    app.resume(?a, ?next);
+    ui.begin(?u, next);
+    dispatch(?a);
+    # the key is a view's to act on first, and the paste comes after it
+    if (a.later.keys.len != 0 || a.later.paste.len != 2) { ret 9; }
 }

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.3] - 2026-12-28
+
+### Fixed
+
+- Keys, pastes and clicks that reach mide at once are acted on in the order they came, in the editor, in boxes and in terminals (#239). An enter right behind a paste came before it, so a command pasted into a terminal was not run, and keys typed right behind the enter that closes a box were lost. Needs loom 0.4.2, which this takes.
+
 ## [0.24.2] - 2026-12-26
 
 ### Fixed
@@ -457,7 +463,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An MCP server through which an agent reads, edits, runs and draws in the editor the user is watching.
 - Builds for Linux (x86_64, aarch64, riscv64), macOS (x86_64, aarch64) and Windows (x86_64).
 
-[Unreleased]: https://github.com/briar-systems/mide/compare/v0.24.2...HEAD
+[Unreleased]: https://github.com/briar-systems/mide/compare/v0.24.3...HEAD
+[0.24.3]: https://github.com/briar-systems/mide/compare/v0.24.2...v0.24.3
 [0.24.2]: https://github.com/briar-systems/mide/compare/v0.24.1...v0.24.2
 [0.24.1]: https://github.com/briar-systems/mide/compare/v0.23.0...v0.24.1
 [0.23.0]: https://github.com/briar-systems/mide/compare/v0.22.1...v0.23.0

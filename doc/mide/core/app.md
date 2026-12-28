@@ -43,6 +43,7 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | [`Guest`](#guest) | `rec` | another at work in the editor beside the user: an agent, with a place of its own |
 | [`Watched`](#watched) | `rec` | whose file the Agent File view shows |
 | [`Where`](#where) | `rec` | where the user is: the pane with the keyboard, and in a document the cursor and its text |
+| [`Kept`](#kept) | `rec` | input of one frame that is acted on in another |
 | [`App`](#app) | `rec` | everything the editor is |
 | [`Keeper`](#keeper) | `rec` | what the module that keeps projects does for the rest, which cannot name it, as it reaches the views |
 
@@ -76,7 +77,8 @@ Uses types from [`mide.core.config`](config.md), [`mide.core.files`](files.md), 
 | [`holds`](#holds) | whether a pane holds a tab of a kind |
 | [`focus`](#focus) | move the keyboard to a pane, unfolding it |
 | [`reach`](#reach) | move the keyboard to a pane as it stands, folded or not |
-| [`resume`](#resume) | put the keys kept from the last frame before this frame's |
+| [`owed`](#owed) | whether the last frame kept input for the next, which then takes nothing newer |
+| [`resume`](#resume) | give a frame the input the last one kept, in place of what is in it |
 | [`holding`](#holding) | a pane's widget holds the keyboard, unless it is already on its way elsewhere |
 | [`used`](#used) | note the pane the keyboard is in, and what that makes it for documents |
 | [`name`](#name) | a path as the interface names it: under its folder when it is in one, whole otherwise |
@@ -815,6 +817,22 @@ where the user is: the pane with the keyboard, and in a document the cursor and 
 | `head` | `Pos` | where the primary cursor is |
 | `more` | `usize` | how many cursors there are |
 
+### Kept
+
+```mach
+pub rec Kept {
+    keys:  Vector[loom.core.io.Key];
+    paste: Bytes;
+}
+```
+
+input of one frame that is acted on in another
+
+| Field | Type | |
+| :--- | :--- | :--- |
+| `keys` | `Vector[loom.core.io.Key]` | the keys, in their order |
+| `paste` | `Bytes` | pasted text, which came after them |
+
 ### App
 
 ```mach
@@ -884,8 +902,8 @@ pub rec App {
     shaping:    str;
     dbg:        Debug;
     outline:    Outline;
-    later:      Vector[loom.core.io.Key];
-    turn:       Vector[loom.core.io.Key];
+    later:      Kept;
+    turn:       Kept;
     wanted:     Vector[usize];
     asked:      Asked;
     status:     Bytes;
@@ -979,10 +997,10 @@ everything the editor is
 | `shaping` | `str` | the file a format was asked for, owned, or nil |
 | `dbg` | `Debug` | the debugger |
 | `outline` | `Outline` | the outline view's symbols |
-| `later` | `Vector[loom.core.io.Key]` | keys of a frame kept for the one after, so a burst is acted on in its order |
-| `turn` | `Vector[loom.core.io.Key]` | the keys of this frame, those kept from the last one first |
+| `later` | `Kept` | input of a frame kept for the one after, so a burst is acted on in its order |
+| `turn` | `Kept` | what was kept, while the frame it was kept for runs |
 | `wanted` | `Vector[usize]` | commands asked for by name, run with the frame's keys and before them |
-| `waited` | `bool` | the last frame's keys were kept for this one, as a box had just gone |
+| `waited` | `bool` | the last frame's input was kept for this one, as a box had just gone or the keyboard was on its way to another pane |
 | `guests` | `Vector[Guest]` | the agents at work in the editor, each with its place |
 | `shells` | `mide.ui.shells.Shells` | what the commands they ran wrote, which the Agent Shell view shows |
 | `moves` | `u64` | how many moves the guests have made |
@@ -1274,18 +1292,29 @@ pub fun reach(a: *App, leaf: usize)
 
 move the keyboard to a pane as it stands, folded or not
 
+### owed
+
+```mach
+pub fun owed(a: *App) bool
+```
+
+whether the last frame kept input for the next, which then takes nothing newer
+
 ### resume
 
 ```mach
 pub fun resume(a: *App, in: *loom.core.io.Input)
 ```
 
-put the keys kept from the last frame before this frame's
+give a frame the input the last one kept, in place of what is in it
+
+nothing newer goes in with it, or a paste or a click would overtake the keys that came
+before it.
 
 | Parameter | |
 | :--- | :--- |
-| `a` | the app |
-| `in` | the frame's input, its keys replaced by the joined list |
+| `a` | the app, which owes a frame input |
+| `in` | the frame's input, its size left as it is |
 
 ### holding
 
