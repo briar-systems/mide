@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.4] - 2026-12-28
+
+### Fixed
+
+- Refreshing extension indexes and downloading extensions no longer leave two file descriptors open per HTTPS repository on Linux. This takes git 0.10.1 with fetch 0.9.2 (#241).
+
 ## [0.24.3] - 2026-12-28
 
 ### Fixed
