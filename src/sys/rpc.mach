@@ -26,6 +26,8 @@ use std.types.string.str_len;
 # ---
 # child: the process
 # live:  it was started and has not been stopped
+# peak:  largest frame queued for this child
+# lost:  a message could not be queued, so the stream must end
 # raw:   what it wrote that is not yet read as messages
 # body:  the bytes of the message last handed over, which its tree points into
 # msg:   that message
@@ -34,6 +36,8 @@ use std.types.string.str_len;
 pub rec Peer {
     child: proc.Child;
     live:  bool;
+    peak:  usize;
+    lost:  bool;
     raw:   Bytes;
     body:  Bytes;
     msg:   js.Doc;
@@ -44,6 +48,7 @@ pub rec Peer {
 # set up with no child
 pub fun init(p: *Peer) {
     p.live = false;
+    p.lost = false;
     p.held = false;
     p.raw  = mem.list[u8]();
     p.body = mem.list[u8]();
@@ -60,51 +65,75 @@ pub fun init(p: *Peer) {
 pub fun start(p: *Peer, argv: *str, n: usize, cwd: str) bool {
     p.raw.len  = 0;
     p.junk.len = 0;
-    p.live     = proc.start(?p.child, argv, n, nil, cwd, false);
-    ret p.live;
+    p.peak     = 0;
+    p.lost     = false;
+    if (!proc.start(?p.child, argv, n, nil, cwd, false)) { ret false; }
+    if (!proc.spout(?p.child)) {
+        proc.stop(?p.child);
+        ret false;
+    }
+    p.live = true;
+    ret true;
 }
 
 # how much of the end of the child's error stream is kept
 val KEPT: usize = 1024;
 
-# the last line the child wrote to its error stream, which says why one that ended did
+# the queue failure or last line from the child's error stream
 # ---
 # p:   the peer
 # out: receives the line, nothing when it wrote none
 pub fun why(p: *Peer, out: *Bytes) {
+    if (p.lost) {
+        mem.puts(out, "could not queue a message to the server");
+        ret;
+    }
     if (p.live) { proc.take(p.child.errs, ?p.junk); }
     var e: usize = p.junk.len;
     for (e > 0 && p.junk.data[e - 1] <= ' ') { e = e - 1; }
     var b: usize = e;
     for (b > 0 && p.junk.data[b - 1] != '\n') { b = b - 1; }
-    if (e > b) { mem.put(out, ?p.junk.data[b], e - b); }
+    if (e > b)                           { mem.put(out, ?p.junk.data[b], e - b); }
+    or (p.live && proc.broken(?p.child)) { mem.puts(out, "server closed its input"); }
 }
 
 # end the child
 pub fun stop(p: *Peer) {
     if (p.held) { js.free(?p.msg); }
     p.held = false;
-    if (p.live) { proc.stop(?p.child); }
+    if (p.live) {
+        if (!p.lost) { proc.finish(?p.child); }
+        proc.stop(?p.child);
+    }
     p.live = false;
 }
 
-# whether the child has gone and everything it wrote was read
+# whether the stream failed or the child exited and next has drained it
+# ---
+# p:   the peer, after next returned nil
+# ret: whether to stop the peer
 pub fun gone(p: *Peer) bool {
-    ret !p.live || proc.exited(?p.child) && proc.over(p.child.out) && p.raw.len == 0;
+    ret !p.live || p.lost || proc.broken(?p.child) || proc.exited(?p.child) && proc.over(p.child.out);
 }
 
-# send one message
+# allow a full document of any size, but not endless updates to a stalled peer
+val BACKLOG: usize = 64 * 1024 * 1024;
+
+# queue one complete message without waiting for the child
 # ---
 # p:    the peer
-# body: the message's json
+# body: the message's json, copied before returning
 pub fun send(p: *Peer, body: *Bytes) {
-    if (!p.live) { ret; }
+    if (!p.live || p.lost) { ret; }
     var head: Bytes = mem.list[u8]();
     mem.puts(?head, "Content-Length: ");
     mem.puti(?head, body.len::i64);
     mem.puts(?head, "\r\n\r\n");
-    proc.send(?p.child, head.data, head.len);
-    proc.send(?p.child, body.data, body.len);
+    val size: usize = head.len + body.len;
+    if (size > p.peak) { p.peak = size; }
+
+    # never continue after dropping a frame: later edits depend on it
+    p.lost = !proc.send(?p.child, head.data, head.len, body.data, body.len, p.peak + BACKLOG);
     mem.drop[u8](?head);
 }
 
@@ -152,7 +181,7 @@ pub fun cut(raw: *Bytes, body: *Bytes) bool {
 pub fun next(p: *Peer) *js.Value {
     if (p.held) { js.free(?p.msg); }
     p.held = false;
-    if (!p.live) { ret nil; }
+    if (!p.live || p.lost) { ret nil; }
     proc.take(p.child.out, ?p.raw);
     proc.take(p.child.errs, ?p.junk);
     if (p.junk.len > KEPT) { mem.cut[u8](?p.junk, 0, p.junk.len - KEPT); }
@@ -179,4 +208,41 @@ test cut__takes_whole_messages_and_waits_for_the_rest {
     if (cut(?raw, ?body))                                          { ret 3; }
     mem.puts(?raw, ":1}");
     if (!cut(?raw, ?body) || body.len != 7 || raw.len != 0) { ret 4; }
+}
+
+$if ($mach.build.sys == $mach.sys.linux) {
+    #[testing]
+    use mide.base.clock;
+    #[testing]
+    use std.system.os;
+
+    test send__a_closed_input_ends_the_peer_even_if_the_child_stays_alive {
+        var al:   A.Allocator;
+        val made: err[A.Error] = page.make(?al);
+        if (sel made.err) { ret 1; }
+        mem.a = ?al;
+        os.ignore_sigpipe();
+        var q: os.IoQueue;
+        if (os.io_queue_create(?q) < 0) { ret 2; }
+        proc.queue = ?q;
+        fin { os.io_queue_close(?q); }
+
+        # the first message confirms the child has closed its input
+        var argv: [3]str = [3]str{"sh", "-c", "exec 0<&-; printf 'Content-Length: 2\r\n\r\n{}'; exec sleep 30"};
+        var p:    Peer;
+        init(?p);
+        if (!start(?p, ?argv[0], 3, nil)) { ret 3; }
+        fin { stop(?p); }
+        val until: i64 = clock.now() + 5000;
+        for (next(?p) == nil) {
+            if (clock.now() >= until) { ret 4; }
+            os.io_queue_wait(?q, 10);
+        }
+        send(?p, ?p.body);
+        for (!gone(?p)) {
+            if (clock.now() >= until) { ret 5; }
+            os.io_queue_wait(?q, 10);
+        }
+        if (proc.exited(?p.child)) { ret 6; }
+    }
 }

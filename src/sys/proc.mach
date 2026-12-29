@@ -6,8 +6,8 @@
 # thread allocates nothing, so the one allocator stays with the main thread.
 #
 # a Child is a process with its output, and its error stream when that is kept apart,
-# behind pipes and its input open to write to. a write to a child blocks until it is
-# taken, which is safe because the child's output is always being read.
+# behind pipes. only a worker writes its input: a child may fill both its pipe and the
+# reader's buffer before reading anything itself.
 
 use mide.base.mem;
 use mide.base.mem.Bytes;
@@ -18,6 +18,7 @@ use std.collections.vector.Vector;
 use std.memory;
 use std.process.env;
 use std.process.exec;
+use std.sync.atomic;
 use std.sync.condition;
 use std.sync.mutex;
 use std.sync.thread;
@@ -43,7 +44,7 @@ $or ($mach.build.sys == $mach.sys.darwin) {
 
 val ROOM:  usize = 65536;   # bytes a pipe holds until the main loop takes them
 val CHUNK: usize = 16384;   # bytes read at a time
-val POUR:  usize = 524288;  # bytes a spout holds for a reader that has not taken them
+val POUR:  usize = 524288;  # bytes of lines a spout holds for a slow reader
 
 # the queue a reader wakes when it has something, set once by main
 pub var queue: *os.IoQueue = nil;
@@ -53,41 +54,44 @@ pub var queue: *os.IoQueue = nil;
 # a stream is whatever its read can read from: a pipe's end by default, or a socket, which
 # not every system reads as it reads a file.
 # ---
-# fd:   the reading end
-# read: reads from it, giving the bytes read, 0 at its end or less on a failure
-# shut: closes it
-# lock: guards data, len and over
-# data: bytes read and not yet taken
-# len:  how many
-# over: the stream ended and the thread is gone
+# fd:      the reading end
+# read:    reads from it, giving the bytes read, 0 at its end or less on a failure
+# shut:    closes it
+# lock:    guards the buffer, closing and completion
+# data:    bytes read and not yet taken
+# len:     how many
+# closing: the main loop no longer wants bytes or wakes
+# over:    the reader has finished with the stream
 pub rec Pipe {
-    fd:   usize;
-    read: fun(usize, *u8, usize) i64;
-    shut: fun(usize);
-    lock: mutex.Mutex;
-    data: [ROOM]u8;
-    len:  usize;
-    over: bool;
+    fd:      usize;
+    read:    fun(usize, *u8, usize) i64;
+    shut:    fun(usize);
+    lock:    mutex.Mutex;
+    data:    [ROOM]u8;
+    len:     usize;
+    closing: bool;
+    over:    bool;
 }
 
-# one stream being written by a thread of its own, so that a reader that stops reading
-# holds up nobody but itself: what it has no room for is not written
+# one stream written by a worker, with its queue owned by the main loop
 # ---
-# fd:   the writing end
-# lock: guards data, len, shut and gone
-# more: wakes the writer when there is something to write or it is to end
-# data: bytes waiting to be written
-# len:  how many
-# shut: nothing more is to be written: the writer ends once data is empty
-# gone: the writer has ended and the end is closed
+# fd:     the writing end, closed by the worker
+# lock:   guards the queue and shutdown
+# more:   wakes the writer for data or shutdown
+# data:   bytes appended in order, grown and freed only by the main loop
+# at:     first byte not yet taken by the writer
+# shut:   accept no more input, close once the queue is empty
+# gone:   the writer has closed the stream
+# owners: main loop and writer, released independently after their last unlock
 pub rec Spout {
-    fd:   usize;
-    lock: mutex.Mutex;
-    more: condition.Condition;
-    data: [POUR]u8;
-    len:  usize;
-    shut: bool;
-    gone: bool;
+    fd:     usize;
+    lock:   mutex.Mutex;
+    more:   condition.Condition;
+    data:   Bytes;
+    at:     usize;
+    shut:   bool;
+    gone:   bool;
+    owners: i64;
 }
 
 # all of a child's input, written by a thread and then closed, so that a program that
@@ -110,8 +114,8 @@ pub rec Meal {
 # ---
 # run:   its handle
 # stdin: the writing end of its input
-# fed:   its input is still open, and is written to from here
-# feed:  what writes its input when that is not written from here, or nil
+# fed:   the child record still owns the open writing end
+# feed:  the worker that writes queued input, or nil
 # meal:  all of its input, being written by a thread, or nil
 # out:   its output
 # errs:  its error stream, or nil when that goes to out
@@ -138,21 +142,26 @@ fun pump(arg: *u8) {
         var at: usize = 0;
         for (at < n::usize) {
             mutex.lock(?p.lock);
+            if (p.closing) {
+                p.over = true;
+                mutex.unlock(?p.lock);
+                ret;
+            }
             var take: usize = ROOM - p.len;
             if (take > n::usize - at) { take = n::usize - at; }
             if (take > 0)             { memory.copy[u8](?p.data[p.len], ?chunk[at], take); }
             p.len = p.len + take;
+            os.io_queue_wake(queue);
             mutex.unlock(?p.lock);
             at = at + take;
-            os.io_queue_wake(queue);
             # a full pipe waits for the main loop to empty it
             if (at < n::usize) { os.sleep(1000000); }
         }
     }
     mutex.lock(?p.lock);
     p.over = true;
+    if (!p.closing) { os.io_queue_wake(queue); }
     mutex.unlock(?p.lock);
-    os.io_queue_wake(queue);
 }
 
 fun read_fd(fd: usize, to: *u8, n: usize) i64 {
@@ -184,14 +193,18 @@ pub fun listen(fd: usize) *Pipe {
 # ret:  the pipe, or nil when no thread could be started
 pub fun listen_to(fd: usize, read: fun(usize, *u8, usize) i64, shut: fun(usize)) *Pipe {
     val got: res[*Pipe, A.Error] = A.allocate[Pipe](mem.a, 1);
-    if (sel got.err) { ret nil; }
+    if (sel got.err) {
+        shut(fd);
+        ret nil;
+    }
     val p: *Pipe = got.ok;
-    p.fd   = fd;
-    p.read = read;
-    p.shut = shut;
-    p.lock = mutex.make();
-    p.len  = 0;
-    p.over = false;
+    p.fd      = fd;
+    p.read    = read;
+    p.shut    = shut;
+    p.lock    = mutex.make();
+    p.len     = 0;
+    p.closing = false;
+    p.over    = false;
 
     var t:       thread.Thread;
     val started: thread.Operation = thread.spawn_with(pump, p::*u8, ?t);
@@ -228,18 +241,35 @@ pub fun over(p: *Pipe) bool {
     ret done;
 }
 
+# let a reader reach the end even when nobody will take the last bytes
+# ---
+# p:   the pipe, if any
+# ret: whether the stream ended
+fun discard(p: *Pipe) bool {
+    if (p == nil) { ret true; }
+    mutex.lock(?p.lock);
+    p.len = 0;
+    val done: bool = p.over;
+    mutex.unlock(?p.lock);
+    ret done;
+}
+
 # stop reading a stream whose writers are gone or going
 #
-# the thread ends when the last writer closes. one that has not ended after a moment is
-# left running with its pipe, which costs the pipe's memory and nothing else.
+# a reader still blocked after a moment keeps its pipe but must never wake
+# the loop again, even if another process inherited the writing end.
+# ---
+# p: the pipe, if any
 pub fun hang_up(p: *Pipe) {
     if (p == nil) { ret; }
+    mutex.lock(?p.lock);
+    p.closing = true;
+    p.len     = 0;
+    mutex.unlock(?p.lock);
+
     var tries: usize = 0;
     for (tries < 200) {
-        mutex.lock(?p.lock);
-        val done: bool = p.over;
-        mutex.unlock(?p.lock);
-        if (done) {
+        if (over(p)) {
             p.shut(p.fd);
             val gone: err[A.Error] = A.deallocate[Pipe](mem.a, p, 1);
             ret;
@@ -337,9 +367,7 @@ pub fun become(argv: *str, n: usize) {
 # merged: send its error stream to its output rather than keeping it apart
 # ret:    whether it started
 pub fun start(c: *Child, argv: *str, n: usize, env: *str, cwd: str, merged: bool) bool {
-    c.live = false;
-    c.out  = nil;
-    c.errs = nil;
+    @c = Child{};
     var cmd: Command;
     if (!command(?cmd, argv, n, env)) { ret false; }
     fin { mem.free(cmd.path); }
@@ -390,27 +418,42 @@ pub fun start(c: *Child, argv: *str, n: usize, env: *str, cwd: str, merged: bool
     c.run   = made.ok;
     c.stdin = in_w;
     c.fed   = true;
-    c.feed  = nil;
-    c.meal  = nil;
     c.out   = listen(out_r);
     if (!merged) { c.errs = listen(err_r); }
     c.live = true;
-    c.code = 0;
+    if (c.out == nil || !merged && c.errs == nil) {
+        stop(c);
+        ret false;
+    }
     ret true;
 }
 
+# release the record only after both owners are through with its lock
+# ---
+# s: the spout
+fun release(s: *Spout) {
+    if (atomic.fetch_sub(?s.owners, 1) == 1) { os.deallocate(s, $size_of(Spout)); }
+}
+
+# take a private chunk before releasing the lock. a blocked write must hold
+# neither the lock nor a pointer into the growable queue.
+# ---
+# arg: the spout
 fun drain(arg: *u8) {
     val s:     *Spout = arg::*Spout;
     var chunk: [CHUNK]u8;
     for {
         mutex.lock(?s.lock);
-        for (s.len == 0 && !s.shut) { condition.wait(?s.more, ?s.lock); }
-        var n: usize = s.len;
+        for (s.data.len == 0 && !s.shut) { condition.wait(?s.more, ?s.lock); }
+        var n: usize = s.data.len - s.at;
         if (n > CHUNK) { n = CHUNK; }
         if (n > 0) {
-            memory.copy[u8](?chunk[0], ?s.data[0], n);
-            memory.move[u8](?s.data[0], ?s.data[n], s.len - n);
-            s.len = s.len - n;
+            memory.copy[u8](?chunk[0], ?s.data.data[s.at], n);
+            s.at = s.at + n;
+            if (s.at == s.data.len) {
+                s.at       = 0;
+                s.data.len = 0;
+            }
         }
         mutex.unlock(?s.lock);
         if (n == 0) { brk; }
@@ -421,45 +464,67 @@ fun drain(arg: *u8) {
             if (w <= 0) { brk; }
             at = at + w::usize;
         }
-        if (at < n) {
-            # the reader is gone: nothing more can be written
-            mutex.lock(?s.lock);
-            s.shut = true;
-            s.len  = 0;
-            mutex.unlock(?s.lock);
-        }
+        if (at < n) { brk; }
     }
     os.close(s.fd);
+
+    # report an unexpected write failure, never wake a loop that has left
     mutex.lock(?s.lock);
+    if (!s.shut) { wake(); }
+    s.shut = true;
     s.gone = true;
     mutex.unlock(?s.lock);
-    wake();
+    release(s);
 }
 
-# have a child's input written by a thread, for input its program may never read
+# give a worker sole ownership of a child's input
 # ---
 # c:   the child, whose input is still open
-# ret: whether the thread started. the input is written as before when it did not
+# ret: whether the thread started. the input is still the caller's when it did not
 pub fun spout(c: *Child) bool {
-    if (!c.fed || c.feed != nil) { ret false; }
-    val got: res[*Spout, A.Error] = A.allocate[Spout](mem.a, 1);
-    if (sel got.err) { ret false; }
-    val s: *Spout = got.ok;
-    s.fd   = c.stdin;
-    s.lock = mutex.make();
-    s.more = condition.make();
-    s.len  = 0;
-    s.shut = false;
-    s.gone = false;
+    if (!c.fed) { ret false; }
+
+    # only the record can outlive the editor's allocator, not the queue
+    val s: *Spout = os.allocate($size_of(Spout));
+    if (s == nil) { ret false; }
+    @s = Spout{fd: c.stdin, lock: mutex.make(), more: condition.make(), data: mem.list[u8](), owners: 2};
     var t:       thread.Thread;
     val started: thread.Operation = thread.spawn_with(drain, s::*u8, ?t);
     if (sel started.err) {
-        val gone: err[A.Error] = A.deallocate[Spout](mem.a, s, 1);
+        os.deallocate(s, $size_of(Spout));
         ret false;
     }
     val loose: thread.Operation = thread.detach(?t);
     c.feed = s;
     c.fed  = false;
+    ret true;
+}
+
+# queue two spans together without waiting for the child
+# ---
+# c:     the child with an input worker
+# p:     first span, copied
+# n:     its length
+# tail:  second span, copied
+# m:     its length
+# limit: most bytes to leave queued
+# ret:   whether both were taken, never just a prefix
+pub fun send(c: *Child, p: *u8, n: usize, tail: *u8, m: usize, limit: usize) bool {
+    val s: *Spout = c.feed;
+    if (s == nil || n > limit || m > limit - n) { ret false; }
+    mutex.lock(?s.lock);
+    fin { mutex.unlock(?s.lock); }
+    val pending: usize = s.data.len - s.at;
+    if (s.shut || pending > limit - n - m) { ret false; }
+
+    # reclaim the consumed prefix without moving the whole queue on every write
+    if (s.at >= pending && s.at > 0) {
+        mem.cut[u8](?s.data, 0, s.at);
+        s.at = 0;
+    }
+    mem.put(?s.data, p, n);
+    mem.put(?s.data, tail, m);
+    condition.signal(?s.more);
     ret true;
 }
 
@@ -470,45 +535,59 @@ pub fun spout(c: *Child) bool {
 # n:   how long it is
 # ret: whether it was taken. it is not when the program has left too much unread
 pub fun pour(c: *Child, p: *u8, n: usize) bool {
-    val s: *Spout = c.feed;
-    if (s == nil) { ret false; }
-    mutex.lock(?s.lock);
-    val room: bool = !s.shut && s.len + n + 1 <= POUR;
-    if (room) {
-        memory.copy[u8](?s.data[s.len], p, n);
-        s.data[s.len + n] = '\n';
-        s.len             = s.len + n + 1;
-    }
-    mutex.unlock(?s.lock);
-    if (room) { condition.signal(?s.more); }
-    ret room;
+    ret send(c, p, n, "\n", 1, POUR);
 }
 
-# end the thread that writes a child's input, closing the input
-#
-# the thread ends when what it is writing is read or its reader is gone. one that has not
-# after a moment is left with its buffer, which costs that and nothing else.
+# whether the writer lost its reader or finished closing
+# ---
+# c:   the child
+# ret: true once no more input can reach the child
+pub fun broken(c: *Child) bool {
+    val s: *Spout = c.feed;
+    if (s == nil) { ret true; }
+    mutex.lock(?s.lock);
+    val done: bool = s.gone;
+    mutex.unlock(?s.lock);
+    ret done;
+}
+
+# give final messages a short chance to reach the child before stop kills it
+# ---
+# c: the child whose output is no longer needed
+pub fun finish(c: *Child) {
+    val s: *Spout = c.feed;
+    if (s == nil || broken(c)) { ret; }
+    mutex.lock(?s.lock);
+    s.shut = true;
+    condition.signal(?s.more);
+    mutex.unlock(?s.lock);
+
+    var tries: usize = 0;
+    for (tries < 50) {
+        val out:  bool = discard(c.out);
+        val errs: bool = discard(c.errs);
+        if (out && errs && broken(c)) { ret; }
+        os.sleep(1000000);
+        tries = tries + 1;
+    }
+}
+
+# abandon queued input, even if a reader outside the child's group holds the
+# writer in a system call. in that case it will release its own record.
+# ---
+# c: the child
 fun cork(c: *Child) {
     val s: *Spout = c.feed;
     if (s == nil) { ret; }
     c.feed = nil;
     mutex.lock(?s.lock);
     s.shut = true;
-    s.len  = 0;
-    mutex.unlock(?s.lock);
+    s.at   = 0;
+    mem.drop[u8](?s.data);
+    s.data = Bytes{};
     condition.signal(?s.more);
-    var tries: usize = 0;
-    for (tries < 200) {
-        mutex.lock(?s.lock);
-        val done: bool = s.gone;
-        mutex.unlock(?s.lock);
-        if (done) {
-            val gone: err[A.Error] = A.deallocate[Spout](mem.a, s, 1);
-            ret;
-        }
-        os.sleep(1000000);
-        tries = tries + 1;
-    }
+    mutex.unlock(?s.lock);
+    release(s);
 }
 
 fun serve(arg: *u8) {
@@ -584,25 +663,9 @@ fun clear(c: *Child) {
     }
 }
 
-# write to a child's input, all of it
-# ---
-# c:   the child
-# p:   the bytes
-# n:   how many
-# ret: whether they were all written
-pub fun send(c: *Child, p: *u8, n: usize) bool {
-    var at: usize = 0;
-    for (at < n) {
-        val w: i64 = os.write(c.stdin, ?p[at], n - at);
-        if (w <= 0) { ret false; }
-        at = at + w::usize;
-    }
-    ret true;
-}
-
 # close a child's input, so that what reads it finds its end
 pub fun hush(c: *Child) {
-    if (c.out != nil && c.fed) { os.close(c.stdin); }
+    if (c.fed) { os.close(c.stdin); }
     c.fed = false;
     cork(c);
     clear(c);
@@ -811,7 +874,7 @@ test start__runs_a_child_and_reads_what_it_writes {
     var c:    Child;
     var argv: [3]str = [3]str{"sh", "-c", "read line; echo got $line; echo oops >&2; exit 3"};
     if (!start(?c, ?argv[0], 3, nil, nil, false)) { ret 2; }
-    if (!send(?c, "hello\n", 6))                  { ret 3; }
+    if (!spout(?c) || !pour(?c, "hello", 5))      { ret 3; }
 
     var out:   Bytes = mem.list[u8]();
     var errs:  Bytes = mem.list[u8]();

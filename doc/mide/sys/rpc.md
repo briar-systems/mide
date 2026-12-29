@@ -20,10 +20,10 @@ Uses types from [`mide.base.js`](../base/js.md), [`mide.sys.proc`](proc.md).
 | :--- | :--- |
 | [`init`](#init) | set up with no child |
 | [`start`](#start) | start the child |
-| [`why`](#why) | the last line the child wrote to its error stream, which says why one that ended did |
+| [`why`](#why) | the queue failure or last line from the child's error stream |
 | [`stop`](#stop) | end the child |
-| [`gone`](#gone) | whether the child has gone and everything it wrote was read |
-| [`send`](#send) | send one message |
+| [`gone`](#gone) | whether the stream failed or the child exited and next has drained it |
+| [`send`](#send) | queue one complete message without waiting for the child |
 | [`cut`](#cut) | cut one whole message off the front of what was read |
 | [`next`](#next) | the next message the child sent, or nil when none is whole yet |
 
@@ -37,6 +37,8 @@ Uses types from [`mide.base.js`](../base/js.md), [`mide.sys.proc`](proc.md).
 pub rec Peer {
     child: mide.sys.proc.Child;
     live:  bool;
+    peak:  usize;
+    lost:  bool;
     raw:   Bytes;
     body:  Bytes;
     msg:   mide.base.js.Doc;
@@ -51,6 +53,8 @@ a child spoken to in messages
 | :--- | :--- | :--- |
 | `child` | `mide.sys.proc.Child` | the process |
 | `live` | `bool` | it was started and has not been stopped |
+| `peak` | `usize` | largest frame queued for this child |
+| `lost` | `bool` | a message could not be queued, so the stream must end |
 | `raw` | `Bytes` | what it wrote that is not yet read as messages |
 | `body` | `Bytes` | the bytes of the message last handed over, which its tree points into |
 | `msg` | `mide.base.js.Doc` | that message |
@@ -89,7 +93,7 @@ start the child
 pub fun why(p: *Peer, out: *Bytes)
 ```
 
-the last line the child wrote to its error stream, which says why one that ended did
+the queue failure or last line from the child's error stream
 
 | Parameter | |
 | :--- | :--- |
@@ -110,7 +114,12 @@ end the child
 pub fun gone(p: *Peer) bool
 ```
 
-whether the child has gone and everything it wrote was read
+whether the stream failed or the child exited and next has drained it
+
+| Parameter | |
+| :--- | :--- |
+| `p` | the peer, after next returned nil |
+| **returns** | whether to stop the peer |
 
 ### send
 
@@ -118,12 +127,12 @@ whether the child has gone and everything it wrote was read
 pub fun send(p: *Peer, body: *Bytes)
 ```
 
-send one message
+queue one complete message without waiting for the child
 
 | Parameter | |
 | :--- | :--- |
 | `p` | the peer |
-| `body` | the message's json |
+| `body` | the message's json, copied before returning |
 
 ### cut
 
