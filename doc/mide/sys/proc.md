@@ -10,15 +10,15 @@ interface never waits on a child and a child never waits on the interface for lo
 thread allocates nothing, so the one allocator stays with the main thread.
 
 a Child is a process with its output, and its error stream when that is kept apart,
-behind pipes and its input open to write to. a write to a child blocks until it is
-taken, which is safe because the child's output is always being read.
+behind pipes. only a worker writes its input: a child may fill both its pipe and the
+reader's buffer before reading anything itself.
 
 Source: [`src/sys/proc.mach`](../../../src/sys/proc.mach)
 
 | Type | | |
 | :--- | :--- | :--- |
 | [`Pipe`](#pipe) | `rec` | one stream being read |
-| [`Spout`](#spout) | `rec` | one stream being written by a thread of its own, so that a reader that stops reading holds up nobody but itself: what it has no room for is not written |
+| [`Spout`](#spout) | `rec` | one stream written by a worker, with its queue owned by the main loop |
 | [`Meal`](#meal) | `rec` | all of a child's input, written by a thread and then closed, so that a program that writes before it has read all of it holds up nobody |
 | [`Child`](#child) | `rec` | a running process |
 | [`Command`](#command) | `rec` | a program found on the PATH and its arguments, as the system wants them |
@@ -35,10 +35,12 @@ Source: [`src/sys/proc.mach`](../../../src/sys/proc.mach)
 | [`command`](#command-1) | find a program and lay out its arguments |
 | [`become`](#become) | go on as another program, with this one's terminal, folder and environment |
 | [`start`](#start) | start a process with its streams behind pipes |
-| [`spout`](#spout-1) | have a child's input written by a thread, for input its program may never read |
+| [`spout`](#spout-1) | give a worker sole ownership of a child's input |
+| [`send`](#send) | queue two spans together without waiting for the child |
 | [`pour`](#pour) | give a child whose input a thread writes a line of it, whole or not at all |
+| [`broken`](#broken) | whether the writer lost its reader or finished closing |
+| [`finish`](#finish) | give final messages a short chance to reach the child before stop kills it |
 | [`give`](#give) | hand a child all of its input, which a thread writes and then closes |
-| [`send`](#send) | write to a child's input, all of it |
 | [`hush`](#hush) | close a child's input, so that what reads it finds its end |
 | [`exited`](#exited) | whether a child has exited, its code kept once it has |
 | [`stop`](#stop) | end a child and everything it started, and stop reading it |
@@ -61,13 +63,14 @@ Source: [`src/sys/proc.mach`](../../../src/sys/proc.mach)
 
 ```mach
 pub rec Pipe {
-    fd:   usize;
-    read: fun(usize, *u8, usize) i64;
-    shut: fun(usize);
-    lock: std.sync.mutex.Mutex;
-    data: [ROOM]u8;
-    len:  usize;
-    over: bool;
+    fd:      usize;
+    read:    fun(usize, *u8, usize) i64;
+    shut:    fun(usize);
+    lock:    std.sync.mutex.Mutex;
+    data:    [ROOM]u8;
+    len:     usize;
+    closing: bool;
+    over:    bool;
 }
 ```
 
@@ -81,37 +84,39 @@ not every system reads as it reads a file.
 | `fd` | `usize` | the reading end |
 | `read` | `fun(usize, *u8, usize) i64` | reads from it, giving the bytes read, 0 at its end or less on a failure |
 | `shut` | `fun(usize)` | closes it |
-| `lock` | `std.sync.mutex.Mutex` | guards data, len and over |
+| `lock` | `std.sync.mutex.Mutex` | guards the buffer, closing and completion |
 | `data` | `[ROOM]u8` | bytes read and not yet taken |
 | `len` | `usize` | how many |
-| `over` | `bool` | the stream ended and the thread is gone |
+| `closing` | `bool` | the main loop no longer wants bytes or wakes |
+| `over` | `bool` | the reader has finished with the stream |
 
 ### Spout
 
 ```mach
 pub rec Spout {
-    fd:   usize;
-    lock: std.sync.mutex.Mutex;
-    more: std.sync.condition.Condition;
-    data: [POUR]u8;
-    len:  usize;
-    shut: bool;
-    gone: bool;
+    fd:     usize;
+    lock:   std.sync.mutex.Mutex;
+    more:   std.sync.condition.Condition;
+    data:   Bytes;
+    at:     usize;
+    shut:   bool;
+    gone:   bool;
+    owners: i64;
 }
 ```
 
-one stream being written by a thread of its own, so that a reader that stops reading
-holds up nobody but itself: what it has no room for is not written
+one stream written by a worker, with its queue owned by the main loop
 
 | Field | Type | |
 | :--- | :--- | :--- |
-| `fd` | `usize` | the writing end |
-| `lock` | `std.sync.mutex.Mutex` | guards data, len, shut and gone |
-| `more` | `std.sync.condition.Condition` | wakes the writer when there is something to write or it is to end |
-| `data` | `[POUR]u8` | bytes waiting to be written |
-| `len` | `usize` | how many |
-| `shut` | `bool` | nothing more is to be written: the writer ends once data is empty |
-| `gone` | `bool` | the writer has ended and the end is closed |
+| `fd` | `usize` | the writing end, closed by the worker |
+| `lock` | `std.sync.mutex.Mutex` | guards the queue and shutdown |
+| `more` | `std.sync.condition.Condition` | wakes the writer for data or shutdown |
+| `data` | `Bytes` | bytes appended in order, grown and freed only by the main loop |
+| `at` | `usize` | first byte not yet taken by the writer |
+| `shut` | `bool` | accept no more input, close once the queue is empty |
+| `gone` | `bool` | the writer has closed the stream |
+| `owners` | `i64` | main loop and writer, released independently after their last unlock |
 
 ### Meal
 
@@ -158,8 +163,8 @@ a running process
 | :--- | :--- | :--- |
 | `run` | `std.process.exec.Child` | its handle |
 | `stdin` | `usize` | the writing end of its input |
-| `fed` | `bool` | its input is still open, and is written to from here |
-| `feed` | `*Spout` | what writes its input when that is not written from here, or nil |
+| `fed` | `bool` | the child record still owns the open writing end |
+| `feed` | `*Spout` | the worker that writes queued input, or nil |
 | `meal` | `*Meal` | all of its input, being written by a thread, or nil |
 | `out` | `*Pipe` | its output |
 | `errs` | `*Pipe` | its error stream, or nil when that goes to out |
@@ -264,8 +269,12 @@ pub fun hang_up(p: *Pipe)
 
 stop reading a stream whose writers are gone or going
 
-the thread ends when the last writer closes. one that has not ended after a moment is
-left running with its pipe, which costs the pipe's memory and nothing else.
+a reader still blocked after a moment keeps its pipe but must never wake
+the loop again, even if another process inherited the writing end.
+
+| Parameter | |
+| :--- | :--- |
+| `p` | the pipe, if any |
 
 ### command
 
@@ -326,12 +335,30 @@ ssh do for a password, fails on its error stream rather than writing over the ed
 pub fun spout(c: *Child) bool
 ```
 
-have a child's input written by a thread, for input its program may never read
+give a worker sole ownership of a child's input
 
 | Parameter | |
 | :--- | :--- |
 | `c` | the child, whose input is still open |
-| **returns** | whether the thread started. the input is written as before when it did not |
+| **returns** | whether the thread started. the input is still the caller's when it did not |
+
+### send
+
+```mach
+pub fun send(c: *Child, p: *u8, n: usize, tail: *u8, m: usize, limit: usize) bool
+```
+
+queue two spans together without waiting for the child
+
+| Parameter | |
+| :--- | :--- |
+| `c` | the child with an input worker |
+| `p` | first span, copied |
+| `n` | its length |
+| `tail` | second span, copied |
+| `m` | its length |
+| `limit` | most bytes to leave queued |
+| **returns** | whether both were taken, never just a prefix |
 
 ### pour
 
@@ -348,6 +375,31 @@ give a child whose input a thread writes a line of it, whole or not at all
 | `n` | how long it is |
 | **returns** | whether it was taken. it is not when the program has left too much unread |
 
+### broken
+
+```mach
+pub fun broken(c: *Child) bool
+```
+
+whether the writer lost its reader or finished closing
+
+| Parameter | |
+| :--- | :--- |
+| `c` | the child |
+| **returns** | true once no more input can reach the child |
+
+### finish
+
+```mach
+pub fun finish(c: *Child)
+```
+
+give final messages a short chance to reach the child before stop kills it
+
+| Parameter | |
+| :--- | :--- |
+| `c` | the child whose output is no longer needed |
+
 ### give
 
 ```mach
@@ -362,21 +414,6 @@ hand a child all of its input, which a thread writes and then closes
 | `p` | the input, copied |
 | `n` | how long it is |
 | **returns** | whether the thread started. the input is open as before when it did not |
-
-### send
-
-```mach
-pub fun send(c: *Child, p: *u8, n: usize) bool
-```
-
-write to a child's input, all of it
-
-| Parameter | |
-| :--- | :--- |
-| `c` | the child |
-| `p` | the bytes |
-| `n` | how many |
-| **returns** | whether they were all written |
 
 ### hush
 

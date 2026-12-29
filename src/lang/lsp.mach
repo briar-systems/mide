@@ -935,3 +935,129 @@ test named__reads_runs_by_the_servers_own_list_in_its_own_columns_and_passes_ove
     doc.edit(?d, Pos{line: 0, col: 0}, Pos{line: 0, col: 0}, "x\n", 2);
     if (d.toks.len != 2 || d.toks.data[0].line != 2 || d.toks.data[1].line != 2) { ret 12; }
 }
+
+$if ($mach.build.sys == $mach.sys.linux) {
+    #[testing]
+    use mide.base.clock;
+    #[testing]
+    use mide.sys.proc;
+    #[testing]
+    use std.memory;
+    #[testing]
+    use std.system.os;
+
+    # wait for one diagnostic and check its entire message
+    # ---
+    # s:    the server
+    # want: expected text
+    # n:    its length
+    # ret:  whether the notification arrived intact
+    #[testing]
+    fun diagnostic(s: *Server, want: *u8, n: usize) bool {
+        var ev:    Event;
+        val until: i64 = clock.now() + 5000;
+        for (!next(s, ?ev)) {
+            if (clock.now() >= until) { ret false; }
+            os.io_queue_wait(proc.queue, 10);
+        }
+        if (ev.kind != DIAGNOSTICS) { ret false; }
+        var got: Bytes = mem.list[u8]();
+        fin { mem.drop[u8](?got); }
+        js.text(js.get(js.at(js.get(ev.body, "diagnostics"), 0), "message"), ?got);
+        ret got.len == n && memory.equal[u8](got.data, want, n);
+    }
+
+    test sync__oversized_diagnostics_before_reading_changes_and_stop_with_input_pending {
+        var al:   A.Allocator;
+        val made: err[A.Error] = page.make(?al);
+        if (sel made.err) { ret 1; }
+        mem.a = ?al;
+        os.ignore_sigpipe();
+        var q: os.IoQueue;
+        if (os.io_queue_create(?q) < 0) { ret 2; }
+        proc.queue = ?q;
+        fin { os.io_queue_close(?q); }
+
+        # send more than the pipe and staging buffer before reading the update.
+        # only acknowledge it after checking the following frame as well.
+        val server: str =
+            \\import fcntl, json, signal, sys, time
+            \\signal.alarm(15)
+            \\src, dst = sys.stdin.buffer, sys.stdout.buffer
+            \\size = 2 * 1024 * 1024
+            \\assert size > max(fcntl.fcntl(fd, fcntl.F_GETPIPE_SZ) for fd in (0, 1)) + 65536
+            \\def header():
+            \\    name, length = src.readline().split()
+            \\    assert name == b'Content-Length:' and src.readline() == b'\r\n'
+            \\    return int(length)
+            \\def read(method):
+            \\    msg = json.loads(src.read(header()))
+            \\    assert msg['method'] == method
+            \\    return msg
+            \\def send(**msg):
+            \\    body = json.dumps(dict(jsonrpc='2.0', **msg)).encode()
+            \\    dst.write(b'Content-Length: %d\r\n\r\n' % len(body) + body)
+            \\    dst.flush()
+            \\def report(text):
+            \\    pos = dict(line=0, character=0)
+            \\    item = dict(range=dict(start=pos, end=pos), message=text)
+            \\    send(method='textDocument/publishDiagnostics', params=dict(uri=uri, diagnostics=[item]))
+            \\send(id=read('initialize')['id'], result=dict(capabilities=dict(textDocumentSync=1)))
+            \\read('initialized')
+            \\uri = read('textDocument/didOpen')['params']['textDocument']['uri']
+            \\report('d' * size)
+            \\change = read('textDocument/didChange')['params']
+            \\assert change['contentChanges'] == [dict(text='x' * size + 'é\n')]
+            \\assert read('textDocument/didSave')['params']['textDocument']['uri'] == uri
+            \\report('ok')
+            \\assert header() > size
+            \\report('blocked')
+            \\report('y' * size)
+            \\time.sleep(30)
+        ;
+        var argv: Vector[str] = mem.list[str]();
+        fin { mem.drop[str](?argv); }
+        mem.push[str](?argv, "python3");
+        mem.push[str](?argv, "-I");
+        mem.push[str](?argv, "-c");
+        mem.push[str](?argv, server);
+        var s: Server;
+        init(?s);
+        if (!start(?s, ?argv, "/", nil, nil)) { ret 3; }
+        fin { stop(?s); }
+        var ev:    Event;
+        val until: i64 = clock.now() + 5000;
+        for (s.state == STARTING && clock.now() < until) {
+            os.io_queue_wait(?q, 10);
+            next(?s, ?ev);
+        }
+        if (s.state != READY) { ret 4; }
+
+        var d: Doc;
+        doc.init(?d);
+        d.path = mem.dup("/test");
+        fin { doc.free(?d); }
+        sync(?s, ?d, "test");
+        val size: usize = 2 * 1024 * 1024;
+        var text: Bytes = mem.list[u8]();
+        fin { mem.drop[u8](?text); }
+        memory.fill[u8](mem.room(?text, size), 'x', size);
+        text.len = size;
+        mem.puts(?text, "é\n");
+        doc.edit(?d, Pos{}, Pos{}, text.data, text.len);
+
+        # saved reuses the message buffer immediately after sending didChange
+        saved(?s, ?d);
+        memory.fill[u8](text.data, 'd', size);
+        if (!diagnostic(?s, text.data, size)) { ret 5; }
+        if (!diagnostic(?s, "ok", 2))         { ret 6; }
+
+        # the child reads only the next header and leaves the writer blocked
+        doc.edit(?d, Pos{}, Pos{}, "!", 1);
+        sync(?s, ?d, "test");
+        if (!diagnostic(?s, "blocked", 7)) { ret 7; }
+        val before: i64 = clock.now();
+        stop(?s);
+        if (clock.now() - before > 2000 || s.peer.child.live || s.peer.child.feed != nil) { ret 8; }
+    }
+}
