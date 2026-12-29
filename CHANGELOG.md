@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.6] - 2026-12-29
+
+### Fixed
+
+- Fetching an extension from a host with more than eight addresses works. It failed as if the host did not exist (briar-systems/mach-fetch#62).
+- Fetching an extension over a connection that goes silent gives up after 20 seconds and tries again. It waited five minutes and then failed (briar-systems/mach-git#38).
+
+### Dependencies
+
+- mach-git `^0.10.4` and mach-fetch 0.9.5.
+
 ## [0.24.5] - 2026-12-28
 
 ### Dependencies
