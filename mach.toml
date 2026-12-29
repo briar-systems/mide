@@ -1,6 +1,6 @@
 [project]
 id = "mide"
-version = "0.24.5"
+version = "0.24.6"
 mach = "^8.24.0"
 src = "src"
 work = "out/{target.name}/{profile.name}"
@@ -87,14 +87,14 @@ pin = "d97e300f83e627117bd6262527715a6aae37eafe"
 
 [dep.git]
 git = "https://github.com/briar-systems/mach-git"
-version = "^0.10.1"
-pin = "a9435c00b8416906187834d14cc01994fe887f0e"
+version = "^0.10.4"
+pin = "bf47ee086cf882021da42917e3fd14d47415e9e2"
 
 [dep.deflate]
 pin = "4c6980e8d8fdf7db5cf7eb3f93eaa797d807530a"
 
 [dep.fetch]
-pin = "0aaccb024891f7363a02722976eab3fb19b35259"
+pin = "42a4b10ac2f5ea4e14a40898cac5a892c88f43f1"
 
 [dep.http]
 pin = "e27e9aff4938377407b0a6977c2c373042d4af75"
