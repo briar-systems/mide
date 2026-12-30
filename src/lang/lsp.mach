@@ -497,29 +497,15 @@ fun put_doc(b: *Bytes, d: *Doc, versioned: bool) {
 # ret:     whether it started
 pub fun start(s: *Server, argv: *Vector[str], root: str, options: str, colors: *Vector[str]) bool {
     var i: usize = 0;
-    for (i < s.rules.len) {
-        mem.free(s.rules.data[i]);
-        i = i + 1;
-    }
-    s.rules.len = 0;
-    s.names.len = 0;
-    i           = 0;
     for (colors != nil && i < colors.len) {
         mem.push[str](?s.rules, mem.dup(colors.data[i]));
         i = i + 1;
     }
     i = 0;
-    for (i < s.argv.len) {
-        mem.free(s.argv.data[i]);
-        i = i + 1;
-    }
-    s.argv.len = 0;
-    i          = 0;
     for (i < argv.len) {
         mem.push[str](?s.argv, mem.dup(argv.data[i]));
         i = i + 1;
     }
-    if (s.root != nil) { mem.free(s.root); }
     s.root  = mem.dup(root);
     s.wide  = false;
     s.whole = false;
@@ -555,7 +541,21 @@ pub fun start(s: *Server, argv: *Vector[str], root: str, options: str, colors: *
     ret true;
 }
 
-# end the server
+# whether this server still owes an answer to a request
+# ---
+# s:  the server
+# id: the request's id, or zero for none
+pub fun waiting(s: *Server, id: i64) bool {
+    if (id == 0) { ret false; }
+    var i: usize = 0;
+    for (i < s.waits.len) {
+        if (s.waits.data[i].id == id) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# end the server and leave its place ready for another
 pub fun stop(s: *Server) {
     if (s.state == READY) {
         s.out.len = 0;
@@ -566,8 +566,24 @@ pub fun stop(s: *Server) {
         rpc.send(?s.peer, ?s.out);
     }
     rpc.stop(?s.peer);
-    s.waits.len = 0;
-    if (s.state != FAILED) { s.state = OFF; }
+    mem.free(s.root);
+    var i: usize = 0;
+    for (i < s.argv.len) {
+        mem.free(s.argv.data[i]);
+        i = i + 1;
+    }
+    i = 0;
+    for (i < s.rules.len) {
+        mem.free(s.rules.data[i]);
+        i = i + 1;
+    }
+    mem.drop[str](?s.argv);
+    mem.drop[str](?s.rules);
+    mem.drop[Paint](?s.names);
+    mem.drop[Wait](?s.waits);
+    mem.drop[u8](?s.out);
+    mem.drop[u8](?s.why);
+    init(s);
 }
 
 # bring the server up to date with a document: open it there, or send what changed

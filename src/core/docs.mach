@@ -4,6 +4,7 @@
 # document there is, and the file it came from is written and followed here.
 
 use loom.core.ui;
+use mide.base.clock;
 use mide.base.mem;
 use mide.base.mem.Bytes;
 use mide.base.paths;
@@ -247,17 +248,23 @@ pub fun tend(a: *App) {
     var i:    usize = a.docs.len;
     for (i > 0) {
         i = i - 1;
-        val d: *Doc = a.docs.data[i];
-        if (app.tabbed(a, d)) { cnt; }
-        if (doc.dirty(d)) {
+        val d:      *Doc = a.docs.data[i];
+        val tabbed: bool = app.tabbed(a, d);
+        if (!tabbed && doc.dirty(d)) {
             tuck(a, d, views.KEPT);
             lend(a, d);
+        }
+        # keeping text for undo or a guest's next read needs no language server
+        if (tabbed || doc.dirty(d) || d.asking > 0) {
+            if (d.respoke) { servers.of(a, d); }
             cnt;
         }
-        if (d.guests.len > 0) { cnt; }
+        if (d.served != servers.NONE) { servers.closed(a, d); }
+        if (d.guests.len > 0)         { cnt; }
         bare = bare + 1;
         if (bare > BARE || !d.disk.there) { views.let_go(a, d); }
     }
+    servers.tend(a, clock.now());
 }
 
 # have a file open in a tab, reading it when it is not, without showing it

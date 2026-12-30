@@ -20,6 +20,7 @@ Uses types from [`mide.lang.lsp`](lsp.md).
 | [`sync`](#sync) | bring a document's server up to date with it |
 | [`saved`](#saved) | tell a document's server it reached the disk |
 | [`closed`](#closed) | tell a document's server it was closed, or is about to be another file |
+| [`tend`](#tend) | retire unused servers after tab changes have settled, never inside a reply |
 | [`stop`](#stop) | end every server |
 | [`again`](#again) | end every server and start what the open documents need again, as after a change to what the languages say of their servers |
 
@@ -80,6 +81,20 @@ pub fun closed(a: *App, d: *Doc)
 ```
 
 tell a document's server it was closed, or is about to be another file
+
+### tend
+
+```mach
+pub fun tend(a: *App, now: i64)
+```
+
+retire unused servers after tab changes have settled, never inside a reply.
+a missing root releases the process, not the user's documents.
+
+| Parameter | |
+| :--- | :--- |
+| `a` | the app |
+| `now` | time in milliseconds on the clock that only runs forward |
 
 ### stop
 

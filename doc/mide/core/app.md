@@ -894,6 +894,7 @@ pub rec App {
     tasks_of:   usize;
     tasks_era:  usize;
     servers:    Vector[*mide.lang.lsp.Server];
+    roots_due:  i64;
     comp:       Completion;
     hover:      Bytes;
     hover_on:   bool;
@@ -988,7 +989,8 @@ everything the editor is
 | `tasks_in` | `usize` | the place of the folder they are of |
 | `tasks_of` | `usize` | the place of the language they were made for |
 | `tasks_era` | `usize` | the language.epoch they were made at |
-| `servers` | `Vector[*mide.lang.lsp.Server]` | every language server started, each at an address and a place it keeps |
+| `servers` | `Vector[*mide.lang.lsp.Server]` | language servers, each keeping its place until retired |
+| `roots_due` | `i64` | when their project folders are next looked at |
 | `comp` | `Completion` | the completion popup |
 | `hover` | `Bytes` | what the hover popup says, shown while hover_on |
 | `hover_on` | `bool` | the hover popup is shown |

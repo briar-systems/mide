@@ -703,7 +703,8 @@ fun kept() Kept {
 # tasks_in:   the place of the folder they are of
 # tasks_of:   the place of the language they were made for
 # tasks_era:  the language.epoch they were made at
-# servers:    every language server started, each at an address and a place it keeps
+# servers:    language servers, each keeping its place until retired
+# roots_due:  when their project folders are next looked at
 # comp:       the completion popup
 # hover:      what the hover popup says, shown while hover_on
 # hover_on:   the hover popup is shown
@@ -793,6 +794,7 @@ pub rec App {
     tasks_of:   usize;
     tasks_era:  usize;
     servers:    Vector[*lsp.Server];
+    roots_due:  i64;
     comp:       Completion;
     hover:      Bytes;
     hover_on:   bool;
@@ -874,6 +876,7 @@ pub fun init(a: *App, u: *ui.Ui, s: *session.Session) {
     a.tasks_of     = language.NONE;
     a.tasks_era    = 0;
     a.servers      = mem.list[*lsp.Server]();
+    a.roots_due    = 0;
     a.comp.open    = false;
     a.comp.items   = mem.list[Item]();
     a.comp.shown   = mem.list[usize]();

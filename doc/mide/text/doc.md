@@ -199,6 +199,8 @@ pub rec Doc {
     look:    *mide.sys.watch.Look;
     lang:    usize;
     respoke: bool;
+    asking:  usize;
+    retry:   bool;
     served:  usize;
     syn:     *mide.text.syntax.Syntax;
     states:  Vector[mide.text.syntax.State];
@@ -243,6 +245,8 @@ a document
 | `look` | `*mide.sys.watch.Look` | the watch on its file, which says when to compare the two again, or nil with no path |
 | `lang` | `usize` | the place of its language among the languages, or all ones for plain text |
 | `respoke` | `bool` | its language or its path changed, and whoever serves its language is to look again |
+| `asking` | `usize` | how many outside questions need the language server even without a tab |
+| `retry` | `bool` | its server must wait for a missing directory |
 | `served` | `usize` | the place of the language server that reads it, or all ones for none |
 | `syn` | `*mide.text.syntax.Syntax` | how its language is colored, or nil |
 | `states` | `Vector[mide.text.syntax.State]` | the state the scanner starts each line in, known for the lines before stated |

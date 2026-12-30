@@ -12,12 +12,14 @@ use mide.core.app.App;
 use mide.lang.language;
 use mide.lang.language.Language;
 use mide.lang.lsp;
+use mide.lang.problems;
 use mide.lang.tools;
 use mide.text.doc;
 use mide.text.doc.Doc;
 use std.collections.vector.Vector;
 use fs:       std.filesystem;
 use io_error: std.io.error;
+use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
 use std.types.result.res;
@@ -53,32 +55,64 @@ pub fun root_of(a: *App, l: *Language, path: str) str {
     ret mem.dup(a.folders.list.data[app.folder_of(a, path)].path);
 }
 
+# whether a directory is known to be gone, not just inaccessible
+# ---
+# path: the directory to check
+# ret:  whether it is absent or no longer a directory
+fun missing(path: str) bool {
+    val there: res[bool, io_error.Error] = fs.is_dir(path);
+    ret sel there.ok && !there.ok;
+}
+
+# find or start a server, leaving every other server at its place in the list
+# ---
+# a:   the app
+# l:   the document's language
+# d:   the document
+# ret: the server's place or NONE
+fun find(a: *App, l: *Language, d: *Doc) usize {
+    # a removed project's marks are gone too. do not fall back to the window's
+    # folder for a file there. a new file in an existing directory is fine.
+    val dir: str = paths.absolute(d.path, "..");
+    d.retry = missing(dir);
+    mem.free(dir);
+    if (d.retry) { ret NONE; }
+    val root: str = root_of(a, l, d.path);
+    fin { mem.free(root); }
+    d.retry = missing(root);
+    if (d.retry) { ret NONE; }
+
+    var f:    tools.Fill  = tools.Fill{cfg: app.settings_of(a, d.path), home: l.home, file: d.path, root: root};
+    var argv: Vector[str] = mem.list[str]();
+    fin { tools.release(?argv); }
+    if (!tools.command(?l.server, ?f, nil, ?argv)) { ret NONE; }
+    var slot: usize = a.servers.len;
+    var i:    usize = 0;
+    for (i < a.servers.len) {
+        val s: *lsp.Server = a.servers.data[i];
+        if (lsp.is(s, ?argv, root)) { ret i; }
+        if (s.state == lsp.OFF)     { slot = i; }
+        i = i + 1;
+    }
+    if (slot == a.servers.len) {
+        val s: *lsp.Server = mem.new[lsp.Server]();
+        lsp.init(s);
+        mem.push[*lsp.Server](?a.servers, s);
+    }
+    if (!lsp.start(a.servers.data[slot], ?argv, root, l.options, ?l.colors)) { app.say(a, app.WARNING, "cannot start the language server: ", argv.data[0]); }
+    ret slot;
+}
+
 # find the server for a document again, after its language or its path changed
 fun settle(a: *App, d: *Doc) {
     d.respoke = false;
+    d.retry   = false;
     val was: usize     = d.served;
     var now: usize     = NONE;
     val l:   *Language = language.at(d.lang);
-    if (a.cfg.lsp && d.path != nil && l != nil && tools.has(?l.server)) {
-        val root: str         = root_of(a, l, d.path);
-        var f:    tools.Fill  = tools.Fill{cfg: app.settings_of(a, d.path), home: l.home, file: d.path, root: root};
-        var argv: Vector[str] = mem.list[str]();
-        if (tools.command(?l.server, ?f, nil, ?argv)) {
-            var i: usize = 0;
-            for (i < a.servers.len && !lsp.is(a.servers.data[i], ?argv, root)) { i = i + 1; }
-            if (i == a.servers.len) {
-                val s: *lsp.Server = mem.new[lsp.Server]();
-                lsp.init(s);
-                mem.push[*lsp.Server](?a.servers, s);
-                if (!lsp.start(s, ?argv, root, l.options, ?l.colors)) { app.say(a, app.WARNING, "cannot start the language server: ", argv.data[0]); }
-            }
-            now = i;
-        }
-        tools.release(?argv);
-        mem.free(root);
-    }
-    if (was == now)          { ret; }
-    if (was < a.servers.len) { lsp.closed(a.servers.data[was], d); }
+    if (a.cfg.lsp && d.path != nil && l != nil && tools.has(?l.server)) { now = find(a, l, d); }
+    if (was == now)                                                     { ret; }
+    if (was < a.servers.len)                                            { lsp.closed(a.servers.data[was], d); }
     d.synced = false;
     d.served = now;
     doc.unnamed(d);
@@ -93,6 +127,7 @@ pub fun of(a: *App, d: *Doc) *lsp.Server {
 
 # bring a document's server up to date with it
 pub fun sync(a: *App, d: *Doc) {
+    if (d.served == NONE) { ret; }
     val s: *lsp.Server = of(a, d);
     if (s == nil) { ret; }
     val l: *Language = language.at(d.lang);
@@ -104,6 +139,7 @@ pub fun sync(a: *App, d: *Doc) {
 
 # tell a document's server it reached the disk
 pub fun saved(a: *App, d: *Doc) {
+    if (d.served == NONE) { ret; }
     val s: *lsp.Server = of(a, d);
     if (s != nil) { lsp.saved(s, d); }
 }
@@ -114,6 +150,58 @@ pub fun closed(a: *App, d: *Doc) {
     d.synced  = false;
     d.served  = NONE;
     d.respoke = true;
+    doc.unnamed(d);
+}
+
+# release only this server's questions and diagnostics before reusing its place
+# ---
+# a: the app
+# i: the server's place
+fun retire(a: *App, i: usize) {
+    val s: *lsp.Server = a.servers.data[i];
+    if (lsp.waiting(s, a.outline.wait)) {
+        a.outline.wait    = 0;
+        a.outline.version = -1;
+    }
+    if (lsp.waiting(s, a.comp.wait)) { a.comp.wait = 0; }
+    problems.clear_of(?a.problems, i);
+    if (a.problem >= a.problems.len) { a.problem = 0; }
+    lsp.stop(s);
+}
+
+# retire unused servers after tab changes have settled, never inside a reply.
+# a missing root releases the process, not the user's documents.
+# ---
+# a:   the app
+# now: time in milliseconds on the clock that only runs forward
+pub fun tend(a: *App, now: i64) {
+    if (now < a.roots_due) { ret; }
+    a.roots_due = now + 1000;
+    var j: usize = 0;
+    for (j < a.docs.len) {
+        if (a.docs.data[j].retry) { a.docs.data[j].respoke = true; }
+        j = j + 1;
+    }
+    var i: usize = 0;
+    for (i < a.servers.len) {
+        val s: *lsp.Server = a.servers.data[i];
+        if (s.state != lsp.OFF) {
+            val gone: bool = missing(s.root);
+            j = 0;
+            for (j < a.docs.len) {
+                val d: *Doc = a.docs.data[j];
+                if (d.served == i) {
+                    if (!gone) { brk; }
+                    closed(a, d);
+                    d.respoke = false;
+                    d.retry   = true;
+                }
+                j = j + 1;
+            }
+            if (j == a.docs.len) { retire(a, i); }
+        }
+        i = i + 1;
+    }
 }
 
 # end every server
@@ -135,11 +223,7 @@ pub fun again(a: *App) {
     }
     i = 0;
     for (i < a.servers.len) {
-        lsp.stop(a.servers.data[i]);
-        # a server that is stopped matches no command line, so it is never found again
-        if (a.servers.data[i].root != nil) { mem.free(a.servers.data[i].root); }
-        a.servers.data[i].root  = nil;
-        a.servers.data[i].state = lsp.OFF;
-        i                       = i + 1;
+        retire(a, i);
+        i = i + 1;
     }
 }
