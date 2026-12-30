@@ -27,13 +27,11 @@ use mide.ui.panes;
 use mide.ui.views;
 use std.collections.vector.Vector;
 use fs:       std.filesystem;
-use io_error: std.io.error;
 use std.memory;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
 use std.types.error.err;
-use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_equals;
@@ -58,17 +56,14 @@ fun blank(a: *App, leaf: usize) *Doc {
 
 # read a file into a document that has none, as opening it does
 # ---
-# a:    the app
 # d:    the document
 # path: the file's absolute path
-# got:  the file's bytes, or the error reading it, which a file not there is
-fun fill(a: *App, d: *Doc, path: str, got: *res[Vector[u8], fs.FsError]) {
+# f:    the snapshot, consumed
+fun fill(d: *Doc, path: str, f: *disk.Snapshot) {
     d.path = mem.dup(path);
-    if (sel got.ok) {
-        tb.load(?d.buf, got.ok.data, got.ok.len);
-        mem.drop[u8](?got.ok);
-    }
-    disk.matched(d);
+    tb.load(?d.buf, f.text.data, f.text.len);
+    mem.drop[u8](?f.text);
+    disk.matched(d, f.at);
     calls.event(calls.OPEN, d.path);
 }
 
@@ -82,13 +77,10 @@ fun fill(a: *App, d: *Doc, path: str, got: *res[Vector[u8], fs.FsError]) {
 pub fun loaded(a: *App, path: str) *Doc {
     val has: *Doc = doc_at(a, path);
     if (has != nil) { ret has; }
-    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
-    if (sel got.err) {
-        val there: res[bool, io_error.Error] = fs.exists(path);
-        if (sel there.ok && there.ok) { ret nil; }
-    }
+    var f: disk.Snapshot;
+    if (!disk.read(path, ?f)) { ret nil; }
     val d: *Doc = make(a);
-    fill(a, d, path, ?got);
+    fill(d, path, ?f);
     ret d;
 }
 
@@ -142,7 +134,7 @@ pub fun repath(a: *App, d: *Doc, path: str) {
     d.path = mem.dup(path);
     # under a new name there is nothing yet that it has to agree with
     val stale: bool = d.stale;
-    disk.matched(d);
+    disk.matched(d, disk.stamp(d.path));
     d.stale = stale && d.disk.there;
 }
 
@@ -283,13 +275,10 @@ pub fun hold(a: *App, path: str, stay: views.Stay) *Doc {
         ret has;
     }
 
-    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, path);
-    if (sel got.err) {
-        val there: res[bool, io_error.Error] = fs.exists(path);
-        if (sel there.ok && there.ok) {
-            app.say(a, app.ERROR, "cannot read ", app.name(a, path));
-            ret nil;
-        }
+    var f: disk.Snapshot;
+    if (!disk.read(path, ?f)) {
+        app.say(a, app.ERROR, "cannot read ", app.name(a, path));
+        ret nil;
     }
 
     # an untouched empty tab is the one a first file replaces
@@ -300,7 +289,7 @@ pub fun hold(a: *App, path: str, stay: views.Stay) *Doc {
         tuck(a, d, stay);
     }
     or (stay == views.PREVIEW && a.cfg.previews && panes.preview(?a.lay, leaf) == panes.NONE) { panes.shown(?a.lay, leaf).preview = true; }
-    fill(a, d, path, ?got);
+    fill(d, path, ?f);
     ret d;
 }
 
@@ -606,7 +595,7 @@ pub fun save(a: *App, d: *Doc) bool {
     d.saved = d.rev;
     # an agent saving what it changed leaves a preview one
     if (!d.theirs) { views.keep(a, d); }
-    disk.matched(d);
+    disk.matched(d, disk.stamp(d.path));
     servers.saved(a, d);
     calls.event(calls.SAVE, d.path);
     app.say(a, app.INFO, "saved ", app.name(a, d.path));

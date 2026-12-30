@@ -14,13 +14,18 @@ use mide.text.diff;
 use mide.text.doc;
 use mide.text.doc.Doc;
 use mide.text.doc.Stamp;
-use std.collections.vector.Vector;
+#[testing]
+use A: std.allocator;
+#[testing]
+use std.allocator.page;
 use fs:       std.filesystem;
 use fw:       std.filesystem.watch;
 use io_error: std.io.error;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
+#[testing]
+use std.types.error.err;
 use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
@@ -56,17 +61,50 @@ pub fun speak(d: *Doc) {
     or            { doc.speak(d, at, ?l.syntax); }
 }
 
-# note that a document is what its file holds now, as it is after a read or a write, and
-# watch the file it has now
-pub fun matched(d: *Doc) {
+# a file as read, before any work on its text
+# ---
+# at:   the stamp the bytes belong to
+# text: the bytes, owned
+pub rec Snapshot {
+    at:   Stamp;
+    text: Bytes;
+}
+
+# read one revision, including a new path that has no file yet
+# ---
+# path: the file to read
+# f:    receives the snapshot on success
+# ret:  false if the read failed or the file moved under it
+pub fun read(path: str, f: *Snapshot) bool {
+    f.at = stamp(path);
+    if (!f.at.there) {
+        val there: res[bool, io_error.Error] = fs.exists(path);
+        if (sel there.err) { ret false; }
+        f.text = mem.list[u8]();
+        ret !there.ok;
+    }
+    var got: res[Bytes, fs.FsError] = fs.read_bytes(mem.a, path);
+    if (sel got.err) { ret false; }
+    if (got.ok.len != f.at.size || !same(f.at, stamp(path))) {
+        mem.drop[u8](?got.ok);
+        ret false;
+    }
+    f.text = got.ok;
+    ret true;
+}
+
+# watch the document's path from the revision it took, never a later one
+# ---
+# d:  the document
+# at: the stamp at the read or write
+pub fun matched(d: *Doc, at: Stamp) {
     d.stale = false;
-    d.disk  = Stamp{};
+    d.disk  = at;
     if (d.look != nil && (d.path == nil || !str_equals(d.look.path, d.path))) {
         watch.drop(d.look);
         d.look = nil;
     }
     if (d.path == nil) { ret; }
-    d.disk = stamp(d.path);
     if (d.look == nil) { d.look = watch.look(d.path, fw.FILE); }
     speak(d);
 }
@@ -76,13 +114,22 @@ pub fun matched(d: *Doc) {
 # d:   the document, which has a path
 # ret: whether the file was read. the document is then what the file holds, and saved
 pub fun reload(d: *Doc) bool {
-    var got: res[Vector[u8], fs.FsError] = fs.read_bytes(mem.a, d.path);
-    if (sel got.err) { ret false; }
-    overlay(d, got.ok.data, got.ok.len);
-    mem.drop[u8](?got.ok);
-    d.saved = d.rev;
-    matched(d);
+    var f: Snapshot;
+    if (!read(d.path, ?f)) { ret false; }
+    fin { mem.drop[u8](?f.text); }
+    if (!f.at.there) { ret false; }
+    take(d, ?f);
     ret true;
+}
+
+# apply a completed read, even if another change arrives during the diff
+# ---
+# d: the document
+# f: the snapshot to take
+fun take(d: *Doc, f: *Snapshot) {
+    overlay(d, f.text.data, f.text.len);
+    d.saved = d.rev;
+    matched(d, f.at);
 }
 
 # put a file's bytes over a document as one change, which undo takes back, the cursors staying
@@ -105,4 +152,36 @@ pub fun overlay(d: *Doc, data: *u8, n: usize) {
     doc.settle(d);
     doc.tidy(d);
     mem.drop[u8](?text);
+}
+
+test refresh__a_replacement_during_reload_and_a_real_truncation {
+    var al:   A.Allocator;
+    val made: err[A.Error] = page.make(?al);
+    if (sel made.err) { ret 1; }
+    mem.a = ?al;
+    var tmp: res[fs.TempFile, fs.FsError] = fs.temp_create(mem.a, "mide_reload");
+    if (sel tmp.err) { ret 2; }
+    fs.temp_close(?tmp.ok);
+    fin {
+        fs.temp_remove(?tmp.ok);
+        mem.free(tmp.ok.path);
+    }
+    var d: Doc;
+    doc.init(?d);
+    fin { doc.free(?d); }
+    d.path = mem.dup(tmp.ok.path);
+
+    # the writer finishes between reading the empty file and recording the change
+    var f: Snapshot;
+    if (!read(d.path, ?f)) { ret 3; }
+    fin { mem.drop[u8](?f.text); }
+    fs.write_bytes(d.path, "done\n", 5, 0o600);
+    take(?d, ?f);
+    if (same(d.disk, stamp(d.path))) { ret 4; }
+    if (!reload(?d) || tb.count(?d.buf) != 2 || doc.dirty(?d)) { ret 5; }
+
+    val version: i64 = d.version;
+    fs.write_bytes(d.path, "", 0, 0o600);
+    if (!reload(?d) || d.version <= version || doc.dirty(?d)) { ret 6; }
+    if (tb.count(?d.buf) != 1 || tb.line(?d.buf, 0).len != 0 || d.disk.size != 0) { ret 7; }
 }

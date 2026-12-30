@@ -63,9 +63,12 @@ fun watch(a: *App) {
         if (looks.take(d.look) == looks.NONE)           { cnt; }
         val now: doc.Stamp = disk.stamp(d.path);
         if (disk.same(now, d.disk)) { cnt; }
-        d.disk = now;
-        if (!now.there) { cnt; }
+        if (!now.there) {
+            d.disk = now;
+            cnt;
+        }
         if (doc.dirty(d)) {
+            d.disk  = now;
             d.stale = true;
             app.say(a, app.WARNING, "changed on disk, and here too: ", app.name(a, d.path));
         }
