@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.7] - 2026-12-30
+
+### Fixed
+
+- Language servers and their workers stop when the last tab or code request no longer needs them, or when their project folder disappears. Removing a worktree leaves unsaved edits intact (#249).
+- A busy language server or debug adapter can no longer freeze the editor by filling both ends of its connection (#244).
+
 ## [0.24.6] - 2026-12-29
 
 ### Fixed
