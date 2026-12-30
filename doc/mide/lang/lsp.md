@@ -39,7 +39,8 @@ Uses types from [`mide.base.js`](../base/js.md), [`mide.sys.rpc`](../sys/rpc.md)
 | [`member_path`](#member_path) | the path an object's member is keyed by, when its keys are file uris, owned by the caller |
 | [`pos_of`](#pos_of) | a position the server wrote |
 | [`start`](#start) | start a server on a folder |
-| [`stop`](#stop) | end the server |
+| [`waiting`](#waiting) | whether this server still owes an answer to a request |
+| [`stop`](#stop) | end the server and leave its place ready for another |
 | [`sync`](#sync) | bring the server up to date with a document: open it there, or send what changed |
 | [`saved`](#saved) | tell the server a document reached the disk |
 | [`closed`](#closed) | tell the server a document was closed |
@@ -327,13 +328,26 @@ start a server on a folder
 | `options` | what it is handed as it starts, as json, or nil |
 | **returns** | whether it started |
 
+### waiting
+
+```mach
+pub fun waiting(s: *Server, id: i64) bool
+```
+
+whether this server still owes an answer to a request
+
+| Parameter | |
+| :--- | :--- |
+| `s` | the server |
+| `id` | the request's id, or zero for none |
+
 ### stop
 
 ```mach
 pub fun stop(s: *Server)
 ```
 
-end the server
+end the server and leave its place ready for another
 
 ### sync
 

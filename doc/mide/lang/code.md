@@ -205,8 +205,8 @@ take the answer to a question asked from outside, once it has come
 | Parameter | |
 | :--- | :--- |
 | `tag` | the question's number |
-| `out` | receives the answer |
-| **returns** | whether it had come |
+| `out` | receives the answer, or nil to abandon the question even if unanswered |
+| **returns** | whether the question was taken |
 
 ### tick
 
