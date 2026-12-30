@@ -120,11 +120,13 @@ pub rec View {
 # size:  its bytes
 # sec:   when it was last written, in seconds
 # nsec:  and the nanoseconds past them
+# hash:  the bytes read or written, zero when only the metadata is known
 pub rec Stamp {
     there: bool;
     size:  usize;
     sec:   i64;
     nsec:  i64;
+    hash:  u64;
 }
 
 # a document
@@ -148,7 +150,7 @@ pub rec Stamp {
 # rev:     the revision: which text this is, among those undo and redo reach
 # saved:   the revision on disk
 # disk:    its file as it was when the two last matched, read or written
-# stale:   the file changed since, under changes here that were not saved
+# stale:   the file changed under unsaved text, or went away
 # look:    the watch on its file, which says when to compare the two again, or nil with no path
 # lang:    the place of its language among the languages, or all ones for plain text
 # respoke: its language or its path changed, and whoever serves its language is to look again

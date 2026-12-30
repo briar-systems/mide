@@ -176,6 +176,18 @@ pub fun opened(a: *App, path: str, how: Opening) *Doc {
     ret docs.hold(a, path, views.KEPT);
 }
 
+# an ask can arrive before the frame takes in a file notice
+# ---
+# a:   the app
+# d:   the cached document, or nil if already refused
+# k:   the ask, refused if its clean copy cannot be brought up to date
+# ret: the document to read or check a version against, or nil
+pub fun current(a: *App, d: *Doc, k: *Ask) *Doc {
+    if (d == nil || docs.refresh(a, d, true)) { ret d; }
+    ask.refuse(k, "cannot confirm the current file on disk, read it again: ", app.name(a, d.path));
+    ret nil;
+}
+
 # the document an ask names: by `doc`, by `path`, or with neither the one shown
 #
 # a path that is a file and not open yet is opened when the ask is to change it, in no tab, or
@@ -191,21 +203,22 @@ pub fun doc_for(a: *App, args: *js.Value, k: *Ask, how: Opening) *Doc {
     if (named != nil) {
         val d: *Doc = doc_named(a, js.int(named));
         if (d == nil) { ask.refuse(k, "no open document has that name: `state` lists the ones there are", nil); }
-        ret d;
+        ret current(a, d, k);
     }
     val path: str = path_of(a, args);
     if (path == nil) {
         val d: *Doc = app.shown(a);
         if (d == nil) { ask.refuse(k, "no document is shown: name one with `path` or `doc`", nil); }
-        ret d;
+        ret current(a, d, k);
     }
     var d: *Doc = docs.doc_at(a, path);
-    if (d == nil && how != OPEN_NOT) {
+    if (d != nil) { d = current(a, d, k); }
+    or (how != OPEN_NOT) {
         val there: res[bool, io_error.Error] = fs.exists(path);
         if (sel there.ok && there.ok) { d = opened(a, path, how); }
         if (d == nil)                 { ask.refuse(k, "no file to read there, and `open` makes a new one: ", app.name(a, path)); }
     }
-    or (d == nil) { ask.refuse(k, "that file is not open: ", app.name(a, path)); }
+    or { ask.refuse(k, "that file is not open: ", app.name(a, path)); }
     mem.free(path);
     ret d;
 }
@@ -221,6 +234,7 @@ pub fun header(a: *App, d: *Doc, out: *Bytes) {
     mem.puts(out, "  lines ");
     mem.puti(out, tb.count(?d.buf)::i64);
     if (doc.dirty(d)) { mem.puts(out, "  unsaved"); }
+    if (d.stale)      { mem.puts(out, "  changed on disk"); }
 }
 
 fun place_out(b: *Bytes, d: *Doc, line: str, col: str, p: Pos) {
@@ -398,6 +412,12 @@ pub fun waiting(a: *App, b: *Bytes) {
 }
 
 pub fun state(a: *App, args: *js.Value, k: *Ask) {
+    # bring the documents and their selections up to date before describing either
+    var n: usize = 0;
+    for (n < a.docs.len) {
+        docs.refresh(a, a.docs.data[n], false);
+        n = n + 1;
+    }
     val b: *Bytes = ?k.out;
     js.open(b, '{');
     js.key(b, "folder");
@@ -456,6 +476,10 @@ pub fun state(a: *App, args: *js.Value, k: *Ask) {
         js.num(b, tb.count(?d.buf)::i64);
         js.key(b, "unsaved");
         js.flag(b, doc.dirty(d));
+        if (d.stale) {
+            js.key(b, "stale");
+            js.flag(b, true);
+        }
         if (!app.tabbed(a, d)) {
             js.key(b, "tab");
             js.flag(b, false);
@@ -960,6 +984,7 @@ pub fun read(a: *App, args: *js.Value, k: *Ask) {
             ask.refuse(k, "that kind of view is read from the `screen`: ", app.VIEWS[tab.kind].name);
             ret;
         }
+        if (tab.kind == app.DOC && current(a, app.doc_of(tab), k) == nil) { ret; }
         TEXT[tab.kind](a, tab, some, ?k.out);
         ret;
     }
@@ -1052,6 +1077,7 @@ fun where_out(a: *App, out: *Bytes) {
         ret;
     }
     mem.puts(out, "  ");
+    docs.refresh(a, d, false);
     header(a, d, out);
     mem.putc(out, '\n');
     val s: *doc.Sel = doc.primary(d);

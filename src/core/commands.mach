@@ -1360,6 +1360,7 @@ pub fun agreed(a: *App) {
     or (a.asking == app.ASK_DELETE) { filing.agreed(a); }
     or (a.asking == app.ASK_OVERWRITE && app.shown(a) != nil) {
         val d: *Doc = app.shown(a);
+        d.disk  = disk.stamp(d.path);
         d.stale = false;
         if (docs.save(a, d)) { saved(a, d); }
     }

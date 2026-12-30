@@ -26,7 +26,7 @@ use mide.text.doc.Sel;
 use mide.ui.panes;
 use mide.ui.views;
 use std.collections.vector.Vector;
-use fs:       std.filesystem;
+use fs: std.filesystem;
 use std.memory;
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -84,6 +84,21 @@ pub fun loaded(a: *App, path: str) *Doc {
     ret d;
 }
 
+# take in an external change, saying once when it conflicts with local edits
+# ---
+# a:      the app
+# d:      the document
+# verify: compare the bytes even if the metadata is unchanged
+# ret:    whether the document can be used without serving stale text
+pub fun refresh(a: *App, d: *Doc, verify: bool) bool {
+    val stale: bool = d.stale;
+    val was:   i64  = d.version;
+    val ok:    bool = disk.refresh(d, verify);
+    if (d.stale && !stale) { app.say(a, app.WARNING, "changed on disk: ", app.name(a, d.path)); }
+    or (d.version != was)  { app.say(a, app.INFO, "read again, it changed on disk: ", app.name(a, d.path)); }
+    ret ok;
+}
+
 # find the project a folder is in, and the language it is a project of
 # ---
 # a:      the app
@@ -129,6 +144,7 @@ pub fun fresh(a: *App) *Doc {
 # d:    the document
 # path: the new path, copied
 pub fun repath(a: *App, d: *Doc, path: str) {
+    if (d.path != nil && str_equals(d.path, path)) { ret; }
     servers.closed(a, d);
     mem.free(d.path);
     d.path = mem.dup(path);
@@ -562,7 +578,8 @@ fun trim(d: *Doc) {
 # ret: whether it was written
 pub fun save(a: *App, d: *Doc) bool {
     # a file something else changed is not written over without a yes, which the save command asks for
-    if (d.stale) {
+    if (d.stale || !disk.same(d.disk, disk.stamp(d.path))) {
+        d.stale = true;
         app.say(a, app.WARNING, "not saved, it changed on disk: ", app.name(a, d.path));
         ret false;
     }
@@ -585,17 +602,21 @@ pub fun save(a: *App, d: *Doc) bool {
     mem.free(up);
 
     var out: Bytes = mem.list[u8]();
+    fin { mem.drop[u8](?out); }
     tb.save(?d.buf, ?out);
+    if (!disk.writable(d)) {
+        app.say(a, app.WARNING, "not saved, cannot confirm unchanged file: ", app.name(a, d.path));
+        ret false;
+    }
     val wrote: err[fs.FsError] = fs.write_bytes(d.path, out.data, out.len, 0o644);
-    mem.drop[u8](?out);
     if (sel wrote.err) {
         app.say(a, app.ERROR, "cannot write ", app.name(a, d.path));
         ret false;
     }
+    disk.written(d, ?out);
     d.saved = d.rev;
     # an agent saving what it changed leaves a preview one
     if (!d.theirs) { views.keep(a, d); }
-    disk.matched(d, disk.stamp(d.path));
     servers.saved(a, d);
     calls.event(calls.SAVE, d.path);
     app.say(a, app.INFO, "saved ", app.name(a, d.path));
