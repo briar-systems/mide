@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.8] - 2026-12-30
+
+### Fixed
+
+- MCP reads and edits now check cached documents against disk even without an open tab. A stale save no longer overwrites an external edit (#247).
+- Clean previews no longer stay blank when Git replaces a file during a reload (#248).
+
 ## [0.24.7] - 2026-12-30
 
 ### Fixed
