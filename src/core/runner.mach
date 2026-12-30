@@ -19,7 +19,6 @@ use mide.base.paths;
 use mide.core.app;
 use mide.core.app.App;
 use mide.core.app.Job;
-use mide.core.disk;
 use mide.core.docs;
 use mide.core.files;
 use mide.core.folders;
@@ -58,22 +57,11 @@ fun watch(a: *App) {
         val d: *Doc = a.docs.data[i];
         i = i + 1;
         if (d.path == nil) { cnt; }
+        val why: looks.Why = looks.take(d.look);
         # one whose own changes were undone has only the file's left to take
-        if (d.stale && !doc.dirty(d) && disk.reload(d)) { ui.redraw(a.u); }
-        if (looks.take(d.look) == looks.NONE)           { cnt; }
-        val now: doc.Stamp = disk.stamp(d.path);
-        if (disk.same(now, d.disk)) { cnt; }
-        d.disk = now;
-        if (!now.there) { cnt; }
-        if (doc.dirty(d)) {
-            d.stale = true;
-            app.say(a, app.WARNING, "changed on disk, and here too: ", app.name(a, d.path));
+        if (why != looks.NONE || (d.stale && d.disk.there && !doc.dirty(d))) {
+            docs.refresh(a, d, why == looks.TOLD);
         }
-        or {
-            val was: u64 = d.rev;
-            if (disk.reload(d) && d.rev != was) { app.say(a, app.INFO, "read again, it changed on disk: ", app.name(a, d.path)); }
-        }
-        ui.redraw(a.u);
     }
 }
 

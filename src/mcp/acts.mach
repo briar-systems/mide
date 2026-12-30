@@ -121,6 +121,7 @@ pub fun open(a: *App, args: *js.Value, k: *Ask) {
         ask.refuse(k, "cannot read ", app.name(a, path));
         ret;
     }
+    if (sight.current(a, d, k) == nil) { ret; }
     if (aside) {
         var at:  Pos = Pos{line: 0, col: 0};
         var col: i64 = js.int(js.get(args, "col"));
@@ -145,6 +146,10 @@ pub fun open(a: *App, args: *js.Value, k: *Ask) {
 # whether a document is still at the version an ask read it at, the ask refused when not
 fun fresh(d: *Doc, args: *js.Value, k: *Ask) bool {
     val v: *js.Value = js.get(args, "version");
+    if (d.stale && ask.flag(args, "save", false)) {
+        ask.refuse(k, "its file changed on disk. resolve that before editing and saving", nil);
+        ret false;
+    }
     if (v == nil || js.int(v) == d.version) { ret true; }
     var why: Bytes = mem.list[u8]();
     mem.puts(?why, "the document has changed since that version, and is at version ");
@@ -477,6 +482,7 @@ pub fun write(a: *App, args: *js.Value, k: *Ask) {
     if (path != nil && js.get(args, "doc") == nil) {
         d = sight.opened(a, path, sight.opening(args));
         if (d == nil) { ask.refuse(k, "it is there and cannot be read: ", app.name(a, path)); }
+        or            { d = sight.current(a, d, k); }
     }
     or               { d = sight.doc_for(a, args, k, sight.OPEN_TAB); }
     if (path != nil) { mem.free(path); }
