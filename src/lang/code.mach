@@ -715,19 +715,24 @@ var tags: i64 = 0;
 pub fun ask_for(a: *App, what: lsp.What, d: *Doc, at: Pos) i64 {
     tags = tags + 1;
     if (request(a, what, d, at, nil, ASKED + tags) == 0) { ret 0; }
+    if (kept.a == nil)                                   { kept = mem.list[Kept](); }
+    mem.push[Kept](?kept, Kept{tag: ASKED + tags, text: mem.list[u8]()});
     ret ASKED + tags;
 }
 
 # take the answer to a question asked from outside, once it has come
 # ---
 # tag: the question's number
-# out: receives the answer
-# ret: whether it had come
+# out: receives the answer, or nil to abandon the question even if unanswered
+# ret: whether the question was taken
 pub fun answer_of(tag: i64, out: *Bytes) bool {
     var i: usize = 0;
     for (i < kept.len) {
         if (kept.data[i].tag == tag) {
-            mem.put(out, kept.data[i].text.data, kept.data[i].text.len);
+            if (out != nil) {
+                if (kept.data[i].text.len == 0) { ret false; }
+                mem.put(out, kept.data[i].text.data, kept.data[i].text.len);
+            }
             mem.drop[u8](?kept.data[i].text);
             mem.cut[Kept](?kept, i, 1);
             ret true;
@@ -763,8 +768,11 @@ fun symbols_out(list: *js.Value, depth: usize, out: *Bytes) {
 
 # keep an answer as text for who asked from outside
 fun keep(a: *App, ev: *lsp.Event) {
-    if (kept.a == nil) { kept = mem.list[Kept](); }
-    var k:    Kept      = Kept{tag: ev.tag, text: mem.list[u8]()};
+    # a late answer to a cancelled question has no one left to take it
+    var slot: usize = 0;
+    for (slot < kept.len && kept.data[slot].tag != ev.tag) { slot = slot + 1; }
+    if (slot == kept.len) { ret; }
+    val k:    *Kept     = ?kept.data[slot];
     val body: *js.Value = ev.body;
     if (body == nil) { mem.puts(?k.text, "nothing found\n"); }
     or (ev.what == lsp.HOVER) {
@@ -802,7 +810,6 @@ fun keep(a: *App, ev: *lsp.Event) {
         places_clear(?found);
         mem.drop[lsp.Location](?found);
     }
-    mem.push[Kept](?kept, k);
 }
 
 # act on an answer
@@ -945,7 +952,8 @@ pub fun tick(a: *App) {
     shaped(a);
     var i: usize = 0;
     for (i < a.docs.len) {
-        if (a.docs.data[i].respoke) { servers.of(a, a.docs.data[i]); }
+        val d: *Doc = a.docs.data[i];
+        if (d.respoke && d.served != servers.NONE) { servers.of(a, d); }
         i = i + 1;
     }
 

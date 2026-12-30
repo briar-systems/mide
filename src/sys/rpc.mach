@@ -105,7 +105,10 @@ pub fun stop(p: *Peer) {
         if (!p.lost) { proc.finish(?p.child); }
         proc.stop(?p.child);
     }
-    p.live = false;
+    mem.drop[u8](?p.raw);
+    mem.drop[u8](?p.body);
+    mem.drop[u8](?p.junk);
+    init(p);
 }
 
 # whether the stream failed or the child exited and next has drained it

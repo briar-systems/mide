@@ -152,6 +152,8 @@ pub rec Stamp {
 # look:    the watch on its file, which says when to compare the two again, or nil with no path
 # lang:    the place of its language among the languages, or all ones for plain text
 # respoke: its language or its path changed, and whoever serves its language is to look again
+# asking:  how many outside questions need the language server even without a tab
+# retry:   its server must wait for a missing directory
 # served:  the place of the language server that reads it, or all ones for none
 # syn:     how its language is colored, or nil
 # states:  the state the scanner starts each line in, known for the lines before stated
@@ -187,6 +189,8 @@ pub rec Doc {
     look:    *watch.Look;
     lang:    usize;
     respoke: bool;
+    asking:  usize;
+    retry:   bool;
     served:  usize;
     syn:     *syntax.Syntax;
     states:  Vector[syntax.State];
@@ -306,6 +310,8 @@ pub fun init(d: *Doc) {
     d.look    = nil;
     d.lang    = 0 - 1;
     d.respoke = false;
+    d.asking  = 0;
+    d.retry   = false;
     d.served  = 0 - 1;
     d.syn     = nil;
     d.states  = mem.list[syntax.State]();

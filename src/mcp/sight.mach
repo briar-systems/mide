@@ -27,6 +27,7 @@ use mide.core.panels;
 use mide.lang.code;
 use mide.lang.lsp;
 use mide.lang.problems;
+use mide.lang.servers;
 use mide.mcp.ask;
 use mide.mcp.ask.Ask;
 use mide.term.terminal;
@@ -1122,21 +1123,51 @@ pub fun user(a: *App, args: *js.Value, k: *Ask) {
     k.until = clock.now() + ms;
 }
 
-# a question the language server was asked for an ask
+# a question of a language server, which may still be starting
+# ---
+# editor:  where the document is kept
+# id:      its name, not a pointer as the user may close it
+# version: the version the place is in
+# what:    the question
+# at:      the place
+# tag:     the question's number, zero until sent
 rec Asked {
-    tag: i64;
+    editor:  *App;
+    id:      i64;
+    version: i64;
+    what:    lsp.What;
+    at:      Pos;
+    tag:     i64;
 }
 
+# a reply, timeout, cancellation or disconnect all release the document
 fun unasked(p: ptr) {
     val q: *Asked = p;
+    val d: *Doc   = doc_named(q.editor, q.id);
+    if (d != nil)   { d.asking = d.asking - 1; }
+    if (q.tag != 0) { code.answer_of(q.tag, nil); }
     mem.del[Asked](q);
 }
 
 fun answered(a: *App, k: *Ask, late: bool) bool {
     val q: *Asked = k.hold;
-    if (code.answer_of(q.tag, ?k.out)) { ret true; }
-    if (late)                          { ask.refuse(k, "the language server has not answered. it may be busy or still starting: ask again", nil); }
-    ret late;
+    if (q.tag != 0 && code.answer_of(q.tag, ?k.out)) { ret true; }
+    if (late) {
+        ask.refuse(k, "the language server has not answered. it may be busy or still starting: ask again", nil);
+        ret true;
+    }
+    val d: *Doc = doc_named(a, q.id);
+    if (d == nil || d.version != q.version) {
+        ask.refuse(k, "the document was closed or changed: ask again", nil);
+        ret true;
+    }
+    val s: *lsp.Server = servers.of(a, d);
+    if (s == nil || s.state == lsp.FAILED) {
+        ask.refuse(k, "no language server answers for that file: ", app.name(a, d.path));
+        ret true;
+    }
+    if (q.tag == 0 && s.state == lsp.READY) { q.tag = code.ask_for(a, q.what, d, q.at); }
+    ret false;
 }
 
 pub fun code_ask(a: *App, args: *js.Value, k: *Ask) {
@@ -1160,17 +1191,14 @@ pub fun code_ask(a: *App, args: *js.Value, k: *Ask) {
         if (col < 1) { col = 1; }
         at = place(d, js.int(js.get(args, "line")), col);
     }
-    val tag: i64 = code.ask_for(a, q, d, at);
-    if (tag == 0) {
-        ask.refuse(k, "no language server answers for that file, or it is still starting: ", app.name(a, d.path));
-        ret;
-    }
     val held: *Asked = mem.new[Asked]();
-    held.tag = tag;
+    @held    = Asked{editor: a, id: d.id::i64, version: d.version, what: q, at: at};
+    d.asking = d.asking + 1;
     k.hold   = held;
     k.free   = unasked;
     k.done   = answered;
     k.until  = clock.now() + CODE_MS;
+    answered(a, k, false);
 }
 
 test columns__count_characters_from_one_and_come_back_to_the_same_byte {
@@ -1248,4 +1276,136 @@ test last_from__leaves_a_read_that_ends_at_the_last_line {
     mem.drop[u8](?out);
     mem.drop[u8](?f.text);
     mem.drop[usize](?f.lines);
+}
+
+$if ($mach.build.sys == $mach.sys.linux) {
+    #[testing]
+    use mide.lang.language;
+    #[testing]
+    use mide.sys.proc;
+    #[testing]
+    use std.system.os;
+
+    test code_ask__servers_follow_questions_tabs_and_project_roots {
+        var al:   A.Allocator;
+        val made: err[A.Error] = page.make(?al);
+        if (sel made.err) { ret 1; }
+        mem.a = ?al;
+        os.ignore_sigpipe();
+        var queue: os.IoQueue;
+        if (os.io_queue_create(?queue) < 0) { ret 2; }
+        proc.queue = ?queue;
+        fin { os.io_queue_close(?queue); }
+
+        var a: App;
+        app.init(?a, nil, nil);
+        a.cfg.lsp      = true;
+        a.cfg.previews = true;
+        val here: str = paths.absolute(nil, ".");
+        folders.add(?a.folders, here);
+        a.folders.opened = true;
+        var name: Bytes = mem.list[u8]();
+        mem.puts(?name, "mide-lsp-");
+        mem.puti(?name, os.getpid());
+        val root:    str                 = paths.absolute(here, mem.z(?name));
+        val created: err[io_error.Error] = fs.create_dir(root, 0o700);
+        if (sel created.err) { ret 3; }
+        var removed: bool = false;
+        fin {
+            if (!removed) { fs.remove_dir(root); }
+        }
+        fin { servers.stop(?a); }
+
+        # a server per directory, with a worker that keeps the pipes open
+        val server: str =
+            \\import json, os, signal, sys, time
+            \\if not os.fork():
+            \\    time.sleep(15)
+            \\    sys.exit()
+            \\signal.alarm(15)
+            \\src = sys.stdin.buffer
+            \\while header := src.readline():
+            \\    src.readline()
+            \\    msg = json.loads(src.read(int(header.split()[1])))
+            \\    if 'id' in msg:
+            \\        body = json.dumps(dict(id=msg['id'], result=[])).encode()
+            \\        sys.stdout.buffer.write(b'Content-Length: %d\r\n\r\n' % len(body) + body)
+            \\        sys.stdout.buffer.flush()
+        ;
+        val l: *language.Language = language.make("test", 1);
+        mem.push[str](?l.roots, mem.dup("."));
+        mem.push[language.Arg](?l.server.run, language.Arg{text: mem.dup("python3")});
+        mem.push[language.Arg](?l.server.run, language.Arg{text: mem.dup("-I")});
+        mem.push[language.Arg](?l.server.run, language.Arg{text: mem.dup("-c")});
+        mem.push[language.Arg](?l.server.run, language.Arg{text: mem.dup(server)});
+        language.seal(l);
+        val d: *Doc = docs.make(?a);
+        d.path = paths.absolute(here, "cached.test");
+        doc.speak(d, language.find(l.id), nil);
+        d.told = true;
+        doc.guest(d);
+        code.tick(?a);
+        docs.tend(?a);
+        servers.sync(?a, d);
+        if (a.servers.len != 0) { ret 4; }
+
+        # even a cold question must reach its answer without making a tab
+        val args: str = "{\"what\":\"symbols\",\"path\":\"cached.test\"}";
+        var tree: js.Doc;
+        if (!js.read(args, str_len(args), ?tree)) { ret 5; }
+        var k: Ask = Ask{out: mem.list[u8](), feed: mem.list[ask.Event]()};
+        code_ask(?a, js.root(?tree), ?k);
+        js.free(?tree);
+        if (k.failed || k.done == nil) { ret 6; }
+        val until: i64 = clock.now() + 5000;
+        for (!k.done(?a, ?k, clock.now() >= until)) {
+            docs.tend(?a);
+            os.io_queue_wait(?queue, 10);
+            code.tick(?a);
+        }
+        if (k.failed || !str_equals(mem.z(?k.out), "no symbols in this file\n") || app.tabbed(?a, d)) { ret 7; }
+        ask.drop(?k);
+        val first: *lsp.Server = a.servers.data[0];
+        docs.tend(?a);
+        servers.tend(?a, a.roots_due);
+        if (d.served != servers.NONE || first.state != lsp.OFF || first.peer.child.live) { ret 8; }
+
+        # a read preview stays cached when replaced. its successor shares a
+        # server with a background tab, which is still there after it closes.
+        views.add_file(?a, a.editor, app.DOC, d.v, views.PREVIEW);
+        docs.tend(?a);
+        if (d.served != 0 || first.state != lsp.STARTING) { ret 9; }
+        val kept: *Doc = docs.make(?a);
+        kept.path = paths.absolute(root, "kept.test");
+        doc.speak(kept, d.lang, nil);
+        views.add_file(?a, a.editor, app.DOC, kept.v, views.KEPT);
+        val next: *Doc = docs.make(?a);
+        next.path = paths.absolute(root, "next.test");
+        doc.speak(next, d.lang, nil);
+        views.add_file(?a, a.editor, app.DOC, next.v, views.PREVIEW);
+        docs.tend(?a);
+        servers.tend(?a, a.roots_due);
+        if (first.state != lsp.OFF || d.served != servers.NONE || kept.served != 1 || next.served != 1) { ret 10; }
+        views.close_tab(?a, a.editor, 0);
+        servers.tend(?a, a.roots_due);
+        val second: *lsp.Server = a.servers.data[1];
+        if (!second.peer.child.live || !str_equals(second.root, root)) { ret 11; }
+
+        # the project goes away with the tab still open and unsaved. repeated
+        # frames must not restart its server under the surviving window folder.
+        doc.edit(kept, Pos{}, Pos{}, "draft", 5);
+        val version: i64                 = kept.version;
+        val gone:    err[io_error.Error] = fs.remove_dir(root);
+        if (sel gone.err) { ret 12; }
+        removed = true;
+        var i: usize = 0;
+        for (i < 3) {
+            servers.tend(?a, a.roots_due);
+            docs.tend(?a);
+            servers.sync(?a, kept);
+            if (kept.served != servers.NONE || second.peer.child.live || first.peer.child.live) { ret 13; }
+            i = i + 1;
+        }
+        if (app.shown(?a) != kept || !doc.dirty(kept) || kept.version != version || kept.undo.len != 1) { ret 14; }
+    }
 }
